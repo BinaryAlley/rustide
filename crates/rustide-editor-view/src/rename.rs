@@ -16,6 +16,7 @@ use crate::{
     quick_actions::WaitingCommand,
     rename_application::{AtConflicts, WantedRename, rename_symbol},
     rename_box::can_be_name,
+    rename_change_preview::RenamePurpose,
     rename_options::with_kept_options,
     rename_type_file::TypeFileWish,
 };
@@ -76,6 +77,8 @@ pub(crate) const fn optional(name: &'static str, description: &'static str) -> C
 pub(crate) struct RunningRename {
     /// The command that renames.
     command: WaitingCommand,
+    /// What it is worked out for.
+    purpose: RenamePurpose,
     /// Whether its changes are being made. They are not given up for another rename then.
     is_changing: bool,
     /// Asks for the places and the changes, and makes these. Dropping it cancels the requests, or gives the changes up.
@@ -219,7 +222,8 @@ impl EditorView {
         self.take_over_rename(context)?;
         let command = WaitingCommand::start(context);
         let operation = command.operation();
-        self.run_rename(command, async move |view, task_context| rename_symbol(&view, wanted, task_context).await, context);
+        let work = async move |view, task_context: &mut AsyncApp| rename_symbol(&view, wanted, task_context).await;
+        self.run_rename(command, RenamePurpose::Apply, work, context);
         Ok(operation)
     }
 
@@ -229,10 +233,12 @@ impl EditorView {
         reason.first_without(vec![self.file_path().to_path_buf()], "Nothing was renamed.")
     }
 
-    /// Lets `work` rename for `command`, which ends with it.
+    /// Lets `work` rename, or show what that would change, as `purpose` says, for `command`, which ends with it. An open box closes after a rename and stays
+    /// after a preview.
     pub(crate) fn run_rename(
         &mut self,
         command: WaitingCommand,
+        purpose: RenamePurpose,
         work: impl AsyncFnOnce(WeakEntity<Self>, &mut AsyncApp) -> Result<(), TextByReader> + 'static,
         context: &mut Context<'_, Self>,
     ) {
@@ -243,13 +249,25 @@ impl EditorView {
                 if let Some(running) = this.take_running_rename() {
                     running.end(outcome.map_err(|reason| this.rename_reason(reason)), update_context);
                 }
-                this.rename_ended(is_done, update_context);
+                if purpose == RenamePurpose::Apply || !is_done {
+                    this.rename_ended(is_done, update_context);
+                }
             });
             if let Err(error) = ended {
                 tracing::debug!(%error, "an editor closed before its rename had ended");
             }
         });
-        self.rename = Some(RunningRename { command, is_changing: false, _task: task });
+        self.rename = Some(RunningRename { command, purpose, is_changing: false, _task: task });
+    }
+
+    /// Returns what the rename that is under way in this editor is worked out for, if there is one.
+    pub(crate) fn rename_purpose(&self) -> Option<RenamePurpose> {
+        self.rename.as_ref().map(|running| running.purpose)
+    }
+
+    /// Returns whether a rename is under way in this editor that changes files, from the first question on.
+    pub(crate) fn is_rename_being_made(&self) -> bool {
+        self.rename_purpose() == Some(RenamePurpose::Apply)
     }
 
     /// Stops the rename that is under way in this editor and returns its command, which has not ended yet.

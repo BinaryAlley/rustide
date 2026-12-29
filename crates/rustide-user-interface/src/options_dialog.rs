@@ -186,7 +186,10 @@ impl OptionsDialog {
         let (index, is_toggled) = match event {
             TreeViewEvent::Selected(index) => (index, false),
             TreeViewEvent::Toggled(index) | TreeViewEvent::Activated(index) => (index, true),
-            TreeViewEvent::ContextMenuRequested { .. } | TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) => return,
+            TreeViewEvent::ContextMenuRequested { .. }
+            | TreeViewEvent::ButtonPressed { .. }
+            | TreeViewEvent::HeadingClicked(_)
+            | TreeViewEvent::CheckClicked(_) => return,
         };
         let Some(id) = self.row_ids.get(index).copied() else { return };
         if !is_toggled {

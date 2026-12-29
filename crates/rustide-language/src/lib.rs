@@ -65,7 +65,7 @@ pub use language_service::LanguageService;
 pub use language_service_error::LanguageServiceError;
 pub use new_file_place::NewFilePlace;
 pub use quick_action::{QuickAction, QuickActionDiagnostic, QuickActionId, QuickActionKind, QuickActionList, QuickActionListId};
-pub use quick_action_changes::{ChangedFile, ChangedPlace, ChangedText, QuickActionChanges, QuickActionObstacle, Utf16Place};
+pub use quick_action_changes::{ChangedFile, ChangedPlace, ChangedText, NewName, QuickActionChanges, QuickActionObstacle, Utf16Place};
 pub use reference_count::ReferenceCount;
 pub use reference_search::{EndedReferenceSearch, PendingReferenceSearchStep, ReferenceSearch, ReferenceSearchStep};
 pub use rename::{

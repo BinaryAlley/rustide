@@ -19,7 +19,7 @@ use crate::{
 ///
 /// Panics when the file cannot be opened, which makes the test fail.
 #[expect(clippy::expect_used, reason = "a file that does not open must fail the test that needs it")]
-fn opened_by_agent() -> (RenameShell, CommandOutcome) {
+pub(crate) fn opened_by_agent() -> (RenameShell, CommandOutcome) {
     let mut shell = RenameShell::new().expect("the file opens");
     let_agent_in(&shell.renaming);
     let outcome = shell.run_for(AGENT, "edit.rename", &[]);

@@ -3,13 +3,13 @@
 use std::env;
 
 use rustide_host_protocol::{
-    DocumentChange, FileEdits, FixAllScope, QuickAction as ProtocolQuickAction, QuickActionChangesOutcome,
+    DocumentChange, FileEdits, FixAllScope, NewNamePlace, QuickAction as ProtocolQuickAction, QuickActionChangesOutcome,
     QuickActionDiagnostic as ProtocolQuickActionDiagnostic, QuickActionKind as ProtocolQuickActionKind, QuickActionListId as ProtocolQuickActionListId,
     QuickActionNumber, QuickActionObstacle as ProtocolQuickActionObstacle, QuickActionsOutcome, Utf16Offset,
 };
 use rustide_language::{
-    ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, QuickAction, QuickActionChanges, QuickActionDiagnostic, QuickActionId, QuickActionKind,
-    QuickActionList, QuickActionListId, QuickActionObstacle, Utf16Place,
+    ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, NewName, QuickAction, QuickActionChanges, QuickActionDiagnostic, QuickActionId,
+    QuickActionKind, QuickActionList, QuickActionListId, QuickActionObstacle, Utf16Place,
 };
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 
@@ -161,6 +161,32 @@ fn action_changes_when_they_are_in_order_should_take_over_all_files() {
         ChangedFile { path: env::temp_dir().join("Other.cs"), text: ChangedText::Closed(hash), edits: vec![place(500, 700)] },
     ];
     assert_eq!(changes, Ok(QuickActionChanges::Files(expected)));
+}
+
+/// Covers QUICKACT-028: the place of a new name is taken over when it is in a file that changes, and within the new text of the document; otherwise the whole
+/// answer is refused. The new text of the document has 12 code units.
+#[test]
+fn action_changes_when_there_is_a_new_name_should_check_its_place() {
+    for (name, position, is_accepted) in
+        [("Use.cs", 0, true), ("Use.cs", 11, true), ("Use.cs", 12, false), ("Use.cs", u32::MAX, false), ("Other.cs", 900, true), ("Third.cs", 0, false)]
+    {
+        // Arrange
+        let path = env::temp_dir().join(name);
+        let files = vec![file("Use.cs", Some(4), None, &[(0, 1), (3, 3)]), file("Other.cs", None, Some("0a".repeat(32)), &[(500, 700)])];
+        let place = NewNamePlace { path: path.to_string_lossy().into_owned(), position: Utf16Offset::new(position) };
+        let outcome = QuickActionChangesOutcome::Changes { files, warnings: Vec::new(), new_name: Some(place) };
+
+        // Act
+        let changes = action_changes(&env::temp_dir().join("Use.cs"), &snapshot(), outcome);
+
+        // Assert
+        let found = match changes {
+            Ok(QuickActionChanges::FilesWithNewName { files, new_name }) => Some((files.len(), new_name)),
+            Ok(QuickActionChanges::Files(_) | QuickActionChanges::Nothing | QuickActionChanges::NotPossible(_) | QuickActionChanges::Expired) | Err(_) => None,
+        };
+        let expected = is_accepted.then(|| (2, NewName { path, position: Utf16Place::new(position) }));
+        assert_eq!(found, expected, "{name} at {position}");
+    }
 }
 
 /// Covers QUICKACT-028 and RENAME-033: changes are refused as a whole.

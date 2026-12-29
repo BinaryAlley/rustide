@@ -159,10 +159,43 @@ public sealed class QuickActionChangesTests : IDisposable
         Assert.Equal(isLogged, _log.Count > 0);
     }
 
+    /// <summary>Covers QUICKACT-028: the name that Roslyn marks is told where it is in the new text, with the line ends of the document, first in the file that was asked about.</summary>
+    [Theory]
+    [InlineData("in another file", "class One;\nclass [Two];\n", null, "/s/Own.cs", 17)]
+    [InlineData("in both files", "class [One];\n", "class A;\r\nclass [Three];\r\n", "/s/Shared.cs", 15)]
+    [InlineData("several in one file", "class [One];\nclass [Two];\n", null, "/s/Own.cs", 6)]
+    [InlineData("none", "class One;\n", "class Two;\n", null, 0)]
+    public async Task WorkOutAsync_WhenANameIsMarked_ShouldTellItsPlace(string testCase, string own, string? shared, string? expectedPath, uint expectedPosition)
+    {
+        // Arrange
+        Solution changed = _solution.WithDocumentSyntaxRoot(_own, await MarkedAsync(own));
+        changed = shared is null ? changed : changed.WithDocumentSyntaxRoot(_shared, await MarkedAsync(shared)).WithDocumentSyntaxRoot(_sharedAgain, await MarkedAsync(shared));
+
+        // Act
+        QuickActionChangesOutcome outcome = await WorkOutAsync(new ActionWithOperations(new ApplyChangesOperation(changed)));
+
+        // Assert
+        NewNamePlace? expected = expectedPath is null ? null : new NewNamePlace(expectedPath, expectedPosition);
+        NewNamePlace? place = Assert.IsType<QuickActionChangesOutcome.Changes>(outcome).NewName;
+        Assert.True(place == expected, $"{testCase}: {place}");
+    }
+
+    // Parses the code, in which the names in brackets get the mark of Roslyn for a name to choose.
+    private static async Task<SyntaxNode> MarkedAsync(string code)
+    {
+        string[] names = [.. code.Split('[').Skip(1).Select(part => part.Split(']')[0])];
+        string plain = code.Replace("[", "", StringComparison.Ordinal).Replace("]", "", StringComparison.Ordinal);
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        SyntaxNode root = await CSharpSyntaxTree.ParseText(plain, cancellationToken: cancellationToken).GetRootAsync(cancellationToken);
+        return root.ReplaceTokens(
+            root.DescendantTokens().Where(token => names.Contains(token.Text)),
+            (token, _) => token.WithAdditionalAnnotations(RenameAnnotation.Create()));
+    }
+
     private Task<QuickActionChangesOutcome> WorkOutAsync(Func<Solution, Solution> change) => WorkOutAsync(new ActionWithOperations(new ApplyChangesOperation(change(_solution))));
 
     private Task<QuickActionChangesOutcome> WorkOutAsync(CodeAction action, Solution? solution = null) =>
-        QuickActionChanges.WorkOutAsync(action, solution ?? _solution, QuickActionChanges.NothingIsOpen, _log.Add, TestContext.Current.CancellationToken);
+        QuickActionChanges.WorkOutAsync(action, solution ?? _solution, QuickActionChanges.NothingIsOpen, "/s/Shared.cs", _log.Add, TestContext.Current.CancellationToken);
 
     private sealed class ActionWithOperations(params CodeActionOperation[] operations) : CodeAction
     {

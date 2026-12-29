@@ -15,7 +15,7 @@ use gpui::{
 use rustide_commands::{Command, CommandError, CommandId};
 use rustide_text::ByteOffset;
 use rustide_theme::{Theme, ThemeColor};
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, RowExpansion, TreeRow, TreeRowButton, TreeView, TreeViewEvent, to_color};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, RowExpansion, TreeRow, TreeRowButton, TreeRowCheck, TreeView, TreeViewEvent, to_color};
 
 /// What the tree is called in the tests.
 const NAME: &str = "some-tree";
@@ -315,6 +315,39 @@ fn click_when_a_button_of_a_row_is_pressed_should_report_it_and_not_the_row() {
     // Assert
     assert_eq!(of_button, [TreeViewEvent::ButtonPressed { index: 1, command: STAGE }; 2]);
     assert_eq!(*tree.events.borrow(), [TreeViewEvent::Selected(1)], "the rest of the row works as before");
+}
+
+/// Covers QUICKACT-011: the check box stands between the chevron and the icon, shows its three states, and pushes the text of its row to the right.
+#[test]
+fn render_when_rows_have_check_boxes_should_show_what_is_ticked() {
+    // Arrange
+    let checks = [Some(TreeRowCheck::Ticked), Some(TreeRowCheck::Unticked), Some(TreeRowCheck::Partly), None];
+    let rows = checks.map(|check| TreeRow { check, expansion: RowExpansion::Expanded, ..TreeRow::new(0, "row", "file") });
+
+    // Act
+    let mut tree = TreeWindow::new(&rows, None).expect("the commands are new");
+
+    // Assert
+    let marks = [0, 1, 2, 3].map(|index| ["tick", "tick-check", "tick-some"].map(|part| tree.part(index, part).is_some()));
+    assert_eq!(marks, [[true, true, false], [true, false, false], [true, false, true], [false, false, false]]);
+    let [chevron, tick, text, plain] = [(0, "chevron"), (0, "tick"), (0, "text"), (3, "text")].map(|(index, part)| tree.place(index, part));
+    assert!(chevron.right() <= tick.left() && tick.right() < text.left(), "left to right: {chevron:?}, {tick:?}, {text:?}");
+    assert!(plain.left() < text.left(), "a row without a box keeps no room for one: {plain:?}, {text:?}");
+}
+
+/// Covers QUICKACT-011 and AGENTS.md rule 22: a click on the box is told as one, and is none on the row.
+#[test]
+fn click_when_on_a_check_box_should_report_it_and_not_the_row() {
+    // Arrange
+    let rows = [TreeRow::new(0, "one", "file").with_check(TreeRowCheck::Ticked), TreeRow::new(0, "two", "file").with_check(TreeRowCheck::Unticked)];
+    let mut tree = TreeWindow::new(&rows, None).expect("the commands are new");
+    let position = tree.place(1, "tick").center();
+
+    // Act
+    tree.window.simulate_click(position, Modifiers::none());
+
+    // Assert
+    assert_eq!(*tree.events.borrow(), [TreeViewEvent::CheckClicked(1)]);
 }
 
 /// Covers GITBASE-070, NOTDONE-003 and AGENTS.md rule 30: a button whose command is not implemented is marked as soon as it shows, and no other.

@@ -10,17 +10,14 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::{Theme, ThemeMetrics};
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ModalDialog, RunCommandAction, TreeRow, TreeView,
-    TreeViewEvent, corner_grip, dialog_frame, move_focus, to_color, to_pixels,
+    TreeViewEvent, corner_grip, dialog_frame, icon_of_size, move_focus, to_color, to_pixels,
 };
 
 use crate::{
     editor_view::report,
-    previewed_change_commands::{APPLY_PREVIEWED_CHANGES, CANCEL_PREVIEWED_CHANGES, SELECT_PREVIEWED_CHANGE, TOGGLE_PREVIEWED_CHANGE},
+    previewed_change_commands::{APPLY_PREVIEWED_CHANGES, CANCEL_PREVIEWED_CHANGES, SELECT_PREVIEWED_CHANGE, TICK_PREVIEWED_CHANGE, TOGGLE_PREVIEWED_CHANGE},
     previewed_changes::PreviewedChanges,
 };
-
-/// The title.
-pub(crate) const TITLE: &str = "Preview Changes";
 
 /// The commands whose keys work in the code, beside those that begin with one of [`KEYS_OF_CODE`]. All others belong to the main window, which waits.
 const COMMANDS_OF_CODE: [&str; 6] =
@@ -57,12 +54,13 @@ impl PreviewedChangesDialog {
     ///
     /// Returns why no dialog may open now (OPTIONS-005).
     pub(crate) fn open(changes: &Entity<PreviewedChanges>, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
+        let title = changes.read(app).title();
         let changes = changes.clone();
         let metrics = &ActiveTheme::of(app).metrics;
         let smallest = size(to_pixels(metrics.previewed_changes_minimum_width), to_pixels(metrics.previewed_changes_minimum_height));
         ModalDialog::open_resizable(
             app,
-            TITLE.into(),
+            title.into(),
             give_up(),
             smallest,
             |_, measuring_app| {
@@ -115,6 +113,7 @@ impl PreviewedChangesDialog {
         match event {
             TreeViewEvent::Selected(index) => self.run_on_row(SELECT_PREVIEWED_CHANGE, index, context),
             TreeViewEvent::Toggled(index) => self.run_on_row(TOGGLE_PREVIEWED_CHANGE, index, context),
+            TreeViewEvent::CheckClicked(index) => self.run_on_row(TICK_PREVIEWED_CHANGE, index, context),
             TreeViewEvent::Activated(_)
             | TreeViewEvent::ButtonPressed { .. }
             | TreeViewEvent::ContextMenuRequested { .. }
@@ -158,7 +157,10 @@ impl PreviewedChangesDialog {
             Some(DialogKey::Confirm) => run_later(pressed.unwrap_or(APPLY_PREVIEWED_CHANGES), context),
             Some(DialogKey::Press) => match pressed {
                 Some(command) => run_later(command, context),
-                None => return,
+                None => match self.selected.filter(|_| self.tree_focus.is_focused(window) && self.changes.read(context).rows().ticked().is_some()) {
+                    Some(index) => self.run_on_row(TICK_PREVIEWED_CHANGE, index, context),
+                    None => return,
+                },
             },
             Some(direction @ (DialogKey::NextControl | DialogKey::PreviousControl)) => {
                 let last = [self.apply_focus.clone(), self.cancel_focus.clone()];
@@ -223,8 +225,12 @@ impl Render for PreviewedChangesDialog {
         let has_code_focus = self.focus_of_code(context).is_some_and(|focus| focus.is_focused(window));
         self.changes.update(context, |changes, _| changes.set_code_keyboard(has_code_focus));
         let changes = self.changes.read(context);
-        let (heading, editor) = (changes.heading(), changes.code_editor().cloned());
+        let (title, heading, editor) = (changes.title(), changes.heading(), changes.code_editor().cloned());
         let label = |name: &'static str| div().debug_selector(move || name.to_owned()).flex_none().w_full().truncate();
+        let warning = changes.warning().map(|text| {
+            let mark = div().flex_none().mr(to_pixels(metrics.rename_box_mark_gap)).child(icon_of_size("warning", metrics.rename_box_mark_size, window));
+            label("previewed-changes-warning").flex().items_center().child(mark).child(text)
+        });
         let tree = Self::framed(self.tree.clone().into_any_element(), self.tree_focus.is_focused(window), &theme)
             .debug_selector(|| "previewed-changes-tree".to_owned())
             .track_focus(&self.tree_focus)
@@ -241,12 +247,13 @@ impl Render for PreviewedChangesDialog {
             .pt(inset / 2.0)
             .pb(inset)
             .child(label("previewed-changes-heading").child(heading))
+            .children(warning)
             .child(tree)
             .child(label("previewed-changes-label").child("Preview Code Changes:"))
             .child(code)
             .child(self.render_buttons(metrics).pt(inset / 2.0));
         let grip = corner_grip(false, to_color(theme.colors.grip_dots));
-        dialog_frame(TITLE.into(), &give_up(), body, window, context)
+        dialog_frame(title.into(), &give_up(), body, window, context)
             .child(div().absolute().right_0().bottom_0().size(to_pixels(metrics.options_grip_size)).child(grip))
             .on_action(context.listener(|this, action: &RunCommandAction, action_window, action_context| {
                 this.run_key_in_code(action, action_window, action_context);

@@ -4,7 +4,7 @@ use std::{
     borrow::Cow,
     ops::Range,
     path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use rustide_platform::PathDestination;
@@ -14,7 +14,7 @@ use rustide_workspace::TextFile;
 
 use crate::{
     ReadyText,
-    quick_action_preview::{FileToPreview, compare_files, name_of},
+    quick_action_preview::{ChangedTexts, FileToPreview, change_texts, compare_files, name_of},
 };
 
 /// How many characters of a line its row in the tree has at most. More do not fit on a screen.
@@ -34,6 +34,19 @@ pub(crate) struct PreviewedFile {
     text: ReadyText,
     /// Where the text changes, from the top. There is at least one.
     places: Vec<PreviewedPlace>,
+    /// The path that the file gets, and where that leads, when it is renamed with the change (RENAME-021).
+    renamed_to: Option<(PathBuf, PathDestination)>,
+}
+
+/// A file that a list of edits changes, with the lines on which these are (RENAME-038).
+#[derive(Debug)]
+pub(crate) struct EditedFile {
+    /// Which of the files that were handed over it is.
+    pub(crate) index: usize,
+    /// The file, with one place for each line.
+    pub(crate) previewed: PreviewedFile,
+    /// How many of its edits are on the line of each place. The edits are in the order of the places.
+    pub(crate) edit_counts: Vec<usize>,
 }
 
 /// Lines that follow each other and are changed.
@@ -62,10 +75,36 @@ impl PreviewedFile {
             let places = places_of(&compared.comparison);
             if !places.is_empty() {
                 let text = ready_text(compared.comparison.text(ComparedSide::Right));
-                previewed.push(Self { path: compared.path, destination: compared.destination, text, places });
+                previewed.push(Self { path: compared.path, destination: compared.destination, text, places, renamed_to: None });
             }
         })?;
         Ok(is_done.then_some(previewed))
+    }
+
+    /// Does what [`Self::try_new_all`] does with one place for each line of the old text on which an edit begins, so that each can be left out alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same.
+    pub(crate) fn try_new_by_line(files: Vec<FileToPreview>, detection: EncodingDetection, is_stopped: &AtomicBool) -> Result<Option<Vec<EditedFile>>, String> {
+        let mut edited = Vec::new();
+        let is_done = change_texts(files, detection, |changed| {
+            let (places, edit_counts) = places_by_line(&changed);
+            let ChangedTexts { index, path, destination, after, .. } = changed;
+            edited.push(EditedFile { index, previewed: Self { path, destination, text: ready_text(&after), places, renamed_to: None }, edit_counts });
+            !is_stopped.load(Ordering::Relaxed)
+        })?;
+        Ok(is_done.then_some(edited))
+    }
+
+    /// Returns the file as one that also gets the path `new_path`, which leads to `destination`.
+    pub(crate) fn renamed_to(self, new_path: PathBuf, destination: PathDestination) -> Self {
+        Self { renamed_to: Some((new_path, destination)), ..self }
+    }
+
+    /// Returns the path that the file gets, if it is renamed.
+    pub(crate) fn new_path(&self) -> Option<&Path> {
+        self.renamed_to.as_ref().map(|(path, _)| path.as_path())
     }
 
     /// Returns its path.
@@ -95,7 +134,8 @@ impl PreviewedFile {
 
     /// Returns whether whoever has `access` may see it.
     pub(crate) fn is_told(&self, access: &FileAccess) -> bool {
-        access.check_told_file(&self.path, Some(&self.destination)).is_ok()
+        let new = self.renamed_to.iter().map(|(path, destination)| (path, destination));
+        [(&self.path, &self.destination)].into_iter().chain(new).all(|(path, destination)| access.check_told_file(path, Some(destination)).is_ok())
     }
 }
 
@@ -113,6 +153,28 @@ fn places_of(comparison: &TextComparison) -> Vec<PreviewedPlace> {
         return lines_with_other_ends(comparison).into_iter().map(|lines| place_at(comparison.text(ComparedSide::Right), lines, || None)).collect();
     }
     (0..comparison.difference_count()).map_while(|index| comparison.difference(index)).map(|difference| place_of(comparison, difference)).collect()
+}
+
+/// Returns the places of the edits of `changed`, one for each line of the old text on which one begins, and how many begin on each.
+fn places_by_line(changed: &ChangedTexts) -> (Vec<PreviewedPlace>, Vec<usize>) {
+    let after = &changed.after;
+    let mut lines: Vec<(LineIndex, Range<ByteOffset>, usize)> = Vec::new();
+    // What takes an edit back is about the place that the edit has in the new text.
+    for (edit, inverse) in changed.edits.edits().iter().zip(changed.edits.inverse()) {
+        let line = changed.before.line_of(edit.range.start);
+        match lines.last_mut().filter(|(last, ..)| *last == line) {
+            Some((_, range, count)) => {
+                range.end = inverse.range.end;
+                *count = count.saturating_add(1);
+            }
+            None => lines.push((line, inverse.range.clone(), 1)),
+        }
+    }
+    let place = |range: &Range<ByteOffset>| {
+        let end = LineIndex::new(after.line_of(range.end).get().saturating_add(1));
+        place_at(after, after.line_of(range.start)..end, || None)
+    };
+    lines.iter().map(|(_, range, count)| (place(range), *count)).unzip()
 }
 
 /// Returns the lines that end in another way in the new text of `comparison`, which has the same lines as the old one. Those that follow each other are

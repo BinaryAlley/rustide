@@ -134,8 +134,8 @@ impl ContainersView {
                     context.notify();
                 }
             }
-            // Its rows have no buttons, and it is shown without headings.
-            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) => {}
+            // Its rows have no buttons and check boxes, and it is shown without headings.
+            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) | TreeViewEvent::CheckClicked(_) => {}
         }
     }
 

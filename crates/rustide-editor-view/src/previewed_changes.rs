@@ -15,11 +15,11 @@ use serde_json::{Value, json};
 use crate::{
     EditorView,
     change_preview::PreviewedFile,
-    change_preview_rows::ChangePreviewRows,
+    change_preview_rows::{ChangePreviewRows, TickedPlaces},
     compared_editor::ComparedRole,
     editor_navigation::NavigationReport,
     editor_view::{PlaceToShow, report},
-    previewed_changes_dialog::{PreviewedChangesDialog, TITLE},
+    previewed_changes_dialog::PreviewedChangesDialog,
 };
 
 /// What a command says that needs the dialog while there is none.
@@ -39,14 +39,33 @@ static CHANGED_PLACE: TextMarkKind = TextMarkKind {
     margin_icon: None,
 };
 
-/// What makes the changes when Apply is pressed, on behalf of whoever does that. It returns the number of the operation that an agent reads the end of, if one
-/// has started, or why nothing is changed.
-pub(crate) type MakeChanges = Box<dyn FnOnce(&mut App) -> Result<Option<u64>, String>>;
+/// What is said when Apply is pressed and no row is ticked (RENAME-038).
+const NOTHING_TICKED: &str = "Nothing is ticked, so nothing would change.";
+
+/// What makes the changes when Apply is pressed, on behalf of whoever does that. It gets what is ticked, which is empty for a tree without check boxes, and
+/// returns the number of the operation that an agent reads the end of, if one has started, or why nothing is changed.
+pub(crate) type MakeChanges = Box<dyn FnOnce(TickedPlaces, &mut App) -> Result<Option<u64>, String>>;
+
+/// What the dialog shows for a feature that opens it.
+pub(crate) struct ShownChanges {
+    /// The title of the window.
+    pub(crate) title: &'static str,
+    /// What is said above the tree.
+    pub(crate) heading: SharedString,
+    /// What is said below the heading with a warning mark, if anything is.
+    pub(crate) warning: Option<&'static str>,
+    /// The tree.
+    pub(crate) rows: ChangePreviewRows,
+}
 
 /// The open dialog.
 pub(crate) struct PreviewedChanges {
+    /// The title of the window.
+    title: &'static str,
     /// What is said above the tree.
     heading: SharedString,
+    /// What is said below the heading with a warning mark, if anything is.
+    warning: Option<&'static str>,
     /// The tree.
     rows: ChangePreviewRows,
     /// The number of the selected row.
@@ -80,15 +99,15 @@ impl PreviewedChanges {
         ModalDialog::check_can_open(app).map_err(|error| error.to_string())
     }
 
-    /// Opens the dialog, which says `heading` above what changes in `files`, of which there has to be one, and calls `make` for Apply.
+    /// Opens the dialog with `changes`, which have to be in one file at least, and calls `make` for Apply.
     ///
     /// # Errors
     ///
     /// Returns what [`Self::check_can_open`] says.
-    pub(crate) fn open(heading: SharedString, files: Vec<PreviewedFile>, make: MakeChanges, app: &mut App) -> Result<(), String> {
+    pub(crate) fn open(changes: ShownChanges, make: MakeChanges, app: &mut App) -> Result<(), String> {
         Self::check_can_open(app)?;
-        let rows = ChangePreviewRows::new(files);
-        let shown = app.new(|_| Self { heading, rows, selected: 0, code: None, has_code_keyboard: false, make, window: None });
+        let ShownChanges { title, heading, warning, rows } = changes;
+        let shown = app.new(|_| Self { title, heading, warning, rows, selected: 0, code: None, has_code_keyboard: false, make, window: None });
         shown.update(app, |this, context| this.select(0, context))?;
         let window = PreviewedChangesDialog::open(&shown, app).map_err(|error| error.to_string())?;
         shown.update(app, |this, _| this.window = window);
@@ -109,11 +128,15 @@ impl PreviewedChanges {
     ///
     /// # Errors
     ///
-    /// Returns that the dialog is not open or closed to the agent that wants this, which leaves it as it is, or why nothing is changed.
+    /// Returns that the dialog is not open or closed to the agent that wants this, or that nothing is ticked, which leaves it as it is, or why nothing is
+    /// changed.
     pub(crate) fn apply(app: &mut App) -> Result<Option<u64>, String> {
-        open_for_reader(app)?;
+        let ticked = open_for_reader(app)?.read(app).rows.ticked().cloned();
+        if ticked.as_ref().is_some_and(|files| !files.iter().flatten().any(|is_ticked| *is_ticked)) {
+            return Err(NOTHING_TICKED.to_owned());
+        }
         let make = Self::close(app)?;
-        let outcome = make(app);
+        let outcome = make(ticked.unwrap_or_default(), app);
         // The dialog itself tells a person.
         if let (CommandOrigin::Agent(_), Err(reason)) = (CommandDispatcher::origin(app), &outcome) {
             report(app, reason.clone());
@@ -145,6 +168,21 @@ impl PreviewedChanges {
         })
     }
 
+    /// Ticks the row `number` or takes its tick away, as `wanted` says, or as a click on its box does without that (RENAME-038).
+    ///
+    /// # Errors
+    ///
+    /// Returns that the dialog is not open or closed to the agent that wants this, or that it has no such row with a check box.
+    pub(crate) fn tick_row(number: usize, wanted: Option<bool>, app: &mut App) -> Result<(), String> {
+        open_for_reader(app)?.update(app, |this, context| {
+            if !this.rows.tick(number, wanted) {
+                return Err("The dialog has no row with this number that has a check box.".to_owned());
+            }
+            context.notify();
+            Ok(())
+        })
+    }
+
     /// Returns the editor with the code while that has the keyboard, on which the commands act then that name no document.
     pub(crate) fn code_with_keyboard(app: &App) -> Option<Entity<EditorView>> {
         let open = find(app)?;
@@ -158,21 +196,35 @@ impl PreviewedChanges {
         let Some(open) = find(app) else { return Value::Null };
         let shown = open.read(app);
         if !shown.is_told(app) {
-            return json!({ "title": TITLE, "isClosedToYou": true });
+            return json!({ "title": shown.title, "isClosedToYou": true });
         }
         let code = shown.code.as_ref().and_then(|(file, editor)| {
             let model = editor.read(app).model()?;
             let path = shown.rows.files().get(*file)?.path();
             Some(json!({ "path": path.to_string_lossy(), "text": model.snapshot().to_text(), "line": model.caret_line().get().saturating_add(1) }))
         });
-        json!({
-            "title": TITLE,
+        let mut state = json!({
+            "title": shown.title,
             "heading": shown.heading.as_ref(),
             "rows": shown.rows.state(part),
             "rowCount": shown.rows.shown_count(),
             "row": shown.selected,
             "code": code,
-        })
+        });
+        if let Some(fields) = state.as_object_mut().filter(|_| shown.rows.ticked().is_some()) {
+            fields.insert("warning".to_owned(), json!(shown.warning));
+        }
+        state
+    }
+
+    /// Returns the title of the window.
+    pub(crate) const fn title(&self) -> &'static str {
+        self.title
+    }
+
+    /// Returns what is said below the heading with a warning mark, if anything is.
+    pub(crate) const fn warning(&self) -> Option<&'static str> {
+        self.warning
     }
 
     /// Returns what is said above the tree.
@@ -237,7 +289,7 @@ impl PreviewedChanges {
     fn close(app: &mut App) -> Result<MakeChanges, String> {
         let open = app.default_global::<OpenPreview>().0.take().ok_or_else(|| NO_DIALOG.to_owned())?;
         let (window, make) = open.update(app, |this, _| {
-            let gone: MakeChanges = Box::new(|_| Err(NO_DIALOG.to_owned()));
+            let gone: MakeChanges = Box::new(|_, _| Err(NO_DIALOG.to_owned()));
             (this.window.take(), mem::replace(&mut this.make, gone))
         });
         if let Some(window) = window {

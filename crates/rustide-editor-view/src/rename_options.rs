@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Context, FocusHandle, Focusable as _, KeyDownEvent, Window};
+use gpui::{App, Context, FocusHandle, Focusable as _, KeyDownEvent, Modifiers, Window};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter};
 use rustide_language::{RenameOverloads, RenameTarget};
 use rustide_user_interface::{CommandDispatcher, DialogKey, FileAccess, Setting, SettingsRegistry, TextByReader, move_focus};
@@ -13,6 +13,7 @@ use crate::{
     rename::{INCLUDE_COMMENTS, INCLUDE_OVERLOADS, INCLUDE_STRINGS, RENAME_FILE, optional, switch},
     rename_box::{BEING_MADE, NONE_OPEN, run_later},
     rename_box_commands::{APPLY_RENAME, CANCEL_RENAME, editor_with_box},
+    rename_change_preview::PREVIEW_RENAME,
     rename_type_file::TypeFileOption,
 };
 
@@ -324,7 +325,7 @@ impl EditorView {
     /// Returns why nothing changes: the document is closed to the agent that wants it, the rename is being made, or a check box cannot be changed.
     fn set_rename_options(&mut self, wanted: &[(RenameOption, bool)], context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_access(context)?;
-        let is_being_made = self.rename.is_some();
+        let is_being_made = self.is_rename_being_made();
         let Some(open) = self.rename_box.as_mut() else { return Err(NONE_OPEN.to_owned()) };
         if is_being_made {
             return Err(BEING_MADE.to_owned());
@@ -347,6 +348,8 @@ impl EditorView {
         if is_changed {
             self.ask_with_changed_options(context);
         }
+        // A preview that is not open yet would show the rename as it was.
+        self.give_up_rename_preview("Something else is to be renamed.", context);
         context.notify();
         Ok(())
     }
@@ -372,8 +375,11 @@ impl EditorView {
     /// field has its other keys itself.
     pub(crate) fn press_rename_key(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some(open) = self.rename_box.as_ref() else { return };
-        // Enter with another key is for the preview, which is not there yet (RENAME-020).
+        // With another key than Shift, Enter means nothing here (RENAME-020).
         if event.keystroke.key == "enter" && event.keystroke.modifiers.modified() {
+            if event.keystroke.modifiers == Modifiers::shift() {
+                run_later(PREVIEW_RENAME, CommandArguments::default(), context);
+            }
             context.stop_propagation();
             return;
         }

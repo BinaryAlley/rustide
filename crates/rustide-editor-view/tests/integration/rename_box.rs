@@ -278,10 +278,11 @@ fn rename_when_the_name_is_taken_should_warn_and_rename_at_enter() {
     assert!(shell.has_name("Hamper"));
 }
 
-/// Covers RENAME-010, RENAME-015 and RENAME-019: Esc, and Enter with an empty or the old name, close the box and change nothing; Shift+Enter does nothing yet.
+/// Covers RENAME-010, RENAME-015, RENAME-019 and RENAME-038: Esc, and Enter with an empty or the old name, close the box and change nothing; Shift+Enter with
+/// such a name leaves it open.
 #[test]
 fn rename_when_there_is_nothing_to_rename_should_only_close() {
-    for (keys, last_key, is_closed) in [("H a m", "escape", true), ("delete", "enter", true), ("C a r t", "enter", true), ("H a m", "shift-enter", false)] {
+    for (keys, last_key, is_closed) in [("H a m", "escape", true), ("delete", "enter", true), ("C a r t", "enter", true), ("delete", "shift-enter", false)] {
         // Arrange
         let mut shell = RenameShell::with_open_box().expect("the file opens");
         shell.press(keys);

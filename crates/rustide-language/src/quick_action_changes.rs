@@ -9,12 +9,28 @@ use rustide_text::TextVersion;
 pub enum QuickActionChanges {
     /// It changes the texts of these files, each of which is named once.
     Files(Vec<ChangedFile>),
+    /// It does the same, and makes a name that the user may want to choose, as when a method is extracted (QUICKACT-028).
+    FilesWithNewName {
+        /// The files.
+        files: Vec<ChangedFile>,
+        /// Where the name is.
+        new_name: NewName,
+    },
     /// It leaves the code as it is.
     Nothing,
     /// It does something that Rustide does not support.
     NotPossible(QuickActionObstacle),
     /// The list or the action is not known any more, or other code has changed since the list was made. A new list is needed.
     Expired,
+}
+
+/// Where the name is that a quick action has made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewName {
+    /// The path of the file, which is one of those that change.
+    pub path: PathBuf,
+    /// Where the name begins in the text after the change.
+    pub position: Utf16Place,
 }
 
 /// Why the changes of a quick action cannot be made.

@@ -137,7 +137,7 @@ impl EditorView {
     ) -> Option<SelectedQuickAction> {
         let (place, offered) = self.offered_actions(list, context)?;
         let found = offered.action(action).filter(|found| found.children.is_empty() && !self.impossible_actions(list).contains_key(&action))?.clone();
-        let chosen = ChosenAction { list, action: found, place: place.clone(), origin: CommandDispatcher::origin(context) };
+        let chosen = ChosenAction { list, action: found, place: place.clone(), origin: CommandDispatcher::origin(context), new_name: None };
         let is_stopped = Arc::new(AtomicBool::new(false));
         let (stopped, resting) = (Arc::clone(&is_stopped), context.background_executor().timer(REST_TIME));
         let task = context.spawn(async move |view, task_context| {
@@ -193,7 +193,7 @@ async fn show_changes(
     let hindrance = match &changes {
         QuickActionChanges::NotPossible(obstacle) => Some(obstacle_message(title, *obstacle)),
         QuickActionChanges::Nothing => Some(nothing_message(title)),
-        QuickActionChanges::Files(_) | QuickActionChanges::Expired => None,
+        QuickActionChanges::Files(_) | QuickActionChanges::FilesWithNewName { .. } | QuickActionChanges::Expired => None,
     };
     if let Some(message) = hindrance {
         let rows = view.update(context, |this, _| {
@@ -208,7 +208,7 @@ async fn show_changes(
         }
         return;
     }
-    let QuickActionChanges::Files(files) = &changes else { return };
+    let (QuickActionChanges::Files(files) | QuickActionChanges::FilesWithNewName { files, .. }) = &changes else { return };
     let prepared = view.update(context, |this, app| {
         let input = (this.files_to_preview(files, app), this.model()?.settings().column_layout(), SystemEncoding::detection(app));
         let looks = (this.preview_heading(&chosen.action), this.model()?.zoom(), this.path_for_commands());

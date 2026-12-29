@@ -1271,7 +1271,7 @@ internal sealed class LanguageWorkspace : IDisposable
         {
             return await _quickActionWork
                 .RunAsync(
-                    outerToken => _backgroundWork.RunAsync(stopToken => QuickActionChanges.WorkOutAsync(chosen, known.Solution, open, log, stopToken), outerToken),
+                    outerToken => _backgroundWork.RunAsync(stopToken => QuickActionChanges.WorkOutAsync(chosen, known.Solution, open, path, log, stopToken), outerToken),
                     cancellationToken)
                 .ConfigureAwait(false);
         }

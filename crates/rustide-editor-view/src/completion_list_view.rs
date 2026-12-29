@@ -423,12 +423,13 @@ impl EditorView {
     /// Closes the list and the box about parameters when the editor has lost the keyboard since it was drawn last (PARAMINFO-003). While a menu or another
     /// popup is open in window, neither the list nor the box about a symbol is open or on its way, so that none of them lies above it (COMPLETION-070,
     /// SYMINFO-002). This runs before they are drawn. A list in an editor that never had the keyboard, such as one that an agent asked for, stays. An editor
-    /// that gets the keyboard gives up the rename that a person has open in another one (RENAME-035).
+    /// that gets the keyboard gives up the rename that a person has open in another one (RENAME-035), unless it shows the code in the preview of that rename
+    /// (RENAME-038).
     pub(crate) fn make_way_for_menus(&mut self, window: &Window, context: &mut Context<'_, Self>) {
         let has_keyboard = self.focus_handle.is_focused(window);
         let was_in_use = mem::replace(&mut self.completion.had_keyboard, has_keyboard);
         let has_lost_keyboard = was_in_use && !has_keyboard;
-        if has_keyboard && !was_in_use {
+        if has_keyboard && !was_in_use && !self.embedding.is_after_change() {
             give_up_rename_elsewhere(context);
         }
         let is_menu_open = window.focused(context).is_some_and(|focus| PopupFocus::is_popup(&focus, context));

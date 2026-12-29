@@ -5,7 +5,9 @@ use std::{rc::Rc, str::FromStr};
 use gpui::{App, AsyncApp, Context, WeakEntity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_host_protocol::{DocumentChange, FileEdits, Utf16Offset};
-use rustide_language::{ChangedFile, ChangedText, QuickAction, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId, QuickActionObstacle};
+use rustide_language::{
+    ChangedFile, ChangedText, NewName, QuickAction, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId, QuickActionObstacle,
+};
 use rustide_user_interface::{AgentConnections, CommandDispatcher, GlobalActions, TextByReader};
 
 use crate::{
@@ -50,6 +52,8 @@ pub(crate) struct ChosenAction {
     pub(crate) place: AskedActions,
     /// Who chose it, on whose behalf its changes are made whenever they are known (QUICKACT-030).
     pub(crate) origin: CommandOrigin,
+    /// Where the name is that it makes, once its changes are known and if they have one.
+    pub(crate) new_name: Option<NewName>,
 }
 
 impl ChosenAction {
@@ -217,7 +221,7 @@ impl EditorView {
         self.give_up_quick_actions("Another quick action was chosen.", context);
         // What its preview got is used, and the request for that of another one is given up.
         let known = self.quick_actions.selected.take().and_then(|mut selected| selected.take_changes(list, action.id, &place));
-        Ok((ChosenAction { list, action, place, origin: CommandDispatcher::origin(context) }, known))
+        Ok((ChosenAction { list, action, place, origin: CommandDispatcher::origin(context), new_name: None }, known))
     }
 
     /// Lets the command that runs now go on with `work` for the chosen action, until that is done or given up. Returns the number of the operation that an
@@ -250,7 +254,7 @@ impl EditorView {
     }
 }
 
-/// Asks for the changes of `chosen` in the editor `view`, unless they are `known`, and makes them.
+/// Asks for the changes of `chosen` in the editor `view`, unless they are `known`, makes them, and opens the box of rename at a name that they have made.
 async fn change_code(
     view: &WeakEntity<EditorView>,
     chosen: ChosenAction,
@@ -258,7 +262,14 @@ async fn change_code(
     context: &mut AsyncApp,
 ) -> Result<(), TextByReader> {
     let (chosen, files) = find_changed_files(view, chosen, known, context).await?;
-    apply_changed_files(view, &chosen, files, context).await
+    let made = view.read_with(context, |this, _| this.made_name(&chosen, &files)).ok().flatten();
+    apply_changed_files(view, &chosen, files, context).await?;
+    if let Some(made) = made
+        && let Err(error) = view.update(context, |this, update_context| this.rename_made_name(made, update_context))
+    {
+        tracing::debug!(%error, "an editor closed before the name that its quick action made could be chosen");
+    }
+    Ok(())
 }
 
 /// Returns what `chosen` changes in the editor `view`, after asking for it unless that is `known`, with the action as the language service knows it now. When
@@ -287,7 +298,9 @@ pub(crate) async fn find_changed_files(
         changes = ask_for_changes(view, &chosen, context).await?;
     }
     match changes {
+        // The dialog Preview Changes knows the name already.
         QuickActionChanges::Files(files) => Ok((chosen, files)),
+        QuickActionChanges::FilesWithNewName { files, new_name } => Ok((ChosenAction { new_name: Some(new_name), ..chosen }, files)),
         QuickActionChanges::Nothing => Err(TextByReader::new(nothing_message(&title))),
         QuickActionChanges::NotPossible(obstacle) => {
             let message = obstacle_message(&title, obstacle);

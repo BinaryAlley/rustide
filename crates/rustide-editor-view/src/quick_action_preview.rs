@@ -1,6 +1,7 @@
 //! The [`QuickActionPreview`] type: what a quick action would change, line by line (QUICKACT-010).
 
 use std::{
+    collections::HashSet,
     iter,
     ops::Range,
     path::{Path, PathBuf},
@@ -11,7 +12,9 @@ use rustide_editor::{ColumnLayout, shown_characters_from};
 use rustide_host_protocol::FileEdits;
 use rustide_platform::PathDestination;
 use rustide_syntax::{Classification, ClassifiedSpan, Classifier};
-use rustide_text::{ByteOffset, ComparedSide, EncodingDetection, LineIndex, TextComparison, TextSnapshot, TextVersion, WhiteSpaceAtEnds, apply_edits};
+use rustide_text::{
+    ByteOffset, ComparedSide, EncodingDetection, LineIndex, ReversibleEdits, TextComparison, TextSnapshot, TextVersion, WhiteSpaceAtEnds, apply_edits,
+};
 use rustide_user_interface::{FileAccess, read_closed_file};
 use rustide_workspace::FileToChange;
 use serde_json::{Value, json};
@@ -35,6 +38,24 @@ pub(crate) struct FileToPreview {
     pub(crate) open_text: Option<TextSnapshot>,
     /// What gives its code the colors.
     pub(crate) classifier: Option<Arc<dyn Classifier>>,
+}
+
+/// The text of a file before and after its change.
+pub(crate) struct ChangedTexts {
+    /// Which of the files that were handed over it is.
+    pub(crate) index: usize,
+    /// Its path.
+    pub(crate) path: PathBuf,
+    /// Where the path leads.
+    pub(crate) destination: PathDestination,
+    /// Its text before the change.
+    pub(crate) before: TextSnapshot,
+    /// Its text after the change.
+    pub(crate) after: TextSnapshot,
+    /// The edits between them, one for each that was handed over.
+    pub(crate) edits: ReversibleEdits,
+    /// What gives its code the colors.
+    classifier: Option<Arc<dyn Classifier>>,
 }
 
 /// A file that a change was compared with.
@@ -203,19 +224,34 @@ pub(crate) fn compare_files(
     is_stopped: &AtomicBool,
     mut take: impl FnMut(ComparedFile),
 ) -> Result<bool, String> {
+    change_texts(files, detection, |changed| {
+        let ChangedTexts { path, destination, before, after, classifier, .. } = changed;
+        let Some(comparison) = TextComparison::try_new(&before, &after, WhiteSpaceAtEnds::Counted, is_stopped) else { return false };
+        take(ComparedFile { path, destination, comparison, classifier });
+        true
+    })
+}
+
+/// Makes the change of each of `files` in a copy of its text and hands both texts to `take`, except for one that stays as it is, for as long as that returns
+/// `true`. A file that is not open is read as `detection` says. Returns whether that was done for all of them.
+///
+/// # Errors
+///
+/// Returns why the changes cannot be shown, such as a file that has another text than the one they are for.
+pub(crate) fn change_texts(files: Vec<FileToPreview>, detection: EncodingDetection, mut take: impl FnMut(ChangedTexts) -> bool) -> Result<bool, String> {
     let (edits, sources): (Vec<_>, Vec<_>) = files.into_iter().map(|file| (file.edits, (file.open_text, file.classifier))).unzip();
     let checked = FileToChange::check_all(edits).map_err(|error| error.to_string())?;
-    let mut known: Vec<PathDestination> = Vec::new();
-    for (file, (open_text, classifier)) in checked.iter().zip(sources) {
+    let mut known: HashSet<Option<PathBuf>> = HashSet::new();
+    for (index, (file, (open_text, classifier))) in checked.iter().zip(sources).enumerate() {
         let destination = PathDestination::of(file.path());
         // The same file can be in a change by two paths that lead to it.
-        if file.is_empty() || known.contains(&destination) {
+        if file.is_empty() || !known.insert(destination.path().map(Path::to_path_buf)) {
             continue;
         }
-        known.push(destination.clone());
-        let (before, after) = texts_of(file, open_text, detection)?;
-        let Some(comparison) = TextComparison::try_new(&before, &after, WhiteSpaceAtEnds::Counted, is_stopped) else { return Ok(false) };
-        take(ComparedFile { path: file.path().to_path_buf(), destination, comparison, classifier });
+        let (before, after, edits) = texts_of(file, open_text, detection)?;
+        if !take(ChangedTexts { index, path: file.path().to_path_buf(), destination, before, after, edits, classifier }) {
+            return Ok(false);
+        }
     }
     Ok(true)
 }
@@ -225,12 +261,16 @@ pub(crate) fn name_of(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
-/// Returns the text of `file` before its change, which is `open_text` or is read, and after it.
+/// Returns the text of `file` before its change, which is `open_text` or is read, and after it, with the edits between them.
 ///
 /// # Errors
 ///
 /// Returns that the file cannot be read or is too large, or that the change is for another text.
-fn texts_of(file: &FileToChange, open_text: Option<TextSnapshot>, detection: EncodingDetection) -> Result<(TextSnapshot, TextSnapshot), String> {
+fn texts_of(
+    file: &FileToChange,
+    open_text: Option<TextSnapshot>,
+    detection: EncodingDetection,
+) -> Result<(TextSnapshot, TextSnapshot, ReversibleEdits), String> {
     let before = match open_text {
         Some(text) => text,
         None => read_closed_file(file.path(), detection)
@@ -242,7 +282,7 @@ fn texts_of(file: &FileToChange, open_text: Option<TextSnapshot>, detection: Enc
     }
     let edits = file.edits_in(&before).map_err(|error| error.to_string())?;
     let after = apply_edits(&before.to_text(), edits.edits()).map_err(|error| error.to_string())?;
-    Ok((before, TextSnapshot::new(&after, TextVersion::default())))
+    Ok((before, TextSnapshot::new(&after, TextVersion::default()), edits))
 }
 
 /// Returns the changed lines of `comparison` with one line around them, at most `room` lines, and how many more there would be.

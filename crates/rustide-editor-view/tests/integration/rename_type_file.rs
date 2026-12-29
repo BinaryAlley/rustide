@@ -46,7 +46,7 @@ impl RenameShell {
     /// # Errors
     ///
     /// Returns why the files could not be written or opened.
-    fn with_type_file(type_file: Option<RenameTypeFile>) -> Result<Self, String> {
+    pub(crate) fn with_type_file(type_file: Option<RenameTypeFile>) -> Result<Self, String> {
         let mut shell = Self::new()?;
         shell.press("f2");
         shell.answer_type(type_file);
@@ -61,7 +61,7 @@ impl RenameShell {
     }
 
     /// Types `name`, and lets the language answer with the edits for it.
-    fn type_name(&mut self, name: &str) {
+    pub(crate) fn type_name(&mut self, name: &str) {
         self.type_text(name);
         self.rest();
         self.answer(self.renaming.service.rename_calls().len().saturating_sub(1), name, Vec::new());
@@ -76,7 +76,7 @@ impl RenameShell {
     }
 
     /// Returns the file with the class once it is called `name`.
-    fn file(&self, name: &str) -> PathBuf {
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
         self.renaming.cart.with_file_name(name)
     }
 
