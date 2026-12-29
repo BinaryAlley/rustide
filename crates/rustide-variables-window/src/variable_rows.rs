@@ -44,6 +44,8 @@ pub(crate) struct RowSource<'source> {
     pub(crate) is_paused: bool,
     /// The rows that are open, with how many parts of their members are wanted.
     pub(crate) expanded: &'source HashMap<NodeId, u32>,
+    /// The expressions that were set in the present call. Their rows count as changed (VARIABLES-091).
+    pub(crate) set_expressions: &'source HashSet<String>,
     /// The names of the variables of the frame that are listed; all of them for `None`.
     pub(crate) names: Option<&'source HashSet<String>>,
     /// Whether whole numbers are shown in hexadecimal.
@@ -62,6 +64,8 @@ pub(crate) struct WatchRows<'source> {
     pub(crate) is_locked: bool,
     /// The rows that are open, with how many parts of their members are wanted.
     pub(crate) expanded: &'source HashMap<NodeId, u32>,
+    /// The expressions that were set in the present call.
+    pub(crate) set_expressions: &'source HashSet<String>,
     /// Whether whole numbers are shown in hexadecimal.
     pub(crate) is_hexadecimal: bool,
 }
@@ -94,12 +98,13 @@ impl RowBuilder<'_> {
     fn add_variable(&mut self, variables: &PauseVariables, (id, shown): (NodeId, &Arc<DebuggedVariable>), is_member: bool, (level, is_old): (usize, bool)) {
         let parts = self.source.expanded.get(&id).copied();
         let before = self.source.compared.filter(|_| !is_old).and_then(|compared| compared.node(id));
+        let was_set = !is_old && self.source.set_expressions.contains(&shown.evaluate_name);
         self.rows.push(VariableRow {
             key: VariableRowKey::Variable(id),
             level,
             content: RowContent::Variable(Arc::clone(shown)),
             is_member,
-            is_changed: before.is_some_and(|known| known.value != shown.value),
+            is_changed: before.is_some_and(|known| known.value != shown.value) || was_set,
             is_dimmed: is_old || !self.source.is_paused,
             is_expanded: shown.members.map(|_| parts.is_some()),
             watch: None,
@@ -173,6 +178,7 @@ impl VariableRows {
                 compared: watch.compared(),
                 is_paused: source.is_paused,
                 expanded: source.expanded,
+                set_expressions: source.set_expressions,
                 names: None,
                 is_hexadecimal: source.is_hexadecimal,
             };

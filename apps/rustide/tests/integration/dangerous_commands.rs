@@ -1090,6 +1090,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("watch.evaluate", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("watch.move", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("watch.paste", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
+    ("watch.clear", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("watch.remove", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
 ];
 

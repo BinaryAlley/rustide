@@ -132,6 +132,44 @@ impl VariablesService {
         Ok(())
     }
 
+    /// Removes all watches of the window `number`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was removed: the program runs, or there are none.
+    pub(crate) fn clear_watches(&mut self, number: WatchNumber, context: &mut Context<'_, Self>) -> Result<(), String> {
+        check_lists_can_change(context)?;
+        let indexes: Vec<usize> = (0..self.watches.lists.of(number).len()).collect();
+        if indexes.is_empty() {
+            return Err("There are no watches in this window.".to_owned());
+        }
+        self.take_watches_away(number, &indexes, context);
+        Ok(())
+    }
+
+    /// Adds the whole expression of the row that a command calls `row` in the window `kind`, or of the selected one, to the end of a Watch: the same window
+    /// when it is one, and otherwise Watch 1 (VARIABLES-082, VARIABLES-110). Returns which one that is.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was added: the program runs, there is no such row or it names no expression, or the window is full.
+    pub(crate) fn add_watch_of_row(&mut self, kind: VariablesWindowKind, row: Option<&str>, context: &mut Context<'_, Self>) -> Result<WatchNumber, String> {
+        let view = self.view(kind);
+        let found = match row {
+            Some(name) => view.row_called(name)?,
+            None => view.selection.current_selected(&view.rows).and_then(|key| view.rows.row_of(key)).ok_or("No variable is selected.")?,
+        };
+        let expression = found.expression().ok_or("This row names no expression that could be watched.")?.to_owned();
+        let number = kind.watch().unwrap_or_default();
+        self.add_watch(number, &expression, None, context)?;
+        Ok(number)
+    }
+
+    /// Returns whether a watch is selected in the window `number`, and not only members and the empty row.
+    pub(crate) fn has_selected_watch(&self, number: WatchNumber) -> bool {
+        self.selected_watches(number).is_ok()
+    }
+
     /// Has the row that a command calls `row` in the window `number` evaluated again, whatever that does.
     ///
     /// # Errors
@@ -214,8 +252,9 @@ impl VariablesService {
     /// Lets go of the evaluation, the open rows and the text box of the watch that was at `place`.
     fn let_go_of_watch(&mut self, place: WatchPlace, context: &mut Context<'_, Self>) {
         self.abandon_watch(place, context);
-        if self.watch_box(place.window).is_some_and(|open| open.key == VariableRowKey::Variable(place.id)) {
-            self.close_box(place.window, context);
+        let kind = VariablesWindowKind::Watch(place.window);
+        if self.text_box(kind).is_some_and(|open| open.key == VariableRowKey::Variable(place.id)) {
+            self.close_box(kind, context);
         }
         self.watch_views.of_mut(place.window).expanded.remove(&place.id);
     }

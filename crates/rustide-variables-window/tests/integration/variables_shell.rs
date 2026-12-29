@@ -162,6 +162,14 @@ impl VariablesShell {
         outcome
     }
 
+    /// Runs the command `id` with the arguments `pairs` `count` times before anything that it started goes on.
+    pub(crate) fn run_together(&self, id: &'static str, pairs: &[(&str, &str)], count: usize) -> Vec<CommandOutcome> {
+        let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+        let outcomes = self.context.update(|app| (0..count).map(|_| CommandDispatcher::run(CommandId::new(id), &arguments, app)).collect());
+        self.context.run_until_parked();
+        outcomes
+    }
+
     /// Opens or closes the row of Locals called `name`, and waits until what it fetches is there.
     pub(crate) fn toggle(&self, name: &str) -> CommandOutcome {
         let outcome = self.run("variables.toggle-row", &[("row", &self.id_of(name)), ("window", "locals")]);

@@ -20,6 +20,7 @@ use crate::{
     pause_variables::PauseVariables,
     pointed_variable::{PointedVariable, WishedMembers},
     statement_names::names_of_statements,
+    value_editing::ValueEditing,
     variable_column::VariableColumn,
     variable_row::{VariableRow, VariableRowKey},
     variable_rows::{RowSource, VariableRows},
@@ -213,6 +214,8 @@ pub(crate) struct VariablesService {
     pub(crate) watch_views: PerWatch<VariablesView>,
     /// The expressions of Watch 1 to Watch 4 with their values.
     pub(crate) watches: WatchLists,
+    /// The value that a user changes, and those that were changed.
+    pub(crate) value_editing: ValueEditing,
     /// What the box with the value at the pointer shows.
     pub(crate) boxed: VariablesView,
     /// The value that the box is for, while it is there.
@@ -274,6 +277,7 @@ impl VariablesService {
             autos: VariablesView::default(),
             watch_views: PerWatch::default(),
             watches: WatchLists::default(),
+            value_editing: ValueEditing::default(),
             boxed: VariablesView::default(),
             pointed: None,
             wished: None,
@@ -297,7 +301,7 @@ impl VariablesService {
     }
 
     /// Returns what `list` shows, to change it.
-    fn view_mut(&mut self, list: impl Into<VariablesList>) -> &mut VariablesView {
+    pub(crate) fn view_mut(&mut self, list: impl Into<VariablesList>) -> &mut VariablesView {
         match list.into() {
             VariablesList::Window(VariablesWindowKind::Locals) => &mut self.locals,
             VariablesList::Window(VariablesWindowKind::Autos) => &mut self.autos,
@@ -551,6 +555,8 @@ impl VariablesService {
 
     /// Forgets the variables, the open rows and what is selected.
     fn forget_everything(&mut self, context: &mut Context<'_, Self>) {
+        self.leave_value_editing(context);
+        self.value_editing.set_expressions.clear();
         self.frame = None;
         self.is_paused = false;
         self.awaits_frames = false;
@@ -620,6 +626,8 @@ impl VariablesService {
     /// Asks for the variables of `frame`, which is the current one now. The rows before stay, dimmed, until these are there (VARIABLES-062).
     fn show_frame(&mut self, frame: ShownFrame, context: &mut Context<'_, Self>) {
         self.begin_watch_frame(&frame, context);
+        self.leave_value_editing(context);
+        self.value_editing.set_expressions.clear();
         self.leave_frame();
         if !self.frame.as_ref().is_some_and(|before| before.is_in_method_of(&frame)) {
             self.change = FrameChange::OtherMethod;
@@ -776,6 +784,7 @@ impl VariablesService {
         for kind in VariablesWindowKind::ALL {
             missing.extend(self.rebuild_view(kind));
         }
+        self.close_lost_boxes(context);
         missing.extend(self.wished_members().map(of_frame));
         self.ask_for_missing(missing, context);
         self.wake_waiting();
@@ -821,6 +830,7 @@ impl VariablesService {
             compared: self.compared.as_deref(),
             is_paused: self.is_paused,
             expanded: &self.view(kind).expanded,
+            set_expressions: &self.value_editing.set_expressions,
             names,
             is_hexadecimal: self.is_hexadecimal,
         };

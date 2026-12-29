@@ -272,6 +272,7 @@ impl VariablesService {
                     compared: self.compared.as_deref(),
                     is_paused: self.is_paused,
                     expanded: &self.boxed.expanded,
+                    set_expressions: &self.value_editing.set_expressions,
                     names: None,
                     is_hexadecimal: self.is_hexadecimal(),
                 };

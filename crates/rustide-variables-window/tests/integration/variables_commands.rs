@@ -192,7 +192,7 @@ fn commands_of_later_stages_when_run_should_say_that_they_are_not_implemented() 
     // Arrange
     let shell = VariablesShell::new().expect("the shell can be set up");
 
-    for command in ["variables.edit-value", "variables.add-watch", "variables.search", "variables.pin-member", "variables.go-to-source"] {
+    for command in ["variables.search", "variables.pin-member", "variables.go-to-source"] {
         // Act
         let outcome = shell.run(command, &[]);
 

@@ -39,6 +39,7 @@ pub(crate) fn begin_watching(app: &mut App, service: &Entity<VariablesService>, 
         let expressions = ExpressionService::global(context);
         let subscriptions = [
             context.subscribe(&expressions, |answered, _, answer: &EvaluatedExpression, answer_context| {
+                answered.take_edit_step(answer, answer_context);
                 answered.take_evaluated(answer.clone(), answer_context);
             }),
             context.subscribe(&expressions, |outdated, _, _: &ReadingsOutdated, event_context| outdated.read_watches_again(event_context)),
@@ -233,6 +234,7 @@ impl VariablesService {
     /// Makes the rows of `windows` anew, asks for the members that their open rows need, and shows them.
     pub(crate) fn show_watch_windows(&mut self, windows: impl IntoIterator<Item = WatchNumber>, context: &mut Context<'_, Self>) {
         let missing = windows.into_iter().flat_map(|window| self.rebuild_watches(window)).collect();
+        self.close_lost_boxes(context);
         self.ask_for_missing(missing, context);
         context.notify();
     }
@@ -249,6 +251,7 @@ impl VariablesService {
             is_paused: self.is_paused,
             is_locked: self.watches.is_locked,
             expanded: &self.watch_views.of(window).expanded,
+            set_expressions: &self.value_editing.set_expressions,
             is_hexadecimal: self.is_hexadecimal(),
         };
         let (rows, missing) = VariableRows::of_watches(&source);
@@ -299,7 +302,6 @@ impl VariablesService {
             self.abandon_watch(place, context);
         }
         self.watches.lists = PerWatch::default();
-        self.watches.boxes = PerWatch::default();
         self.watch_views = PerWatch::<VariablesView>::default();
         self.watches.solution = folder.zip(self.watches.services.as_ref()).map(|(folder, services)| {
             let stored = services.memory.read(folder.clone());

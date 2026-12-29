@@ -9,14 +9,17 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, ColumnListPointerEvent, CommandDispatcher, DefaultPlace, DockingService, DocumentWell,
-    GroupPlace, ListRows as _, MenuPopup, MenuPopupEvent, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StatePart, StateRegistry, ToolWindowEntry,
-    TypingReceiver, dim_headings_while_running, follow_column_setting, menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    GroupPlace, ListRows as _, MenuPopup, MenuPopupEvent, QuestionService, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StatePart, StateRegistry,
+    ToolWindowEntry, TypingReceiver, dim_headings_while_running, follow_column_setting, menu_rows_state, register_tool_window, tool_window,
+    tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Map, Value, json};
 
 use crate::{
     pointed_variable::{KEEP_EXPANDED_OPEN, register_values},
+    row_box::RowBox,
     value_box::register_value_state,
+    value_editing::VALUE_NOT_SET,
     variable_column::{COLUMNS_SETTING, VariableColumn},
     variable_row::{ADD_ITEM, VariableRow, VariableRowKey},
     variable_rows::VariableRows,
@@ -28,7 +31,7 @@ use crate::{
     watch_commands::{EDIT, EDIT_MENU_COMMANDS, EVALUATE, MOVE, register_watch_commands},
     watch_number::WatchNumber,
     watching::begin_watching,
-    window_commands::{SELECT_ROW, TOGGLE_ROW, VARIABLES_KEY_CONTEXT, context_menu, register_commands},
+    window_commands::{EDIT_VALUE, SELECT_ROW, TOGGLE_ROW, VARIABLES_KEY_CONTEXT, context_menu, register_commands},
 };
 
 /// The key contexts of the windows with watches: the one of all windows with variables, and [`WATCH_KEY_CONTEXT`].
@@ -47,6 +50,7 @@ pub fn register_variables_windows(app: &mut App, documents: &Entity<DocumentWell
     SettingsRegistry::register(app, &HEXADECIMAL).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     let service = app.new(|context| VariablesService::new(documents, context));
     SettingsRegistry::register(app, &KEEP_EXPANDED_OPEN).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    QuestionService::register(app, VALUE_NOT_SET)?;
     register_commands(app, &service)?;
     register_watch_commands(app, &service)?;
     register_values(app, &service)?;
@@ -110,6 +114,8 @@ impl VariablesWindow {
                 ColumnListPointerEvent::CellOpened { key, column } => {
                     if *column == VariableColumn::Name.id() && this.can_be_edited(*key, list_context) {
                         this.run_on_row(EDIT, *key, &[], list_context);
+                    } else if *column == VariableColumn::Value.id() && this.can_edit_value(*key, list_context) {
+                        this.run_on_row(EDIT_VALUE, *key, &[], list_context);
                     } else {
                         this.toggle(*key, list_context);
                     }
@@ -152,8 +158,7 @@ impl VariablesWindow {
         let view = self.service.read(context).view(self.kind);
         let (rows, message) = (view.rows.clone(), view.message.clone().map(SharedString::from));
         let selected = view.selection.current(&rows);
-        let open = self.kind.watch().and_then(|number| self.service.read(context).watch_box(number));
-        let text_box = open.map(|open| (open.key, VariableColumn::Name.id(), open.field.clone()));
+        let text_box = self.service.read(context).text_box(self.kind).map(|open| (open.key, open.column.id(), open.field.clone()));
         // The empty row moves down with each watch that is added, and the user goes on typing there.
         let shown = self.list.read(context);
         let place = shown.rows().position(VariableRowKey::Empty).filter(|_| selected == Some(VariableRowKey::Empty));
@@ -216,13 +221,22 @@ impl VariablesWindow {
         key == VariableRowKey::Empty || self.view(app).rows.row_of(key).is_some_and(|row| row.watch.is_some())
     }
 
-    /// Gives the focus to the text box that a person has just opened, and back to the list when the box that had it is gone. This runs while the window is
-    /// drawn.
+    /// Returns whether a double click on the value in the row `key` edits it: when it can be set as far as the syntax tells. Otherwise it opens the row.
+    fn can_edit_value(&self, key: VariableRowKey, app: &App) -> bool {
+        self.service.read(app).can_edit_value(self.kind, key, app).unwrap_or(false)
+    }
+
+    /// Gives the focus to the text box that a person has just opened, and back to the list when the box that had it is gone. A box that a person has given the
+    /// focus is theirs. This runs while the window is drawn.
     fn follow_box_focus(&mut self, window: &Window, context: &mut Context<'_, Self>) {
-        let Some(number) = self.kind.watch() else { return };
+        let kind = self.kind;
         let (wanted, drawn) = self.service.update(context, |service, service_context| {
-            let wanted = service.take_wanted_focus(number, service_context);
-            (wanted, service.watch_box(number).map(|open| open.field.focus_handle(service_context)))
+            let wanted = service.take_wanted_focus(kind, service_context);
+            let drawn = service.text_box(kind).map(|open| open.field.focus_handle(service_context));
+            if drawn.as_ref().is_some_and(|field| field.is_focused(window)) {
+                service.give_box_to_person(kind, false);
+            }
+            (wanted, drawn)
         });
         let left = mem::replace(&mut self.box_focus, drawn).filter(|before| self.box_focus.as_ref() != Some(before));
         let has_lost_it = left.is_some_and(|before| window.focused(context) == Some(before));
@@ -238,7 +252,7 @@ impl VariablesWindow {
 
     /// Opens the context menu at `position` in the window.
     fn open_context_menu(&mut self, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
-        let items = context_menu(self.service.read(context), self.kind);
+        let items = context_menu(self.service.read(context), self.kind, context);
         let popup = context.new(|popup_context| MenuPopup::new(items, position, window, popup_context));
         let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
             MenuPopupEvent::Dismissed => {
@@ -294,17 +308,16 @@ impl VariablesWindow {
         }
         let view = self.view(app);
         insert_rows(&mut state, view, part);
-        if let Some(number) = self.kind.watch() {
+        if self.kind.watch().is_some() {
             let empty_row = view.rows.has_empty_row().then(|| {
                 let key = VariableRowKey::Empty;
                 json!({ "id": key.to_text(), "name": ADD_ITEM, "isSelected": view.selection.contains(key) })
             });
-            let text_box = service.watch_box(number).map(|open| json!({ "row": open.key.to_text(), "text": open.field.read(app).text() }));
             state.insert("emptyRow".to_owned(), json!(empty_row));
-            state.insert("textBox".to_owned(), json!(text_box));
         }
+        state.insert("textBox".to_owned(), json!(service.text_box(self.kind).map(|open| box_state(open, app))));
         state.insert("isFetching".to_owned(), json!(service.is_window_fetching(self.kind)));
-        state.insert("contextMenu".to_owned(), menu_rows_state(&context_menu(service, self.kind), app));
+        state.insert("contextMenu".to_owned(), menu_rows_state(&context_menu(service, self.kind, app), app));
         state.insert("isContextMenuOpen".to_owned(), json!(self.context_menu.is_some()));
         Value::Object(state)
     }
@@ -360,18 +373,31 @@ impl Render for VariablesWindow {
 /// Takes `text`, which was typed in the window `number` of `service` while the list had the focus: in the empty row it opens the text box (VARIABLES-080), and
 /// what comes before the box has the focus goes there too.
 fn type_into(service: &Entity<VariablesService>, number: WatchNumber, text: &str, app: &mut App) {
-    let this = service.read(app);
-    if let Some(open) = this.watch_box(number).filter(|open| open.key == VariableRowKey::Empty) {
+    let (this, kind) = (service.read(app), VariablesWindowKind::Watch(number));
+    if let Some(open) = this.text_box(kind).filter(|open| open.key == VariableRowKey::Empty) {
         let field = open.field.clone();
+        service.update(app, |typed_in, context| {
+            typed_in.give_box_to_person(kind, true);
+            context.notify();
+        });
         field.update(app, |typed_into, field_context| typed_into.type_text(text, field_context));
         return;
     }
-    let view = this.view(VariablesWindowKind::Watch(number));
+    let view = this.view(kind);
     if view.selection.current_selected(&view.rows) == Some(VariableRowKey::Empty) {
         let arguments = CommandArguments::default().with("row", VariableRowKey::Empty.to_text()).with("text", text).with("window", number.name());
         let outcome = CommandDispatcher::run(EDIT, &arguments, app);
         tracing::debug!(?outcome, "typed in the empty row of a watch window");
     }
+}
+
+/// Returns the text box `open` as state. That of a name is told as it always was, and that of a value says so (VARIABLES-133).
+fn box_state(open: &RowBox, app: &App) -> Value {
+    let mut state = json!({ "row": open.key.to_text(), "text": open.field.read(app).text() });
+    if let Some(fields) = state.as_object_mut().filter(|_| open.column == VariableColumn::Value) {
+        fields.insert("column".to_owned(), json!(open.column.id()));
+    }
+    state
 }
 
 /// Adds the rows of `view` that are in `part` to `state`, with how many there are and what stands in their place.

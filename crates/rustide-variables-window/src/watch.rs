@@ -211,7 +211,7 @@ impl Watch {
     }
 
     /// Returns whether what is shown is a value.
-    fn has_value(&self) -> bool {
+    pub(crate) fn has_value(&self) -> bool {
         self.result.as_ref().is_some_and(|result| result.kind == ResultKind::Value)
     }
 
@@ -342,7 +342,7 @@ fn result_of(expression: &str, end: ExpressionEnd, type_name: Option<String>, sy
         ExpressionEnd::SkippedForEffects => (sentence_of(expression, &sentence, ""), ResultKind::Skipped),
         ExpressionEnd::Wrong { message, code, .. } => (sentence_of(expression, &format!("error {code}: {message}"), ""), ResultKind::Error),
         ExpressionEnd::NotEvaluable(_) | ExpressionEnd::Failed(_) => (sentence_of(expression, &sentence, ""), ResultKind::Error),
-        ExpressionEnd::NeedsLanguageService | ExpressionEnd::Withdrawn | ExpressionEnd::RanOn | ExpressionEnd::SessionEnded => {
+        ExpressionEnd::NeedsLanguageService | ExpressionEnd::OnlyRead | ExpressionEnd::Withdrawn | ExpressionEnd::RanOn | ExpressionEnd::SessionEnded => {
             (sentence_of(expression, &sentence, ""), ResultKind::Message)
         }
     };

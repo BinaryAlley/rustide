@@ -1,11 +1,12 @@
 //! [`WatchShell`]: the shell with a language that reads expressions, for the tests of the windows Watch 1 to Watch 4 (specs/debugger/variables.md).
 
-use std::{cell::Cell, sync::Arc};
+use std::{cell::Cell, collections::BTreeSet, sync::Arc};
 
-use rustide_commands::CommandOutcome;
+use gpui::VisualTestContext;
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
 use rustide_host_protocol::{EvaluationPart, EvaluationStep, ExpressionSymbol, ReadExpressionOutcome, Utf16Offset};
-use rustide_user_interface::{ExpressionReaders, fixtures::FakeExpressionReader};
+use rustide_user_interface::{CommandDispatcher, ExpressionReaders, fixtures::FakeExpressionReader};
 use serde_json::{Value, json};
 
 use crate::variables_shell::{LOCALS, VariablesShell, frame, plain, text_in};
@@ -105,6 +106,48 @@ impl WatchShell {
         self.knows(expression, (ExpressionSymbol::Method, "int", true), values);
     }
 
+    /// Returns what the language says of the variable `expression` of the type `type_name`, which can be set.
+    pub(crate) fn settable(expression: &str, type_name: &str) -> ReadExpressionOutcome {
+        let plan = EvaluationStep::Ask { parts: vec![EvaluationPart::Text(expression.to_owned())], may_be_exception: true };
+        ReadExpressionOutcome::Readable {
+            symbol: ExpressionSymbol::Variable,
+            type_name: Some(type_name.to_owned()),
+            has_effects: false,
+            can_be_set: true,
+            plan,
+        }
+    }
+
+    /// Makes `expression` a variable of the type `type_name` with `values` that can be set.
+    pub(crate) fn knows_settable(&self, expression: &str, type_name: &str, values: &[&str]) {
+        self.change_text();
+        self.reader.set_answer(expression, Ok(Self::settable(expression, type_name)));
+        self.shell.fake_adapter.set_values(expression, values);
+    }
+
+    /// Makes the language accept every new value of `expression`, and has the debugger set it to `value`, whatever was typed.
+    pub(crate) fn takes(&self, expression: &str, value: &str) {
+        self.change_text();
+        let new_value = EvaluationStep::Ask { parts: vec![EvaluationPart::Text(value.to_owned())], may_be_exception: false };
+        let plan = EvaluationStep::Set { target: expression.to_owned(), value: Box::new(new_value) };
+        let read = ReadExpressionOutcome::Readable {
+            symbol: ExpressionSymbol::Variable,
+            type_name: Some("int".to_owned()),
+            has_effects: false,
+            can_be_set: true,
+            plan,
+        };
+        self.reader.set_setting_answer(expression, Ok(read));
+    }
+
+    /// Makes the language find every new value of `expression` wrong with `message`.
+    pub(crate) fn finds_value_wrong(&self, expression: &str, message: &str) {
+        self.change_text();
+        let (start, end) = (Utf16Offset::new(0), Utf16Offset::new(1));
+        let wrong = ReadExpressionOutcome::Wrong { message: message.to_owned(), code: "CS0103".to_owned(), start, end, is_in_value: true };
+        self.reader.set_setting_answer(expression, Ok(wrong));
+    }
+
     /// Makes the language find `expression` wrong.
     pub(crate) fn finds_wrong(&self, expression: &str) {
         self.change_text();
@@ -159,6 +202,26 @@ impl WatchShell {
     }
 }
 
+/// Presses `keys` and lets everything they start come to its end.
+pub(crate) fn press_keys(window: &mut VisualTestContext, keys: &str) {
+    window.simulate_keystrokes(keys);
+    window.run_until_parked();
+}
+
+/// Types `text` and lets everything it starts come to its end.
+pub(crate) fn type_text(window: &mut VisualTestContext, text: &str) {
+    window.simulate_input(text);
+    window.run_until_parked();
+}
+/// Runs `command` with `pairs` as an agent that has the permissions `names`, and returns what came of it.
+pub(crate) fn run_as_agent(watched: &WatchShell, names: &[&'static str], command: &'static str, pairs: &[(&'static str, &str)]) -> CommandOutcome {
+    let names: BTreeSet<&'static str> = names.iter().copied().collect();
+    let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+    let run = |app: &mut gpui::App| CommandDispatcher::run(CommandId::new(command), &arguments, app);
+    let outcome = watched.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names, run));
+    watched.shell.context.run_until_parked();
+    outcome
+}
 /// Returns the expressions that the debugger of `program` was asked for, in their order.
 pub(crate) fn evaluated(program: &FakeDebuggedProgram) -> Vec<String> {
     let expression = |request| if let AdapterRequest::Evaluate { expression, .. } = request { Some(expression) } else { None };

@@ -1,18 +1,18 @@
 //! Integration tests for typing, changing, removing, pasting and dragging in Watch 1 (VARIABLES-080, VARIABLES-083 to VARIABLES-085, VARIABLES-089,
 //! VARIABLES-112, VARIABLES-113, VARIABLES-117, VARIABLES-122, VARIABLES-131, VARIABLES-132).
 
-use std::{collections::BTreeSet, time::Duration};
+use std::time::Duration;
 
 use gpui::{Bounds, ClipboardItem, Modifiers, MouseButton, Pixels, VisualTestContext, point, px};
-use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_commands::{CommandId, CommandOutcome};
 use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
-use rustide_user_interface::{CommandDispatcher, EditTarget, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS, SolutionState, StatusMessage};
+use rustide_user_interface::{EditTarget, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS, SolutionState, StatusMessage};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
 use crate::{
     variables_shell::{press_on, text_in, with_members},
-    watch_shell::{SECOND_WATCH, WATCH, WatchShell, count_of},
+    watch_shell::{SECOND_WATCH, WATCH, WatchShell, count_of, press_keys, run_as_agent, type_text},
 };
 
 /// How long the pointer rests until a tooltip is there.
@@ -51,18 +51,6 @@ fn show(watched: &mut WatchShell) -> VisualTestContext {
     window
 }
 
-/// Presses `keys` and lets everything they start come to its end.
-fn press_keys(window: &mut VisualTestContext, keys: &str) {
-    window.simulate_keystrokes(keys);
-    window.run_until_parked();
-}
-
-/// Types `text` and lets everything it starts come to its end.
-fn type_text(window: &mut VisualTestContext, text: &str) {
-    window.simulate_input(text);
-    window.run_until_parked();
-}
-
 /// Returns the text in the open text box of Watch 1, or `None` without one.
 fn typed(watched: &WatchShell) -> Option<String> {
     watched.shell.state(WATCH).get("textBox").filter(|text_box| text_box.is_object()).map(|text_box| text_in(text_box, "text"))
@@ -86,16 +74,6 @@ fn selected(watched: &WatchShell) -> Vec<String> {
 /// Puts `text` on the clipboard.
 fn put_on_clipboard(watched: &WatchShell, text: &str) {
     watched.shell.context.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
-}
-
-/// Runs `command` with `pairs` as an agent that has the permissions `names`, and returns what came of it.
-fn run_as_agent(watched: &WatchShell, names: &[&'static str], command: &'static str, pairs: &[(&'static str, &str)]) -> CommandOutcome {
-    let names: BTreeSet<&'static str> = names.iter().copied().collect();
-    let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
-    let run = |app: &mut gpui::App| CommandDispatcher::run(CommandId::new(command), &arguments, app);
-    let outcome = watched.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names, run));
-    watched.shell.context.run_until_parked();
-    outcome
 }
 
 /// Returns where the element `selector` is.
@@ -501,6 +479,34 @@ fn edit_when_an_agent_runs_it_should_not_reach_into_the_box_of_a_person() {
     assert_eq!((too_few, opened_by_agent, list_has_keyboard, closed_by_agent), ([false; 4], true, Some(true), true));
     assert_eq!((into_box_of_person, typed(&watched).as_deref(), watched.names()), ([false; 3], Some("mine"), names(&["one"])));
     assert!(is_done(&[running, clipboard], "watch.paste"));
+}
+
+/// Covers VARIABLES-131: the box that an agent opened belongs to the person once the person focuses it or types in it, so that the agent leaves it alone then.
+#[test]
+fn box_of_an_agent_when_a_person_uses_it_should_belong_to_the_person() {
+    let (reading, running) = (READ_PROGRAM_OUTPUT.name, RUN_PROGRAMS.name);
+    for (is_clicked, expected) in [(true, "one"), (false, "ab")] {
+        // Arrange
+        let (watched, mut window) = opened(&["one"]).expect("the window opens");
+        press_keys(&mut window, "end");
+        let row = if is_clicked { watched.id_of("one") } else { "new".to_owned() };
+        run_as_agent(&watched, &[reading, running], "watch.edit", &[("row", &row), ("window", "watch-1")]);
+
+        // Act
+        if is_clicked {
+            press_on(&mut window, "watch-1-row-0-name", MouseButton::Left, 1);
+        } else {
+            type_text(&mut window, "a");
+            type_text(&mut window, "b");
+        }
+        let cancelled = run_as_agent(&watched, &[reading], "watch.cancel-edit", &[("window", "watch-1")]);
+
+        // Assert
+        assert_ne!(cancelled, CommandOutcome::Completed, "{is_clicked}");
+        assert_eq!(typed(&watched).as_deref(), Some(expected), "{is_clicked}");
+        press_keys(&mut window, "escape");
+        assert_eq!(typed(&watched), None, "{is_clicked}: the box has the keyboard");
+    }
 }
 
 /// Covers VARIABLES-085 and VARIABLES-132: a watch that is dragged lands before the one below the line, or at the end, and stays the same one.

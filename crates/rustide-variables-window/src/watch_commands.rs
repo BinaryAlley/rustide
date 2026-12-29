@@ -10,7 +10,7 @@ use rustide_user_interface::{CommandDispatcher, CommandHandler, READ_PROGRAM_OUT
 use crate::{
     variables_service::VariablesService,
     watch_number::WatchNumber,
-    window_commands::{COPY, SELECT_ALL, row_argument},
+    window_commands::{COPY, SELECT_ALL, WINDOW_PARAMETERS, acting as acting_on_any, row_argument},
 };
 
 /// Adds a watch.
@@ -28,9 +28,11 @@ pub(crate) const EVALUATE: CommandId = CommandId::new("watch.evaluate");
 /// Moves a watch.
 pub(crate) const MOVE: CommandId = CommandId::new("watch.move");
 /// Removes watches.
-const REMOVE: CommandId = CommandId::new("watch.remove");
+pub(crate) const REMOVE: CommandId = CommandId::new("watch.remove");
+/// Removes all watches.
+pub(crate) const CLEAR: CommandId = CommandId::new("watch.clear");
 /// Adds what is on the clipboard.
-const PASTE: CommandId = CommandId::new("watch.paste");
+pub(crate) const PASTE: CommandId = CommandId::new("watch.paste");
 
 /// The key context of the four windows, where the shortcuts for watches work. It stands beside that of all windows with variables.
 pub(crate) const WATCH_KEY_CONTEXT: &str = "Watch";
@@ -105,8 +107,11 @@ pub(crate) fn register_watch_commands(app: &mut App, service: &Entity<VariablesS
     let remove = acting(service, |this, number, arguments, context| this.remove_watches(number, arguments.get("row"), context));
     let remove_command = Command::new(REMOVE, "Remove Watch").with_parameters(&[ROW_TO_REMOVE, WINDOW]).with_agent_access(READS_PROGRAM);
     CommandDispatcher::register(app, in_watch(remove_command, "Del"), Some(remove))?;
+    let clear = acting(service, |this, number, _, context| this.clear_watches(number, context));
+    let clear_command = Command::new(CLEAR, "Clear All Watches").with_parameters(&[WINDOW]).with_agent_access(READS_PROGRAM);
+    CommandDispatcher::register(app, clear_command, Some(clear))?;
     let paste = acting(service, |this, number, _, context| this.paste_watches(number, context));
-    let paste_command = Command::new(PASTE, "Paste into Watch").with_parameters(&[WINDOW]).with_agent_access(RUNS_CLIPBOARD);
+    let paste_command = Command::new(PASTE, "Paste into Watch").with_icon("paste").with_parameters(&[WINDOW]).with_agent_access(RUNS_CLIPBOARD);
     CommandDispatcher::register(app, in_watch(paste_command, "Ctrl+V"), Some(paste))?;
     register_box_commands(app, service)
 }
@@ -116,11 +121,11 @@ fn register_box_commands(app: &mut App, service: &Entity<VariablesService>) -> R
     let edit = acting(service, |this, number, arguments, context| this.edit_watch(number, arguments.get("row"), arguments.get("text"), context));
     let edit_command = Command::new(EDIT, "Edit Watch").with_parameters(&[ROW_TO_EDIT, TEXT, WINDOW]).with_agent_access(RUNS_AND_READS_PROGRAM);
     CommandDispatcher::register(app, in_watch(edit_command, "F2"), Some(edit))?;
-    let apply = acting(service, |this, number, _, context| this.apply_edit(number, context));
-    let apply_command = Command::new(APPLY_EDIT, "Apply Edited Watch").with_parameters(&[WINDOW]).with_agent_access(RUNS_PROGRAM);
+    let apply = acting_on_any(service, |this, kind, _, context| this.apply_edit(kind, context));
+    let apply_command = Command::new(APPLY_EDIT, "Apply Edited Watch or Value").with_parameters(WINDOW_PARAMETERS).with_agent_access(RUNS_PROGRAM);
     CommandDispatcher::register(app, apply_command, Some(apply))?;
-    let cancel = acting(service, |this, number, _, context| this.cancel_edit(number, context));
-    let cancel_command = Command::new(CANCEL_EDIT, "Cancel Editing of Watch").with_parameters(&[WINDOW]).with_agent_access(READS_PROGRAM);
+    let cancel = acting_on_any(service, |this, kind, _, context| this.cancel_edit(kind, context));
+    let cancel_command = Command::new(CANCEL_EDIT, "Cancel Editing of Watch or Value").with_parameters(WINDOW_PARAMETERS).with_agent_access(READS_PROGRAM);
     CommandDispatcher::register(app, cancel_command, Some(cancel))
 }
 

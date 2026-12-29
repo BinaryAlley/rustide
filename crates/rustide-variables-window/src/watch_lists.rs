@@ -8,7 +8,6 @@ use crate::{
     node_numbers::{NodeId, NodeNumbers},
     variables_service::ShownFrame,
     watch::{Watch, WatchNeed},
-    watch_box::WatchBox,
     watch_memory::WatchMemory,
     watch_number::{PerWatch, WatchNumber},
 };
@@ -68,8 +67,6 @@ pub(crate) struct WatchServices {
 pub(crate) struct WatchLists {
     /// The watches of each window, top down.
     pub(crate) lists: PerWatch<Vec<Watch>>,
-    /// The open text box of each window.
-    pub(crate) boxes: PerWatch<Option<WatchBox>>,
     /// Whether the lists cannot be changed, because the program runs (VARIABLES-089).
     pub(crate) is_locked: bool,
     /// The numbers of the watches and of the members below them.
