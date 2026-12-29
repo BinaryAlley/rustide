@@ -373,6 +373,25 @@ fn evaluate_when_the_language_service_has_stopped_should_only_ask_for_what_is_pl
     assert_eq!(asked_of(&program), ["depth", "depth + 1", "unknown"]);
 }
 
+/// Covers VARIABLES-115: what the syntax of an expression shows is known without the language service, and in a pause that is over nothing is.
+#[test]
+fn plain_syntax_when_the_pause_is_over_should_show_nothing() {
+    // Arrange
+    let shell = ExpressionShell::new().expect("the shell can be set up");
+    shell.reader.set_syntax("depth + 1", PlainSyntax::Compound);
+    let (program, call) = shell.pause(1).expect("the program is paused");
+    let syntax = |expression: &str| shell.debugged.shell.context.update(|app| ExpressionService::global(app).read(app).plain_syntax(call, expression, app));
+
+    // Act
+    let in_the_pause = ["depth + 1", "Add()"].map(syntax);
+    program.exit(0);
+    let has_ended = shell.debugged.wait_until(|waiting| waiting.command(|debug, _| debug.current_call()) == Err(DebugServiceError::NoSession));
+
+    // Assert
+    assert_eq!((has_ended, in_the_pause), (true, [PlainSyntax::Compound, PlainSyntax::Other]));
+    assert_eq!((shell.reader.asked().len(), syntax("depth + 1")), (0, PlainSyntax::Other));
+}
+
 /// Covers EXPREAD-004: a solution that is being loaded is not waited for, and once it is there it is said that everything can be read again.
 #[test]
 fn evaluate_when_the_solution_is_being_loaded_should_not_ask_the_language() {
