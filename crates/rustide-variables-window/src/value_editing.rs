@@ -174,7 +174,7 @@ impl VariablesService {
     }
 
     /// Returns what evaluates the expressions, once the windows are registered.
-    fn expressions(&self) -> Option<Entity<ExpressionService>> {
+    pub(crate) fn expressions(&self) -> Option<Entity<ExpressionService>> {
         self.watches.services.as_ref().map(|services| services.expressions.clone())
     }
 

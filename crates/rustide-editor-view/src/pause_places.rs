@@ -1,11 +1,8 @@
-//! The [`PausePlaces`] type: where in the open documents a paused program is (IMMEDIATE-034, VARIABLES-137).
+//! The [`PlaceInDocument`] type: where in the text editor a paused program is (IMMEDIATE-034, VARIABLES-137).
 
-use std::{collections::BTreeMap, path::Path};
-
-use gpui::{App, Entity, EntityId};
-use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
-use rustide_user_interface::{DebugService, main_document_well, open_document};
-use rustide_workspace::SourcePosition;
+use gpui::{App, Entity};
+use rustide_text::{ByteOffset, TextVersion};
+use rustide_user_interface::{DebugService, ExpressionService};
 
 use crate::{EditorView, editor_of};
 
@@ -36,55 +33,14 @@ pub struct PlaceInDocument {
     pub version: TextVersion,
 }
 
-/// The texts that the open documents had when the program paused. The debugger tells its lines and columns in those, whatever is typed in the documents
-/// afterwards.
-#[derive(Debug, Default)]
-pub struct PausePlaces {
-    /// The number of the pause that the texts are of.
-    pause: Option<u64>,
-    /// The text of each document, by its view. A document that was opened or read during the pause has the text that it had first.
-    texts: BTreeMap<EntityId, TextSnapshot>,
-}
-
-impl PausePlaces {
-    /// Takes the texts of the documents that have none yet for the pause of `debugger`, and forgets those of another pause. This runs whenever the session or
-    /// the open documents change, and costs a glance at the list of documents then.
-    pub fn follow(&mut self, debugger: &DebugService, app: &App) {
-        let pause = debugger.paused_frames().map(|(number, _)| number);
-        if self.pause != pause {
-            *self = Self { pause, texts: BTreeMap::new() };
-        }
-        if pause.is_none() {
-            return;
-        }
-        let Some(documents) = main_document_well(app) else { return };
-        for entry in documents.read(app).documents() {
-            let view = entry.view().entity_id();
-            if !self.texts.contains_key(&view)
-                && !entry.is_loading(app)
-                && let Some(text) = entry.text_snapshot(app)
-            {
-                self.texts.insert(view, text);
-            }
-        }
-    }
-
-    /// Returns where the current call of `debugger` is, in the text that its document had when the program paused.
+impl PlaceInDocument {
+    /// Returns where the statement of the current call is now, as `expressions` knows it.
     ///
     /// # Errors
     ///
-    /// Returns why there is no such place, as a sentence: the call has no source, or its document is not open in the text editor.
-    pub fn of_current_call(&self, debugger: &DebugService, app: &App) -> Result<PlaceInDocument, String> {
-        let frame = debugger.current_frame().ok_or_else(|| "The debugger has not told yet where the program has paused.".to_owned())?;
-        let source = frame.source.as_ref().filter(|source| !source.path.is_empty() && frame.line > 0);
-        let source = source.ok_or_else(|| "The debugger knows no source of the current call, so it is not known which names there are.".to_owned())?;
-        let entry = open_document(app, Path::new(&source.path))
-            .ok_or_else(|| "The source file of the current call is not open, so it is not known which names there are.".to_owned())?;
-        let editor = editor_of(&entry)?;
-        let text = self.texts.get(&editor.entity_id()).ok_or_else(|| "The source file of the current call is still being read.".to_owned())?;
-        let position = SourcePosition { line: frame.line, column: (frame.column > 0).then_some(frame.column) };
-        let offset =
-            position.offset_in(text).ok_or_else(|| "The source file of the current call does not have the line that the debugger tells.".to_owned())?;
-        Ok(PlaceInDocument { editor, offset, version: text.version() })
+    /// Returns why there is no such place, as a sentence: the call has no source, its document is not open in the text editor, or the statement was deleted.
+    pub fn of_current_call(expressions: &ExpressionService, app: &App) -> Result<Self, String> {
+        let place = expressions.place_of_current_call(app).map_err(|error| error.to_string())?;
+        Ok(Self { editor: editor_of(&place.entry)?, offset: place.offset, version: place.text.version() })
     }
 }

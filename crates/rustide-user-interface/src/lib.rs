@@ -225,6 +225,7 @@ mod output_service;
 mod output_viewport;
 mod package_restore;
 mod path_dialog;
+mod pause_places;
 mod paused_call;
 mod pin;
 mod place_starter;
@@ -501,7 +502,9 @@ pub use edit_menu::outlining_menu_items;
 pub use edit_target::EditTarget;
 pub use editor_font::{character_width, editor_font};
 pub use environment_general_page::register_environment_general_page;
-pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, FileChangesError, FileRenameError, LeftFile, QuestionError, RegistrationError};
+pub use error::{
+    DebugServiceError, DialogError, DockingError, DocumentError, FileChangesError, FileRenameError, LeftFile, PausePlaceError, QuestionError, RegistrationError,
+};
 pub use error_grouping::{ErrorGroup, ErrorGrouping};
 pub use error_list_column::{ERROR_COLUMNS_SETTING, ErrorColumn};
 pub use error_list_commands::{
@@ -608,6 +611,7 @@ pub use package_restore::{RESTORE_PACKAGES, RestoreReminder, restore_packages, r
 pub use path_dialog::PathDialog;
 #[cfg(any(test, feature = "fixtures"))]
 pub use path_dialog::fail_path_dialogs;
+pub use pause_places::PausePlace;
 pub use paused_call::PausedCall;
 pub use place_starter::{PlaceStart, PlaceStartCheck, PlaceStartEnablement, PlaceStarter, register_place_starter};
 pub use pointed_values::{

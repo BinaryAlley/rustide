@@ -11,7 +11,7 @@ use std::{
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, FutureExt as _, Subscription, Task};
 use rustide_editor::NamedValue;
-use rustide_text::{Bias, ByteOffset};
+use rustide_text::ByteOffset;
 use rustide_user_interface::{
     PointedText, PointedValue, PointedValues, RegistrationError, Setting, SettingsRegistry, TextSurfaceHandle, ValueEnding, ValueRequester,
     register_pointed_values,
@@ -167,10 +167,9 @@ impl VariablesService {
         let frame = self.frame.as_ref().filter(|_| self.is_paused)?;
         let documents = self.documents.read(app);
         let is_same_file = documents.find(frame.path.as_ref()?)?.path() == documents.find(&text.path)?.path();
-        let (offset, version) = self.statement_place.filter(|_| is_same_file)?;
         let is_same_text = surface.text_snapshot(app)?.version() == text.snapshot.version();
-        let statement = surface.map_offset(offset, version, Bias::Right, app).filter(|_| is_same_text)?;
-        Some((frame.clone(), statement))
+        let statement = self.expressions().filter(|_| is_same_file && is_same_text)?.read(app).place_of_current_call(app).ok()?;
+        Some((frame.clone(), statement.offset))
     }
 
     /// Returns how it goes on with the request for `found` at the place `text`. For the pointer the members on the way are fetched first, for as long as

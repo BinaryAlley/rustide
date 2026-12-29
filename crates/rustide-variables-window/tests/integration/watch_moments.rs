@@ -1,14 +1,15 @@
-//! Integration tests for the moment and the call that watches are evaluated in (VARIABLES-087, VARIABLES-115, VARIABLES-126, EXPREAD-005, EXPREAD-010).
+//! Integration tests for the moment and the call that watches are evaluated in (VARIABLES-087, VARIABLES-115, VARIABLES-126, VARIABLES-138, EXPREAD-005,
+//! EXPREAD-010, EXPREAD-027).
 
 use std::sync::Arc;
 
 use rustide_commands::CommandOutcome;
 use rustide_host_protocol::ReadExpressionOutcome;
-use rustide_user_interface::{ExpressionReaders, fixtures::FakeExpressionReader};
+use rustide_user_interface::{ExpressionReaders, PlainSyntax, fixtures::FakeExpressionReader};
 use serde_json::json;
 
 use crate::{
-    value_shell::ValueShell,
+    value_shell::{CART, ValueShell},
     variables_shell::{VariablesShell, frame, plain, text_in},
     watch_shell::{SECOND_WATCH, WATCH, WatchShell, count_of, evaluated},
 };
@@ -97,4 +98,62 @@ fn evaluate_when_others_wait_should_go_first() {
     let order: Vec<String> = evaluated(&program).into_iter().skip(before).take(2).collect();
     assert_eq!((is_held, asked), (true, CommandOutcome::Completed));
     assert_eq!(order, ["first", "basket.Take()"]);
+}
+
+/// Covers EXPREAD-027: an expression that is being read when a line is typed above the statement is read once more where the statement is then.
+#[test]
+fn add_when_a_line_is_typed_while_it_is_read_should_read_it_again_at_the_statement() {
+    // Arrange
+    let paused = ValueShell::paused_with(vec![plain("count", "4", "int")]).expect("the program is paused");
+    let reader = FakeExpressionReader::default();
+    let registered = reader.clone();
+    paused.shell.context.update(|app| ExpressionReaders::register(app, Arc::new(registered)));
+    reader.set_version(Some(1));
+    paused.shell.run("view.watch-1", &[]);
+    paused.shell.run("watch.add", &[("expression", "slow"), ("window", "watch-1")]);
+    paused.shell.context.run_until_parked();
+
+    // Act
+    paused.shell.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+    paused.shell.run("editor.insert-text", &[("text", "// new\n")]);
+    reader.set_version(Some(2));
+    let is_awaited = reader.answer_waiting("slow", Ok(ReadExpressionOutcome::Cancelled {}));
+    paused.shell.context.run_until_parked();
+
+    // Assert
+    let asked: Vec<_> = reader.asked().into_iter().filter(|asked| asked.expression == "slow").map(|asked| (asked.version, asked.line)).collect();
+    let first = asked.first().map_or_default(|(_, line)| *line);
+    assert!(is_awaited, "{asked:?}");
+    assert_eq!(asked, [(Some(1), first), (Some(2), first + 1)]);
+}
+
+/// Covers EXPREAD-027: when the statement was deleted, no other place is guessed. The row says so, and what the debugger can evaluate without the language
+/// service still has its value.
+#[test]
+fn add_when_the_statement_was_deleted_should_read_nothing_and_say_so() {
+    // Arrange
+    let paused = ValueShell::paused_with(vec![plain("count", "4", "int")]).expect("the program is paused");
+    let reader = FakeExpressionReader::default();
+    let registered = reader.clone();
+    paused.shell.context.update(|app| ExpressionReaders::register(app, Arc::new(registered)));
+    reader.set_syntax("count", PlainSyntax::Name);
+    paused.shell.fake_adapter.set_values("count", &["4"]);
+    paused.shell.run("view.watch-1", &[]);
+    let line = CART.find("        count;").map_or_default(|start| (start.to_string(), (start + "        count;".len()).to_string()));
+
+    // Act
+    paused.shell.run("editor.set-selection", &[("anchor", &line.0), ("head", &line.1)]);
+    let deleted = paused.shell.run("editor.insert-text", &[("text", "// gone")]);
+    for expression in ["Take()", "count"] {
+        paused.shell.run("watch.add", &[("expression", expression), ("window", "watch-1")]);
+    }
+    paused.shell.context.run_until_parked();
+    let has_value = |waiting: &VariablesShell| waiting.rows(WATCH).iter().any(|row| text_in(row, "value") == "4");
+    let is_there = paused.shell.wait_until(has_value);
+
+    // Assert
+    let words = paused.shell.rows(WATCH).first().map_or_default(|row| text_in(row, "value"));
+    assert_eq!((deleted, is_there), (CommandOutcome::Completed, true));
+    assert!(words.contains("not in the text any more"), "{words}");
+    assert!(reader.asked().iter().all(|asked| !["Take()", "count"].contains(&asked.expression.as_str())), "{:?}", reader.asked());
 }

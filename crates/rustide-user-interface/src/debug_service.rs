@@ -390,21 +390,30 @@ impl DebugService {
         has_given_up
     }
 
-    /// Returns the statement that `call` is at, as the path of its file and the line and the column, both counted from zero; `None` when the debugger knows no
-    /// source of the call.
+    /// Returns the statement that `call` is at, as the path of its file and the line and the column, both counted from zero in the text that the file had when
+    /// the program paused; `None` when the debugger knows no source of the call.
     ///
     /// # Errors
     ///
     /// Returns [`DebugServiceError::NoSession`] without a session, [`DebugServiceError::Session`] when the program is not paused, and
     /// [`DebugServiceError::PauseOver`] when it is in another pause than `call`.
     pub(crate) fn statement_of(&self, call: PausedCall) -> Result<Option<(PathBuf, u32, u32)>, DebugServiceError> {
-        self.check_pause(call)?;
-        let Some((_, PausedFrames::Listed { frames, .. })) = self.paused_frames() else { return Ok(None) };
         let place_of = |frame: &CallFrame| {
             let source = frame.source.as_ref()?;
             Some((PathBuf::from(&source.path), frame.line.checked_sub(1)?, frame.column.saturating_sub(1)))
         };
-        Ok(frames.iter().find(|frame| frame.id == call.frame_id).and_then(place_of))
+        Ok(self.frame_of(call)?.and_then(place_of))
+    }
+
+    /// Returns what the debugger told of `call`; `None` when it has not listed it.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::statement_of`] returns.
+    pub(crate) fn frame_of(&self, call: PausedCall) -> Result<Option<&CallFrame>, DebugServiceError> {
+        self.check_pause(call)?;
+        let Some((_, PausedFrames::Listed { frames, .. })) = self.paused_frames() else { return Ok(None) };
+        Ok(frames.iter().find(|frame| frame.id == call.frame_id))
     }
 
     /// Has the debugger carry out `plan` in `call`, one after the other with everything else that it evaluates (EXPREAD-013). A [`FinishedPlan`] with `number`

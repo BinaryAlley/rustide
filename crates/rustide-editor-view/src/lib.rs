@@ -202,7 +202,7 @@ pub use embedded_editor::{EmbeddedEditor, EmbeddedStrip, EmbeddedStripContent};
 pub use embedded_tab::{EmbeddedTabButton, embedded_strip_row, embedded_tab};
 pub use file_action::FileAction;
 pub use language_support::{LanguageSupport, new_file_contents_for, register_language};
-pub use pause_places::{CurrentCall, PausePlaces, PlaceInDocument};
+pub use pause_places::{CurrentCall, PlaceInDocument};
 pub use peek_difference::{DifferencePlace, PEEK_DIFFERENCE, PEEK_DIFFERENCE_ARGUMENTS};
 pub use ready_text::ReadyText;
 pub use rich_copy::{RichClipboard, SystemRichClipboard, use_rich_clipboard};

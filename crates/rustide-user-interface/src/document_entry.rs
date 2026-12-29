@@ -643,6 +643,11 @@ impl DocumentEntry {
         Ok(self.text_surface.clone())
     }
 
+    /// Returns the text of the document, whoever asks, for what only maps places in it and tells nobody of its text.
+    pub(crate) const fn surface_to_map(&self) -> Option<&TextSurfaceHandle> {
+        self.text_surface.as_ref()
+    }
+
     /// Returns the texts that the tab shows beside each other, when it shows several, the one with the keyboard first ([`DocumentView::text_parts`]). There are
     /// none for whoever the tab is closed to.
     pub fn text_parts(&self, app: &App) -> Vec<TextPart> {
