@@ -537,13 +537,8 @@ fn evaluate_when_an_expression_is_only_read_should_ask_the_debugger_nothing() {
     let shell = ExpressionShell::new().expect("the shell can be set up");
     let (program, call) = shell.pause(1).expect("the program pauses");
     let plan = EvaluationStep::Ask { parts: vec![EvaluationPart::Text("Next()".to_owned())], may_be_exception: false };
-    let read = ReadExpressionOutcome::Readable {
-        symbol: ExpressionSymbol::Method,
-        type_name: Some("int".to_owned()),
-        has_effects: true,
-        can_be_set: true,
-        plan,
-    };
+    let read =
+        ReadExpressionOutcome::Readable { symbol: ExpressionSymbol::Method, type_name: Some("int".to_owned()), has_effects: true, can_be_set: true, plan };
     shell.reader.set_answer("Next()", Ok(read));
     shell.reader.set_answer("depth", Err(LanguageServiceError::Unavailable { reason: "gone".to_owned() }));
     shell.reader.set_syntax("depth", PlainSyntax::Name);
