@@ -1,4 +1,5 @@
-//! The [`RowDrag`] type: a row of a list with columns that the user drags to another place (VARIABLES-085, VARIABLES-132).
+//! The [`RowDrag`] type: a row of a list with columns that the user drags to another place (VARIABLES-085, VARIABLES-132), or onto something
+//! that takes its text (VARIABLES-114).
 
 use gpui::{Pixels, Point, px};
 
@@ -20,6 +21,8 @@ enum RowDragStep<K> {
     Pressed,
     /// The row follows the pointer. Without a landing it would stay where it is.
     Moving(Option<RowLanding<K>>),
+    /// The pointer is here, on something that takes the text of the row.
+    Copying(Point<Pixels>),
 }
 
 /// A row on which the user holds the button down.
@@ -47,15 +50,38 @@ impl<K: Copy + Eq> RowDrag<K> {
     /// Returns where the row lands when the button is released now, or `None` when it stays where it is.
     pub(crate) const fn landing(&self) -> Option<RowLanding<K>> {
         match self.step {
-            RowDragStep::Pressed => None,
+            RowDragStep::Pressed | RowDragStep::Copying(_) => None,
             RowDragStep::Moving(landing) => landing,
         }
     }
 
+    /// Returns where the pointer is while it is on something that takes the text of the row.
+    pub(crate) const fn copying_at(&self) -> Option<Point<Pixels>> {
+        match self.step {
+            RowDragStep::Copying(position) => Some(position),
+            RowDragStep::Pressed | RowDragStep::Moving(_) => None,
+        }
+    }
+
+    /// Returns whether the pointer has moved far enough for a drag.
+    pub(crate) fn has_begun(&self) -> bool {
+        self.step != RowDragStep::Pressed
+    }
+
+    /// Returns whether the pointer has moved far enough for a drag, or does with `position`.
+    pub(crate) fn has_begun_at(&self, position: Point<Pixels>) -> bool {
+        let way = position - self.start;
+        self.has_begun() || way.x.abs().max(way.y.abs()) >= px(DRAG_THRESHOLD)
+    }
+
+    /// Follows the pointer to `position` on something that takes the text of the row.
+    pub(crate) const fn copy_at(&mut self, position: Point<Pixels>) {
+        self.step = RowDragStep::Copying(position);
+    }
+
     /// Follows the pointer to `position`, which is `distance` rows below the top of the first one of `rows`, and returns whether anything has changed.
     pub(crate) fn move_to<R: ListRows<Key = K>>(&mut self, position: Point<Pixels>, distance: f32, rows: &R) -> bool {
-        let way = position - self.start;
-        if self.step == RowDragStep::Pressed && way.x.abs().max(way.y.abs()) < px(DRAG_THRESHOLD) {
+        if !self.has_begun_at(position) {
             return false;
         }
         let next = RowDragStep::Moving(landing_of(rows, self.key, distance));
@@ -64,9 +90,9 @@ impl<K: Copy + Eq> RowDrag<K> {
         is_other
     }
 
-    /// Returns the drag as it goes on with `rows` in place of the ones before, or `None` when the row cannot be moved any more.
+    /// Returns the drag as it goes on with `rows` in place of the ones before, or `None` when the row cannot be dragged any more.
     pub(crate) fn with_rows<R: ListRows<Key = K>>(mut self, rows: &R) -> Option<Self> {
-        rows.position(self.key).filter(|_| rows.can_be_moved(self.key))?;
+        rows.position(self.key).filter(|_| can_be_dragged(rows, self.key))?;
         if let Some(RowLanding::Before(other)) = self.landing()
             && rows.position(other).is_none()
         {
@@ -76,9 +102,17 @@ impl<K: Copy + Eq> RowDrag<K> {
     }
 }
 
+/// Returns whether the user can drag the row `key` of `rows`: to another place among them, or for its text.
+pub(crate) fn can_be_dragged<R: ListRows>(rows: &R, key: R::Key) -> bool {
+    rows.can_be_moved(key) || rows.dragged_text(key).is_some()
+}
+
 /// Returns where the row `key` of `rows` lands with the pointer `distance` rows below the top of the first one, or `None` when it stays where it is. A row that
 /// can be moved and what stands below it are one piece, and the nearer end of the piece under the pointer counts.
 fn landing_of<R: ListRows>(rows: &R, key: R::Key, distance: f32) -> Option<RowLanding<R::Key>> {
+    if !rows.can_be_moved(key) {
+        return None;
+    }
     let count = rows.row_count();
     let movable = |position: &usize| rows.key_at(*position).is_some_and(|other| rows.can_be_moved(other));
     let starts: Vec<usize> = (0..count).filter(movable).collect();

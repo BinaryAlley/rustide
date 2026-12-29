@@ -3,10 +3,10 @@
 use std::{cell::RefCell, collections::BTreeMap, fmt, mem, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, relative, uniform_list,
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
+    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div,
+    point, prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use rustide_commands::CommandId;
 use rustide_theme::{LogicalPixels, Theme};
@@ -17,13 +17,15 @@ use crate::{
     ListRows, ListSelection, RowExpansion, SelectionChange, SortDirection, TextField, TooltipView,
     check_box::{mixed_check_box, outlined_check_box},
     context_menu_key::{is_context_menu_key, place_below_row},
+    copy_badge,
     dotted_line::dotted_outline,
     drop_in_background, editor_font, icon,
     list_scroll_bar::ListScrollBar,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture, pointer_capture},
-    row_drag::{RowDrag, RowLanding},
+    row_drag::{RowDrag, RowLanding, can_be_dragged},
     side_scroll::SideScroll,
     single_line::CUT_OFF_MARK,
+    text_drop_area_at,
     text_measure::text_width_in_editor_font,
     to_color,
     toolbar::DISABLED_ICON_OPACITY,
@@ -953,12 +955,26 @@ impl<R: ListRows> ColumnList<R> {
         }
     }
 
-    /// Follows the pointer with the pressed row. A button that was released unseen gives the drag up.
-    fn drag_row_to(&mut self, event: &MouseMoveEvent, context: &mut Context<'_, Self>) {
-        let row_height = self.row_height(context);
-        let Some(drag) = &mut self.row_drag else { return };
+    /// Follows the pointer with the pressed row: to something that takes its text, or to another place in the list, which scrolls near its edges. A button that
+    /// was released unseen gives the drag up.
+    fn drag_row_to(&mut self, event: &MouseMoveEvent, window: &Window, context: &mut Context<'_, Self>) {
+        let Some(key) = self.row_drag.as_ref().map(RowDrag::key) else { return };
         if event.pressed_button != Some(MouseButton::Left) {
             self.row_drag = None;
+            context.notify();
+            return;
+        }
+        if !self.row_drag.as_ref().is_some_and(|drag| drag.has_begun_at(event.position)) {
+            return;
+        }
+        let is_over_area = self.rows.dragged_text(key).is_some() && text_drop_area_at(event.position, Some(self.name), window, context).is_some();
+        let row_height = self.row_height(context);
+        if !is_over_area && self.rows.can_be_moved(key) {
+            self.scroll_near_edges(event.position, row_height, context);
+        }
+        let Some(drag) = &mut self.row_drag else { return };
+        if is_over_area {
+            drag.copy_at(event.position);
             context.notify();
             return;
         }
@@ -969,13 +985,39 @@ impl<R: ListRows> ColumnList<R> {
         }
     }
 
-    /// Tells the owner where the dragged row was dropped, unless it stays where it is.
-    fn drop_row(&mut self, event: &MouseUpEvent, context: &mut Context<'_, Self>) {
+    /// Scrolls a row when `position` is near the upper or the lower edge of the rows or beyond it, no further than there are rows (VARIABLES-132). The text of
+    /// an editor does the same (TEXTDRAG-013).
+    fn scroll_near_edges(&self, position: Point<Pixels>, row_height: Pixels, context: &mut Context<'_, Self>) {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let (bounds, offset, margin) = (handle.bounds(), handle.offset(), row_height / 2.0);
+        let top = if position.y < bounds.top() + margin {
+            offset.y + row_height
+        } else if position.y > bounds.bottom() - margin {
+            offset.y - row_height
+        } else {
+            return;
+        };
+        let top = top.max(-handle.max_offset().y).min(px(0.0));
+        if top != offset.y {
+            handle.set_offset(point(offset.x, top));
+            context.notify();
+        }
+    }
+
+    /// Gives the text of the dragged row to what it was dropped on, or tells the owner where in the list it was dropped, unless it stays where it is.
+    fn drop_row(&mut self, event: &MouseUpEvent, window: &Window, context: &mut Context<'_, Self>) {
         if event.button != MouseButton::Left {
             return;
         }
         let Some(drag) = self.row_drag.take() else { return };
         context.notify();
+        if let Some(text) = self.rows.dragged_text(drag.key()).filter(|_| drag.has_begun_at(event.position))
+            && let Some(area) = text_drop_area_at(event.position, Some(self.name), window, context)
+        {
+            // What takes it may change this list too.
+            context.defer(move |app| area.take(&text, app));
+            return;
+        }
         if let Some(landing) = drag.landing() {
             let before = match landing {
                 RowLanding::Before(other) => Some(other),
@@ -1003,6 +1045,20 @@ impl<R: ListRows> ColumnList<R> {
         is_above.then(|| mark().top_0()).or_else(|| is_below.then(|| mark().bottom_0()))
     }
 
+    /// Returns what shows at the pointer what becomes of the dragged row: a box with a plus where its text is copied, and nothing where it is moved. A row that
+    /// can only be copied is refused elsewhere (VARIABLES-135).
+    fn render_row_drag(&self, theme: &Theme, window: &Window) -> Vec<AnyElement> {
+        let Some(drag) = self.row_drag.as_ref().filter(|drag| drag.has_begun()) else { return Vec::new() };
+        let style = match drag.copying_at() {
+            Some(_) => CursorStyle::Arrow,
+            None if self.rows.can_be_moved(drag.key()) => return Vec::new(),
+            None => CursorStyle::OperationNotAllowed,
+        };
+        let look = canvas(|_, _, _| (), move |_, (), paint_window, _| paint_window.set_window_cursor_style(style)).absolute().size_0().into_any_element();
+        let badge = drag.copying_at().map(|pointer| copy_badge("list-drag-copy-badge", pointer, theme, window));
+        [look].into_iter().chain(badge).collect()
+    }
+
     /// Returns the element that follows the pointer while the user drags a line, a row or a heading, if one is dragged.
     fn render_drag(&self, context: &Context<'_, Self>) -> Option<AnyElement> {
         if self.drag.is_some() {
@@ -1014,8 +1070,8 @@ impl<R: ListRows> ColumnList<R> {
         let list = context.entity();
         if self.row_drag.is_some() {
             return Some(cancellable_pointer_capture(
-                context.listener(|this, event: &MouseMoveEvent, _, drag_context| this.drag_row_to(event, drag_context)),
-                context.listener(|this, event: &MouseUpEvent, _, drag_context| this.drop_row(event, drag_context)),
+                context.listener(|this, event: &MouseMoveEvent, window, drag_context| this.drag_row_to(event, window, drag_context)),
+                context.listener(|this, event: &MouseUpEvent, window, drag_context| this.drop_row(event, window, drag_context)),
                 move |_, app| {
                     list.update(app, |this, drag_context| {
                         this.row_drag = None;
@@ -1482,7 +1538,7 @@ impl<R: ListRows> ColumnList<R> {
     /// Returns the empty row `key` at `position`, which tells the owner what the mouse does on it. Its height is up to the caller.
     fn render_row(&self, entity: &Entity<Self>, (position, key): (usize, R::Key)) -> Stateful<Div> {
         let (name, clicked, menu, hovered) = (self.name, entity.clone(), entity.clone(), entity.clone());
-        let (can_be_selected, can_be_moved) = (self.rows.can_be_selected(key), self.rows.can_be_moved(key));
+        let can_be_selected = self.rows.can_be_selected(key);
         div()
             .id(ElementId::Integer(u64::try_from(position).unwrap_or(u64::MAX)))
             .debug_selector(move || format!("{name}-row-{position}"))
@@ -1506,7 +1562,7 @@ impl<R: ListRows> ColumnList<R> {
                 let told = if is_opening { ColumnListEvent::Activated(key) } else { ColumnListEvent::Selected { key, change } };
                 clicked.update(app, |list, context| {
                     list.focus_heading(None, context);
-                    if can_be_moved && change == SelectionChange::Only {
+                    if change == SelectionChange::Only && can_be_dragged(&list.rows, key) {
                         list.row_drag = Some(RowDrag::new(key, event.position));
                         context.notify();
                     }
@@ -1643,6 +1699,7 @@ impl<R: ListRows> Render for ColumnList<R> {
             ColumnListLook::Text | ColumnListLook::Rows => None,
         };
         let dragging = self.render_drag(context);
+        let dragged_row = self.render_row_drag(&theme, window);
         let background = if self.card.is_some() { theme.colors.card_list_fill } else { theme.colors.tool_window_background };
         div()
             .id(self.name)
@@ -1655,6 +1712,7 @@ impl<R: ListRows> Render for ColumnList<R> {
             .child(self.render_area(frame, &theme, context).when_some(text_font, |text, font| text.font(font).text_size(px(theme.fonts.editor_size.get()))))
             .children(self.side_scroll.render_bar(self.name, px(right_inset), |list: &mut Self| &mut list.side_scroll.bar, &theme, context))
             .children(dragging)
+            .children(dragged_row)
     }
 }
 

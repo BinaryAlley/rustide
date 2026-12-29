@@ -1,17 +1,19 @@
 //! Dragging selected text with the mouse (specs/editor/text-drag.md): the [`TextDrag`] that the editor of a document has while the button is down
 //! on selected text, and what it draws. The drop itself runs a command, as every action of the mouse does (AGENTS.md rule 22).
 
-use std::iter;
+use std::{iter, rc::Rc};
 
 use gpui::{
     AnyElement, App, Context, CursorStyle, Div, Entity, InteractiveElement as _, IntoElement as _, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Styled as _, Window, anchored, canvas, deferred, div, point, px,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Styled as _, Window, canvas, div, px,
 };
 use rustide_commands::CommandArguments;
 use rustide_editor::{EditorModel, Selection, Selections, TextTransfer};
 use rustide_text::{ByteOffset, TextVersion};
-use rustide_theme::{LogicalPixels, Theme};
-use rustide_user_interface::{CommandDispatcher, DRAG_THRESHOLD, DocumentVisibility, cancellable_pointer_capture, icon_of_size, to_color};
+use rustide_theme::Theme;
+use rustide_user_interface::{
+    CommandDispatcher, DRAG_THRESHOLD, DocumentVisibility, TextDropArea, cancellable_pointer_capture, copy_badge, text_drop_area_at, to_color,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -23,9 +25,6 @@ use crate::{
     split_editor::{EditorSplit, SplitPane, arguments_for},
     text_drop::MOVE_SELECTION,
 };
-
-/// The icon of the box beside the pointer while text is copied.
-const COPY_ICON: &str = "status-plus";
 
 /// Selected text on which the left button is down, from the press to the release. The editor of the document has it, also for text of the peek view in it. It
 /// never holds the text, which may be a whole large file (TEXTDRAG-015).
@@ -105,6 +104,8 @@ struct MovingText {
     place: Option<DropPlace>,
     /// What becomes of the text.
     transfer: TextTransfer,
+    /// The name of what takes the text where the pointer is, outside of the editor (TEXTDRAG-033).
+    drop_area: Option<&'static str>,
 }
 
 /// A place that text can be dropped at.
@@ -129,6 +130,8 @@ enum DragEnd {
     Click(Entity<EditorView>, Point<Pixels>, SelectionClick),
     /// The text is dropped by the command with these arguments.
     Drop(CommandArguments),
+    /// This text is dropped on what takes it, and the editor keeps it (TEXTDRAG-033).
+    Take(Rc<TextDropArea>, String),
 }
 
 impl EditorView {
@@ -208,8 +211,8 @@ impl EditorView {
     }
 
     /// Follows the pointer with the button down: takes the text along once the pointer has moved far enough, scrolls near the edges, and finds the place
-    /// under the pointer (TEXTDRAG-001, TEXTDRAG-012, TEXTDRAG-013).
-    fn move_text_drag(&mut self, event: &MouseMoveEvent, context: &mut Context<'_, Self>) -> Option<DragEnd> {
+    /// under the pointer (TEXTDRAG-001, TEXTDRAG-012, TEXTDRAG-013), or what takes the text there (TEXTDRAG-033).
+    fn move_text_drag(&mut self, event: &MouseMoveEvent, window: &Window, context: &mut Context<'_, Self>) -> Option<DragEnd> {
         let mut drag = self.take_text_drag(context)?;
         if event.pressed_button != Some(MouseButton::Left) {
             // The button was let go where the window did not hear of it.
@@ -217,23 +220,32 @@ impl EditorView {
         }
         if drag.moving.is_some() || is_far(drag.pressed_at, event.position) {
             let last_pane = drag.moving.map_or_else(|| self.held_pane(), |moving| moving.pane);
+            if let Some(area) = text_drop_area_at(event.position, None, window, context) {
+                let (transfer, drop_area) = (TextTransfer::Copy, Some(area.name()));
+                drag.moving = Some(MovingText { pointer: event.position, pane: last_pane, under_pointer: None, place: None, transfer, drop_area });
+                self.text_drag = Some(drag);
+                return None;
+            }
             let pane = self.pane_at(event.position).map_or(last_pane, |under| under.pane);
             self.in_pane(pane, |view| view.scroll_near_edges(event.position));
             let under_pointer = self.place_under(event.position);
             let transfer = drag.source.transfer_with(event.modifiers);
             let place = under_pointer.filter(|place| self.can_drop(*place, drag.source, transfer));
-            drag.moving = Some(MovingText { pointer: event.position, pane, under_pointer, place, transfer });
+            drag.moving = Some(MovingText { pointer: event.position, pane, under_pointer, place, transfer, drop_area: None });
         }
         self.text_drag = Some(drag);
         None
     }
 
     /// Ends the drag with the release `event`: returns the click that it was, or the command that drops the text, or `None` where nothing can be dropped
-    /// (TEXTDRAG-002, TEXTDRAG-011, TEXTDRAG-014).
-    fn release_text_drag(&mut self, event: &MouseUpEvent, context: &mut Context<'_, Self>) -> Option<DragEnd> {
+    /// (TEXTDRAG-002, TEXTDRAG-011, TEXTDRAG-014, TEXTDRAG-033).
+    fn release_text_drag(&mut self, event: &MouseUpEvent, window: &Window, context: &mut Context<'_, Self>) -> Option<DragEnd> {
         let drag = self.take_text_drag(context)?;
         if drag.moving.is_none() && !is_far(drag.pressed_at, event.position) {
             return self.click_of(&drag, context);
+        }
+        if let Some(area) = text_drop_area_at(event.position, None, window, context) {
+            return Some(DragEnd::Take(area, self.dragged_text(drag.source, context)?));
         }
         let transfer = drag.source.transfer_with(event.modifiers);
         let place = self.place_under(event.position).filter(|place| self.can_drop(*place, drag.source, transfer))?;
@@ -248,6 +260,15 @@ impl EditorView {
             Some(pane) => arguments.with("pane", pane.name()),
             None => arguments,
         }))
+    }
+
+    /// Returns the text that is dragged out of `source`, as Copy takes it.
+    fn dragged_text(&self, source: DragSource, app: &App) -> Option<String> {
+        let model = match source {
+            DragSource::Document => self.model(),
+            DragSource::PeekView => self.embedded()?.editor.read(app).model(),
+        };
+        model.map(|dragged_from| dragged_from.copy().text)
     }
 
     /// Returns the click that a press which did not move comes to.
@@ -276,7 +297,8 @@ impl EditorView {
     /// Takes a change of the keys that are held: Ctrl copies (TEXTDRAG-011).
     fn change_drag_modifiers(&mut self, event: &ModifiersChangedEvent, _: &mut Window, context: &mut Context<'_, Self>) {
         let Some(mut drag) = self.take_text_drag(context) else { return };
-        if let Some(moving) = drag.moving.as_mut() {
+        // What is outside of the editor always gets a copy.
+        if let Some(moving) = drag.moving.as_mut().filter(|moving| moving.drop_area.is_none()) {
             moving.transfer = drag.source.transfer_with(event.modifiers);
             moving.place = moving.under_pointer.filter(|place| self.can_drop(*place, drag.source, moving.transfer));
         }
@@ -388,24 +410,25 @@ impl EditorView {
         let Some(drag) = &self.text_drag else { return Vec::new() };
         let (moved, released, given_up) = (context.entity(), context.entity(), context.entity());
         let mut parts = vec![cancellable_pointer_capture(
-            move |event, _, app| {
-                let end = moved.update(app, |view, move_context| view.move_text_drag(event, move_context));
+            move |event, moved_window, app| {
+                let end = moved.update(app, |view, move_context| view.move_text_drag(event, moved_window, move_context));
                 finish_drag(end, app);
             },
-            move |event, _, app| {
+            move |event, released_window, app| {
                 if event.button == MouseButton::Left {
-                    let end = released.update(app, |view, release_context| view.release_text_drag(event, release_context));
+                    let end = released.update(app, |view, release_context| view.release_text_drag(event, released_window, release_context));
                     finish_drag(end, app);
                 }
             },
             move |_, app| given_up.update(app, Self::give_up_text_drag),
         )];
         if let Some(moving) = drag.moving {
-            let style = if moving.place.is_some() { CursorStyle::Arrow } else { CursorStyle::OperationNotAllowed };
+            let can_be_dropped = moving.place.is_some() || moving.drop_area.is_some();
+            let style = if can_be_dropped { CursorStyle::Arrow } else { CursorStyle::OperationNotAllowed };
             let look = canvas(|_, _, _| (), move |_, (), paint_window, _| paint_window.set_window_cursor_style(style));
             parts.push(look.absolute().size_0().into_any_element());
-            if moving.place.is_some() && moving.transfer == TextTransfer::Copy {
-                parts.push(copy_badge(moving.pointer, theme, window));
+            if can_be_dropped && moving.transfer == TextTransfer::Copy {
+                parts.push(copy_badge("editor-drag-copy-badge", moving.pointer, theme, window));
             }
         }
         parts
@@ -439,7 +462,11 @@ impl EditorView {
             let dragged = self.current_text_drag(app).and_then(|drag| Some((drag.source, drag.moving?)));
             let value = dragged.map_or(Value::Null, |(source, moving)| {
                 let place = moving.place.map(|place| json!({ "pane": place.pane.map(SplitPane::name), "offset": place.offset.get() }));
-                json!({ "source": source.name(), "isCopy": moving.transfer == TextTransfer::Copy, "place": place })
+                let mut told = json!({ "source": source.name(), "isCopy": moving.transfer == TextTransfer::Copy, "place": place });
+                if let (Some(area), Some(told_fields)) = (moving.drop_area, told.as_object_mut()) {
+                    told_fields.insert("dropArea".to_owned(), area.into());
+                }
+                told
             });
             fields.insert("textDrag".to_owned(), value);
         }
@@ -460,20 +487,7 @@ fn finish_drag(end: Option<DragEnd>, app: &mut App) {
             let outcome = CommandDispatcher::run(MOVE_SELECTION, &arguments, app);
             tracing::debug!(?outcome, "dragged text was dropped");
         }
+        Some(DragEnd::Take(area, text)) => area.take(&text, app),
         None => {}
     }
-}
-
-/// Returns the small box with a plus beside the pointer at `pointer` in the window.
-fn copy_badge(pointer: Point<Pixels>, theme: &Theme, window: &Window) -> AnyElement {
-    let side = theme.metrics.icon_size.get();
-    let badge = div()
-        .debug_selector(|| "editor-drag-copy-badge".to_owned())
-        .bg(to_color(theme.colors.menu_fill))
-        .border_1()
-        .border_color(to_color(theme.colors.menu_border))
-        .child(icon_of_size(COPY_ICON, LogicalPixels::new(side / 2.0), window));
-    // Beside the arrow, which is about as large as an icon.
-    let place = point(pointer.x + px(side), pointer.y + px(side));
-    deferred(anchored().position(place).child(badge)).with_priority(2).into_any_element()
 }

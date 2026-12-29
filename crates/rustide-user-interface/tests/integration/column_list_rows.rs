@@ -149,6 +149,77 @@ fn drag_when_a_row_is_dropped_should_tell_where_it_lands() {
     }
 }
 
+/// Covers VARIABLES-132: near the upper or lower edge and beyond it the list scrolls one row with each move, no further than there are rows, and only while a
+/// row that can be moved is dragged. The row lands where the pointer is then.
+#[test]
+fn drag_when_the_pointer_is_near_an_edge_should_scroll_the_list() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let letters: String = ('A'..='Z').chain('\u{410}'..='\u{42f}').collect();
+    let (list, told, window) = open(&mut context, &letters);
+    let first_row = |shown_in: &mut VisualTestContext| shown_in.update(|_, app| list.read(app).rows_on_screen(app).start);
+    let (upper, middle) = (place_in(window, 0, 0.1), place_in(window, 5, 0.5));
+    let lower = point(upper.x, px(298.0));
+    let move_to = |moved_in: &mut VisualTestContext, place: Point<Pixels>, count: usize| {
+        for _ in 0..count {
+            moved_in.simulate_mouse_move(place, MouseButton::Left, Modifiers::none());
+            moved_in.run_until_parked();
+        }
+    };
+
+    // Act
+    press_and_move(window, 5, middle);
+    move_to(window, middle, 3);
+    let in_the_middle = first_row(window);
+    move_to(window, lower, 4);
+    let near_the_edge = first_row(window);
+    move_to(window, point(lower.x, px(500.0)), 3);
+    let beyond_the_edge = first_row(window);
+    move_to(window, lower, 100);
+    let at_the_end = window.update(|_, app| list.read(app).rows_on_screen(app).end);
+    move_to(window, upper, 2);
+    let after_two_up = first_row(window);
+    move_to(window, upper, 100);
+    let at_the_top = first_row(window);
+    move_to(window, lower, 6);
+    let landing = window.update(|_, app| list.read(app).rows_on_screen(app));
+    window.simulate_mouse_up(lower, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!((in_the_middle, near_the_edge, beyond_the_edge), (0, 4, 7));
+    assert_eq!((at_the_end, at_the_top), (letters.chars().count(), 0));
+    assert!(after_two_up > 7, "it goes back row by row: {after_two_up}");
+    let dropped = drops(&told);
+    let before = dropped.first().and_then(|(_, before)| *before).and_then(|key| letters.chars().position(|letter| letter == key));
+    // Behind the last row in view is before the one below it.
+    assert!(before.is_some_and(|position| position <= landing.end && position > landing.start + 3), "{dropped:?} in {landing:?}");
+}
+
+/// Covers VARIABLES-132: a row that cannot be moved does not scroll the list, and neither does a press that has hardly moved.
+#[test]
+fn drag_when_no_row_is_moved_should_not_scroll_the_list() {
+    for letters in ["abcdefghijklmnopqrstuvwxyz".to_owned(), ('A'..='Z').collect()] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (list, _told, window) = open(&mut context, &letters);
+        let near_the_end = window.update(|_, app| list.read(app).rows_on_screen(app).end) - 2;
+        let start = place_in(window, near_the_end, 0.5);
+        let is_movable = letters.starts_with('A');
+
+        // Act
+        window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        for _ in 0..5 {
+            let place = if is_movable { start + point(px(1.0), px(1.0)) } else { point(start.x, px(298.0)) };
+            window.simulate_mouse_move(place, MouseButton::Left, Modifiers::none());
+            window.run_until_parked();
+        }
+
+        // Assert
+        assert_eq!(window.update(|_, app| list.read(app).rows_on_screen(app).start), 0, "{letters}");
+    }
+}
+
 /// Covers VARIABLES-132: Esc, the loss of the dragged row and that of the row it would land at leave nothing to drop, and a click alone is no drag.
 #[test]
 fn drag_when_it_cannot_go_on_should_drop_nothing() {

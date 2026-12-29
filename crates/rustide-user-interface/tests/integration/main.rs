@@ -167,6 +167,7 @@ mod status_bar_shell;
 mod status_message;
 mod stopping_before_closing;
 mod taskbar_button;
+mod text_drop_area;
 mod text_field_with_lines;
 mod text_surface_handle;
 mod tool_window_arrangement;

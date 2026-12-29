@@ -31,6 +31,12 @@ pub trait ListRows: Clone + Send + 'static {
         false
     }
 
+    /// Returns the text that the row `key` stands for when the user drags it out of the list and drops it on something that takes text
+    /// ([`crate::text_drop_area`]), or `None` when it stands for none. The row stays where it is. A row that cannot be moved can be dragged for this alone.
+    fn dragged_text(&self, _key: Self::Key) -> Option<String> {
+        None
+    }
+
     /// Returns whether the row at `position`, the last one, stands behind all that can be moved and belongs to none of them.
     fn stands_behind_all(&self, _position: usize) -> bool {
         false
