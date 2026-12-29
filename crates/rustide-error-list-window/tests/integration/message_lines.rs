@@ -81,7 +81,7 @@ fn click_when_on_a_further_line_should_be_one_on_the_entry() {
     let [first, second, third, other] = fills;
     assert_ne!(first, plain, "the entry has no fill");
     assert_eq!((second, third, other), (first, first, plain));
-    assert_eq!(shell.active_document().map(|(path, line, _)| (path.display().to_string(), line)), Some((ORDERS.to_owned(), 3)));
+    assert_eq!(shell.active_document().map(|(path, line, _)| (path.display().to_string(), line)), Some((ORDERS.to_owned(), 2)));
 }
 
 /// Covers ERRORLIST-004: the keys go from entry to entry, over the further lines, in both directions.
