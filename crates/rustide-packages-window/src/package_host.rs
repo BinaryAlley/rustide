@@ -7,13 +7,14 @@ use gpui::{App, AppContext as _, Context, FutureExt as _, Task};
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{
     DescribePackageOutcome, ListPackageSourcesRequest, ListPackageVersionsOutcome, MessageFromHost, MessageToHost, PackageSource, ReadPackageTextOutcome,
+    RequestId,
 };
 use rustide_user_interface::{AgentPermissions, SolutionState};
-use rustide_workspace::{LanguageHostClient, PendingResponse, RememberedPackageChoices};
+use rustide_workspace::{LanguageHostClient, PendingAnswers, PendingResponse, RememberedPackageChoices};
 
 use crate::{
     package_answers::read_sources, package_question::PackageQuestion, package_trouble::PackageTrouble, packages_options::PackageHostConnector,
-    packages_permission::ASK_PACKAGE_SOURCES,
+    packages_permission::ASK_PACKAGE_SOURCES, planned_change::PlannedChange,
 };
 
 /// How many requests the host works on at the same time (NUGET-046). The others wait here, where they cost nothing to give up.
@@ -225,6 +226,27 @@ impl PackageHost {
             self.send_waiting(context);
         }
         pending
+    }
+
+    /// Tries `plan` out (NUGET-053), after whoever calls this has looked at the permissions. Its output comes first and its response last, and no time limit
+    /// holds, because packages are downloaded. Dropping the answers cancels it. Without a solution there are none.
+    pub(crate) fn try_out(&mut self, plan: PlannedChange, context: &mut Context<'_, Self>) -> Option<PendingAnswers> {
+        self.start(context);
+        let (client, folder) = (self.client.as_ref()?, self.folder.clone()?);
+        Some(client.request_answers(|request_id| plan.into_message(request_id, folder)))
+    }
+
+    /// Tells the host that a batch of the output of the request `request_id` was taken, so that it sends more.
+    pub(crate) fn take_output(&self, request_id: RequestId) {
+        if let Some(client) = &self.client {
+            client.take_output(request_id);
+        }
+    }
+
+    /// Notes that the host has stopped while it tried a change out, because of `trouble`. The next question starts a new one.
+    pub(crate) fn has_stopped(&mut self, trouble: &PackageTrouble, context: &mut Context<'_, Self>) {
+        self.give_up(trouble);
+        context.notify();
     }
 
     /// Forgets the answers and reads the configuration again, because the user wants everything as it is now (NUGET-068).

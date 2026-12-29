@@ -656,6 +656,7 @@ const HARMLESS: &[&str] = &[
     "output.select-all",
     "output.select-source",
     "output.toggle-word-wrap",
+    "packages.cancel-change",
     "packages.cancel-restore",
     "packages.manage",
     "packages.show-details",
@@ -1162,6 +1163,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("watch.paste", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
     ("watch.clear", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("watch.remove", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
+    ("window.open-question-link", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
 ];
 
 /// The commands whose danger depends on the state Rustide is in. What they need each time is decided in [`QUESTIONS`].
@@ -1305,6 +1307,7 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("mcp.enable-all-permissions", None),
     ("memory-profiler.delete-snapshot", Some(&[("delete", &[&DELETE_FILES]), ("cancel", &[])])),
     ("new-project.save-solution-file", Some(&[("save", &[&OPEN_SOLUTIONS]), ("cancel", &[])])),
+    ("packages.accept-licenses", None),
     ("solution-explorer.save-project-file", Some(&[("save", &[]), ("cancel", &[])])),
     ("solutions.remove-missing", Some(&[("remove", &[]), ("keep", &[])])),
     ("variables.value-not-set", Some(&[("edit-again", &[&READ_PROGRAM_OUTPUT, &RUN_PROGRAMS]), ("keep", &[])])),

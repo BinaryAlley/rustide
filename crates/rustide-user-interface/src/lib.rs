@@ -225,6 +225,7 @@ mod output_scroll;
 mod output_service;
 mod output_viewport;
 mod package_restore;
+mod package_turns;
 mod path_dialog;
 mod pause_places;
 mod paused_call;
@@ -614,6 +615,7 @@ pub use output_viewport::OutputViewport;
 pub use package_restore::{
     MANAGE_PACKAGES, RESTORE_PACKAGES, RestoreReminder, restore_packages, restore_packages_after_change, set_restore_reminder, with_restore_refusal,
 };
+pub use package_turns::{PackageRestoreEnd, PackageTurn, PackageTurns, package_turns, set_package_turns};
 pub use path_dialog::PathDialog;
 #[cfg(any(test, feature = "fixtures"))]
 pub use path_dialog::fail_path_dialogs;
@@ -630,7 +632,7 @@ pub use program_window_options::{ProgramIcon, program_window_options};
 pub use project_used_last::ProjectUsedLast;
 pub use question::Question;
 pub use question_answer::QuestionAnswer;
-pub use question_commands::{ANSWER_QUESTION, register_question_commands};
+pub use question_commands::{ANSWER_QUESTION, OPEN_QUESTION_LINK, register_question_commands};
 pub use question_dialog::{dialog_text_block, dialog_text_height};
 pub use question_id::QuestionId;
 pub use question_item::QuestionItem;

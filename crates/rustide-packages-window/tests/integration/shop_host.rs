@@ -5,8 +5,8 @@ use rustide_host_protocol::{
     FoundPackage, InstalledPackage, InstalledPackageLevel, ListInstalledPackagesOutcome, ListInstalledPackagesResponse, ListPackageSourcesOutcome,
     ListPackageSourcesResponse, ListPackageVersionsOutcome, ListPackageVersionsRequest, ListPackageVersionsResponse, MessageFromHost, MessageToHost,
     PackageCheckResult, PackageDeprecation, PackageDetails, PackageFailure, PackageIconFormat, PackageIdentity, PackageObstacle, PackageSource,
-    PackageSourcePlace, PackageSourceTrouble, PackageVersion, ReadPackageIconOutcome, ReadPackageIconResponse, ReadPackageTextOutcome, ReadPackageTextResponse,
-    SearchPackagesOutcome, SearchPackagesRequest, SearchPackagesResponse,
+    PackageSourcePlace, PackageSourceTrouble, PackageVersion, PreparePackageChangeOutcome, PreparePackageChangeResponse, ReadPackageIconOutcome,
+    ReadPackageIconResponse, ReadPackageTextOutcome, ReadPackageTextResponse, SearchPackagesOutcome, SearchPackagesRequest, SearchPackagesResponse,
 };
 
 /// A host with the sources River and Lake, and Pond, which is switched off. The project has the top-level packages Alpha 1.0.0 and Sdk.Tools 5.0.0, which the
@@ -21,6 +21,10 @@ pub(crate) struct ShopHost {
     pub(crate) has_no_sdk: bool,
     /// Whether searches get no answer.
     pub(crate) is_silent_about_searches: bool,
+    /// Whether a change that is to be tried out gets no answer.
+    pub(crate) is_silent_about_changes: bool,
+    /// What comes of trying a change out. Without it every change fits.
+    pub(crate) change: Option<PreparePackageChangeOutcome>,
 }
 
 impl ShopHost {
@@ -63,6 +67,11 @@ impl ShopHost {
             MessageToHost::ReadPackageIconRequest(request) => {
                 let outcome = ReadPackageIconOutcome::Read { format: PackageIconFormat::Png, content: "iVBORw0KGgo=".to_owned() };
                 MessageFromHost::ReadPackageIconResponse(ReadPackageIconResponse { request_id: request.request_id, outcome })
+            }
+            MessageToHost::PreparePackageChangeRequest(request) if !self.is_silent_about_changes => {
+                let fits = PreparePackageChangeOutcome::Prepared { effects: Vec::new(), licenses: Vec::new(), still_needed: Vec::new() };
+                let outcome = self.change.clone().unwrap_or(fits);
+                MessageFromHost::PreparePackageChangeResponse(PreparePackageChangeResponse { request_id: request.request_id, outcome })
             }
             _ => return None,
         })

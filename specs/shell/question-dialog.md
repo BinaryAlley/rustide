@@ -207,6 +207,10 @@ The contract for features, an extension point (AGENTS.md rule 57). All of it is 
   reason in the status bar, as after every command that fails, and the dialog stays. When the feature takes the question
   back while it is asked about an answer, the answer fails, whatever the feature says about it: the message says that the
   question is no longer open. That answer never reaches a question that was asked meanwhile.
+- **QUESTION-071** (stage 1) — **Links in the list** (decision, 2026-12-29). The dimmer text of an item can be a link to a page of the web, such as
+  the text of a license (NUGET-033). It is drawn in the color of links, and a click opens the page in the browser while the question stays open.
+  The command is `window.open-question-link` with `question` and `item`, the place of the item counted from 0; an agent needs Run Programs for it,
+  because it starts another program. The state has the address of such an item as `link`.
 - **QUESTION-063** (stage 1) — **Commands that ask.** A command that does something dangerous, such as deleting, needs
   its permission when it is run, so without it no question opens (GITBASE-087). A command that is harmless but can meet
   a question, such as closing a document, runs, and the question opens; the answers then need what QUESTION-062 says. No

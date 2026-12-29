@@ -18,7 +18,7 @@ use rustide_user_interface::{
     register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{
-    HostLaunchOptions,
+    HostLaunchOptions, SolutionLoad,
     fixtures::{FakeHostProcess, FakeLanguageHost, SampleSolutionLoad},
 };
 use serde_json::Value;
@@ -64,18 +64,29 @@ impl PackagesShell {
     ///
     /// Returns why the shell could not be set up.
     pub(crate) fn new(answers: ShopHost) -> Result<Self, String> {
+        let sample = SampleSolutionLoad::new();
+        let shell = Self::with_load(answers, sample.load(), || {
+            sample.read_solution();
+            for name in SampleSolutionLoad::PROJECTS {
+                sample.evaluate_restored_project(name, "C:/notes");
+            }
+            sample.finish();
+        })?;
+        Ok(Self { sample, ..shell })
+    }
+
+    /// Sets up the shell with the solution of `load`, which `tell` reports, and with a host that answers as `answers` say. No window is open.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    pub(crate) fn with_load(answers: ShopHost, load: SolutionLoad, tell: impl FnOnce()) -> Result<Self, String> {
         let starter = FakeLanguageHost::default();
         let (context, solution, documents) = plain_shell(&PackagesOptions::with_connection(starter.connector()))?;
-        let sample = SampleSolutionLoad::new();
-        let load = sample.load();
         context.update(|app| solution.update(app, |service, service_context| service.open_load(load, service_context)));
-        sample.read_solution();
-        for name in SampleSolutionLoad::PROJECTS {
-            sample.evaluate_restored_project(name, "C:/notes");
-        }
-        sample.finish();
+        tell();
         context.run_until_parked();
-        Ok(Self { context, starter, process: RefCell::new(None), answers, sample, solution, documents })
+        Ok(Self { context, starter, process: RefCell::new(None), answers, sample: SampleSolutionLoad::new(), solution, documents })
     }
 
     /// Sets up the shell as [`Self::new`] does, with the window of Sample.App open and everything loaded.

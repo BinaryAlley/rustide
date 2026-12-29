@@ -176,7 +176,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   | `packages.choose-version` | chooses a version of the selected package | Sources |
   | `packages.show-details` | shows the README, the details or the text of the license | none |
   | `packages.check-update`, `packages.check-all-updates` | check boxes of Updates | Sources |
-  | `packages.install`, `packages.update`, `packages.uninstall`, `packages.update-checked` | change packages (NUGET-030) | Changes |
+  | `packages.install`, `packages.update`, `packages.uninstall`, `packages.update-checked` | change packages (NUGET-030, NUGET-090) | Changes |
+  | `packages.cancel-change` | cancels the change of this window (NUGET-056) | none, like `packages.cancel-restore` |
   | `packages.focus-search` | goes to the search box, Ctrl+L while the keyboard is in the window | none |
   | `packages.move-splitter` | divides the width between the list and the details | none |
   | `packages.open-link` | opens a page of the web in the browser | Run Programs |
@@ -319,6 +320,24 @@ each field.
   looked at before trying out, before writing and before restoring (MCPOPTIONS-041). Without them the change ends there,
   and NUGET-055 holds for a file that is already written. If a license has to be accepted, an agent's change ends
   with a message that names the packages.
+- **NUGET-090** (stage 1) — **Changing in detail** (decision, 2026-12-29):
+  - **What is changed.** Install takes the selected package in the chosen version, unless the project file names it already; a transitive package can be
+    installed. Update takes the selected top-level package to the chosen version, which may also be a lower one. Uninstall takes the selected top-level
+    package. Update Checked takes every checked update, all of them in one change, at most 100. What cannot be done is refused at once, and nothing begins.
+  - **While it runs**, from the moment it begins to wait, the commands of this window are refused, except `packages.cancel-change` and
+    `packages.show-rows`, which only tells what is in view. Other NuGet windows stay usable, and a change that is started in one of them waits (NUGET-058).
+  - **Unsaved edits.** A project file that is open with unsaved changes is not written: the change is refused, at once or right before writing, and says so.
+  - **Restoring is switched off** (OPTNUGET-001): nothing begins, because the project would name packages that are not there.
+  - **Closing the tab** cancels a change whose file is not written yet. After that it goes on to its end, so that NUGET-055 holds. Closing the solution ends
+    it like exiting: a reference that is written stays.
+  - **An agent's writing meanwhile** is not restored with a person's change (RESTORE-045). The change ends then as when its restore fails.
+  - **Output "Package Manager"** can name what a person has found, so an agent reads it only with Ask Package Sources. So it is with the status bar. In the
+    Error List, which every agent reads, an installation that has failed before the file was written is told without the name of the package.
+  - **The license dialog** shows each package with its version and license, and the address as a link that opens in the browser. I Decline is chosen at first.
+    A license that is a text in the package has no address; the window shows it on the page License of the details.
+- **NUGET-091** (stage 1) — **State.** `packages.window` has `isChanging`, which every agent reads, and `change`, which needs Ask Package Sources: the `step` of
+  the change that runs (`waiting`, `preparing`, `trying-out`, `asking-about-licenses`, `writing`, `restoring` or `taking-back`), or the `result` of the last
+  one (`succeeded`, `failed` or `canceled`) with its `message` (decision, 2026-12-29).
 
 **Sources and secrets**
 

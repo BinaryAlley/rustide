@@ -1,8 +1,7 @@
 //! Unit tests for [`PendingAnswers`].
 
 use rustide_host_protocol::{
-    CancelRequestNotification, DeclarationsTakenNotification, FindReferencesOutcome, FindReferencesRequest, FindReferencesResponse, MessageFromHost,
-    MessageToHost, ReferencesFoundNotification, ReferencesTakenNotification, RequestId, Utf16Offset,
+    BuildOutputNotification, BuildOutputTakenNotification, CancelRequestNotification, DeclarationsTakenNotification, FindReferencesOutcome, FindReferencesRequest, FindReferencesResponse, MessageFromHost, MessageToHost, ReferencesFoundNotification, ReferencesTakenNotification, RequestId, Utf16Offset,
 };
 
 use crate::{
@@ -227,4 +226,47 @@ fn next_when_a_batch_arrived_should_count_the_host_as_one_that_answers() {
     host.exit();
     let event = fake_host.next_stop(&events);
     assert!(matches!(event, Some(LanguageHostEvent::Stopped { is_given_up: false, .. })), "unexpected event: {event:?}");
+}
+
+/// Covers NUGET-031: output that a request writes comes before its response, and only to whoever asked.
+#[test]
+fn next_when_output_arrives_before_the_response_should_give_it_first() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let mut pending = find_references(&client);
+    let request_id = pending.request_id();
+    let mut host = host_with_request(&fake_host, request_id);
+    let output = |request_id| MessageFromHost::BuildOutputNotification(BuildOutputNotification { request_id, omitted_output_count: 0, outputs: Vec::new() });
+    for message in [output(RequestId::new(u64::MAX)), output(request_id), response(request_id)] {
+        host.send(&message).expect("the client reads the host's messages");
+    }
+
+    // Act
+    let answers = [(); 2].map(|()| fake_host.wait_for(pending.next()).expect("an answer or a failure comes"));
+
+    // Assert
+    assert_eq!(answers, [Ok(output(request_id)), Ok(response(request_id))]);
+}
+
+/// Covers NUGET-031.
+#[test]
+fn take_output_when_the_host_runs_should_tell_that_one_batch_was_taken() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let pending = find_references(&client);
+    let mut host = host_with_request(&fake_host, pending.request_id());
+
+    // Act
+    client.take_output(pending.request_id());
+
+    // Assert
+    let message = host.receive();
+    let is_taken = matches!(
+        &message,
+        Some(MessageToHost::BuildOutputTakenNotification(BuildOutputTakenNotification { request_id, batch_count }))
+            if *request_id == pending.request_id() && batch_count.get() == 1
+    );
+    assert!(is_taken, "received: {message:?}");
 }

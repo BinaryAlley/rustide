@@ -590,6 +590,21 @@ impl SolutionService {
         true
     }
 
+    /// Takes in that the file of the project at `project` was just changed to reference other packages (NUGET-037). The language host reads that project, and
+    /// no other one, again. The language services load the solution again once the packages are restored (RESTORE-012). Nothing happens when the open solution
+    /// does not have the project, because it was opened meanwhile. Returns whether it has it.
+    pub fn change_packages(&mut self, project: &Path, context: &mut Context<'_, Self>) -> bool {
+        if self.session.as_ref().is_none_or(|session| session.project_state(project).is_none()) {
+            return false;
+        }
+        self.package_change_count += 1;
+        if let Some(client) = LanguageHost::client(context) {
+            self.read_again(project, &client, context);
+        }
+        context.notify();
+        true
+    }
+
     /// Has the language host behind `client` load the solution at `path` again for its language services, because Rustide has just changed what it is made
     /// from. When whoever is behind it may not have that done, it is put off until a person goes on (MCPOPTIONS-065).
     fn load_changed_workspace(&mut self, path: &Path, client: &LanguageHostClient, context: &mut Context<'_, Self>) {

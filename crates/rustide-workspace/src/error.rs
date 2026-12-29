@@ -1,8 +1,8 @@
 //! The [`WorkspaceError`], [`SolutionFileEditError`], [`ProjectAdditionError`], [`HostMessageError`], [`TextFileError`], [`FileEditsError`],
 //! [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`], [`RecentSolutionsFileError`], [`ProjectChoicesFileError`],
 //! [`BreakpointsFileError`], [`SharedBreakpointsFileError`],
-//! [`BreakpointSettingsError`], [`SolutionStateError`], [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`], [`DebugSessionError`],
-//! [`MemorySnapshotError`], [`MemorySessionError`] and [`MemoryQueryError`] types.
+//! [`BreakpointSettingsError`], [`SolutionStateError`], [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`],
+//! [`PackageReferencesError`], [`DebugSessionError`], [`MemorySnapshotError`], [`MemorySessionError`] and [`MemoryQueryError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -968,6 +968,65 @@ pub enum ProjectReferencesError {
     PathNotText {
         /// The name of that project.
         project: String,
+    },
+}
+
+/// Why the references to packages in a project file could not be changed (NUGET-057). The texts are the ones the user sees.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PackageReferencesError {
+    /// The text is not that of a project file.
+    #[error("{} cannot be read as a project file: {reason}.", name_of(path))]
+    NotAProject {
+        /// The project file.
+        path: PathBuf,
+        /// What is wrong with its text.
+        reason: String,
+    },
+    /// The file does not name the package.
+    #[error("{package} is not named in {} itself, but in a file that it imports. Change it there.", name_of(path))]
+    NotNamed {
+        /// The project file.
+        path: PathBuf,
+        /// The name of the package.
+        package: String,
+    },
+    /// The file names the package already, perhaps under a condition.
+    #[error("{} already has an entry for {package}. Change it there by hand.", name_of(path))]
+    AlreadyNamed {
+        /// The project file.
+        path: PathBuf,
+        /// The name of the package.
+        package: String,
+    },
+    /// The reference counts only under a condition.
+    #[error("{} references {package} under a condition, so it has to be changed there by hand.", name_of(path))]
+    Conditional {
+        /// The project file.
+        path: PathBuf,
+        /// The name of the package.
+        package: String,
+    },
+    /// There are several entries for the package, or its version is not written in the reference itself.
+    #[error("{} references {package} in several entries or without a version of its own, so it has to be changed there by hand.", name_of(path))]
+    NotSimple {
+        /// The project file.
+        path: PathBuf,
+        /// The name of the package.
+        package: String,
+    },
+    /// The reference allows several versions.
+    #[error("{} allows several versions of {package}, so the version has to be changed there by hand.", name_of(path))]
+    VersionRange {
+        /// The project file.
+        path: PathBuf,
+        /// The name of the package.
+        package: String,
+    },
+    /// The name or the version has characters that neither of them can have.
+    #[error("The name or the version of the package cannot be written into {}.", name_of(path))]
+    Unwritable {
+        /// The project file.
+        path: PathBuf,
     },
 }
 

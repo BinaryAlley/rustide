@@ -430,7 +430,7 @@ impl BuildService {
         record.begin();
         // What an agent writes while it waits is not accepted any more.
         build.waiting = Some(WaitingBuild { request, clearance, origin });
-        build.has_waited = self.restore.read(context).is_running();
+        build.has_waited = self.restore.read(context).is_busy();
         // Saving may have left a message of its own.
         self.show_status(true, context);
         context.notify();
@@ -443,7 +443,7 @@ impl BuildService {
     /// ends as failed, without a process (RESTORE-049).
     fn go_on_after_restore(&mut self, context: &mut Context<'_, Self>) {
         let restore = self.restore.read(context);
-        let (is_restoring, is_restored) = (restore.is_running(), restore.has_restored_everything(context));
+        let (is_restoring, is_restored) = (restore.is_busy(), restore.has_restored_everything(context));
         let Some(build) = self.current.as_mut().filter(|_| !is_restoring) else { return };
         let Some(waiting) = build.waiting.take().filter(|_| build.record.state() == BuildState::Running) else { return };
         let choice = if build.has_waited && is_restored { RestoreChoice::LeaveOut } else { waiting.request.restore };

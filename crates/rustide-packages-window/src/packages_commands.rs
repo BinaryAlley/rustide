@@ -8,12 +8,14 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, Com
 use rustide_user_interface::{AgentPermissions, CommandDispatcher, CommandHandler, MANAGE_PACKAGES};
 
 use crate::{
+    package_change_run::NOT_CHANGING,
     package_page::{DetailsPage, PackagePage},
     package_rows::PackageGroup,
     packages_permission::{ASK_PACKAGE_SOURCES, NEEDS_CHANGES, NEEDS_SOURCES},
-    packages_service::PackagesService,
+    packages_service::{NOT_OPEN, PackagesService},
     packages_view_commands::register_view_commands,
     packages_window::PackagesWindow,
+    planned_change::ChangeKind,
 };
 
 /// The icon of the commands and of the document.
@@ -48,16 +50,16 @@ pub(crate) const CHECK_UPDATE: CommandId = CommandId::new("packages.check-update
 /// The check box above the updates.
 pub(crate) const CHECK_ALL_UPDATES: CommandId = CommandId::new("packages.check-all-updates");
 
-/// The commands that do nothing yet (NUGET-030): they change the packages of the project.
-const CHANGES: [(CommandId, &str); 4] = [
-    (CommandId::new("packages.install"), "Install Package"),
-    (CommandId::new("packages.update"), "Update Package"),
-    (CommandId::new("packages.uninstall"), "Uninstall Package"),
-    (CommandId::new("packages.update-checked"), "Update Checked Packages"),
-];
+/// Cancels the change of the packages.
+const CANCEL_CHANGE: CommandId = CommandId::new("packages.cancel-change");
 
-/// Why a command cannot act on anything.
-const NOT_OPEN: &str = "No NuGet window is open.";
+/// The commands that change the packages of the project (NUGET-030).
+const CHANGES: [(CommandId, &str, ChangeKind); 4] = [
+    (CommandId::new("packages.install"), "Install Package", ChangeKind::Install),
+    (CommandId::new("packages.update"), "Update Package", ChangeKind::Update),
+    (CommandId::new("packages.uninstall"), "Uninstall Package", ChangeKind::Uninstall),
+    (CommandId::new("packages.update-checked"), "Update Checked Packages", ChangeKind::UpdateChecked),
+];
 
 /// Returns an argument of a command.
 const fn parameter(name: &'static str, description: &'static str) -> CommandParameter {
@@ -102,6 +104,9 @@ const VERSION_PARAMETERS: &[CommandParameter] = &[parameter("version", "One plai
 /// The input of [`SHOW_DETAILS`].
 const DETAILS_PARAMETERS: &[CommandParameter] = &[parameter("page", "readme, details or license. It has to be given.")];
 
+/// What the commands that change packages tell an agent about what follows.
+const CHANGE_RESULT_NOTE: &str = "\"Completed\" means that the change has begun. It goes on in the background: the state packages.window has isChanging while it runs, and in change how far it is or how it ended.";
+
 /// The most rows that can be in view at once. Each can load a picture.
 pub(crate) const MOST_ROWS_IN_VIEW: usize = 200;
 
@@ -122,11 +127,28 @@ pub(crate) fn register_commands(app: &mut App, service: &Entity<PackagesService>
     register_source_commands(app, service)?;
     register_details_commands(app, service)?;
     register_view_commands(app, service)?;
-    for (id, label) in CHANGES {
-        CommandDispatcher::register(app, Command::new(id, label).with_agent_access(NEEDS_CHANGES), None)?;
-    }
+    register_change_commands(app, service)?;
     let toggle_preview = Command::new(CommandId::new("packages.toggle-preview"), "Show Preview of Package Changes");
     CommandDispatcher::register(app, toggle_preview, None)
+}
+
+/// Registers the commands that change packages, and the one that cancels a change.
+fn register_change_commands(app: &mut App, service: &Entity<PackagesService>) -> Result<(), CommandError> {
+    for (id, label, kind) in CHANGES {
+        let changed = service.clone();
+        let change: CommandHandler = Rc::new(move |_, handler_app| {
+            let outcome = changed.update(handler_app, |this, context| this.change(kind, context));
+            // The reason can name a package that a person has found (NUGET-043).
+            outcome.map_err(|reason| CommandDispatcher::reason_for(handler_app, Guarded::new(reason, Some(&ASK_PACKAGE_SOURCES))))
+        });
+        register(app, Command::new(id, label).with_agent_access(NEEDS_CHANGES).with_result_note(CHANGE_RESULT_NOTE), change)?;
+    }
+    let cancel = acting(service, |this, _, context| this.cancel_change(context));
+    CommandDispatcher::register(app, Command::new(CANCEL_CHANGE, "Cancel Package Change"), Some(cancel))?;
+    let check = |check_app: &App| if PackagesService::check_open(check_app)?.is_changing() { Ok(()) } else { Err(NOT_CHANGING.to_owned()) };
+    CommandDispatcher::set_enablement(app, CANCEL_CHANGE, Rc::new(move |enabled_app| check(enabled_app).is_ok()));
+    CommandDispatcher::set_run_check(app, CANCEL_CHANGE, Rc::new(check));
+    Ok(())
 }
 
 /// Registers the commands for the pages and their lists.
@@ -153,6 +175,9 @@ fn register_list_commands(app: &mut App, service: &Entity<PackagesService>) -> R
         Ok(())
     });
     register(app, Command::new(SHOW_ROWS, "Show Rows of NuGet Window").with_parameters(ROWS_PARAMETERS), show_rows)?;
+    // It only tells what is in view, which the window goes on doing while its packages are changed.
+    CommandDispatcher::set_enablement(app, SHOW_ROWS, Rc::new(|enabled_app| PackagesService::check_open(enabled_app).is_ok()));
+    CommandDispatcher::set_run_check(app, SHOW_ROWS, Rc::new(|run_app| PackagesService::check_open(run_app).map(drop)));
     let toggle_group = acting(service, |this, arguments, context| {
         let group = PackageGroup::from_name(argument(arguments, "group")?).ok_or("group must be top-level or transitive.")?;
         this.toggle_group(group, CommandDispatcher::origin(context), context);
@@ -218,12 +243,12 @@ fn register_details_commands(app: &mut App, service: &Entity<PackagesService>) -
     register(app, Command::new(TOGGLE_OPTIONS, "Expand or Collapse Package Options"), toggle_options)
 }
 
-/// Registers `command`, whose controls are dimmed while no window is open.
+/// Registers `command`, whose controls are dimmed while no window is open, or while its packages are being changed.
 pub(crate) fn register(app: &mut App, command: Command, handler: CommandHandler) -> Result<(), CommandError> {
     let id = command.id;
     CommandDispatcher::register(app, command, Some(handler))?;
-    CommandDispatcher::set_enablement(app, id, Rc::new(|enabled_app| PackagesService::is_window_open(enabled_app)));
-    CommandDispatcher::set_run_check(app, id, Rc::new(|run_app| if PackagesService::is_window_open(run_app) { Ok(()) } else { Err(NOT_OPEN.to_owned()) }));
+    CommandDispatcher::set_enablement(app, id, Rc::new(|enabled_app| PackagesService::check_usable(enabled_app).is_ok()));
+    CommandDispatcher::set_run_check(app, id, Rc::new(PackagesService::check_usable));
     Ok(())
 }
 
