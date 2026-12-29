@@ -43,6 +43,9 @@ public sealed class PackageMessageCodecTests
     private const string PrepareWithOthers =
         """{"type":"preparePackageChangeRequest","body":{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","changes":[{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1,"otherProjects":[{"projectPath":"C:/Lake/Lake.csproj","changes":[{"kind":"uninstall","packageName":"Pond"}]}]}}""";
 
+    // The other project in PrepareWithOthers.
+    private const string LakeProject = """{"projectPath":"C:/Lake/Lake.csproj","changes":[{"kind":"uninstall","packageName":"Pond"}]}""";
+
     private static readonly PackageIdentity RiverPackage = new("River", "1.2.0");
 
     private static IEnumerable<(string Line, IMessageToHost Message)> Requests =>
@@ -249,6 +252,64 @@ public sealed class PackageMessageCodecTests
         // Assert
         Assert.Equal((isMessage, isMessage), (check is null, prepare is null));
         Assert.IsType<InvalidMessageException>(nothing);
+    }
+
+    /// <summary>Covers NUGET-065 and NUGET-098: how many other projects one request can name.</summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(10_000, true)]
+    [InlineData(10_001, false)]
+    public void DecodeMessageToHost_WhenThereAreManyOtherProjects_ShouldTakeTenThousand(int count, bool isMessage)
+    {
+        // Arrange
+        string others = string.Join(',', Enumerable.Range(0, count).Select(number => LakeProject.Replace("Lake.csproj", $"{number}.csproj", StringComparison.Ordinal)));
+        string line = PrepareWithOthers.Replace(LakeProject, others, StringComparison.Ordinal);
+
+        // Act
+        Exception? exception = Record.Exception(() => MessageCodec.DecodeMessageToHost(line));
+
+        // Assert
+        Assert.NotEqual(PrepareWithOthers, line);
+        Assert.Equal(isMessage, exception is null);
+        Assert.True(exception is null or InvalidMessageException, exception?.ToString());
+    }
+
+    /// <summary>
+    /// Covers NUGET-063, NUGET-065 and NUGET-098: another project has the rules of the project itself, a path and at least one change, at most a hundred, and
+    /// each package once.
+    /// </summary>
+    [Fact]
+    public void DecodeMessageToHost_WhenAnotherProjectIsMalformed_ShouldThrow()
+    {
+        // Arrange
+        const string Change = """{"kind":"uninstall","packageName":"Pond"}""";
+        const string Path = "\"projectPath\":\"C:/Lake/Lake.csproj\"";
+        string tooMany = string.Join(',', Enumerable.Range(0, 101).Select(number => $$"""{"kind":"uninstall","packageName":"P{{number}}"}"""));
+        string tooLong = "C:/" + string.Concat(Enumerable.Repeat("🌊", 32_765));
+        string[] malformed =
+        [
+            "null",
+            "\"C:/Lake/Lake.csproj\"",
+            $$"""{"changes":[{{Change}}]}""",
+            $$"""{"projectPath":null,"changes":[{{Change}}]}""",
+            $$"""{"projectPath":"{{tooLong}}","changes":[{{Change}}]}""",
+            $$"""{{{Path}}}""",
+            $$"""{{{Path}},"changes":null}""",
+            $$"""{{{Path}},"changes":[]}""",
+            $$"""{{{Path}},"changes":[null]}""",
+            $$"""{{{Path}},"changes":[{{Change}},{{Change.Replace("Pond", "pOND", StringComparison.Ordinal)}}]}""",
+            $$"""{{{Path}},"changes":[{{tooMany}}]}""",
+            $$"""{{{Path}},"changes":[{{Change}}],"extra":1}""",
+        ];
+
+        Assert.All(malformed, other =>
+        {
+            // Act
+            Exception? exception = Record.Exception(() => MessageCodec.DecodeMessageToHost(PrepareWithOthers.Replace(LakeProject, other, StringComparison.Ordinal)));
+
+            // Assert
+            Assert.IsType<InvalidMessageException>(exception);
+        });
     }
 
     private static PreparePackageChangeResponse Refusal(PackageChangeRefusal reason) => new(3, new PreparePackageChangeOutcome.Refused(reason));

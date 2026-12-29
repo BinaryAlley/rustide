@@ -78,6 +78,27 @@ public sealed class CentralPackageChangesTests(CentralPackageChangesTests.Centra
         Assert.Equal(["River >2.0.0 net11.0", "Water >2.0.0 net11.0"], report.Effects);
     }
 
+    /// <summary>
+    /// Covers NUGET-069 and NUGET-098: other projects that the notes do not know change nothing, wherever their paths lead and however many there are. Nothing is
+    /// written there either.
+    /// </summary>
+    [Fact]
+    public async Task Update_WhenTheOtherProjectsAreUnknown_ShouldBeTriedOutAsWithoutThem()
+    {
+        // Arrange
+        string[] hostile = ["nowhere/Own.csproj", "Own/../../Own.csproj", "Own/Own.csproj/Own.csproj", "Own\u202E/Own.csproj", "Own\"\n/Own.csproj", "Own\0/Own.csproj"];
+        string[] many = [.. Enumerable.Range(0, 10_000).Select(number => $"many/{number}.csproj")];
+
+        foreach (string[] others in new[] { hostile, many })
+        {
+            // Act
+            PackageChangeReport report = await projects.UpdateWithUnknownAsync("Lower", others, "River", "2.0.0");
+
+            // Assert
+            Assert.Equal(["River 1.2.0>2.0.0 net11.0", "Water 1.0.0>2.0.0 net11.0"], report.Effects);
+        }
+    }
+
     /// <summary>Projects under one central file, which has River 1.2.0 and Pond 1.0.0, restored once for all tests.</summary>
     public sealed class CentralProjects : IAsyncLifetime
     {
@@ -139,6 +160,24 @@ public sealed class CentralPackageChangesTests(CentralPackageChangesTests.Centra
             PackageRequest request = PackageRequest.Change(PathOf(project), _places.Solution.PathOf($"{project}/obj"), [$"update {package}/{version}"]);
             JsonObject change = new() { ["kind"] = "update", ["package"] = new JsonObject { ["name"] = package, ["version"] = version } };
             request.Fields["otherProjects"] = new JsonArray(new JsonObject { ["projectPath"] = PathOf(other), ["changes"] = new JsonArray(change) });
+            return await AskAsync(request);
+        }
+
+        /// <summary>Tries an update out on a project, while the same change uninstalls the package from projects that do not exist.</summary>
+        /// <param name="others">The paths of these projects, below the folder of the solution.</param>
+        internal async Task<PackageChangeReport> UpdateWithUnknownAsync(string project, string[] others, string package, string version)
+        {
+            PackageRequest request = PackageRequest.Change(PathOf(project), _places.Solution.PathOf($"{project}/obj"), [$"update {package}/{version}"]);
+            string folder = _places.Solution.PathOf("");
+            JsonNode[] unknown =
+            [
+                .. others.Select(other => new JsonObject
+                {
+                    ["projectPath"] = $"{folder}/{other}",
+                    ["changes"] = new JsonArray(new JsonObject { ["kind"] = "uninstall", ["packageName"] = package }),
+                }),
+            ];
+            request.Fields["otherProjects"] = new JsonArray(unknown);
             return await AskAsync(request);
         }
 
