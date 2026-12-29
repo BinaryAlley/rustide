@@ -82,6 +82,8 @@ internal static class MessageCodec
             ReadPackageTextResponse => ("readPackageTextResponse", ProtocolJsonContext.Default.ReadPackageTextResponse),
             ReadPackageIconResponse => ("readPackageIconResponse", ProtocolJsonContext.Default.ReadPackageIconResponse),
             PreparePackageChangeResponse => ("preparePackageChangeResponse", ProtocolJsonContext.Default.PreparePackageChangeResponse),
+            DumpReadProgressNotification => ("dumpReadProgressNotification", ProtocolJsonContext.Default.DumpReadProgressNotification),
+            ReadDumpResponse => ("readDumpResponse", ProtocolJsonContext.Default.ReadDumpResponse),
             _ => throw new ArgumentException($"{message.GetType()} is not a message of the protocol.", nameof(message)),
         };
         ArrayBufferWriter<byte> buffer = new();
@@ -156,6 +158,7 @@ internal static class MessageCodec
                 "readPackageTextRequest" => body.Deserialize(ProtocolJsonContext.Default.ReadPackageTextRequest),
                 "readPackageIconRequest" => body.Deserialize(ProtocolJsonContext.Default.ReadPackageIconRequest),
                 "preparePackageChangeRequest" => body.Deserialize(ProtocolJsonContext.Default.PreparePackageChangeRequest),
+                "readDumpRequest" => body.Deserialize(ProtocolJsonContext.Default.ReadDumpRequest),
                 _ => throw new InvalidMessageException($"unknown message type `{messageType}`"),
             };
             // The JSON reader checks that fields are not null, but not the elements of lists.
@@ -230,6 +233,7 @@ internal static class MessageCodec
                 }
             }
             (message as ProjectPropertiesRequest)?.Check();
+            (message as ReadDumpRequest)?.Check();
             ProjectRequestCheck.Check(message);
             PackageRequestCheck.Check(message);
             return message ?? throw new InvalidMessageException("the field `body` is null");

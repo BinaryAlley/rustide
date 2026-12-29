@@ -64,6 +64,8 @@ pub fn read_host_ready(reader: &mut dyn BufRead) -> Result<(), HostMessageError>
         | MessageFromHost::ReadPackageTextResponse(_)
         | MessageFromHost::ReadPackageIconResponse(_)
         | MessageFromHost::PreparePackageChangeResponse(_)
+        | MessageFromHost::DumpReadProgressNotification(_)
+        | MessageFromHost::ReadDumpResponse(_)
         | MessageFromHost::CreateProjectResponse(_) => Err(HostMessageError::NotReady),
     }
 }

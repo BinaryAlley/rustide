@@ -268,4 +268,10 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(PackageChange.Install), TypeInfoPropertyName = "PackageChangeInstall")]
 [JsonSerializable(typeof(PackageChange.Update), TypeInfoPropertyName = "PackageChangeUpdate")]
 [JsonSerializable(typeof(PackageChange.Uninstall), TypeInfoPropertyName = "PackageChangeUninstall")]
+[JsonSerializable(typeof(ReadDumpRequest))]
+[JsonSerializable(typeof(DumpReadProgressNotification))]
+[JsonSerializable(typeof(ReadDumpResponse))]
+[JsonSerializable(typeof(ReadDumpOutcome.Read), TypeInfoPropertyName = "ReadDumpRead")]
+[JsonSerializable(typeof(ReadDumpOutcome.Refused), TypeInfoPropertyName = "ReadDumpRefused")]
+[JsonSerializable(typeof(ReadDumpOutcome.Cancelled), TypeInfoPropertyName = "ReadDumpCancelled")]
 internal sealed partial class ProtocolJsonContext : JsonSerializerContext;
