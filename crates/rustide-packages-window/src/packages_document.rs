@@ -375,7 +375,7 @@ impl Render for PackagesDocument {
             .child(self.render_pages(&theme, window, context))
             .child(self.render_controls(&theme, window, context))
             .child(line(context))
-            .child(div().flex_1().min_h_0().child(split))
+            .child(div().flex_1().min_h_0().flex().flex_col().child(split))
             .children(self.open_list.as_ref().map(|(popup, _)| popup.clone()))
             .children(cover)
     }

@@ -61,6 +61,24 @@ fn render_when_a_window_opens_should_put_the_parts_in_their_places() {
     assert!(second.bottom() < note.top());
 }
 
+/// Covers NUGET-005 and NUGET-009: the list has the height of the window, however many rows it has, and the note stands at its bottom.
+#[test]
+fn render_when_the_rows_need_less_or_more_than_the_window_should_give_the_list_its_height() {
+    for height in [1_000.0, 420.0] {
+        // Arrange
+        let (shell, mut window) = drawn(ShopHost::default()).expect("the window opens");
+
+        // Act
+        window.simulate_resize(size(px(1_600.0), px(height)));
+        draw(&shell, &mut window);
+
+        // Assert
+        let [whole, list, note] = ["packages", "packages-list", "packages-license-note"].map(|selector| part(&mut window, selector).expect(selector));
+        assert!((f32::from(list.bottom()) - f32::from(whole.bottom())).abs() < 1.0, "the list ends with the window of height {height}: {list:?} in {whole:?}");
+        assert!((f32::from(note.bottom()) - f32::from(list.bottom())).abs() < 1.0, "the note ends with the list at height {height}: {note:?} in {list:?}");
+    }
+}
+
 /// Covers NUGET-004 and NUGET-013: what is wrong with a package shows at its row and at the page name, and the updates are counted.
 #[test]
 fn render_when_a_package_is_deprecated_should_mark_the_row_and_the_page() {
