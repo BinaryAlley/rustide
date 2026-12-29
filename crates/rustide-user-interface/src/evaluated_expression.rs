@@ -62,6 +62,11 @@ pub enum ExpressionEnd {
     OnlyRead,
     /// It was evaluated without a value: it has thrown, took too long, broke the session, or the debugger refused.
     Failed(ExpressionFailure),
+    /// An agent asked for it, and may not run programs any more now that its turn has come (MCPOPTIONS-041). Nothing was asked.
+    Forbidden {
+        /// What the agent is told.
+        reason: String,
+    },
     /// It was withdrawn before anything of it had run.
     Withdrawn,
     /// The program was let run on before the answer was there.
@@ -76,6 +81,7 @@ impl ExpressionEnd {
         let sentence = match self {
             Self::Value(_) | Self::OnlyRead | Self::Withdrawn | Self::RanOn | Self::SessionEnded => return None,
             Self::Wrong { message, .. } => message,
+            Self::Forbidden { reason } => reason,
             Self::Failed(failure) => return Some(failure.sentence()),
             Self::NoValue => "This has run and has no value.",
             Self::NeedsLanguageService => "The language service is needed for this and does not answer yet.",

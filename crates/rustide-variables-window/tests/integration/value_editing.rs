@@ -3,28 +3,15 @@
 
 use gpui::{MouseButton, VisualTestContext};
 use rustide_commands::CommandOutcome;
-use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
+use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
 use rustide_host_protocol::ExpressionSymbol;
 use rustide_user_interface::{READ_PROGRAM_OUTPUT, RUN_PROGRAMS, StatusMessage};
 use serde_json::{Value, json};
 
 use crate::{
-    variables_shell::{LOCALS, VariablesShell, plain, press_on, text_in, with_members},
-    watch_shell::{WATCH, WatchShell, count_of, press_keys, run_as_agent, type_text},
+    variables_shell::{LOCALS, VariablesShell, plain, press_on, with_members},
+    watch_shell::{WATCH, WatchShell, box_in, count_of, press_keys, question, run_as_agent, set_in, type_text},
 };
-
-/// Returns the text in the text box of the window with the state `state`, or `None` without a box.
-fn box_in(watched: &WatchShell, state: &str) -> Option<String> {
-    let shown = watched.shell.state(state);
-    let text_box = shown.get("textBox").filter(|text_box| text_box.is_object())?;
-    (text_box.get("column") == Some(&json!("value"))).then(|| text_in(text_box, "text"))
-}
-
-/// Returns what was set in `program`, in order.
-fn set_in(program: &FakeDebuggedProgram) -> Vec<(String, String)> {
-    let set = |request| if let AdapterRequest::SetExpression { expression, value, .. } = request { Some((expression, value)) } else { None };
-    program.requests().into_iter().filter_map(set).collect()
-}
 
 /// Returns `texts` as what was set.
 fn pairs(texts: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -65,12 +52,6 @@ fn show_locals(watched: &mut WatchShell) -> VisualTestContext {
     let mut window = watched.shell.open_window();
     press_on(&mut window, "locals-row-0", MouseButton::Left, 1);
     window
-}
-
-/// Returns whether the question about a value that was not set is open, with its text.
-fn question(watched: &WatchShell) -> Option<String> {
-    let asked = watched.shell.state("shell.question");
-    (asked.get("kind") == Some(&json!("variables.value-not-set"))).then(|| text_in(&asked, "question"))
 }
 
 /// Gives `answer` to the open question.

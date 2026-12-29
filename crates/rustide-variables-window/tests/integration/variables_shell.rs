@@ -7,17 +7,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext, px, size};
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use gpui::{App, AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext, px, size};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_debug_adapter::{
     AdapterRequest, LaunchRequest,
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DebugService, DebugServiceError, DebugStart, DockingService, DocumentWell, MainWindow, Setting, SettingsRegistry,
-    SolutionService, StatePart, StateRegistry, StatusMessage, fixtures::expect_other_threads, install_key_bindings, register_docking_commands,
-    register_shell_commands, register_shell_states,
+    ActiveTheme, AgentConnections, CommandDispatcher, DebugService, DebugServiceError, DebugStart, DockingService, DocumentWell, MainWindow,
+    READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage,
+    fixtures::{expect_other_threads, switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
+    install_key_bindings, register_docking_commands, register_shell_commands, register_shell_states,
 };
 use rustide_variables_window::register_variables_windows;
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
@@ -31,6 +32,12 @@ pub(crate) const LOCALS: &str = "debug.locals";
 
 /// The state of the window Autos.
 pub(crate) const AUTOS: &str = "debug.autos";
+
+/// The connection of [`AGENT`].
+pub(crate) const CONNECTION: AgentConnectionId = AgentConnectionId::new(7);
+
+/// The agent of the tests about what agents may do.
+pub(crate) const AGENT: CommandOrigin = CommandOrigin::Agent(Some(CONNECTION));
 
 /// The shell with the windows.
 pub(crate) struct VariablesShell {
@@ -162,6 +169,53 @@ impl VariablesShell {
         outcome
     }
 
+    /// Lets the agent [`AGENT`] connect, with MCP on and exactly the permissions called `permitted` switched on by the user. They stay on for what a command
+    /// leaves for later, until the test switches them off.
+    pub(crate) fn connect_agent(&self, permitted: &[&str]) {
+        self.context.update(|app| {
+            switch_mcp(app, true);
+            AgentConnections::connect(app, CONNECTION);
+        });
+        self.permit(permitted);
+    }
+
+    /// Has exactly the permissions called `permitted`, of those that the variables windows need, switched on by the user.
+    pub(crate) fn permit(&self, permitted: &[&str]) {
+        self.context.update(|app| {
+            switch_agent_permissions_off(app, &[READ_PROGRAM_OUTPUT.name, RUN_PROGRAMS.name, READ_THE_CLIPBOARD.name]);
+            switch_agent_permissions_on(app, permitted);
+        });
+        self.context.run_until_parked();
+    }
+
+    /// Runs the command `id` with the arguments `pairs` as [`AGENT`], and lets everything it started come to its end.
+    pub(crate) fn run_for_agent(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        self.run_for_agent_while(id, pairs, |_| {})
+    }
+
+    /// Does what [`Self::run_for_agent`] does, with `meanwhile` before anything that the command has left for later goes on.
+    pub(crate) fn run_for_agent_while(&self, id: &'static str, pairs: &[(&str, &str)], meanwhile: impl FnOnce(&mut App)) -> CommandOutcome {
+        let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+        let outcome = self.context.update(|app| {
+            let outcome = CommandDispatcher::run_for(app, AGENT, |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app));
+            meanwhile(app);
+            outcome
+        });
+        self.context.run_until_parked();
+        outcome
+    }
+
+    /// Returns the state `state` as [`AGENT`] reads it, or null when it is not registered.
+    pub(crate) fn state_for_agent(&self, state: &str) -> Value {
+        self.context.update(|app| CommandDispatcher::run_for(app, AGENT, |agent_app| StateRegistry::read(agent_app, state))).unwrap_or_default()
+    }
+
+    /// Returns every registered state as [`AGENT`] reads it, by its id.
+    pub(crate) fn states_for_agent(&self) -> BTreeMap<&'static str, String> {
+        let ids: Vec<&'static str> = self.context.read(|app| StateRegistry::states(app).into_iter().map(|(id, _)| id).collect());
+        ids.into_iter().map(|id| (id, self.state_for_agent(id).to_string())).collect()
+    }
+
     /// Runs the command `id` with the arguments `pairs` `count` times before anything that it started goes on.
     pub(crate) fn run_together(&self, id: &'static str, pairs: &[(&str, &str)], count: usize) -> Vec<CommandOutcome> {
         let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
@@ -179,14 +233,7 @@ impl VariablesShell {
 
     /// Returns why the command `id` with the arguments `pairs` was refused, or an empty text when it was not.
     pub(crate) fn refusal(&self, id: &'static str, pairs: &[(&str, &str)]) -> String {
-        match self.run(id, pairs) {
-            CommandOutcome::Failed { message } => message,
-            CommandOutcome::Completed
-            | CommandOutcome::Started { .. }
-            | CommandOutcome::Asked { .. }
-            | CommandOutcome::NotImplemented { .. }
-            | CommandOutcome::Unknown => String::new(),
-        }
+        failure(&self.run(id, pairs))
     }
 
     /// Returns the state `state`, or null when it is not registered.
@@ -265,6 +312,18 @@ impl VariablesShell {
         window.update(|opened, _| opened.activate_window());
         window.run_until_parked();
         window
+    }
+}
+
+/// Returns why the command with `outcome` was refused, or an empty text when it was not.
+pub(crate) fn failure(outcome: &CommandOutcome) -> String {
+    match outcome {
+        CommandOutcome::Failed { message } => message.clone(),
+        CommandOutcome::Completed
+        | CommandOutcome::Started { .. }
+        | CommandOutcome::Asked { .. }
+        | CommandOutcome::NotImplemented { .. }
+        | CommandOutcome::Unknown => String::new(),
     }
 }
 

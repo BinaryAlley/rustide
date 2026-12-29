@@ -7,7 +7,9 @@ use rustide_commands::{Command, CommandError, CommandId, MenuItem};
 use rustide_editor::{StructureProvider, place_at_hand};
 use rustide_editor_view::EDITOR_WATCH_ROWS;
 use rustide_text::{ByteOffset, TextSnapshot};
-use rustide_user_interface::{CommandDispatcher, DebugPhase, DebugService, RegistrationError, StatusMessage, register_menu_group_rows, show_tool_window};
+use rustide_user_interface::{
+    AgentPermissions, CommandDispatcher, DebugPhase, DebugService, RUN_PROGRAMS, RegistrationError, StatusMessage, register_menu_group_rows, show_tool_window,
+};
 use rustide_workspace::LONGEST_WATCH;
 
 use crate::{variables_service::VariablesService, watch_commands::RUNS_PROGRAM, watch_number::WatchNumber};
@@ -80,11 +82,13 @@ fn add_from_editor(service: &Entity<VariablesService>, app: &mut App) -> Result<
         let range = provider.expression_at(&snapshot, start)?;
         snapshot.text_in(range).ok().map(Cow::into_owned)
     });
-    let adding = service.clone();
+    let (adding, origin) = (service.clone(), CommandDispatcher::origin(app));
     app.spawn(async move |task_app| {
         let expression = finding.await.unwrap_or(word);
         task_app.update(|added_app| {
-            if let Err(reason) = add_and_show(&adding, &expression, added_app) {
+            let allowed = AgentPermissions::check_going_on_for(added_app, origin, &[&RUN_PROGRAMS]);
+            let added = allowed.and_then(|()| CommandDispatcher::run_for(added_app, origin, |origin_app| add_and_show(&adding, &expression, origin_app)));
+            if let Err(reason) = added {
                 StatusMessage::set(added_app, reason);
             }
         });

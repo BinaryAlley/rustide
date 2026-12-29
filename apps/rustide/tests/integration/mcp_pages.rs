@@ -5,8 +5,11 @@
 use std::{collections::BTreeSet, fs, rc::Rc};
 
 use gpui::{App, Modifiers, VisualTestContext, px, size};
-use rustide_commands::{AgentAccess, Command, CommandAvailability, CommandId, CommandOutcome, PermissionNeed};
-use rustide_user_interface::{CommandDispatcher, GroupPlace, PUSH, QuestionService, StatusBarGroup, StatusBarItem, StatusBarSide, register_status_bar_group};
+use rustide_commands::{AgentAccess, AgentPermission, Command, CommandAvailability, CommandId, CommandOutcome, PermissionNeed};
+use rustide_user_interface::{
+    AgentPermissionEntry, AgentPermissions, CommandDispatcher, GroupPlace, PUSH, QuestionService, StatusBarGroup, StatusBarItem, StatusBarSide,
+    register_status_bar_group,
+};
 use serde_json::{Value, json};
 
 use crate::mcp_shell::{DANGEROUS_ACTIONS, ENABLED, GENERAL, Home, McpShell, PERMISSIONS, Permission, refused_for, settings_with, text};
@@ -28,6 +31,9 @@ const IS_ON: &str = "MCP is on: AI agents can work in Rustide.\nNo agent is conn
 
 /// The permission of the Containers window that keeps agents from reading something and that no command names (CONTAINERS-100, CONTAINERS-103).
 const READING: &str = "Read Container Contents";
+
+/// A permission of a feature that Rustide does not have, so that no command needs it before a test registers one.
+const SEND_MAIL: AgentPermission = AgentPermission { name: "Send Mail", description: "Agents may send the mail that the feature of a test has written." };
 
 /// Something that the user does in the window of the question.
 type Leaving = fn(&mut VisualTestContext);
@@ -247,27 +253,25 @@ fn options_window_when_a_permission_is_needed_only_for_reading_should_let_the_us
 fn options_window_when_a_command_needs_a_red_permission_should_turn_it_into_an_ordinary_one() {
     // Arrange
     let shell = McpShell::new(&json!({ ENABLED: true })).expect("the app starts");
-    let red = PERMISSIONS.iter().find(|permission| !needed(&shell).contains(&permission.name)).expect("a permission is not needed yet");
+    let entry = AgentPermissionEntry { permission: SEND_MAIL, group: "Mail", place: GroupPlace::new(100), setting: "mcp.allow-send-mail", risk: "send mail" };
+    shell.context.update(|app| AgentPermissions::register(app, entry)).expect("the permission is new");
     shell.open_at(DANGEROUS_ACTIONS);
     shell.run("options.accept", &[]);
     shell.open_at(DANGEROUS_ACTIONS);
-    let before = shell.item("label", red.name);
-    let registered = shell.context.read(CommandDispatcher::permissions);
-    let permission = registered.into_iter().find(|permission| permission.name == red.name).expect("the permission is in the list");
-    let needs: &'static [PermissionNeed] = Box::leak(Box::new([PermissionNeed::Always(Box::leak(Box::new(permission)))]));
+    let before = shell.item("label", SEND_MAIL.name);
 
     // Act
-    let command = Command::new(CommandId::new("test.first"), "First").with_agent_access(AgentAccess::NeedsPermissions(needs));
+    let command = Command::new(CommandId::new("test.first"), "First").with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&SEND_MAIL)]));
     shell.context.update(|app| CommandDispatcher::register(app, command, Some(Rc::new(|_, _| Ok(()))))).expect("the id is new");
     shell.run("options.cancel", &[]);
     shell.open_at(DANGEROUS_ACTIONS);
 
     // Assert
-    let after = shell.item("label", red.name);
+    let after = shell.item("label", SEND_MAIL.name);
     let fields = |item: &Value| ["isEnabled", "isImplemented", "isNew"].map(|field| item.get(field).and_then(Value::as_bool).unwrap_or(false));
     assert_eq!((fields(&before), fields(&after)), ([false, false, false], [true, true, true]));
-    assert_eq!((text(&after, "description"), after.get("value")), (red.description, Some(&json!(false))));
-    for name in needed(&shell).into_iter().filter(|name| *name != red.name) {
+    assert_eq!((text(&after, "description"), after.get("value")), (SEND_MAIL.description, Some(&json!(false))));
+    for name in needed(&shell) {
         assert_eq!(shell.item("label", name).get("isNew"), None, "{name} was seen before");
     }
 }

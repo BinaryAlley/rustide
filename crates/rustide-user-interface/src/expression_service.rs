@@ -14,14 +14,15 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity};
+use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{EvaluationPart, EvaluationStep, ExpressionConstruct, ReadExpressionOutcome, Utf16Offset};
 use rustide_language::LanguageServiceError;
 use rustide_text::{ByteOffset, TextBuffer};
 use rustide_workspace::{ExpressionFailure, FinishedPlan, PlanAnswer, in_one_line};
 
 use crate::{
-    DebugService, DebugServiceError, DebuggedVariables, EvaluatedExpression, ExpressionEnd, ExpressionFacts, ExpressionReader, ExpressionReaders,
-    ExpressionToRead, LanguageKnowledge, PausedCall, PlainSyntax, expression_readings::ExpressionReadings,
+    AgentPermissions, DebugService, DebugServiceError, DebuggedVariables, EvaluatedExpression, ExpressionEnd, ExpressionFacts, ExpressionReader,
+    ExpressionReaders, ExpressionToRead, LanguageKnowledge, PausedCall, PlainSyntax, RUN_PROGRAMS, SettingsRegistry, expression_readings::ExpressionReadings,
 };
 
 /// How long the language service may take before the expression goes to the debugger without it (EXPREAD-004).
@@ -59,6 +60,8 @@ pub struct ExpressionRequest {
     pub value: Option<String>,
     /// What to do when the expression has effects.
     pub effects: EffectsRule,
+    /// Who asked for it. What an agent asked for is checked again right before it runs (MCPOPTIONS-041).
+    pub origin: CommandOrigin,
 }
 
 /// Says that what the language service knows is something else now, or that it answers again: what [`ExpressionService`] told before can be read anew, and what
@@ -79,6 +82,8 @@ pub struct ExpressionNeed(#[expect(dead_code, reason = "that it exists says ever
 /// - Expressions are evaluated in the order in which they were read, which need not be that in which they were asked for. Whoever needs an order asks for the
 ///   next one when the one before has ended.
 /// - [`ExpressionService::withdraw`] gives one up of which nothing has run yet. A Continue, a step and the end of the session end all that are left.
+/// - What an agent asked for runs only when it may run programs at the moment in which its turn comes, and ends as [`ExpressionEnd::Forbidden`] otherwise. What
+///   has begun by then goes on (MCPOPTIONS-041).
 /// - The text goes to nobody but the language and, when the syntax allows it and the language does not answer, the debugger. No plan is told, only
 ///   [`ExpressionFacts`] and the end (EXPREAD-002).
 /// - After something that can have changed the program, the subscribers of the [`DebugService`] get [`DebuggedVariables::Outdated`].
@@ -106,7 +111,7 @@ pub struct ExpressionService {
     /// How often the knowledge of the language services had changed when it was looked at last, and whether they lacked the solution then.
     knowledge: (u64, bool),
     /// What keeps the service told.
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 5],
 }
 
 /// An expression that has not ended yet.
@@ -122,6 +127,8 @@ struct OpenExpression {
     facts: Option<ExpressionFacts>,
     /// The reading that is under way; `None` once the debugger has the plan.
     reading: Option<Task<()>>,
+    /// Why it does not run any more, when it was withdrawn because an agent that asked for it may not run programs any more.
+    refusal: Option<String>,
 }
 
 impl EventEmitter<EvaluatedExpression> for ExpressionService {}
@@ -140,6 +147,8 @@ impl ExpressionService {
                 context.subscribe(&debug, |this: &mut Self, _, finished: &FinishedPlan, event_context| this.take_answer(finished, event_context)),
                 context.observe(&debug, |this, _, observer_context| this.follow_pause(observer_context)),
                 context.observe_global::<LanguageKnowledge>(Self::follow_knowledge),
+                context.observe_global::<SettingsRegistry>(Self::follow_permissions),
+                context.observe_global::<AgentPermissions>(Self::follow_permissions),
             ];
             Self {
                 debug,
@@ -181,7 +190,7 @@ impl ExpressionService {
             expression: request.expression.clone(),
             value: request.value.clone(),
         });
-        self.open.insert(number, OpenExpression { call, request, reader, facts: None, reading: None });
+        self.open.insert(number, OpenExpression { call, request, reader, facts: None, reading: None, refusal: None });
         match asked {
             _ if has_long_text => {
                 let words = format!("An expression and a value can have at most {LONGEST_EXPRESSION} characters each.");
@@ -372,7 +381,10 @@ impl ExpressionService {
     fn run(&mut self, number: u64, plan: EvaluationStep, context: &mut Context<'_, Self>) {
         let Some(open) = self.open.get_mut(&number) else { return };
         open.reading = None;
-        let call = open.call;
+        let (call, origin) = (open.call, open.request.origin);
+        if let Err(reason) = AgentPermissions::check_going_on_for(context, origin, &[&RUN_PROGRAMS]) {
+            return self.end(number, ExpressionEnd::Forbidden { reason }, context);
+        }
         let taken = self.debug.update(context, |debug, debug_context| debug.evaluate_plan(call, number, plan, debug_context));
         if taken.is_err() {
             let end = self.end_of_pause(call, context).unwrap_or(ExpressionEnd::RanOn);
@@ -396,11 +408,31 @@ impl ExpressionService {
     /// Ends the expression `number` with `end`, unless it has ended already.
     fn end(&mut self, number: u64, end: ExpressionEnd, context: &mut Context<'_, Self>) {
         let Some(open) = self.open.remove(&number) else { return };
+        let end = match (end, open.refusal) {
+            (ExpressionEnd::Withdrawn, Some(reason)) => ExpressionEnd::Forbidden { reason },
+            (other, _) => other,
+        };
         let can_have_changed = open.request.value.is_some() || open.facts.as_ref().is_some_and(|facts| facts.has_effects);
         let is_outdated = can_have_changed && end.has_run();
         context.emit(EvaluatedExpression { number, facts: open.facts, end });
         if is_outdated {
             self.debug.update(context, |_, debug_context| debug_context.emit(DebuggedVariables::Outdated));
+        }
+    }
+
+    /// Takes back from the debugger what agents asked for and may not have run any more, as far as it still waits there behind something else
+    /// (MCPOPTIONS-041). What the language still reads is checked when it is to run.
+    fn follow_permissions(&mut self, context: &mut Context<'_, Self>) {
+        let mut refused = Vec::new();
+        for (number, open) in self.open.iter_mut().filter(|(_, open)| open.reading.is_none()) {
+            if let Err(reason) = AgentPermissions::check_going_on_for(context, open.request.origin, &[&RUN_PROGRAMS]) {
+                open.refusal = Some(reason);
+                refused.push(*number);
+            }
+        }
+        refused.sort_unstable();
+        for number in refused {
+            self.withdraw(number, context);
         }
     }
 

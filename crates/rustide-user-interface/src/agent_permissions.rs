@@ -209,7 +209,16 @@ impl AgentPermissions {
     ///
     /// Returns what the agent is told.
     pub fn check_going_on(app: &App, needs: &[&'static AgentPermission]) -> Result<(), String> {
-        if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) { Self::check_waiting(app, needs) } else { Ok(()) }
+        Self::check_going_on_for(app, CommandDispatcher::origin(app), needs)
+    }
+
+    /// Does what [`Self::check_going_on`] does for `origin`, who asked for something that has waited since.
+    ///
+    /// # Errors
+    ///
+    /// Returns what the agent is told.
+    pub fn check_going_on_for(app: &App, origin: CommandOrigin, needs: &[&'static AgentPermission]) -> Result<(), String> {
+        if matches!(origin, CommandOrigin::Agent(_)) { Self::check_waiting(app, needs) } else { Ok(()) }
     }
 
     /// Checks whether whoever asks right now may read what is kept from agents while `permission` is off. Only an agent may not, so a person is never affected.
