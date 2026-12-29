@@ -302,3 +302,21 @@ fn margin_when_a_line_has_a_bookmark_should_show_its_icon() {
     assert!(marked > without, "the scroll bar shows no mark: {without} and {marked}");
     assert_eq!(removed, without);
 }
+
+/// Covers BOOKMARK-023: when the file has fewer lines by now, the caret goes to its end.
+#[test]
+fn go_to_when_the_file_has_become_shorter_should_go_to_its_end() {
+    // Arrange
+    let shell = BookmarksShell::new().expect("the shell sets up");
+    shell.set("Cart.cs", &[8]);
+    let shorter = "class Cart\n{ }";
+    shell.files.write("Shop/Cart.cs", shorter);
+
+    // Act
+    let outcome = shell.run("edit.next-bookmark", &[]);
+
+    // Assert
+    let documents = shell.state("shell.documents");
+    assert_eq!((outcome, shell.caret()), (CommandOutcome::Completed, Some(("Cart.cs".to_owned(), 2))));
+    assert_eq!(documents.pointer("/documents/0/state/selection/head").and_then(|head| head.as_u64()), u64::try_from(shorter.len()).ok(), "{documents}");
+}

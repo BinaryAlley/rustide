@@ -121,6 +121,24 @@ fn show_imported_usings_when_an_agent_hides_them_should_tell_it_in_the_state() {
     assert_eq!(names(&shell), [json!("River.Water")]);
 }
 
+/// Covers PROJPROP-043 and PROJPROP-050: an agent needs no permission for a using, so nothing that the evaluation of the project would work out gets in as one.
+#[test]
+fn add_using_when_an_agent_gives_an_expression_should_write_nothing() {
+    // Arrange
+    let shell = PropertiesShell::with_page(GATE).expect("the page opens");
+    let expression = "$([System.IO.File]::ReadAllText('secret.txt'))";
+    let cases: [&[(&str, &str)]; 4] =
+        [&[("using", expression)], &[("using", "@(Compile)")], &[("using", "River\" Condition=\"true")], &[("using", "River.Water"), ("alias", expression)]];
+    for arguments in cases {
+        // Act
+        let outcome = shell.run_as(CommandOrigin::Agent(None), &[], (ADD, arguments));
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "case: {arguments:?}: {outcome:?}");
+        assert_eq!(shell.gate(), GATE, "case: {arguments:?}");
+    }
+}
+
 /// Covers PROJPROP-041 and PROJPROP-043: the row with the table has no value of its own.
 #[test]
 fn set_when_the_row_is_the_table_should_refuse() {

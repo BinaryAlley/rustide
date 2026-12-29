@@ -817,3 +817,26 @@ fn second_toolbar_row_when_the_toolbar_debug_is_hidden_should_be_gone() {
     // Assert
     assert_eq!((hidden, boxes(shell, "label").len()), (json!([]), 3));
 }
+
+/// Covers DEBUGRUN-159 and DEBUGRUN-180: Stop Debugging while the launch settings of the second project are being read gives that start up too.
+#[test]
+fn stop_debugging_when_launch_settings_are_being_read_should_give_the_start_up() {
+    // Arrange
+    let several = SeveralPrograms::new().expect("the shell can be set up");
+    let shell = &several.debugging.shell;
+    several.begin(START).expect("the build succeeds");
+    // The settings of the second are read from the moment on in which the first one runs.
+    let is_reading = shell.wait_step_by_step(|waiting| of_starts(waiting, "state") == ["running", "starting"]);
+
+    // Act
+    let outcome = shell.run(STOP_DEBUGGING);
+    shell.settle();
+
+    // Assert
+    assert!(is_reading, "{}", shell.state("debug.starts"));
+    assert_eq!((outcome, several.zeta_adapter.start_count()), (CommandOutcome::Completed, 0));
+    assert_eq!(of_starts(shell, "state"), ["ended", "notStarted"], "{}", shell.state("debug.starts"));
+    let reasons = of_starts(shell, "reason");
+    assert!(reasons.get(1).and_then(Value::as_str).is_some_and(|reason| reason.contains("stopped")), "{reasons:?}");
+    assert_eq!((several.processes(), several.debugging.is_starting()), (Vec::new(), Some(false)));
+}

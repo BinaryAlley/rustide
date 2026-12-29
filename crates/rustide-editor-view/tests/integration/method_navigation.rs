@@ -4,9 +4,10 @@ use std::{ops::Range, path::Path, sync::Arc};
 
 use rustide_commands::{CommandId, CommandOutcome};
 use rustide_editor::{NavigationMember, NavigationOutline, NavigationType, fixtures::FakeNavigationProvider};
+use rustide_host_protocol::{DocumentChange, FileEdits, Utf16Offset};
 use rustide_language::{Accessibility, CompletionItemKind};
 use rustide_text::{ByteOffset, TextSnapshot};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, FileRename, GlobalActions};
 use serde_json::{Value, json};
 
 use crate::editor_fixture::EditorFixture;
@@ -188,4 +189,34 @@ fn is_enabled_when_nothing_was_edited_or_the_document_has_closed_should_be_false
     // Assert
     assert_eq!((before, after_edit, is_enabled(&fixture, LAST_EDIT)), (false, true, false));
     assert_eq!(fixture.navigation_history().get("lastEdit"), Some(&Value::Null));
+}
+
+/// Covers NAVHIST-044: the place moves with the text when a feature changes the document later, and goes with the document when its file gets another name.
+#[test]
+fn run_when_the_edited_document_was_changed_and_renamed_later_should_go_to_the_place_in_it() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell starts");
+    let edited = fixture.open("edited.txt", "one\ntwo\nthree\n").expect("the file opens");
+    put_caret(&fixture, 4);
+    fixture.run("editor.insert-text", &[("text", "x")]);
+    fixture.run("file.save", &[]);
+    fixture.settle();
+    let version = Some(fixture.version());
+    fixture.open("other.txt", "other\n").expect("the file opens");
+    let renamed = edited.with_file_name("renamed.txt");
+    let edits = vec![DocumentChange { start: Utf16Offset::new(0), end: Utf16Offset::new(0), text: "zero\n".to_owned() }];
+    let files = vec![FileEdits { path: edited.to_string_lossy().into_owned(), version, text_hash: None, edits }];
+    let rename = FileRename::new(edited, renamed.clone());
+    let changing = fixture.context.update(|app| GlobalActions::change_files_and_rename(app, "Rename".into(), files, rename));
+    let changed = fixture.context.foreground_executor().block_test(changing);
+    fixture.settle();
+
+    // Act
+    let outcome = fixture.run(LAST_EDIT, &[]);
+
+    // Assert
+    assert_eq!((changed, outcome), (Ok(()), CommandOutcome::Completed));
+    assert_eq!((fixture.active_path(), fixture.selection()), (Some(renamed.to_string_lossy().into_owned()), caret_at(10)));
+    let last_edit = fixture.navigation_history().get("lastEdit").cloned();
+    assert_eq!(last_edit, Some(json!({ "path": renamed.to_string_lossy(), "line": 3 })));
 }

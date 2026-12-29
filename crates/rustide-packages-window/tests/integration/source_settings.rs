@@ -399,3 +399,27 @@ fn pages_when_registered_should_count_as_implemented() {
     // Assert
     assert_eq!(are_implemented, [true; 3]);
 }
+
+/// Covers OPTNUGET-042 and NUGET-061: of a source agents read the scheme, the host and the port alone, also when it is called by its address, and why a file
+/// of the user was not changed does not say where that file is.
+#[test]
+fn sources_when_an_address_holds_an_account_and_a_key_should_tell_the_server_alone() {
+    // Arrange
+    let address = "https://ann:word-of-lake@lake.invalid:8443/v3/key-of-river?token=key-of-river#key-of-river";
+    let shell =
+        SourcesShell::new(&SOLUTION_TEXT.replace("\"Lake\" value=\"https://ann:word-of-lake@lake.invalid/v3\"", &format!("\"{address}\" value=\"{address}\"")));
+    shell.changing.shell.allow_agents(&["Run Programs", ASK_PACKAGE_SOURCES]);
+
+    // Act
+    let read = shell.change(AGENT, "packages.read-sources", &[]);
+    let source = shell.state("packages.sources", "/sources/1");
+    let refused = shell.change(AGENT, "packages.remove-source", &[("source", "Sea")]).expect("the file of the user is outside the folders of the agent");
+
+    // Assert
+    let told = json!("https://lake.invalid:8443");
+    assert_eq!((read, source.get("name"), source.get("place")), (None, Some(&told), Some(&told)), "{source}");
+    let home = shell.home.path().to_string_lossy();
+    assert!(!refused.contains(&*home), "{refused}");
+    assert!(!shell.state("packages.sources", "").to_string().contains(&*home.replace('\\', "\\\\")));
+    shell.check_no_secret();
+}

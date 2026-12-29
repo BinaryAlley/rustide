@@ -111,3 +111,48 @@ fn toggle_preview_when_a_person_hides_it_should_stay_hidden_after_the_next_start
     next.run(GO_TO_ALL, &[("text", "cart")]);
     assert_eq!(next.go_to_all()["showsPreview"], false);
 }
+
+/// Covers GOTOALL-024 to GOTOALL-026 and GOTOALL-007: the filters without a button have scopes of their own, which are kept.
+#[test]
+fn set_scope_when_the_filter_has_no_button_should_be_kept_for_that_filter_alone() {
+    let filters = [("edit.go-to-recent-file", "go-to-all.scope-of-recent-files"), ("edit.go-to-symbol", "go-to-all.scope-of-symbols")];
+    for (command, setting) in filters {
+        // Arrange
+        let files = shop();
+        let shell = GoShell::new(&files).expect("the shell can be set up");
+        shell.run(command, &[]);
+
+        // Act
+        shell.run("go-to-all.set-scope", &[("scope", "current-project")]);
+        shell.run("go-to-all.close", &[]);
+
+        // Assert
+        assert_eq!(shell.setting(setting), "current-project", "{command}");
+        for (other, _) in filters.into_iter().chain([(GO_TO_ALL, ""), (GO_TO_FILE, "")]) {
+            shell.run(other, &[]);
+            let expected = if other == command { "current-project" } else { "entire-solution" };
+            assert_eq!(shell.go_to_all()["scope"], expected, "{command}: {other}");
+            shell.run("go-to-all.close", &[]);
+        }
+    }
+}
+
+/// Covers GOTOALL-024 and GOTOALL-007: with a scope the recent files are those of the active document's project.
+#[test]
+fn set_scope_when_the_filter_is_recent_files_should_list_only_those_in_it() {
+    // Arrange
+    let files = shop();
+    let shell = GoShell::new(&files).expect("the shell can be set up");
+    for file in ["Shop/App/Cart.cs", "Shop/Library/Price.cs", "Shop/App/CartView.cs"] {
+        shell.open(&files.path(file));
+    }
+    shell.run("edit.go-to-recent-file", &[]);
+    let everywhere = shell.rows();
+
+    // Act
+    shell.run("go-to-all.set-scope", &[("scope", "current-project")]);
+
+    // Assert
+    let recent = |name: &str| ("recent-file".to_owned(), name.to_owned());
+    assert_eq!((everywhere, shell.rows()), (vec![recent("Price.cs"), recent("Cart.cs")], vec![recent("Cart.cs")]));
+}

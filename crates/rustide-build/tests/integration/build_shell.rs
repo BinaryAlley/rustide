@@ -428,6 +428,21 @@ impl BuildShell {
         self.wait_at_most(SHOW_LIMIT, is_shown)
     }
 
+    /// Waits as [`BuildShell::wait_until`] does, but looks after every single step of the application, so that it stands still in the middle of what it does.
+    pub(crate) fn wait_step_by_step(&self, is_met: impl Fn(&Self) -> bool) -> bool {
+        let deadline = Instant::now() + WAIT_LIMIT;
+        while !is_met(self) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            if !self.context.executor().tick() {
+                thread::park_timeout(Duration::from_millis(5));
+                self.context.executor().advance_clock(Duration::from_millis(5));
+            }
+        }
+        true
+    }
+
     /// Lets the application work until `is_met` holds, for at most `limit`, and returns whether that happened.
     fn wait_at_most(&self, limit: Duration, is_met: impl Fn(&Self) -> bool) -> bool {
         let deadline = Instant::now() + limit;

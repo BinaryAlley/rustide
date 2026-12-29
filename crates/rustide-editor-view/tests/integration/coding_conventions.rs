@@ -550,3 +550,25 @@ fn open_file_when_the_convention_file_is_hostile_should_open_it_all_the_same() {
         assert_eq!((field(&fixture, "indentSize"), on_disk(&path).as_str()), (json!(4), "xa"), "{case}");
     }
 }
+
+/// Covers CONVENTION-061: what is typed and saved while changed conventions are being read goes on with those known last, and the new ones count afterwards.
+#[test]
+fn run_when_changed_conventions_are_being_read_should_go_on_with_those_known_last() {
+    // Arrange
+    let fixture = fixture_with("indent_style = space\nindent_size = 2").expect("the shell can be set up");
+    let path = fixture.open(NAME, "a\n").expect("the file opens");
+    go_to(&fixture, 0);
+    write_conventions(&fixture, "indent_style = space\nindent_size = 5").expect("the file can be written");
+    fixture.context.update(ConventionFileChanges::report);
+
+    // Act
+    let outcomes =
+        ["editor.indent", "file.save"].map(|id| fixture.context.update(|app| CommandDispatcher::run(CommandId::new(id), &CommandArguments::default(), app)));
+    let while_reading = (fixture.text(), field(&fixture, "indentSize"));
+    fixture.settle();
+
+    // Assert
+    assert!(!outcomes.iter().any(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{outcomes:?}");
+    assert_eq!(while_reading, ("  a\n".to_owned(), json!(2)));
+    assert_eq!((on_disk(&path), field(&fixture, "indentSize")), ("  a\n".to_owned(), json!(5)));
+}
