@@ -612,3 +612,57 @@ fn looks_settable_when_the_pause_is_over_should_be_false() {
     // Assert
     assert_eq!((in_the_pause, is_over), ([true, false], true));
 }
+
+/// Covers EXPREAD-022: the debugger sets a property by a call without a result. What was set is read afterwards, the setter runs once, and nothing that can
+/// change the program runs to find the value out.
+#[test]
+fn evaluate_when_an_assignment_tells_no_value_should_read_what_it_has_set_and_set_it_once() {
+    // Arrange
+    let shell = ExpressionShell::new().expect("the shell can be set up");
+    for (typed, setter, target, has_effects) in
+        [("box.Width = 5", "box.set_Width(5)", "box.Width", false), ("Take().Width = 5", "Take().set_Width(5)", "Take().Width", true)]
+    {
+        shell.reader.set_answer(typed, Ok(readable(ask(setter), true)));
+        shell.reader.set_answer(target, Ok(readable(ask(target), has_effects)));
+        shell.reader.set_target(typed, target);
+        shell.debugged.fake_adapter.set_no_value(setter);
+        shell.debugged.fake_adapter.set_values(target, &["5"]);
+    }
+    shell.reader.set_answer("Clear()", Ok(readable(ask("Clear()"), true)));
+    shell.debugged.fake_adapter.set_no_value("Clear()");
+    let (program, call) = shell.pause(1).expect("the program is paused");
+
+    // Act
+    let ends = ["box.Width = 5", "Take().Width = 5", "Clear()"].map(|typed| shell.outcome(call, wanted(typed)).expect("it ends"));
+    shell.settle();
+
+    // Assert
+    assert_eq!(value_of(&ends[0].end), Some("5"), "{ends:?}");
+    assert_eq!([&ends[1].end, &ends[2].end], [&ExpressionEnd::NoValue, &ExpressionEnd::NoValue]);
+    assert!(ends.iter().all(|ended| ended.facts.as_ref().is_some_and(|facts| facts.has_effects)), "{ends:?}");
+    assert_eq!(asked_of(&program), ["box.set_Width(5)", "box.Width", "Take().set_Width(5)", "Clear()"]);
+    assert_eq!(shell.told().iter().filter(|told| **told == Told::VariablesOutdated).count(), 3);
+}
+
+/// Covers EXPREAD-022: an assignment that has run ends as one that has, also when nobody wants it any more by the time that its value is to be read.
+#[test]
+fn withdraw_when_an_assignment_has_run_should_end_it_as_one_that_has() {
+    // Arrange
+    let shell = ExpressionShell::new().expect("the shell can be set up");
+    shell.reader.set_answer("box.Width = 5", Ok(readable(ask("box.set_Width(5)"), true)));
+    shell.reader.set_target("box.Width = 5", "box.Width");
+    shell.debugged.fake_adapter.set_no_value("box.set_Width(5)");
+    let (program, call) = shell.pause(1).expect("the program is paused");
+    let number = shell.evaluate(call, "box.Width = 5").expect("the program is paused");
+    let is_reading = shell.debugged.wait_until(|_| shell.reader.asked().iter().any(|asked| asked.expression == "box.Width"));
+
+    // Act
+    shell.withdraw(number);
+    let ended = shell.end_of(number).expect("it ends");
+    shell.settle();
+
+    // Assert
+    assert_eq!((is_reading, ended.end), (true, ExpressionEnd::NoValue));
+    assert_eq!(asked_of(&program), ["box.set_Width(5)"]);
+    assert!(shell.told().contains(&Told::VariablesOutdated), "{:?}", shell.told());
+}

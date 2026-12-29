@@ -34,6 +34,9 @@ use crate::{
 /// other work too; no test asserts how long anything takes.
 const DEFAULT_WAIT_LIMIT: Duration = Duration::from_secs(120);
 
+/// What a debugger that answers by itself tells of a call without a result.
+pub(crate) const NO_VALUE: &str = "Expression has been evaluated and has no value";
+
 /// How long [`FakeDebugAdapter::wait_until`] lets pass before it looks again.
 const LOOK_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -176,6 +179,11 @@ impl FakeDebugAdapter {
     /// a test says so they refuse to evaluate it.
     pub fn set_values(&self, expression: &str, values: &[&str]) {
         self.behavior.lock().values.insert(expression.to_owned(), values.iter().map(|value| (*value).to_owned()).collect());
+    }
+
+    /// Makes the debuggers that answer by themselves run `expression` as a call without a result.
+    pub fn set_no_value(&self, expression: &str) {
+        self.set_values(expression, &[NO_VALUE]);
     }
 
     /// Makes the debuggers that answer by themselves say that the members of the value of `expression` are the set with the number `set`, whose variables

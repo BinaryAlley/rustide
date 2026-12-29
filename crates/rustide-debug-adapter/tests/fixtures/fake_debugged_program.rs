@@ -15,7 +15,10 @@ use serde_json::{Value, json};
 
 use crate::{
     AdapterRequest, BreakpointLine, LaunchRequest, SourceFile,
-    fixtures::{FakeAdapterProcess, ReceivedMessage, fake_debug_adapter::FakeBehavior},
+    fixtures::{
+        FakeAdapterProcess, ReceivedMessage,
+        fake_debug_adapter::{FakeBehavior, NO_VALUE},
+    },
 };
 
 /// The identifier of the one thread that the program of a debugger that answers by itself has.
@@ -335,7 +338,8 @@ fn evaluate(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, se
         (behavior.late_values.remove(expression), set, count)
     };
     let answer = |value: String| {
-        let mut body = json!({"result": value, "type": "", "variablesReference": set.unwrap_or_default()});
+        let type_name = if value == NO_VALUE { "void" } else { "" };
+        let mut body = json!({"result": value, "type": type_name, "variablesReference": set.unwrap_or_default()});
         if let (Some(fields), Some(count)) = (body.as_object_mut(), count) {
             fields.insert("namedVariables".to_owned(), json!(count));
         }

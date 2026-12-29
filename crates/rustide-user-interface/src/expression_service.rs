@@ -136,6 +136,8 @@ struct OpenExpression {
     facts: Option<ExpressionFacts>,
     /// The reading that is under way; `None` once the debugger has the plan.
     reading: Option<Task<()>>,
+    /// Whether it has run as an assignment that told no value, so that only what it has set is still read (EXPREAD-022). However that ends, it has run.
+    has_set: bool,
     /// Why it does not run any more, when it was withdrawn because an agent that asked for it may not run programs any more.
     refusal: Option<String>,
 }
@@ -195,7 +197,7 @@ impl ExpressionService {
         let has_long_text = is_too_long(&request.expression) || request.value.as_deref().is_some_and(is_too_long);
         let reader = statement.as_ref().and_then(|statement| ExpressionReaders::reader_for(context, &statement.path));
         let asked = reader.as_ref().zip(statement).map(|(reader, statement)| statement.into_question(reader.as_ref(), &request));
-        self.open.insert(number, OpenExpression { call, request, reader, facts: None, reading: None, refusal: None });
+        self.open.insert(number, OpenExpression { call, request, reader, facts: None, reading: None, has_set: false, refusal: None });
         match asked {
             _ if has_long_text => {
                 let words = format!("An expression and a value can have at most {LONGEST_EXPRESSION} characters each.");
@@ -372,7 +374,10 @@ impl ExpressionService {
             ReadExpressionOutcome::UnknownPlace {} | ReadExpressionOutcome::Cancelled {} | ReadExpressionOutcome::Failed { .. } => return,
         };
         let (symbol, type_name, has_effects, can_be_set) = facts;
-        open.facts = Some(ExpressionFacts { symbol, type_name: type_name.clone(), has_effects, can_be_set });
+        // What is told of an assignment is what it is itself, not what its target is.
+        if !open.has_set {
+            open.facts = Some(ExpressionFacts { symbol, type_name: type_name.clone(), has_effects, can_be_set });
+        }
         if open.request.effects == EffectsRule::OnlyRead {
             return self.end(number, ExpressionEnd::OnlyRead, context);
         }
@@ -424,8 +429,8 @@ impl ExpressionService {
     fn run(&mut self, number: u64, plan: EvaluationStep, context: &mut Context<'_, Self>) {
         let Some(open) = self.open.get_mut(&number) else { return };
         open.reading = None;
-        let (call, origin) = (open.call, open.request.origin);
-        if let Err(reason) = AgentPermissions::check_going_on_for(context, origin, &[&RUN_PROGRAMS]) {
+        let (call, origin, has_set) = (open.call, open.request.origin, open.has_set);
+        if !has_set && let Err(reason) = AgentPermissions::check_going_on_for(context, origin, &[&RUN_PROGRAMS]) {
             return self.end(number, ExpressionEnd::Forbidden { reason }, context);
         }
         let taken = self.debug.update(context, |debug, debug_context| debug.evaluate_plan(call, number, plan, debug_context));
@@ -437,6 +442,9 @@ impl ExpressionService {
 
     /// Takes what came of a plan.
     fn take_answer(&mut self, finished: &FinishedPlan, context: &mut Context<'_, Self>) {
+        if finished.answer == PlanAnswer::NoValue && self.read_target(finished.number, context) {
+            return;
+        }
         let end = match finished.answer.clone() {
             PlanAnswer::Value(value) => ExpressionEnd::Value(value),
             PlanAnswer::NoValue => ExpressionEnd::NoValue,
@@ -448,10 +456,34 @@ impl ExpressionService {
         self.end(finished.number, end, context);
     }
 
+    /// Has the target of the expression `number` read, which was an assignment that told no value, and returns whether it is. Nothing that has effects runs for
+    /// it, and what was set is not set again (EXPREAD-022).
+    fn read_target(&mut self, number: u64, context: &mut Context<'_, Self>) -> bool {
+        let Some(open) = self.open.get(&number).filter(|open| !open.has_set && open.request.value.is_none()) else { return false };
+        let Some(reader) = open.reader.clone() else { return false };
+        let Some(expression) = reader.assigned_target(&open.request.expression) else { return false };
+        let request = ExpressionRequest { expression, value: None, effects: EffectsRule::Skip, origin: open.request.origin };
+        let Ok(Some(statement)) = self.statement_now(open.call, context) else { return false };
+        let asked = statement.into_question(reader.as_ref(), &request);
+        if let Some(changed) = self.open.get_mut(&number) {
+            changed.request = request;
+            changed.has_set = true;
+        }
+        match asked {
+            Ok(asked_now) => self.read(number, asked_now, context),
+            Err(end) => self.fall_back(number, end, context),
+        }
+        true
+    }
+
     /// Ends the expression `number` with `end`, unless it has ended already.
     fn end(&mut self, number: u64, end: ExpressionEnd, context: &mut Context<'_, Self>) {
         let Some(open) = self.open.remove(&number) else { return };
         let end = match (end, open.refusal) {
+            // It has run, whatever keeps what it has set from being read.
+            (other, _) if open.has_set && !matches!(other, ExpressionEnd::Value(_) | ExpressionEnd::RanOn | ExpressionEnd::SessionEnded) => {
+                ExpressionEnd::NoValue
+            }
             (ExpressionEnd::Withdrawn, Some(reason)) => ExpressionEnd::Forbidden { reason },
             (other, _) => other,
         };
@@ -467,7 +499,7 @@ impl ExpressionService {
     /// (MCPOPTIONS-041). What the language still reads is checked when it is to run.
     fn follow_permissions(&mut self, context: &mut Context<'_, Self>) {
         let mut refused = Vec::new();
-        for (number, open) in self.open.iter_mut().filter(|(_, open)| open.reading.is_none()) {
+        for (number, open) in self.open.iter_mut().filter(|(_, open)| open.reading.is_none() && !open.has_set) {
             if let Err(reason) = AgentPermissions::check_going_on_for(context, open.request.origin, &[&RUN_PROGRAMS]) {
                 open.refusal = Some(reason);
                 refused.push(*number);

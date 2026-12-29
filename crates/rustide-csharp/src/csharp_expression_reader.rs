@@ -9,7 +9,7 @@ use rustide_workspace::LanguageHostClient;
 use crate::{
     csharp_language::is_csharp_file,
     csharp_language_service::answer,
-    csharp_plain_expression::{looks_settable, plain_syntax},
+    csharp_plain_expression::{assigned_target, looks_settable, plain_syntax},
 };
 
 /// Has the language host read what a user typed for the debugger in a C# program (specs/debugger/reading-expressions.md).
@@ -50,6 +50,10 @@ impl ExpressionReader for CSharpExpressionReader {
 
     fn looks_settable(&self, expression: &str) -> bool {
         looks_settable(expression)
+    }
+
+    fn assigned_target(&self, expression: &str) -> Option<String> {
+        assigned_target(expression)
     }
 }
 
