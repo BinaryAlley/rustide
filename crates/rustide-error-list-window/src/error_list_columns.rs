@@ -25,12 +25,15 @@ pub(crate) fn error_list_content(metrics: &ThemeMetrics) -> ColumnListContent<Er
             ErrorColumn::Code => (ColumnWidth::Fixed(metrics.error_list_code_width), false),
             ErrorColumn::Description => (ColumnWidth::Rest, true),
             ErrorColumn::Project => (ColumnWidth::Fixed(metrics.error_list_project_width), false),
-            ErrorColumn::File | ErrorColumn::Path => (ColumnWidth::Fixed(metrics.error_list_file_width), true),
-            ErrorColumn::Line | ErrorColumn::Column | ErrorColumn::Source | ErrorColumn::Tool => (ColumnWidth::Fixed(metrics.error_list_line_width), false),
+            ErrorColumn::Path => (ColumnWidth::Fixed(metrics.error_list_path_width), true),
+            ErrorColumn::File => (ColumnWidth::Fixed(metrics.error_list_file_width), true),
+            ErrorColumn::Line => (ColumnWidth::Fixed(metrics.error_list_line_width), false),
+            ErrorColumn::Column => (ColumnWidth::Fixed(metrics.error_list_column_width), false),
+            ErrorColumn::Source | ErrorColumn::Tool => (ColumnWidth::Fixed(metrics.error_list_source_width), false),
         };
         ListColumn { id: column.id(), heading: column.heading(), width, has_tooltip }
     };
-    ColumnListContent { columns: ErrorColumn::LISTED.map(column).to_vec(), cells, full_text }
+    ColumnListContent { columns: ErrorColumn::ALL.map(column).to_vec(), cells, full_text }
 }
 
 /// Returns the cells of the row at `position`, in the order of the columns. The row of a group has its name and its number, in bold and with its expander,
@@ -40,7 +43,7 @@ fn cells(rows: &ErrorListRows, position: usize) -> Vec<ListCell> {
         let expansion = if group.is_expanded { RowExpansion::Expanded } else { RowExpansion::Collapsed };
         // The cell across the columns is the first one.
         let mut name = Some(ListCell::text(&group.text()).bold().with_expansion(expansion).across_the_columns());
-        return ErrorColumn::LISTED.map(|_| name.take().unwrap_or_else(|| ListCell::text(""))).to_vec();
+        return ErrorColumn::ALL.map(|_| name.take().unwrap_or_else(|| ListCell::text(""))).to_vec();
     }
     let Some(listed) = rows.entry_at(position) else { return Vec::new() };
     let cell = |column: ErrorColumn| {
@@ -51,7 +54,7 @@ fn cells(rows: &ErrorListRows, position: usize) -> Vec<ListCell> {
         let shown = ListCell::text(&text).with_search(rows.search());
         if column == ErrorColumn::Code && ErrorListService::has_help(listed) { shown.linked() } else { shown }
     };
-    ErrorColumn::LISTED.map(cell).to_vec()
+    ErrorColumn::ALL.map(cell).to_vec()
 }
 
 /// Returns the whole description of the entry at `position`, or the full path of its file, for their columns.

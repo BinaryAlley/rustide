@@ -10,7 +10,7 @@ use crate::{ColumnArrangement, Setting, SortValue};
 pub const ERROR_COLUMNS_SETTING: Setting<ColumnArrangement> = Setting {
     name: "error-list.columns",
     default: ColumnArrangement::DEFAULT,
-    description: "The columns of the Error List: their order and the widths of those that were dragged.",
+    description: "The columns of the Error List: which are shown, their order and the widths of those that were dragged.",
 };
 
 /// A column of the Error List (ERRORLIST-003).
@@ -39,19 +39,28 @@ pub enum ErrorColumn {
 }
 
 impl ErrorColumn {
-    /// Everything that an entry has a text for, in the order of the menu.
+    /// Every column, left to right as the list has them before the user moves one, as in [`Self::IDS`].
     pub const ALL: [Self; 10] =
         [Self::Severity, Self::Code, Self::Description, Self::Project, Self::Path, Self::File, Self::Line, Self::Column, Self::Source, Self::Tool];
     /// The columns whose values can be hidden one by one, left to right (ERRORLIST-020), as in [`Self::FILTERED_IDS`].
-    pub(crate) const FILTERED: [Self; 3] = [Self::Code, Self::Project, Self::File];
+    pub(crate) const FILTERED: [Self; 4] = [Self::Code, Self::Project, Self::File, Self::Tool];
     /// The ids of the columns whose values can be hidden one by one, left to right (ERRORLIST-020).
-    pub const FILTERED_IDS: &'static [&'static str] = &[Self::Code.id(), Self::Project.id(), Self::File.id()];
-    /// The ids of the columns that the list has, left to right before the user moves one.
-    pub const IDS: &'static [&'static str] =
-        &[Self::Severity.id(), Self::Code.id(), Self::Description.id(), Self::Project.id(), Self::File.id(), Self::Line.id()];
-    /// The columns that the list has, left to right before the user moves one, as in [`Self::IDS`]. The others are known, for groups and for copies, but cannot
-    /// be shown yet (ERRORLIST-018).
-    pub const LISTED: [Self; 6] = [Self::Severity, Self::Code, Self::Description, Self::Project, Self::File, Self::Line];
+    pub const FILTERED_IDS: &'static [&'static str] = &[Self::Code.id(), Self::Project.id(), Self::File.id(), Self::Tool.id()];
+    /// The ids of the columns that are hidden until the user shows them (ERRORLIST-018).
+    pub const HIDDEN_AT_FIRST: &'static [&'static str] = &[Self::Path.id(), Self::Column.id(), Self::Source.id(), Self::Tool.id()];
+    /// The ids of every column, left to right as the list has them before the user moves one.
+    pub const IDS: &'static [&'static str] = &[
+        Self::Severity.id(),
+        Self::Code.id(),
+        Self::Description.id(),
+        Self::Project.id(),
+        Self::Path.id(),
+        Self::File.id(),
+        Self::Line.id(),
+        Self::Column.id(),
+        Self::Source.id(),
+        Self::Tool.id(),
+    ];
 
     /// Returns the column that commands, states and the settings call `id`, if there is one.
     pub fn from_id(id: &str) -> Option<Self> {
@@ -64,8 +73,7 @@ impl ErrorColumn {
     ///
     /// Returns that there is no such column, with the ids of those that there are.
     pub fn from_argument(id: &str) -> Result<Self, String> {
-        let ids = || Self::LISTED.map(Self::id).join(", ");
-        Self::from_id(id).filter(|column| Self::LISTED.contains(column)).ok_or_else(|| format!("There is no column called \"{id}\". There are: {}.", ids()))
+        Self::from_id(id).ok_or_else(|| format!("There is no column called \"{id}\". There are: {}.", Self::IDS.join(", ")))
     }
 
     /// Returns what commands, states and the settings call the column.
@@ -110,8 +118,18 @@ impl ErrorColumn {
 
     /// Returns the columns that `arrangement` shows, left to right in its order (LISTCOL-002).
     pub fn shown(arrangement: &ColumnArrangement) -> Vec<Self> {
-        let ordered = arrangement.order_of(Self::IDS).into_iter().filter_map(|position| Self::LISTED.get(position).copied());
-        ordered.filter(|column| !arrangement.is_hidden(column.id())).collect()
+        let ordered = arrangement.order_of(Self::IDS).into_iter().filter_map(|position| Self::ALL.get(position).copied());
+        ordered.filter(|column| !column.is_hidden(arrangement)).collect()
+    }
+
+    /// Returns whether `arrangement` hides the column (ERRORLIST-018).
+    pub fn is_hidden(self, arrangement: &ColumnArrangement) -> bool {
+        if Self::HIDDEN_AT_FIRST.contains(&self.id()) { arrangement.is_still_hidden(self.id()) } else { arrangement.is_hidden(self.id()) }
+    }
+
+    /// Returns `arrangement` with the column hidden if it is shown, and shown if it is hidden.
+    pub fn toggled_in(self, arrangement: ColumnArrangement) -> ColumnArrangement {
+        if Self::HIDDEN_AT_FIRST.contains(&self.id()) { arrangement.with_toggled_of_hidden(self.id()) } else { arrangement.with_toggled(self.id()) }
     }
 
     /// Returns what `listed` has in the column. What it does not have is empty.

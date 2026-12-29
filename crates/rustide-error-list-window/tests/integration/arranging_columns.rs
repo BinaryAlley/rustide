@@ -35,7 +35,7 @@ fn kept(shell: &ErrorListShell) -> Value {
 }
 
 /// Covers ERRORLIST-017, LISTCOL-002, LISTCOL-010 and LISTCOL-012: a heading that is dragged takes its column with it, also when it has only a glyph, and the
-/// settings keep the order.
+/// settings keep the order, that of the hidden columns with it.
 #[test]
 fn heading_when_dragged_should_move_its_column_and_keep_the_order() {
     // Arrange
@@ -49,7 +49,8 @@ fn heading_when_dragged_should_move_its_column_and_keep_the_order() {
     // Assert
     let expected = ["line", "code", "description", "severity", "project", "file"];
     assert_eq!(columns(&shell), expected);
-    assert_eq!(kept(&shell).get("order"), Some(&json!(expected)));
+    let order = ["line", "code", "description", "severity", "project", "path", "file", "column", "source", "tool"];
+    assert_eq!(kept(&shell).get("order"), Some(&json!(order)));
     let lefts = expected.map(|column| [heading_selector(column), cell_selector(0, column)].map(|drawn| bounds_of(&mut window, drawn).left()));
     assert!(lefts.windows(2).all(|pair| pair[0][0] < pair[1][0] && pair[0][1] < pair[1][1]), "{lefts:?}");
 }
@@ -86,7 +87,7 @@ fn column_commands_when_run_should_arrange_the_columns() {
     let sized = shell.run(SET_COLUMN_WIDTH, &[("column", "file"), ("width", "222")]);
     let last = shell.run(MOVE_COLUMN, &[("column", "code")]);
     window.run_until_parked();
-    let refused = [shell.run(MOVE_COLUMN, &[("column", "path")]), shell.run(SET_COLUMN_WIDTH, &[("column", "file")])];
+    let refused = [shell.run(MOVE_COLUMN, &[("column", "size")]), shell.run(SET_COLUMN_WIDTH, &[("column", "file")])];
 
     // Assert
     assert_eq!([moved, sized, last], [(); 3].map(|()| CommandOutcome::Completed));

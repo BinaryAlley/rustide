@@ -129,7 +129,12 @@ const SEARCH_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 
 /// The inputs of the command that filters by a column.
 const COLUMN_FILTER_PARAMETERS: &[CommandParameter] = &[
-    CommandParameter { name: "column", description: "The column whose values are meant: code, project or file.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter {
+        name: "column",
+        description: "The column whose values are meant: code, project, file or tool.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
     CommandParameter {
         name: "value",
         description: "The value whose entries are meant, as the entries have it, which can be empty. All values that there are now are meant when it is left out.",
@@ -159,7 +164,7 @@ const GROUP_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 const SORT_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "column",
-        description: "The id of the column that the entries are sorted by, as the state error-list.window lists the columns.",
+        description: "The id of the column that the entries are sorted by, shown or not: severity, code, description, project, path, file, line, column, source or tool.",
         kind: ParameterKind::Text,
         is_required: true,
     },

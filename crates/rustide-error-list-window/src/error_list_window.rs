@@ -23,7 +23,7 @@ use crate::{
     column_filter_list::ColumnFilterList,
     error_list_columns::{ARRANGED_COLUMNS, error_list_content},
     error_list_toolbar::{ToolbarBoxes, notice, toolbar_items},
-    window_commands::{context_menu, show_command},
+    window_commands::{context_menu, register_choosing_commands, show_command},
 };
 
 /// The Error List's tool window identifier.
@@ -42,8 +42,8 @@ const EDIT_COMMANDS: &[(CommandId, CommandId)] = &[(CommandId::new("edit.select-
 const WINDOW_STATE: &str = "error-list.window";
 
 /// Adds the Error List's window to `app`: the tool window in `docking`, which View > Error List shows, and the state `error-list.window`. The setting
-/// `error-list.columns` keeps how the user arranged the columns, and two commands arrange them as the mouse does. What the window shows while nothing was built
-/// depends on whether a solution is open in `solution`.
+/// `error-list.columns` keeps how the user arranged the columns, and commands arrange and choose them as the mouse does. What the window shows while nothing
+/// was built depends on whether a solution is open in `solution`.
 ///
 /// # Errors
 ///
@@ -51,6 +51,7 @@ const WINDOW_STATE: &str = "error-list.window";
 pub fn register_error_list_window(app: &mut App, solution: &Entity<SolutionService>, docking: &Entity<DockingService>) -> Result<(), RegistrationError> {
     SettingsRegistry::register(app, &ERROR_COLUMNS_SETTING).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     register_column_commands(app, ARRANGED_COLUMNS, |_| {})?;
+    register_choosing_commands(app)?;
     let service = ErrorListService::global(app);
     let window = app.new(|context| ErrorListWindow::new(service, solution, docking, context));
     let shown = window.clone();
@@ -137,7 +138,10 @@ impl ErrorListWindow {
         let list = context.new(|_| {
             let list = ColumnList::new("error-list", columns, rows, move |app| selecting.read(app).selection(), list_focus);
             // The column of the glyph is narrower than a column can be dragged elsewhere (ERRORLIST-017).
-            list.with_minimum_width(ErrorColumn::Severity.id(), severity_width).with_added_sortings().with_filters(ErrorColumn::FILTERED_IDS)
+            list.with_minimum_width(ErrorColumn::Severity.id(), severity_width)
+                .with_added_sortings()
+                .with_filters(ErrorColumn::FILTERED_IDS)
+                .with_hidden_at_first(ErrorColumn::HIDDEN_AT_FIRST)
         });
         let mut subscriptions = vec![
             context.observe(&service, |this, _, context| this.refresh(context)),
