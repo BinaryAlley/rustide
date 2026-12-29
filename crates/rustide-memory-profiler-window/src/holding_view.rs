@@ -17,6 +17,7 @@ use crate::{
     holding_spot::{HoldingDirection, HoldingSpot},
     memory_analysis::MemoryAnalysis,
     profiler_commands::{SELECT_ROW, run_later},
+    shown_examples::EXAMPLE_PREFIXES,
     shown_object::{FIELD_NOTE, ShownObject},
     snapshot_commands::{OPEN_OBJECT, SHOW_LEFT_OUT},
 };
@@ -24,11 +25,40 @@ use crate::{
 /// How thick the lines of the drawing are.
 const LINE: Pixels = px(1.0);
 
+/// Which object a [`HoldingView`] draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DrawnObject {
+    /// The present one of the trail.
+    Present,
+    /// That of the path at this place beside the groups of similar objects (MEMPROF-075).
+    Example(usize),
+}
+
+impl DrawnObject {
+    /// Returns it, if there is one in `analysis`.
+    fn read(self, analysis: &MemoryAnalysis) -> Option<&ShownObject> {
+        match self {
+            Self::Present => analysis.object(),
+            Self::Example(place) => analysis.example(place),
+        }
+    }
+
+    /// Returns what commands and tests put before the names of its boxes.
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Present => "",
+            Self::Example(place) => EXAMPLE_PREFIXES.get(place).copied().unwrap_or_default(),
+        }
+    }
+}
+
 /// The drawing of What Holds It: the object at the top and what holds it below, with arrows that point at what is held (MEMPROF-056). What it shows and what is
 /// selected belongs to the [`MemoryAnalysis`].
 pub(crate) struct HoldingView {
     /// What the document shows.
     analysis: Entity<MemoryAnalysis>,
+    /// Which object of it is drawn.
+    source: DrawnObject,
     /// The object that was drawn last, with its snapshot.
     drawn: Option<(MemorySnapshotId, ObjectNumber)>,
     /// What was selected then, to bring it into view once something else is.
@@ -46,10 +76,11 @@ pub(crate) struct HoldingView {
 }
 
 impl HoldingView {
-    /// Creates the drawing for the object that `analysis` shows.
-    pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Self {
+    /// Creates the drawing for the object `source` that `analysis` shows.
+    pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, source: DrawnObject, context: &mut Context<'_, Self>) -> Self {
         Self {
             analysis: analysis.clone(),
+            source,
             drawn: None,
             selected: None,
             scroll: ScrollHandle::new(),
@@ -63,13 +94,14 @@ impl HoldingView {
     /// Begins at the top again when another object is shown than was drawn last, and brings what is selected into view when that has changed.
     fn follow_object(&mut self, theme: &Theme, app: &App) {
         let analysis = self.analysis.read(app);
-        let shown = analysis.opened().zip(analysis.object().map(ShownObject::object));
-        let selected = analysis.object().map(ShownObject::selected);
+        let object = self.source.read(analysis);
+        let shown = analysis.opened().zip(object.map(ShownObject::object));
+        let selected = object.map(ShownObject::selected);
         if self.drawn != shown {
             self.scroll.set_offset(point(px(0.0), px(0.0)));
         } else if self.selected != selected {
             let sizes = picture_sizes(theme);
-            let corner = analysis.object().and_then(|object| object.picture(sizes)).zip(selected).and_then(|(picture, spot)| picture.corner_of(spot));
+            let corner = object.and_then(|known| known.picture(sizes)).zip(selected).and_then(|(picture, spot)| picture.corner_of(spot));
             if let Some(place) = corner {
                 self.reveal(place, sizes);
             }
@@ -98,18 +130,19 @@ impl HoldingView {
         if !self.focus_handle.is_focused(window) || keystroke.modifiers.modified() {
             return;
         }
-        let Some(object) = self.analysis.read(context).object() else { return };
+        let Some(object) = self.source.read(self.analysis.read(context)) else { return };
+        let prefix = self.source.prefix();
         let selected = object.selected();
         let arguments = CommandArguments::default();
         let action = if keystroke.key == "enter" {
             Some(match selected {
-                HoldingSpot::Object(place) => (OPEN_OBJECT, arguments.with("row", place.text())),
-                HoldingSpot::LeftOut(stretch) => (SHOW_LEFT_OUT, arguments.with("stretch", stretch.text())),
+                HoldingSpot::Object(place) => (OPEN_OBJECT, arguments.with("row", format!("{prefix}{}", place.text()))),
+                HoldingSpot::LeftOut(stretch) => (SHOW_LEFT_OUT, arguments.with("stretch", format!("{prefix}{}", stretch.text()))),
             })
         } else {
             let Some(direction) = HoldingDirection::of_key(&keystroke.key) else { return };
             let picture = object.picture(picture_sizes(&ActiveTheme::of(context)));
-            picture.and_then(|drawn| drawn.next(selected, direction)).map(|spot| (SELECT_ROW, arguments.with("row", spot.text())))
+            picture.and_then(|drawn| drawn.next(selected, direction)).map(|spot| (SELECT_ROW, arguments.with("row", format!("{prefix}{}", spot.text()))))
         };
         if let Some((command, given)) = action {
             run_later(command, given, context);
@@ -132,7 +165,7 @@ impl HoldingView {
             .h(px(picture.height()))
             .children(render_branches(picture, theme))
             .children(object.ways_text().map(|text| render_ways_text(text, picture, theme)))
-            .children(items.into_iter().map(|placed| render_item(object, placed, theme)));
+            .children(items.into_iter().map(|placed| render_item(object, placed, self.source.prefix(), theme)));
         let (is_tall, is_wide) = (self.vertical_bar.is_needed(&self.scroll), self.horizontal_bar.is_needed(&self.scroll));
         let room = |is_needed: bool| px(if is_needed { ListScrollBar::WIDTH } else { 0.0 });
         let vertical = is_tall.then(|| {
@@ -209,17 +242,17 @@ fn render_ways_text(text: String, picture: &HoldingPicture, theme: &Theme) -> Di
         .child(text)
 }
 
-/// Returns what stands at the place of `placed` in the drawing of `object`, with the arrow above it.
-fn render_item(object: &ShownObject, placed: PlacedItem, theme: &Theme) -> Div {
+/// Returns what stands at the place of `placed` in the drawing of `object`, with the arrow above it. Its name begins with `prefix`.
+fn render_item(object: &ShownObject, placed: PlacedItem, prefix: &str, theme: &Theme) -> Div {
     let metrics = &theme.metrics;
     let (width, gap) = (metrics.memory_profiler_box_width.get(), metrics.memory_profiler_box_gap.get());
     let arrow = placed.has_arrow.then(|| render_line((width / 2.0, -gap), gap, true, theme));
     let content = match placed.item {
-        PictureItem::Object(place) => render_box(object, place, theme),
+        PictureItem::Object(place) => render_box(object, place, prefix, theme),
         PictureItem::LeftOut(stretch, count) => {
-            let (spot, name) = (HoldingSpot::LeftOut(stretch), stretch.text());
+            let (spot, name) = (HoldingSpot::LeftOut(stretch), format!("{prefix}{}", stretch.text()));
             let text = format!("{} more objects", group_digits(&count.to_string()));
-            let row = item_element(format!("holding-{}", spot.text()), theme).text_color(to_color(theme.colors.link_text)).cursor_pointer();
+            let row = item_element(format!("holding-{prefix}{}", spot.text()), theme).text_color(to_color(theme.colors.link_text)).cursor_pointer();
             let row = row.when(object.selected() == spot, |selected| {
                 selected.border_1().border_color(to_color(theme.colors.accent)).bg(to_color(theme.colors.highlight_fill))
             });
@@ -230,7 +263,9 @@ fn render_item(object: &ShownObject, placed: PlacedItem, theme: &Theme) -> Div {
         PictureItem::Root(place) => {
             let text = object.root_text(place).map_or_default(|root| root.shown());
             let number = place.saturating_add(1);
-            item_element(format!("holding-way-{number}-root"), theme).text_color(to_color(theme.colors.text_secondary)).child(div().truncate().child(text))
+            item_element(format!("holding-{prefix}way-{number}-root"), theme)
+                .text_color(to_color(theme.colors.text_secondary))
+                .child(div().truncate().child(text))
         }
     };
     div().absolute().left(px(placed.left)).top(px(placed.top)).children(arrow).child(content)
@@ -252,13 +287,13 @@ fn item_element(name: String, theme: &Theme) -> Stateful<Div> {
         .whitespace_nowrap()
 }
 
-/// Returns the box `place` of `object`: a click selects it, a double-click opens what is in it (MEMPROF-059).
-fn render_box(object: &ShownObject, place: HoldingBox, theme: &Theme) -> Stateful<Div> {
+/// Returns the box `place` of `object`, whose name begins with `prefix`: a click selects it, a double-click opens what is in it (MEMPROF-059).
+fn render_box(object: &ShownObject, place: HoldingBox, prefix: &str, theme: &Theme) -> Stateful<Div> {
     let colors = &theme.colors;
     let is_selected = object.selected() == HoldingSpot::Object(place);
     let (border, fill) = if is_selected { (colors.accent, colors.highlight_fill) } else { (colors.pane_border, colors.tool_window_background) };
     let name = object.object_in(place).and_then(|held| object.type_text(held)).map_or_default(|text| text.name);
-    let row = place.text();
+    let row = format!("{prefix}{}", place.text());
     item_element(format!("holding-{row}"), theme)
         .border_1()
         .border_color(to_color(border))
@@ -288,7 +323,7 @@ impl Render for HoldingView {
         self.follow_object(&theme, context);
         let page = div().id("memory-profiler-holding-page").track_focus(&self.focus_handle).on_key_down(context.listener(Self::key_down));
         let page = page.size_full().flex().flex_col();
-        let Some(object) = self.analysis.read(context).object() else { return page };
+        let Some(object) = self.source.read(self.analysis.read(context)) else { return page };
         let drawing: AnyElement = match object.picture(picture_sizes(&theme)) {
             Some(picture) => self.render_picture(object, &picture, &theme, window, context).into_any_element(),
             None => render_text("memory-profiler-holding-message", object.message().unwrap_or_default().to_owned(), &theme).flex_1().into_any_element(),

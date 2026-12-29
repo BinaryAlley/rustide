@@ -19,6 +19,7 @@ use rustide_workspace::{
 use crate::{
     analysis_views::comparison_block,
     background_work::BackgroundWork,
+    dominator_chart::ChartForm,
     profiled_session::{ProfiledSession, SessionConnection, SessionOrigin, sentence},
     profiler_view::ProfilerView,
     program_list::ProgramList,
@@ -76,6 +77,12 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) last_revision: u64,
     /// The snapshots' part of the width that they share with the view beside them (MEMPROF-003).
     pub(crate) snapshots_share: f32,
+    /// How the chart of the dominators is drawn (MEMPROF-071).
+    pub(crate) chart_form: ChartForm,
+    /// The part of the width of Dominators that the chart has (MEMPROF-070).
+    pub(crate) chart_share: f32,
+    /// The part of the width of Similar Retention that the groups have (MEMPROF-075).
+    pub(crate) groups_share: f32,
 }
 
 /// The document and its session.
@@ -88,6 +95,7 @@ impl MemoryAnalysis {
         block.tables.insert(TableKind::Programs, ShownTable::new(TableContent::Programs(Arc::clone(programs.programs()))));
         let mut trail = Trail::default();
         trail.open(None, block);
+        let metrics = ActiveTheme::of(context).metrics;
         Self {
             path,
             profiler,
@@ -103,7 +111,10 @@ impl MemoryAnalysis {
             menu: None,
             no_selection: ListSelection::default(),
             last_revision: 0,
-            snapshots_share: ActiveTheme::of(context).metrics.memory_profiler_snapshots_fraction,
+            snapshots_share: metrics.memory_profiler_snapshots_fraction,
+            chart_form: ChartForm::default(),
+            chart_share: metrics.memory_profiler_chart_fraction,
+            groups_share: metrics.memory_profiler_groups_fraction,
         }
     }
 

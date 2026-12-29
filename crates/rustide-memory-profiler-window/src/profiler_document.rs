@@ -15,13 +15,15 @@ use rustide_user_interface::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    holding_view::HoldingView,
+    dominator_view::DominatorView,
+    holding_view::{DrawnObject, HoldingView},
     memory_analysis::{MemoryAnalysis, NO_SESSION, TITLE},
     overview_view::OverviewView,
     profiled_session::{ProfiledSession, SessionConnection},
     profiler_commands::{DETACH, MOVE_SPLITTER, PROFILER_ICON},
     profiler_view::ProfilerView,
     program_list::{NOT_LISTED, ProgramList},
+    similar_view::SimilarView,
     snapshot_commands::{SHOW_COMPARISON, SHOW_OBJECTS, SHOW_TYPES, SHOW_WHAT_HOLDS_IT, TAKE_SNAPSHOT, TAKE_SNAPSHOT_ICON},
     snapshot_list::SnapshotList,
     table_kind::TableKind,
@@ -54,6 +56,10 @@ pub(crate) struct ProfilerDocument {
     overview: Entity<OverviewView>,
     /// The drawing of what holds an object.
     holding: Entity<HoldingView>,
+    /// The chart and the tree of the dominators.
+    dominators: Entity<DominatorView>,
+    /// The groups of similar objects.
+    similar: Entity<SimilarView>,
     /// The list of the snapshots at the left.
     snapshots: Entity<SnapshotList>,
     /// The border between both. The share that it has is the one of the analysis.
@@ -73,18 +79,23 @@ impl ProfilerDocument {
         });
         let table = context.new(|table_context| TableView::new(analysis, table_context));
         let overview = context.new(|view_context| OverviewView::new(analysis, view_context));
-        let holding = context.new(|view_context| HoldingView::new(analysis, view_context));
+        let holding = context.new(|view_context| HoldingView::new(analysis, DrawnObject::Present, view_context));
+        let dominators = context.new(|view_context| DominatorView::new(analysis, &table, view_context));
+        let similar = context.new(|view_context| SimilarView::new(analysis, &table, view_context));
         let snapshots = context.new(|list_context| SnapshotList::new(analysis, list_context));
         let shown = analysis.read(context);
         let (path, title, split) = (shown.path().to_path_buf(), shown.title().into(), ViewSplit::new(SNAPSHOTS_SPLIT, shown.snapshots_share()));
-        Self { path, title, analysis: analysis.clone(), table, overview, holding, snapshots, split, _observation: observation }
+        Self { path, title, analysis: analysis.clone(), table, overview, holding, dominators, similar, snapshots, split, _observation: observation }
     }
 
     /// Gives the keyboard to the view that is shown now when it was in one that has gone (MEMPROF-069).
     fn keep_focus(&self, window: &mut Window, context: &mut Context<'_, Self>) {
         let shown = self.focus_handle(context);
         let views = [self.table.focus_handle(context), self.overview.focus_handle(context), self.holding.focus_handle(context)];
-        if views.iter().any(|view| *view != shown && view.contains_focused(window, context)) {
+        // The paths beside the groups can have the keyboard as long as they are shown.
+        let is_similar = self.analysis.read(context).view() == Some(ProfilerView::Table(TableKind::Similar));
+        let paths = if is_similar { Vec::new() } else { self.similar.read(context).path_focus(context) };
+        if views.iter().chain(&paths).any(|view| *view != shown && view.contains_focused(window, context)) {
             window.focus(&shown, context);
         }
     }
@@ -134,6 +145,8 @@ impl ProfilerDocument {
         let shown = match analysis.view() {
             Some(ProfilerView::Overview) => Some(self.overview.clone().into_any_element()),
             Some(ProfilerView::WhatHoldsIt) => Some(self.holding.clone().into_any_element()),
+            Some(ProfilerView::Table(TableKind::Dominators)) => Some(self.dominators.clone().into_any_element()),
+            Some(ProfilerView::Table(TableKind::Similar)) => Some(self.similar.clone().into_any_element()),
             Some(ProfilerView::Table(_)) => analysis.table().map(|_| self.table.clone().into_any_element()),
             None => None,
         };
@@ -195,19 +208,19 @@ fn session_items(session: &ProfiledSession, app: &App) -> Vec<ToolbarItem> {
     [Some(take), detach].into_iter().flatten().map(ToolbarItem::Button).collect()
 }
 
-/// Returns the views that the present subject of `analysis` can have, also those that are not built yet, and the comparison at the end while there is one
+/// Returns the views that the present subject of `analysis` can have, and the comparison at the end while there is one
 /// (MEMPROF-003, MEMPROF-064, MEMPROF-080).
 pub(crate) fn view_tabs(analysis: &MemoryAnalysis) -> Vec<ToolWindowTab> {
     let table = ProfilerView::Table;
-    let mut views: Vec<(CommandId, &'static str, Option<ProfilerView>)> = match analysis.trail.present().map(|block| &block.subject) {
+    let mut views: Vec<(CommandId, &'static str, ProfilerView)> = match analysis.trail.present().map(|block| &block.subject) {
         Some(Subject::Set { set, kind, .. }) => {
-            let first = set.is_all().then_some((SHOW_OVERVIEW, "Overview", Some(ProfilerView::Overview)));
-            let types = kind.is_none().then_some((SHOW_TYPES, "Types", Some(table(TableKind::Types))));
+            let first = set.is_all().then_some((SHOW_OVERVIEW, "Overview", ProfilerView::Overview));
+            let types = kind.is_none().then_some((SHOW_TYPES, "Types", table(TableKind::Types)));
             let others = [
-                (SHOW_DOMINATORS, "Dominators", None),
-                (SHOW_SIMILAR_RETENTION, "Similar Retention", None),
-                (SHOW_OBJECTS, "Objects", Some(table(TableKind::Objects))),
-                (SHOW_GENERATIONS, "Generations", Some(table(TableKind::Generations))),
+                (SHOW_DOMINATORS, "Dominators", table(TableKind::Dominators)),
+                (SHOW_SIMILAR_RETENTION, "Similar Retention", table(TableKind::Similar)),
+                (SHOW_OBJECTS, "Objects", table(TableKind::Objects)),
+                (SHOW_GENERATIONS, "Generations", table(TableKind::Generations)),
             ];
             first.into_iter().chain(types).chain(others).collect()
         }
@@ -215,19 +228,19 @@ pub(crate) fn view_tabs(analysis: &MemoryAnalysis) -> Vec<ToolWindowTab> {
             let is_merged = analysis.view() == Some(table(TableKind::MergedPaths));
             let paths = if is_merged { (SHOW_MERGED_PATHS, TableKind::MergedPaths) } else { (SHOW_PATHS, TableKind::PathSteps) };
             vec![
-                (SHOW_WHAT_HOLDS_IT, "What Holds It", Some(ProfilerView::WhatHoldsIt)),
-                (SHOW_REFERS_TO, "Refers To", Some(table(TableKind::RefersTo))),
-                (SHOW_REFERRED_TO_BY, "Referred To By", Some(table(TableKind::ReferredToBy))),
-                (paths.0, "Paths", Some(table(paths.1))),
+                (SHOW_WHAT_HOLDS_IT, "What Holds It", ProfilerView::WhatHoldsIt),
+                (SHOW_REFERS_TO, "Refers To", table(TableKind::RefersTo)),
+                (SHOW_REFERRED_TO_BY, "Referred To By", table(TableKind::ReferredToBy)),
+                (paths.0, "Paths", table(paths.1)),
             ]
         }
         Some(Subject::Programs | Subject::Comparison(_)) | None => Vec::new(),
     };
     if analysis.comparison().is_some() {
-        views.push((SHOW_COMPARISON, "Comparison", Some(table(TableKind::Comparison))));
+        views.push((SHOW_COMPARISON, "Comparison", table(TableKind::Comparison)));
     }
     let present = analysis.view();
-    views.into_iter().map(|(command, label, view)| ToolWindowTab::new(command, label).selected(view.is_some() && view == present)).collect()
+    views.into_iter().map(|(command, label, view)| ToolWindowTab::new(command, label).selected(present == Some(view))).collect()
 }
 impl Focusable for ProfilerDocument {
     fn focus_handle(&self, app: &App) -> FocusHandle {

@@ -1,6 +1,7 @@
 //! The [`TypeText`] type.
 
 use rustide_heap_snapshot::TypeNumber;
+use rustide_user_interface::group_digits;
 use rustide_workspace::{HeapTypeName, KeptHeap};
 
 /// How the tables write a type (MEMPROF-053).
@@ -24,6 +25,12 @@ impl TypeText {
         }
         let unknown = kind.map_or_else(|| "Unknown type".to_owned(), |known| format!("Unknown type 0x{:X}", known.id.get()));
         Self { name: unknown.clone(), namespace: String::new(), full_name: unknown }
+    }
+
+    /// Returns the text of a row that puts `count` objects of the type together (MEMPROF-070).
+    pub(crate) fn with_count(self, count: usize) -> Self {
+        let ending = format!(" \u{D7} {}", group_digits(&count.to_string()));
+        Self { name: format!("{}{ending}", self.name), namespace: self.namespace, full_name: format!("{}{ending}", self.full_name) }
     }
 
     /// Returns the name with the namespace behind it, as a cell shows it (MEMPROF-050).

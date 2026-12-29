@@ -68,6 +68,21 @@ impl<'snapshot> DominatorTree<'snapshot> {
         self.order.len()
     }
 
+    /// Returns how many objects the snapshot has.
+    pub(crate) const fn object_count(&self) -> usize {
+        self.dominators.len()
+    }
+
+    /// Returns the held objects in the order of the tree.
+    pub(crate) const fn order(&self) -> &'snapshot [u32] {
+        self.order
+    }
+
+    /// Returns for each place in the order where what its object retains ends.
+    pub(crate) const fn ends(&self) -> &'snapshot [u32] {
+        self.ends
+    }
+
     /// Returns what holds `object` alone.
     #[inline]
     pub fn direct_dominator(&self, object: ObjectNumber) -> DirectDominator {

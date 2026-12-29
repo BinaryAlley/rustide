@@ -157,7 +157,8 @@ impl ProfilerShell {
         self.wait_until(|shell| {
             let snapshots = shell.state("/snapshots").as_array().cloned().unwrap_or_default();
             let is_working = snapshots.iter().any(|snapshot| snapshot.get("state") == Some(&"working".into()));
-            let is_quiet = ["/table/isArranging", "/isOpening", "/overview/isWorking"].iter().all(|pointer| shell.state(pointer) != true);
+            let is_quiet =
+                ["/table/isArranging", "/isOpening", "/overview/isWorking", "/examples/isWorking"].iter().all(|pointer| shell.state(pointer) != true);
             !is_working && is_quiet && shell.state("/comparison/state") != "working"
         });
     }

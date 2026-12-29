@@ -21,12 +21,14 @@ use crate::{
     shown_table::ShownTable,
     snapshot_commands::{GO_TO_SOURCE, OPEN_OBJECT, OPEN_TYPE},
     table_cells::table_content,
+    table_content::TableContent,
     table_kind::{TableColumn, TableKind},
     table_menu::TableMenu,
     table_rows::{RowKey, TableRows},
     trail::BlockId,
     view_commands::{
-        CLOSE_MENU, NEXT_PATH, OPEN_GENERATION, OPEN_GROUPING_MENU, OPEN_KINDS_MENU, OPEN_RETAINED, PREVIOUS_PATH, SHOW_MERGED_PATHS, SHOW_PATHS, TOGGLE_ROW,
+        CLOSE_MENU, NEXT_PATH, ONLY_THIS_PATH, OPEN_DOMINATORS, OPEN_GENERATION, OPEN_GROUPING_MENU, OPEN_KINDS_MENU, OPEN_RETAINED, OPEN_SIMILAR,
+        PREVIOUS_PATH, SET_MIDDLE, SHOW_MERGED_PATHS, SHOW_PATHS, TOGGLE_ROW,
     },
 };
 
@@ -276,9 +278,14 @@ impl TableView {
             RowKey::Program(_) => Some(ATTACH),
             RowKey::Type(_) | RowKey::Compared(_) => Some(OPEN_TYPE),
             RowKey::Generation(_) => Some(OPEN_GENERATION),
+            RowKey::Similar(_) => Some(OPEN_SIMILAR),
             RowKey::Group(_) => Some(TOGGLE_ROW),
             RowKey::Object(_) | RowKey::Node(_) | RowKey::Step(_) => {
                 let table = self.analysis.read(app).table()?;
+                if let (TableContent::Dominators(rows), RowKey::Node(number)) = (table.content(), key) {
+                    // Around a row that holds nothing else there is nothing to draw, so that its objects are opened (MEMPROF-072).
+                    return Some(if rows.has_rows_below(number) { SET_MIDDLE } else { OPEN_DOMINATORS });
+                }
                 let is_object = table.content().object_in(key).is_some();
                 let can_fold = table.rows().expansion_of(key) != RowExpansion::None;
                 is_object.then_some(OPEN_OBJECT).or_else(|| can_fold.then_some(TOGGLE_ROW))
@@ -380,7 +387,7 @@ pub(crate) fn table_items(
     let kind = table.kind();
     let placeholder = match kind {
         TableKind::Programs => "Filter Programs",
-        TableKind::Types | TableKind::Comparison => "Filter Types",
+        TableKind::Types | TableKind::Comparison | TableKind::Dominators | TableKind::Similar => "Filter Types",
         TableKind::Generations => "Filter Generations",
         TableKind::Objects | TableKind::RefersTo | TableKind::ReferredToBy | TableKind::PathSteps | TableKind::MergedPaths => "Filter Objects",
     };
@@ -413,7 +420,11 @@ pub(crate) fn table_items(
             items.push(filter);
             items
         }
-        TableKind::Objects | TableKind::Generations | TableKind::RefersTo | TableKind::ReferredToBy => vec![filter],
+        TableKind::Dominators => {
+            let is_on = matches!(table.content(), TableContent::Dominators(rows) if rows.only_path().is_some());
+            vec![filter, ToolbarItem::Button(text_button(ONLY_THIS_PATH, "Only This Path").checked(is_on))]
+        }
+        TableKind::Objects | TableKind::Generations | TableKind::RefersTo | TableKind::ReferredToBy | TableKind::Similar => vec![filter],
     }
 }
 
@@ -426,6 +437,8 @@ pub(crate) fn row_menu(kind: TableKind, key: RowKey) -> Vec<MenuItem> {
         (TableKind::Types, _) => vec![MenuItem::Command(OPEN_TYPE), retained(), MenuItem::Command(GO_TO_SOURCE)],
         (TableKind::Comparison, _) => vec![MenuItem::Command(OPEN_TYPE)],
         (TableKind::Generations, _) => vec![MenuItem::Command(OPEN_GENERATION)],
+        (TableKind::Dominators, _) => vec![MenuItem::Command(SET_MIDDLE), MenuItem::Command(ONLY_THIS_PATH), MenuItem::Command(OPEN_DOMINATORS)],
+        (TableKind::Similar, _) => vec![MenuItem::Command(OPEN_SIMILAR)],
         (TableKind::Objects | TableKind::RefersTo | TableKind::ReferredToBy | TableKind::PathSteps | TableKind::MergedPaths, _) => {
             vec![MenuItem::Command(OPEN_OBJECT), retained()]
         }

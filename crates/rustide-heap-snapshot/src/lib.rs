@@ -1,6 +1,7 @@
 //! Works out from plain arrays what fills the memory of a program and what holds it: types, dominators, retained sizes, paths to the roots and comparisons.
 
 mod analysis_progress;
+mod dominator_branches;
 mod dominator_search;
 mod dominator_tree;
 mod error;
@@ -23,6 +24,7 @@ mod object_number;
 mod object_numbering;
 mod object_set;
 mod object_sizes;
+mod retention_groups;
 mod root_distances;
 mod root_kind;
 mod root_paths;
@@ -34,6 +36,7 @@ mod type_total;
 mod way_search;
 
 pub use analysis_progress::AnalysisProgress;
+pub use dominator_branches::{BranchWeights, DominatorBranch, DominatorBranches};
 pub use dominator_tree::{DirectDominator, DominatorTree, DominatorTreeBuffer};
 pub use error::HeapSnapshotError;
 pub use generation_fill::{FillSlice, GenerationFill};
@@ -50,6 +53,7 @@ pub use object_number::ObjectNumber;
 pub use object_numbering::{ArrivedReferences, ObjectNumbering, ResolvedReferences};
 pub use object_set::ObjectSet;
 pub use object_sizes::{MAXIMUM_TOTAL_SIZE, ObjectSizes, ObjectSizesBuffer};
+pub use retention_groups::{RetentionGroup, RetentionGroups, ShortestPaths};
 pub use root_distances::RootDistances;
 pub use root_kind::RootKind;
 pub use root_paths::RootPaths;

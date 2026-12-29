@@ -1362,6 +1362,8 @@ const fn dark_metrics() -> ThemeMetrics {
         diagnostic_graphs_fraction: 0.5,
         // The Memory Profiler is laid out by ourselves (MEMPROF-001).
         memory_profiler_snapshots_fraction: 0.25,
+        memory_profiler_chart_fraction: 0.6,
+        memory_profiler_groups_fraction: 0.4,
         memory_profiler_name_column_minimum_width: LogicalPixels::new(200.0),
         memory_profiler_number_column_width: LogicalPixels::new(120.0),
         memory_profiler_time_column_width: LogicalPixels::new(150.0),

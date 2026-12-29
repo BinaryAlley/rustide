@@ -11,6 +11,7 @@ use rustide_workspace::{ChosenSet, HeapSet, KeptHeap, MemoryComparisonState, Mem
 use crate::{
     background_work::BackgroundWork,
     comparison_side::ComparisonSide,
+    dominator_rows::DominatorRows,
     memory_analysis::MemoryAnalysis,
     profiled_session::sentence,
     profiler_view::ProfilerView,
@@ -19,7 +20,7 @@ use crate::{
     shown_object::ShownObject,
     shown_overview::{OverviewFigures, ShownOverview},
     shown_table::ShownTable,
-    table_content::{GenerationList, PathSteps, TableContent, TypeList},
+    table_content::{GenerationList, PathSteps, SimilarList, TableContent, TypeList},
     table_kind::TableKind,
     table_rows::{RowKey, generation_name},
     trail::{BlockId, TrailDirection},
@@ -38,17 +39,17 @@ enum RowSubject {
 }
 
 /// Objects that are to be opened once they are worked out.
-struct Opening {
+pub(crate) struct Opening {
     /// The block that they are opened from.
-    parent: BlockId,
+    pub(crate) parent: BlockId,
     /// The snapshot.
-    snapshot: MemorySnapshotId,
+    pub(crate) snapshot: MemorySnapshotId,
     /// Its heap.
-    heap: KeptHeap,
+    pub(crate) heap: KeptHeap,
     /// Their type, when they are those of a type.
-    kind: Option<TypeNumber>,
+    pub(crate) kind: Option<TypeNumber>,
     /// How the user comes to them.
-    text: String,
+    pub(crate) text: String,
 }
 
 /// Returns the block of the comparison of the snapshots `pair`.
@@ -76,6 +77,8 @@ fn content_of(subject: &Subject, kind: TableKind, heap: KeptHeap) -> Option<Tabl
         (Subject::Set { set, .. }, TableKind::Types) => TableContent::Types(TypeList::new(heap, set.clone())),
         (Subject::Set { set, .. }, TableKind::Objects) => TableContent::Objects(heap, set.clone()),
         (Subject::Set { set, .. }, TableKind::Generations) => TableContent::Generations(GenerationList { heap, set: set.clone(), rows: None }),
+        (Subject::Set { set, .. }, TableKind::Dominators) => TableContent::Dominators(DominatorRows::new(heap, set.clone())),
+        (Subject::Set { set, .. }, TableKind::Similar) => TableContent::Similar(SimilarList { heap, set: set.clone(), retention: None }),
         (Subject::Object { object, .. }, TableKind::RefersTo) => TableContent::References(ReferenceTree::new(heap, TreeSource::RefersTo, *object), Vec::new()),
         (Subject::Object { object, .. }, TableKind::ReferredToBy) => {
             TableContent::References(ReferenceTree::new(heap, TreeSource::ReferredToBy, *object), Vec::new())
@@ -120,7 +123,8 @@ impl MemoryAnalysis {
     pub(crate) fn check_can_show(&self, view: ProfilerView) -> Result<(), String> {
         let (is_there, missing) = match view {
             ProfilerView::Table(TableKind::Programs) => (self.programs.is_some(), "No list of running programs is shown."),
-            ProfilerView::Overview | ProfilerView::Table(TableKind::Types | TableKind::Objects | TableKind::Generations) => {
+            ProfilerView::Overview
+            | ProfilerView::Table(TableKind::Types | TableKind::Objects | TableKind::Generations | TableKind::Dominators | TableKind::Similar) => {
                 (self.opened.is_some(), "No snapshot is open.")
             }
             ProfilerView::Table(TableKind::Comparison) => (self.comparison().is_some(), "No snapshots were compared."),
@@ -374,6 +378,9 @@ impl MemoryAnalysis {
             let selected = shown.selected().text();
             return Ok(RowSubject::Object(shown.find_box(row.unwrap_or(&selected))?.1));
         }
+        if let Some((path, name)) = row.zip(self.examples()).and_then(|(name, examples)| examples.find(name)) {
+            return Ok(RowSubject::Object(path.find_box(name)?.1));
+        }
         if let Some(overview) = self.overview() {
             let name = row.ok_or("The overview has no selected row, so the row has to be given.")?;
             let heap = overview.heap();
@@ -395,7 +402,7 @@ impl MemoryAnalysis {
     /// # Errors
     ///
     /// Returns that nothing of a snapshot is shown.
-    fn present_objects(&self) -> Result<(BlockId, MemorySnapshotId, KeptHeap, Option<HeapSet>), String> {
+    pub(crate) fn present_objects(&self) -> Result<(BlockId, MemorySnapshotId, KeptHeap, Option<HeapSet>), String> {
         let (id, block) = self.trail.present_id().zip(self.trail.present()).ok_or("No snapshot is open.")?;
         let snapshot = block.subject.snapshot().ok_or("No snapshot is in view.")?;
         let set = if let Subject::Set { set, .. } = &block.subject { Some(set.clone()) } else { None };
@@ -554,7 +561,7 @@ impl MemoryAnalysis {
     }
 
     /// Works out in the background which objects are meant, by `choose`, and opens them then. What was to be opened before is not opened any more.
-    fn begin_opening(
+    pub(crate) fn begin_opening(
         &mut self,
         opening: Opening,
         choose: impl FnOnce(&KeptHeap, &AnalysisProgress) -> Result<ChosenSet, MemoryQueryError> + Send + 'static,
@@ -618,7 +625,11 @@ impl MemoryAnalysis {
     ///
     /// Returns that there is no such stretch in view, or that none are left out.
     pub(crate) fn show_left_out(&mut self, stretch: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        self.object_in_view()?.show_left_out(stretch)?;
+        if let Some((path, name)) = self.example_mut(stretch) {
+            path.show_left_out(name)?;
+        } else {
+            self.object_in_view()?.show_left_out(stretch)?;
+        }
         context.notify();
         Ok(())
     }

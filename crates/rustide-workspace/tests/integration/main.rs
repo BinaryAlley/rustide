@@ -3,6 +3,7 @@
 mod breakpoint_settings;
 mod debug_session;
 mod debug_session_limits;
+mod dominator_groups;
 mod error_list;
 mod exception_calls;
 mod fake_host_program;

@@ -78,6 +78,12 @@ const PATH_COLUMNS: &[&str] = &[TableColumn::Name.id(), TableColumn::Field.id(),
 /// Those of the merged paths to the roots.
 const MERGED_PATH_COLUMNS: &[&str] = &[TableColumn::Name.id(), TableColumn::Roots.id(), TableColumn::Bytes.id()];
 
+/// Those of the dominators.
+const DOMINATOR_COLUMNS: &[&str] = &[TableColumn::Name.id(), TableColumn::RetainedBytes.id(), TableColumn::RetainedObjects.id()];
+
+/// Those of the groups of similar objects.
+const SIMILAR_COLUMNS: &[&str] = &[TableColumn::Name.id(), TableColumn::Objects.id(), TableColumn::Bytes.id()];
+
 impl TableKind {
     /// Returns the setting that keeps how the user arranged the columns.
     pub(crate) const fn columns_setting(self) -> Setting<ColumnArrangement> {
@@ -117,6 +123,14 @@ impl TableKind {
             Self::MergedPaths => (
                 "memory-profiler.merged-path-columns",
                 "The columns of the merged paths to the roots in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
+            ),
+            Self::Dominators => (
+                "memory-profiler.dominator-columns",
+                "The columns of the dominators in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
+            ),
+            Self::Similar => (
+                "memory-profiler.similar-retention-columns",
+                "The columns of the similar objects in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
             ),
         };
         Setting { name, default: ColumnArrangement::DEFAULT, description }
@@ -170,6 +184,16 @@ impl TableKind {
                 (CommandId::new("memory-profiler.set-merged-path-column-width"), "Set Width of Column of Merged Paths"),
                 &[MERGED_PATH_COLUMNS],
             ),
+            Self::Dominators => (
+                (CommandId::new("memory-profiler.move-dominator-column"), "Move Column of Dominators"),
+                (CommandId::new("memory-profiler.set-dominator-column-width"), "Set Width of Column of Dominators"),
+                &[DOMINATOR_COLUMNS],
+            ),
+            Self::Similar => (
+                (CommandId::new("memory-profiler.move-similar-retention-column"), "Move Column of Similar Objects"),
+                (CommandId::new("memory-profiler.set-similar-retention-column-width"), "Set Width of Column of Similar Objects"),
+                &[SIMILAR_COLUMNS],
+            ),
         };
         ArrangedColumns { move_command, width_command, setting: self.columns_setting(), tables, is_first_fixed: false }
     }
@@ -186,6 +210,8 @@ impl TableKind {
             Self::ReferredToBy => (CommandId::new("memory-profiler.toggle-holder-column"), "Show or Hide Column of Referring Objects"),
             Self::PathSteps => (CommandId::new("memory-profiler.toggle-path-column"), "Show or Hide Column of Path"),
             Self::MergedPaths => (CommandId::new("memory-profiler.toggle-merged-path-column"), "Show or Hide Column of Merged Paths"),
+            Self::Dominators => (CommandId::new("memory-profiler.toggle-dominator-column"), "Show or Hide Column of Dominators"),
+            Self::Similar => (CommandId::new("memory-profiler.toggle-similar-retention-column"), "Show or Hide Column of Similar Objects"),
         }
     }
 

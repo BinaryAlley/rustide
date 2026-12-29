@@ -2,10 +2,12 @@
 
 use gpui::{App, Entity};
 use rustide_commands::{Command, CommandError, CommandId, CommandParameter};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, share_argument};
 use rustide_workspace::WantedSet;
 
 use crate::{
+    dominator_chart::ChartForm,
+    memory_analysis::MemoryAnalysis,
     memory_profiler_service::MemoryProfilerService,
     profiler_commands::{READS_PROGRAMS, acting, argument, enable, parameter, register_reading},
     profiler_view::ProfilerView,
@@ -66,10 +68,26 @@ pub(crate) const CLOSE_MENU: CommandId = CommandId::new("memory-profiler.close-m
 pub(crate) const OPEN_WAITING_FOR_FINALIZER: CommandId = CommandId::new("memory-profiler.open-waiting-for-finalizer");
 /// Opens the objects that cannot move (MEMPROF-068).
 pub(crate) const OPEN_PINNED_OBJECTS: CommandId = CommandId::new("memory-profiler.open-pinned-objects");
-/// The view Dominators, which is not built yet.
+/// The view Dominators (MEMPROF-070).
 pub(crate) const SHOW_DOMINATORS: CommandId = CommandId::new("memory-profiler.show-dominators");
-/// The view Similar Retention, which is not built yet.
+/// The view Similar Retention (MEMPROF-075).
 pub(crate) const SHOW_SIMILAR_RETENTION: CommandId = CommandId::new("memory-profiler.show-similar-retention");
+/// Draws the dominators as rings (MEMPROF-071).
+pub(crate) const SHOW_RINGS: CommandId = CommandId::new("memory-profiler.show-rings");
+/// Draws them as bars (MEMPROF-071).
+pub(crate) const SHOW_BARS: CommandId = CommandId::new("memory-profiler.show-bars");
+/// Makes a row of the dominators the middle of the chart (MEMPROF-072).
+pub(crate) const SET_MIDDLE: CommandId = CommandId::new("memory-profiler.set-middle");
+/// Goes one level back from the middle (MEMPROF-072).
+pub(crate) const LEAVE_MIDDLE: CommandId = CommandId::new("memory-profiler.leave-middle");
+/// Only This Path (MEMPROF-072).
+pub(crate) const ONLY_THIS_PATH: CommandId = CommandId::new("memory-profiler.only-this-path");
+/// Opens the objects that a row of the dominators puts together.
+pub(crate) const OPEN_DOMINATORS: CommandId = CommandId::new("memory-profiler.open-dominators");
+/// Opens a group of similar objects (MEMPROF-075).
+pub(crate) const OPEN_SIMILAR: CommandId = CommandId::new("memory-profiler.open-similar");
+/// Moves the border between the two sides of Dominators or of Similar Retention.
+pub(crate) const MOVE_VIEW_SPLITTER: CommandId = CommandId::new("memory-profiler.move-view-splitter");
 /// The findings that are not built yet, with their headings (MEMPROF-067).
 pub(crate) const MISSING_FINDINGS: [(CommandId, &str); 4] = [
     (CommandId::new("memory-profiler.open-equal-strings"), "Equal strings"),
@@ -92,6 +110,14 @@ const RETAINED_PARAMETERS: &[CommandParameter] = &[parameter(
 const ROW_PARAMETERS: &[CommandParameter] =
     &[parameter("row", "The name of the row, as the state memory-profiler.rows has it. Without it, it is the selected one.")];
 
+/// The input of [`SHOW_DOMINATORS`].
+const DOMINATOR_PARAMETERS: &[CommandParameter] =
+    &[parameter("row", "The name of a type, as type- and its number in the states of the overview. Its outermost row is selected then. It can be left out.")];
+
+/// The input of [`MOVE_VIEW_SPLITTER`].
+const SHARE_PARAMETERS: &[CommandParameter] =
+    &[parameter("share", "The part of the width that the left side gets, between 0.05 and 0.95. It has to be given.")];
+
 /// The input of [`GROUP_TYPES`].
 const GROUPING_PARAMETERS: &[CommandParameter] = &[parameter("grouping", "plain-list for none, or namespace. It has to be given.")];
 
@@ -112,6 +138,7 @@ pub(crate) fn register_view_commands(app: &mut App, service: &Entity<MemoryProfi
     register_openings(app, service)?;
     register_rows(app, service)?;
     register_menus(app, service)?;
+    register_retention(app, service)?;
     register_missing(app)
 }
 
@@ -183,6 +210,36 @@ fn register_rows(app: &mut App, service: &Entity<MemoryProfilerService>) -> Resu
     Ok(())
 }
 
+/// Registers the commands for Dominators and Similar Retention.
+fn register_retention(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let show = acting(service, |this, arguments, context| this.show_dominators(arguments.get("row"), context));
+    register_reading(app, Command::new(SHOW_DOMINATORS, "Show Dominators").with_parameters(DOMINATOR_PARAMETERS), show)?;
+    enable(app, SHOW_DOMINATORS, service, |this| this.check_can_show(ProfilerView::Table(TableKind::Dominators)));
+    let similar = acting(service, |this, _, context| this.show(ProfilerView::Table(TableKind::Similar), context));
+    register_reading(app, Command::new(SHOW_SIMILAR_RETENTION, "Show Similar Retention"), similar)?;
+    enable(app, SHOW_SIMILAR_RETENTION, service, |this| this.check_can_show(ProfilerView::Table(TableKind::Similar)));
+    for (id, label, form) in [(SHOW_RINGS, "Show Dominators as Rings", ChartForm::Rings), (SHOW_BARS, "Show Dominators as Bars", ChartForm::Bars)] {
+        let draw = acting(service, move |this, _, context| {
+            this.set_chart_form(form, context);
+            Ok(())
+        });
+        register_reading(app, Command::new(id, label), draw)?;
+    }
+    let middle = acting(service, |this, arguments, context| this.set_middle(arguments.get("row"), context));
+    register_reading(app, Command::new(SET_MIDDLE, "Make It the Middle").with_parameters(ROW_PARAMETERS), middle)?;
+    let leave = acting(service, |this, _, context| this.leave_middle(context));
+    register_reading(app, Command::new(LEAVE_MIDDLE, "Middle One Level Back"), leave)?;
+    enable(app, LEAVE_MIDDLE, service, MemoryAnalysis::check_can_leave_middle);
+    let only = acting(service, |this, _, context| this.toggle_only_path(context));
+    register_reading(app, Command::new(ONLY_THIS_PATH, "Only This Path"), only)?;
+    let open = acting(service, |this, arguments, context| this.open_branch(arguments.get("row"), context));
+    register_reading(app, Command::new(OPEN_DOMINATORS, "Open These Objects").with_parameters(ROW_PARAMETERS), open)?;
+    let group = acting(service, |this, arguments, context| this.open_similar(arguments.get("row"), context));
+    register_reading(app, Command::new(OPEN_SIMILAR, "Open Similar Objects").with_parameters(ROW_PARAMETERS), group)?;
+    let divide = acting(service, |this, arguments, context| this.set_view_share(share_argument(arguments)?, context));
+    register_reading(app, Command::new(MOVE_VIEW_SPLITTER, "Move Splitter of Memory Profiler View").with_parameters(SHARE_PARAMETERS), divide)
+}
+
 /// Registers the commands for the groups and the kinds of types, and the menus with them.
 fn register_menus(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
     let group = acting(service, |this, arguments, context| {
@@ -209,8 +266,6 @@ fn register_menus(app: &mut App, service: &Entity<MemoryProfilerService>) -> Res
 /// Registers what is not built yet, so that its controls are marked (AGENTS.md rule 30). All of it will show what is in a snapshot (MEMPROF-147).
 fn register_missing(app: &mut App) -> Result<(), CommandError> {
     let commands = [
-        (SHOW_DOMINATORS, "Dominators"),
-        (SHOW_SIMILAR_RETENTION, "Similar Retention"),
         (GROUP_BY_ASSEMBLY, "Assembly"),
         (GROUP_BY_INTERFACE, "Interface"),
         (FILTER_VALUE_TYPES, "Value Types"),

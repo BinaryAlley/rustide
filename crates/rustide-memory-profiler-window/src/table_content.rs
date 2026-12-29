@@ -6,12 +6,14 @@ use std::{
 };
 
 use rustide_heap_snapshot::{
-    AnalysisProgress, GenerationFill, HeapGeneration, HeapSnapshotError, ObjectNumber, RootPaths, TypeComparison, TypeNumber, TypeTotal, room_for,
+    AnalysisProgress, GenerationFill, HeapGeneration, HeapSnapshotError, ObjectNumber, RetentionGroup, RootPaths, TypeComparison, TypeNumber, TypeTotal,
+    room_for,
 };
 use rustide_user_interface::{ColumnSorting, RowExpansion, SortDirection};
-use rustide_workspace::{HeapSet, KeptHeap, MemoryQueryError, ObjectListColumn, ProfiledProgram, SetFigures};
+use rustide_workspace::{HeapSet, KeptHeap, MemoryQueryError, ObjectListColumn, ProfiledProgram, SetFigures, SimilarRetention};
 
 use crate::{
+    dominator_rows::{DominatorChange, DominatorRows, WHOLE_SET},
     numbers::{to_number, to_place},
     ordered_keys::OrderedKeys,
     reference_tree::{NodeKind, ReferenceTree, TreeSource},
@@ -47,6 +49,21 @@ pub(crate) enum TableContent {
     References(ReferenceTree, Vec<u32>),
     /// One path from an object to a root.
     Path(PathSteps),
+    /// What each object of a set holds alone.
+    Dominators(DominatorRows),
+    /// The objects of a set by how they are held.
+    Similar(SimilarList),
+}
+
+/// The groups of the objects of a set that are held in the same way (MEMPROF-075).
+#[derive(Debug, Clone)]
+pub(crate) struct SimilarList {
+    /// The heap.
+    pub(crate) heap: KeptHeap,
+    /// The set.
+    pub(crate) set: HeapSet,
+    /// The groups, once they are worked out.
+    pub(crate) retention: Option<SimilarRetention>,
 }
 
 /// The types of a set.
@@ -110,6 +127,18 @@ impl TypeList {
     }
 }
 
+impl SimilarList {
+    /// Returns the groups, or none before they are worked out.
+    pub(crate) fn groups(&self) -> &[RetentionGroup] {
+        self.retention.as_ref().map_or(&[], SimilarRetention::groups)
+    }
+
+    /// Returns how the type of the group with the number `number` is written.
+    pub(crate) fn type_text(&self, number: u32) -> TypeText {
+        TypeText::of(&self.heap, self.groups().get(to_place(number)).map_or(TypeNumber::new(u32::MAX), |group| group.kind))
+    }
+}
+
 impl PathSteps {
     /// Returns how many paths there are, once they are found.
     pub(crate) fn path_count(&self) -> Option<usize> {
@@ -132,6 +161,8 @@ impl TableContent {
                 TreeSource::MergedPaths => TableKind::MergedPaths,
             },
             Self::Path(_) => TableKind::PathSteps,
+            Self::Dominators(_) => TableKind::Dominators,
+            Self::Similar(_) => TableKind::Similar,
         }
     }
 
@@ -143,8 +174,9 @@ impl TableContent {
             Self::Objects(..) => RowKey::Object(number),
             Self::Comparison { .. } => RowKey::Compared(number),
             Self::Generations(_) => RowKey::Generation(number),
-            Self::References(..) => RowKey::Node(number),
+            Self::References(..) | Self::Dominators(_) => RowKey::Node(number),
             Self::Path(_) => RowKey::Step(number),
+            Self::Similar(_) => RowKey::Similar(number),
         }
     }
 
@@ -157,6 +189,8 @@ impl TableContent {
             Self::Generations(list) => Some(&list.heap),
             Self::References(tree, _) => Some(tree.heap()),
             Self::Path(steps) => Some(&steps.heap),
+            Self::Dominators(rows) => Some(rows.heap()),
+            Self::Similar(list) => Some(&list.heap),
         }
     }
 
@@ -175,6 +209,8 @@ impl TableContent {
             Self::Generations(list) => Self::Generations(GenerationList { heap: heap.clone(), ..list.clone() }),
             Self::References(tree, toggled) => Self::References(tree.with_heap(heap.clone()), toggled.clone()),
             Self::Path(steps) => Self::Path(PathSteps { heap: heap.clone(), ..steps.clone() }),
+            Self::Dominators(rows) => Self::Dominators(rows.with_heap(heap.clone())),
+            Self::Similar(list) => Self::Similar(SimilarList { heap: heap.clone(), ..list.clone() }),
         })
     }
 
@@ -196,6 +232,10 @@ impl TableContent {
             }
             (Self::References(tree, toggled), RowKey::Node(number)) if tree.expansion(number) != RowExpansion::None => {
                 toggled.push(number);
+                Ok(())
+            }
+            (Self::Dominators(rows), RowKey::Node(number)) if rows.expansion(number) != RowExpansion::None => {
+                rows.change(DominatorChange::Toggle(number));
                 Ok(())
             }
             _ => Err("The row has no rows below it.".to_owned()),
@@ -222,6 +262,8 @@ impl TableContent {
                 flat(rows.filter(|(row, _)| is_listed(row)).map(|(_, number)| number).collect())
             }
             Self::References(tree, _) => self.arranged_tree(tree, sorting, &filter),
+            Self::Dominators(rows) => self.arranged_dominators(rows, sorting, &filter),
+            Self::Similar(list) => flat(self.arranged(0..to_number(list.groups().len()), sorting, &filter, progress)?),
             Self::Path(steps) => {
                 // The root stands in a row of its own behind the last object.
                 let count = if steps.steps.is_empty() { 0 } else { to_number(steps.steps.len()).saturating_add(1) };
@@ -261,6 +303,12 @@ impl TableContent {
             Self::References(tree, toggled) => {
                 tree.work_out(toggled, progress)?;
                 toggled.clear();
+            }
+            Self::Dominators(rows) => rows.work_out(progress)?,
+            Self::Similar(list) => {
+                if list.retention.is_none() {
+                    list.retention = Some(list.heap.similar_retention(&list.set, progress)?);
+                }
             }
             Self::Path(steps) => {
                 let paths = match &steps.paths {
@@ -341,20 +389,8 @@ impl TableContent {
 
     /// Returns the rows of `tree` that are open, those below each one sorted. The filter leaves out what neither matches nor has a match below it.
     fn arranged_tree(&self, tree: &ReferenceTree, sorting: (TableColumn, SortDirection), filter: &RowFilter) -> RowOrder {
-        let mut found: HashSet<u32> = HashSet::new();
-        if !filter.is_empty() {
-            let mut waiting: Vec<(u32, Vec<u32>)> = tree.top().iter().map(|number| (*number, Vec::new())).collect();
-            while let Some((number, above)) = waiting.pop() {
-                let mut path = above;
-                path.push(number);
-                if self.find(RowKey::Node(number), filter).is_some() {
-                    found.extend(path.iter().copied());
-                }
-                if tree.expansion(number) == RowExpansion::Expanded {
-                    waiting.extend(tree.children(number).iter().map(|child| (*child, path.clone())));
-                }
-            }
-        }
+        let open_children = |number| if tree.expansion(number) == RowExpansion::Expanded { tree.children(number).to_vec() } else { Vec::new() };
+        let found = if filter.is_empty() { HashSet::new() } else { self.found_in_tree(tree.top(), open_children, filter) };
         let listed = |numbers: &[u32]| {
             let is_kept = |number: &u32| filter.is_empty() || found.contains(number);
             let shown = numbers.iter().copied().filter(is_kept);
@@ -373,6 +409,41 @@ impl TableContent {
         let expansion = |key| if let RowKey::Node(number) = key { tree.expansion(number) } else { RowExpansion::None };
         let children = |key| if let RowKey::Node(number) = key { listed(tree.children(number)) } else { Vec::new() };
         RowOrder::Tree(TreeOrder::new(listed(tree.top()), expansion, children))
+    }
+
+    /// Returns the rows of the dominators that are open, as [`Self::arranged_tree`] does.
+    fn arranged_dominators(&self, rows: &DominatorRows, sorting: (TableColumn, SortDirection), filter: &RowFilter) -> RowOrder {
+        let top: Vec<u32> = [WHOLE_SET].into_iter().filter(|number| rows.has_row(*number)).collect();
+        let open_children = |number| if rows.expansion(number) == RowExpansion::Expanded { rows.children(number) } else { Vec::new() };
+        let found = if filter.is_empty() { HashSet::new() } else { self.found_in_tree(&top, open_children, filter) };
+        let listed = |numbers: Vec<u32>| {
+            let shown = numbers.into_iter().filter(|number| filter.is_empty() || found.contains(number));
+            self.sorted_rows(shown.map(RowKey::Node).collect(), sorting)
+        };
+        let expansion = |key| if let RowKey::Node(number) = key { rows.expansion(number) } else { RowExpansion::None };
+        let children = |key| if let RowKey::Node(number) = key { listed(rows.children(number)) } else { Vec::new() };
+        RowOrder::Tree(TreeOrder::new(listed(top), expansion, children))
+    }
+
+    /// Returns the rows of a tree that `filter` finds, and all above them. The tree begins with `top`, and `open_children` gives the rows shown below one.
+    fn found_in_tree(&self, top: &[u32], open_children: impl Fn(u32) -> Vec<u32>, filter: &RowFilter) -> HashSet<u32> {
+        let mut found = HashSet::new();
+        let mut parents: BTreeMap<u32, u32> = BTreeMap::new();
+        let mut waiting = top.to_vec();
+        while let Some(number) = waiting.pop() {
+            if self.find(RowKey::Node(number), filter).is_some() {
+                // What is above a row that was found before is there already.
+                let mut above = Some(number);
+                while let Some(row) = above.filter(|row| found.insert(*row)) {
+                    above = parents.get(&row).copied();
+                }
+            }
+            for child in open_children(number) {
+                parents.insert(child, number);
+                waiting.push(child);
+            }
+        }
+        found
     }
 
     /// Returns `keys` sorted by `column` in `direction`. Equal ones stay as they are.
