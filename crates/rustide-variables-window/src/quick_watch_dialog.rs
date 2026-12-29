@@ -4,9 +4,10 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, canvas, div, point, px, size,
+    ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use rustide_commands::{CommandArguments, CommandId};
+use rustide_editor_view::is_command_of_list;
 use rustide_theme::{Theme, ThemeMetrics};
 use rustide_user_interface::{
     ActiveTheme, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, MenuChoice, MenuPopup, MenuPopupEvent, ModalDialog, RunCommandAction,
@@ -14,10 +15,12 @@ use rustide_user_interface::{
 };
 
 use crate::{
+    expression_box::{ExpressionBox, give_up_awaited_list},
     quick_watch_commands::{ADD_WATCH, CLOSE, EVALUATE, SET_EXPRESSION, run},
     variables_service::VariablesService,
     variables_window::VariablesWindow,
     variables_window_kind::VariablesWindowKind,
+    watch_commands::{COMPLETE_WORD, LIST_MEMBERS},
     window_commands::{COPY, EDIT_VALUE, SELECT_ALL},
 };
 
@@ -26,6 +29,9 @@ const TITLE: &str = "Quick Watch";
 
 /// The commands whose keys work in the list. All others belong to the main window, which waits.
 const COMMANDS_OF_LIST: [CommandId; 3] = [COPY, SELECT_ALL, EDIT_VALUE];
+
+/// The commands whose keys work in the box, beside those of its completion list.
+const COMMANDS_OF_BOX: [CommandId; 2] = [COMPLETE_WORD, LIST_MEMBERS];
 
 /// The most characters of an earlier expression that are measured: more than the list has room for.
 const MOST_MEASURED: usize = 400;
@@ -37,6 +43,8 @@ pub(crate) struct QuickWatchDialog {
     service: Entity<VariablesService>,
     /// The box with the expression.
     field: Entity<TextField>,
+    /// The same box with its completion list.
+    expression: Entity<ExpressionBox>,
     /// The list with the value.
     list: Entity<VariablesWindow>,
     /// The focus of Reevaluate.
@@ -54,19 +62,19 @@ pub(crate) struct QuickWatchDialog {
 }
 
 impl QuickWatchDialog {
-    /// Opens the window for what `service` has of the dialog, with the box `field` and the rows of `list`. Without a main window there is none, and the state
-    /// is the whole dialog.
+    /// Opens the window for what `service` has of the dialog, with the box `expression` and the rows of `list`. Without a main window there is none, and the
+    /// state is the whole dialog.
     ///
     /// # Errors
     ///
     /// Returns why no dialog may open now (OPTIONS-005).
     pub(crate) fn open(
         service: &Entity<VariablesService>,
-        field: &Entity<TextField>,
+        expression: &Entity<ExpressionBox>,
         list: &Entity<VariablesWindow>,
         app: &mut App,
     ) -> Result<Option<ModalDialog>, DialogError> {
-        let (service, field, list) = (service.clone(), field.clone(), list.clone());
+        let (service, expression, list) = (service.clone(), expression.clone(), list.clone());
         let metrics = &ActiveTheme::of(app).metrics;
         let smallest = size(to_pixels(metrics.quick_watch_minimum_width), to_pixels(metrics.quick_watch_minimum_height));
         ModalDialog::open_resizable(
@@ -78,25 +86,37 @@ impl QuickWatchDialog {
                 let measured = &ActiveTheme::of(measuring_app).metrics;
                 size(to_pixels(measured.quick_watch_width), to_pixels(measured.quick_watch_height))
             },
-            move |window, context| Self::new(service, field, list, window, context),
+            move |window, context| Self::new(service, expression, list, window, context),
         )
     }
 
     /// Creates the content, with the focus in the box.
     fn new(
         service: Entity<VariablesService>,
-        field: Entity<TextField>,
+        expression: Entity<ExpressionBox>,
         list: Entity<VariablesWindow>,
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Self {
+        let field = expression.read(context).field().clone();
         window.focus(&field.focus_handle(context), context);
         let [evaluate_focus, add_focus, close_focus] = [(); 3].map(|()| context.focus_handle());
         let subscriptions = [
             context.observe(&service, |_, _, observer_context| observer_context.notify()),
             context.observe_global::<ActiveTheme>(|_, theme_context| theme_context.notify()),
         ];
-        Self { service, field, list, evaluate_focus, add_focus, close_focus, box_place: Rc::default(), earlier: None, _subscriptions: subscriptions }
+        Self {
+            service,
+            field,
+            expression,
+            list,
+            evaluate_focus,
+            add_focus,
+            close_focus,
+            box_place: Rc::default(),
+            earlier: None,
+            _subscriptions: subscriptions,
+        }
     }
 
     /// Does what the key of `event` says to the dialog. It sees the keys before the box and the list do, which keep all the others. While the earlier
@@ -111,6 +131,7 @@ impl QuickWatchDialog {
         let pressed = buttons.iter().find(|(focus, _)| focus.is_focused(window)).map(|(_, command)| *command);
         let is_in_box = self.field.focus_handle(context).is_focused(window);
         match (DialogKey::of(event), access_command(event)) {
+            (Some(DialogKey::GiveUp), _) if is_in_box && give_up_awaited_list(&self.expression, context) => {}
             (Some(DialogKey::GiveUp), _) => run_later(CLOSE, context),
             (Some(DialogKey::Confirm), _) if is_in_box => run_later(EVALUATE, context),
             (Some(DialogKey::Confirm | DialogKey::Press), _) => match pressed {
@@ -133,11 +154,17 @@ impl QuickWatchDialog {
         context.notify();
     }
 
-    /// Runs the command of `action`, whose keys were pressed, when it is one for the list and that has the focus. Every other key goes on to
-    /// [`Self::press_key`].
-    fn run_key_in_list(&self, action: &RunCommandAction, window: &Window, context: &mut Context<'_, Self>) {
+    /// Runs the command of `action`, whose keys were pressed, when it is one for the part that has the focus: the list of the values, or the box with its
+    /// completion list. Every other key goes on to [`Self::press_key`].
+    fn run_shortcut(&self, action: &RunCommandAction, window: &Window, context: &mut Context<'_, Self>) {
         let command = action.command;
-        if COMMANDS_OF_LIST.contains(&command) && self.list.focus_handle(context).is_focused(window) {
+        let is_in_box = self.field.focus_handle(context).is_focused(window);
+        if is_in_box && (is_command_of_list(command) || COMMANDS_OF_BOX.contains(&command)) {
+            self.service.update(context, |service, _| service.give_quick_watch_to_person());
+            let of_box = CommandArguments::default().with("window", VariablesWindowKind::QuickWatch.name());
+            let arguments = if COMMANDS_OF_BOX.contains(&command) { of_box } else { CommandArguments::default() };
+            context.defer(move |app| run(command, &arguments, app));
+        } else if COMMANDS_OF_LIST.contains(&command) && self.list.focus_handle(context).is_focused(window) {
             context.defer(move |app| run(command, &CommandArguments::default().with("window", VariablesWindowKind::QuickWatch.name()), app));
         } else {
             context.propagate();
@@ -246,9 +273,11 @@ impl Render for QuickWatchDialog {
         let grip = corner_grip(false, to_color(theme.colors.grip_dots));
         dialog_frame(TITLE.into(), &give_up(), body, window, context)
             .child(div().absolute().right_0().bottom_0().size(to_pixels(metrics.options_grip_size)).child(grip))
+            .child(self.expression.clone())
             .children(self.earlier.as_ref().map(|(popup, _)| popup.clone()))
+            .when(self.field.focus_handle(context).is_focused(window), |dialog| dialog.key_context(self.expression.read(context).key_contexts()))
             .on_action(context.listener(|this, action: &RunCommandAction, action_window, action_context| {
-                this.run_key_in_list(action, action_window, action_context);
+                this.run_shortcut(action, action_window, action_context);
             }))
             .capture_key_down(context.listener(Self::press_key))
     }

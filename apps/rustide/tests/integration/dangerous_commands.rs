@@ -1243,7 +1243,8 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
 
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,
 /// what changes a choice that is the user's own (FINDFILES-061), what decides about unsaved work from before a crash (RECOVER-062), and what changes or runs
-/// the line that a person types in the Immediate window (IMMEDIATE-020), and what is typed and chosen in the dialog for new projects (NEWPROJ-102).
+/// the line that a person types in the Immediate window (IMMEDIATE-020), and what is typed and chosen in the dialog for new projects (NEWPROJ-102), and what
+/// asks for the completion list where a person types an expression (VARIABLES-137).
 const USER_ONLY: &[&str] = &[
     "debug.options",
     "edit.incremental-search",
@@ -1309,6 +1310,8 @@ const USER_ONLY: &[&str] = &[
     "test.options",
     "tools.options",
     "tools.show-in-application-menu",
+    "watch.complete-word",
+    "watch.list-members",
 ];
 
 /// The commands that do nothing yet and whose danger cannot be decided before their spec says what they will do, with what makes it doubtful. Until then they

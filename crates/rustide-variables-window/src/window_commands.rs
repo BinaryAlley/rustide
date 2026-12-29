@@ -191,7 +191,7 @@ fn register_value_commands(app: &mut App, service: &Entity<VariablesService>) ->
 /// # Errors
 ///
 /// Returns that there is no such window, or that it is the dialog and that is not open.
-fn window_argument(service: &VariablesService, arguments: &CommandArguments) -> Result<VariablesWindowKind, String> {
+pub(crate) fn window_argument(service: &VariablesService, arguments: &CommandArguments) -> Result<VariablesWindowKind, String> {
     let Some(name) = arguments.get("window") else { return Ok(service.last_used()) };
     let kind = VariablesWindowKind::from_name(name);
     let kind = kind.ok_or_else(|| format!("window must be locals or autos, or watch-1 to watch-4, or quick-watch, not \"{name}\"."))?;

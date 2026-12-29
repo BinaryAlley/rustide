@@ -10,6 +10,7 @@ use std::{
 use async_channel::Sender;
 use gpui::{App, ClipboardItem, Context, Entity, EntityId, Subscription, Task};
 use rustide_debug_adapter::{CallFrameId, DebuggedVariable, VariableScope, VariableSetId};
+use rustide_editor_view::{CurrentCall, PausePlaces, PlaceInDocument};
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_user_interface::{
     DebugPhase, DebugService, DebuggedVariables, DocumentWell, EarlierTexts, SelectionChange, Setting, SettingsRegistry, drop_in_background,
@@ -17,6 +18,7 @@ use rustide_user_interface::{
 use rustide_workspace::{PausedFrames, SourcePosition};
 
 use crate::{
+    expression_box::ExpressionBox,
     member_list::{MemberList, MemberOwner, PART},
     node_numbers::{MethodNumbers, NodeId, NodeNumbers},
     pause_variables::PauseVariables,
@@ -234,6 +236,8 @@ pub(crate) struct VariablesService {
     pub(crate) pointed_view: Option<EntityId>,
     /// Where the statement of the frame was in the open text when that was seen first in the pause, with the version of the text.
     pub(crate) statement_place: Option<(ByteOffset, TextVersion)>,
+    /// Where the paused program is in the open documents, for the completion lists of expressions.
+    places: PausePlaces,
     /// Those who wait for a change, which they see by the end of their channel.
     pub(crate) waiting: Vec<Sender<()>>,
     /// The window that was used last.
@@ -249,9 +253,13 @@ impl VariablesService {
     pub(crate) fn new(documents: &Entity<DocumentWell>, context: &mut Context<'_, Self>) -> Self {
         let debug = DebugService::global(context);
         let subscriptions = [
-            context.observe(&debug, |this, _, observer_context| this.follow_session(observer_context)),
+            context.observe(&debug, |this, session, observer_context| {
+                this.places.follow(session.read(observer_context), observer_context);
+                this.follow_session(observer_context);
+            }),
             context.subscribe(&debug, |this, _, answer: &DebuggedVariables, answer_context| this.take_answer(answer.clone(), answer_context)),
             context.observe(documents, |this, _, observer_context| {
+                this.places.follow(this.debug.read(observer_context), observer_context);
                 // While the names are known, a change of an open text costs nothing here.
                 if matches!(this.names, StatementNames::Unknown) {
                     this.find_names(observer_context);
@@ -293,6 +301,7 @@ impl VariablesService {
             wished: None,
             pointed_view: None,
             statement_place: None,
+            places: PausePlaces::default(),
             waiting: Vec::new(),
             last_used: VariablesWindowKind::Locals,
             is_hexadecimal: SettingsRegistry::get(context, &HEXADECIMAL),
@@ -320,6 +329,32 @@ impl VariablesService {
             VariablesList::Window(VariablesWindowKind::QuickWatch) => self.watch_views.of_mut(WatchHolder::QuickWatch),
             VariablesList::Value => &mut self.boxed,
         }
+    }
+
+    /// Returns where the paused program is in the text of an open document (IMMEDIATE-034, VARIABLES-137).
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no such place, as a sentence: the program is not paused, or its current call has no open source.
+    pub(crate) fn place_of_pause(&self, app: &App) -> Result<PlaceInDocument, String> {
+        let debugger = self.debug.read(app);
+        if CurrentCall::of(debugger).is_none() {
+            return Err("The program is not paused, so it is not known which names there are.".to_owned());
+        }
+        self.places.of_current_call(debugger, app)
+    }
+
+    /// Returns the open box of an expression in the window `kind`: that of a name, or the one of the dialog.
+    pub(crate) fn expression_box(&self, kind: VariablesWindowKind) -> Option<&Entity<ExpressionBox>> {
+        match kind {
+            VariablesWindowKind::QuickWatch => self.quick_watch.as_ref().map(|open| &open.expression),
+            VariablesWindowKind::Locals | VariablesWindowKind::Autos | VariablesWindowKind::Watch(_) => self.text_box(kind)?.expression.as_ref(),
+        }
+    }
+
+    /// Returns the box of an expression that has a completion list or awaits one. There is one at most, since the list goes with the keyboard.
+    pub(crate) fn box_with_list(&self, app: &App) -> Option<Entity<ExpressionBox>> {
+        VariablesWindowKind::ALL.into_iter().filter_map(|kind| self.expression_box(kind)).find(|open| open.read(app).has_list()).cloned()
     }
 
     /// Returns the window that a person or a command used last.

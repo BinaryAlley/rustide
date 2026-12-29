@@ -1,6 +1,6 @@
 //! [`TextField`]: a box the user types text into, with one line, such as the editor's zoom box, or with several (specs/shell/text-field.md).
 
-use std::{fmt, mem, ops::Range};
+use std::{fmt, mem, ops::Range, rc::Rc};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement as _,
@@ -76,6 +76,15 @@ enum FocusAfterKey {
     Keep,
 }
 
+/// How the text of a field was changed last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LastChange {
+    /// With Backspace or Delete.
+    Deleting,
+    /// In another way, or not at all.
+    Other,
+}
+
 /// Whose commands act on a field while it is the text field in use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CommandReach {
@@ -86,6 +95,9 @@ enum CommandReach {
     /// Those of everybody, but one that changes the text is refused to an agent, for this reason.
     ChangedByUserOnly(&'static str),
 }
+
+/// Takes a text that was typed, before it is in the field.
+type TypedTextTaker = Rc<dyn Fn(&str, &mut App)>;
 
 /// A box the user types text into. Typing goes through the platform's text input, so input methods work; the field handles the keys that move the caret,
 /// Backspace, Delete, Ctrl+A, the clipboard keys and the keys of Undo and Redo itself, as the document editor does, and reports changes to the text to its
@@ -137,6 +149,10 @@ pub struct TextField {
     focus_after_key: FocusAfterKey,
     /// Whose commands act on the field while it is the text field in use.
     command_reach: CommandReach,
+    /// Takes what is typed in place of the field.
+    typed_text_taker: Option<TypedTextTaker>,
+    /// How the text was changed last.
+    last_change: LastChange,
     /// What an agent needs to read the text.
     reading_needs: ReadingNeeds,
     /// What an agent needs to read every text that a step can bring back.
@@ -208,6 +224,8 @@ impl TextField {
             previous_focus: None,
             focus_after_key: FocusAfterKey::GiveBack,
             command_reach: CommandReach::Everybody,
+            typed_text_taker: None,
+            last_change: LastChange::Other,
             reading_needs: ReadingNeeds::default(),
             needs_of_steps: ReadingNeeds::default(),
         }
@@ -236,6 +254,14 @@ impl TextField {
     #[must_use]
     pub const fn changed_by_user_only(mut self, reason: &'static str) -> Self {
         self.command_reach = CommandReach::ChangedByUserOnly(reason);
+        self
+    }
+
+    /// Returns the field as one that gives each text a person types to `take`, in place of putting it in, so that its owner can do something before. The owner
+    /// puts it in with [`Self::type_text`]. This happens after the current update. What an input method composes goes into the field itself.
+    #[must_use]
+    pub fn typing_through(mut self, take: impl Fn(&str, &mut App) + 'static) -> Self {
+        self.typed_text_taker = Some(Rc::new(take));
         self
     }
 
@@ -327,6 +353,12 @@ impl TextField {
         is_at_end && last_step.is_some_and(|step| !step.inserted.is_empty() && step.start.saturating_add(step.inserted.len()) == end)
     }
 
+    /// Returns whether the last change of the text was made with Backspace or Delete, so that its owner can complete what is left. Cutting and taking back are
+    /// nothing of the kind.
+    pub const fn was_shortened(&self) -> bool {
+        matches!(self.last_change, LastChange::Deleting)
+    }
+
     /// Replaces the text with `text`, with the caret at its end, as the owner does to show a new value. The user's earlier
     /// changes can no longer be taken back or made again.
     pub fn set_text(&mut self, text: &str, context: &mut Context<'_, Self>) {
@@ -341,8 +373,13 @@ impl TextField {
     /// called `name`, which can be taken back, and is reported like one the user makes. A command that a disabled field must stop asks [`Self::is_enabled`]
     /// first.
     pub fn replace_text(&mut self, text: &str, name: &'static str, context: &mut Context<'_, Self>) {
+        self.replace_range(0..self.text.len(), text, name, context);
+    }
+
+    /// Replaces the bytes `range` of the text with `text`, with the caret behind it, as [`Self::replace_text`] does with all of it.
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str, name: &'static str, context: &mut Context<'_, Self>) {
         self.marked = None;
-        self.replace(0..self.text.len(), text, name, context);
+        self.replace(range, text, name, context);
     }
 
     /// Selects all the text.
@@ -563,6 +600,7 @@ impl TextField {
         let selection = self.selection();
         let start = if selection.is_empty() { selection.start.saturating_sub(length) } else { selection.start };
         self.change(start..selection.end, "", name, context);
+        self.last_change = LastChange::Deleting;
     }
 
     /// Deletes the selection, or, when it is empty, the `length` bytes after the caret, as a step called `name`.
@@ -570,6 +608,7 @@ impl TextField {
         let selection = self.selection();
         let end = if selection.is_empty() { selection.end.saturating_add(length) } else { selection.end };
         self.change(selection.start..end, "", name, context);
+        self.last_change = LastChange::Deleting;
     }
 
     /// Makes a change of the user, as [`Self::replace`] does, unless the field is disabled.
@@ -614,6 +653,7 @@ impl TextField {
     /// Puts `inserted` in place of the bytes `range`, which are whole characters, and works out the rows that this changes.
     fn splice(&mut self, range: Range<usize>, inserted: &str, app: &App) {
         self.text.replace_range(range.clone(), inserted);
+        self.last_change = LastChange::Other;
         self.fitted = None;
         match &self.wrapping {
             Some(wrapping) => self.rows.follow_change(&self.text, range.start, (range.len(), inserted.len()), wrapping.row_length(app)),
@@ -710,6 +750,12 @@ impl EntityInputHandler for TextField {
     }
 
     fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, _: &mut Window, context: &mut Context<'_, Self>) {
+        let is_plain_typing = range.is_none() && self.marked.is_none() && self.is_enabled && !text.is_empty();
+        if let Some(take) = self.typed_text_taker.clone().filter(|_| is_plain_typing) {
+            let typed = text.to_owned();
+            context.defer(move |app| take(&typed, app));
+            return;
+        }
         let replaced = range.map(|units| offset_of_utf16(&self.text, units.start)..offset_of_utf16(&self.text, units.end)).or_else(|| self.marked.clone());
         self.change(replaced.unwrap_or_else(|| self.selection()), text, TYPING, context);
     }

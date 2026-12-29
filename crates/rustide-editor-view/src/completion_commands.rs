@@ -166,6 +166,11 @@ pub(crate) fn completion_commands() -> Vec<(Command, CompletionAction)> {
         .collect()
 }
 
+/// Returns whether `command` is one that works on an open completion list, for a view that decides which shortcuts it lets through.
+pub fn is_command_of_list(command: CommandId) -> bool {
+    COMPLETION_COMMANDS.iter().any(|(id, _, _, context, _)| *context == LIST_KEY_CONTEXT && *id == command.as_str())
+}
+
 /// Registers every completion command with its handler. Those of an open list go to a view outside the editor that has one open
 /// ([`crate::register_completion_host`]). Those that work without an open list are enabled while the text editor shows the active document
 /// (MENUBAR-030).

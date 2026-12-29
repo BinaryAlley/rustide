@@ -3,10 +3,11 @@
 use std::{mem, rc::Rc};
 
 use gpui::{
-    App, AppContext as _, Context, ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    App, AppContext as _, Context, ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement as _,
     Pixels, Point, Render, SharedString, Styled as _, Subscription, Window, canvas, div, prelude::FluentBuilder as _,
 };
-use rustide_commands::{CommandArguments, CommandId};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin};
+use rustide_editor_view::CompletedInput as _;
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, ColumnListPointerEvent, CommandDispatcher, DefaultPlace, DockingService, DocumentWell,
     GroupPlace, ListRows as _, MenuPopup, MenuPopupEvent, QuestionService, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StatePart, StateRegistry,
@@ -244,6 +245,7 @@ impl VariablesWindow {
             let drawn = service.text_box(kind).map(|open| open.field.focus_handle(service_context));
             if drawn.as_ref().is_some_and(|field| field.is_focused(window)) {
                 service.give_box_to_person(kind, false);
+                service.use_window(kind);
             }
             (wanted, drawn)
         });
@@ -252,6 +254,13 @@ impl VariablesWindow {
         if let Some(handle) = wanted.or_else(|| has_lost_it.then(|| self.focus_handle.clone())) {
             window.defer(context, move |later_window, app| later_window.focus(&handle, app));
         }
+    }
+
+    /// Returns whether the row with the open text box is on the screen.
+    fn is_box_in_view(&self, app: &App) -> bool {
+        let list = self.list.read(app);
+        let position = self.service.read(app).text_box(self.kind).and_then(|open| list.rows().position(open.key));
+        position.is_some_and(|row| list.rows_on_screen(app).contains(&row))
     }
 
     /// Returns what the window shows.
@@ -328,6 +337,11 @@ impl VariablesWindow {
         }
         let view = self.view(app);
         insert_rows(&mut state, view, part);
+        // An agent is not even told that there is no list (VARIABLES-137).
+        if self.kind.holder().is_some() && !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
+            let open = service.expression_box(self.kind).map(|open| open.read(app));
+            state.insert("completionList".to_owned(), open.map_or(Value::Null, |open| open.completion_state(app)));
+        }
         if self.kind.watch().is_some() {
             let empty_row = view.rows.has_empty_row().then(|| {
                 let key = VariableRowKey::Empty;
@@ -369,6 +383,8 @@ impl Render for VariablesWindow {
             (false, Some(_)) => KEY_CONTEXTS_OF_WATCH,
             (false, None) => VARIABLES_KEY_CONTEXT,
         };
+        let expression = self.service.read(context).text_box(self.kind).and_then(|open| open.expression.clone()).filter(|_| self.is_box_in_view(context));
+        let box_context = expression.as_ref().filter(|_| is_typing).map(|open| open.read(context).key_contexts());
         let typing = self.typing_receiver.clone().map(|receiver| {
             let typed_in = self.focus_handle.clone();
             let take = move |bounds, (), text_window: &mut Window, app: &mut App| {
@@ -386,12 +402,14 @@ impl Render for VariablesWindow {
             .id(self.kind.name())
             .track_focus(&self.focus_handle)
             .when(!is_typing, |area| area.key_context(key_context))
+            .when_some(box_context, InteractiveElement::key_context)
             .flex()
             .flex_col()
             .size_full()
             .on_key_down(context.listener(Self::key_down))
             .children(toolbar)
             .child(div().relative().flex_1().min_h_0().children(typing).child(self.list.clone()).children(drop_area))
+            .children(expression)
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 }
@@ -401,12 +419,13 @@ impl Render for VariablesWindow {
 fn type_into(service: &Entity<VariablesService>, number: WatchNumber, text: &str, app: &mut App) {
     let (this, kind) = (service.read(app), VariablesWindowKind::Watch(number));
     if let Some(open) = this.text_box(kind).filter(|open| open.key == VariableRowKey::Empty) {
-        let field = open.field.clone();
+        let Some(expression) = open.expression.clone() else { return };
         service.update(app, |typed_in, context| {
             typed_in.give_box_to_person(kind, true);
             context.notify();
         });
-        field.update(app, |typed_into, field_context| typed_into.type_text(text, field_context));
+        let outcome = expression.update(app, |typed_into, box_context| typed_into.type_text(text, box_context));
+        tracing::trace!(?outcome, "typed in a box that has not the focus yet");
         return;
     }
     let view = this.view(kind);
@@ -414,6 +433,11 @@ fn type_into(service: &Entity<VariablesService>, number: WatchNumber, text: &str
         let arguments = CommandArguments::default().with("row", VariableRowKey::Empty.to_text()).with("text", text).with("window", number.name());
         let outcome = CommandDispatcher::run(EDIT, &arguments, app);
         tracing::debug!(?outcome, "typed in the empty row of a watch window");
+        let mut characters = text.chars();
+        let typed = characters.next().filter(|_| characters.next().is_none());
+        if let (Some(character), Some(expression)) = (typed, service.read(app).expression_box(kind).cloned()) {
+            expression.update(app, |opened, box_context| opened.after_typing(character, box_context));
+        }
     }
 }
 

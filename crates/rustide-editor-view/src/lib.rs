@@ -187,7 +187,7 @@ pub use comparison_file_list::{ComparedFileList, StepDirection, StepUnderWay};
 pub use comparison_modes::comparison_options_menu;
 pub use comparison_of_versions::{ComparedVersion, ComparisonOfVersions};
 pub use completed_input::{CompletedInput, InputCompletion};
-pub use completion_commands::CompletionAction;
+pub use completion_commands::{CompletionAction, is_command_of_list};
 pub use completion_hosts::{CompletionHost, HOSTED_LIST_KEY_CONTEXT, register_completion_host};
 pub use completion_popup::CompletedWordPlace;
 pub use completion_words::{is_name_character, opens_after_deleting, opens_after_typing, word_end_after, word_start_before};

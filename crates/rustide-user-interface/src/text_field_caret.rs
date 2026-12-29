@@ -1,7 +1,7 @@
 //! Where the caret of a text field is among its rows, and where the keys and the pointer take it (TEXTFIELD-001, TEXTFIELD-002, TEXTFIELD-021,
 //! TEXTFIELD-022).
 
-use gpui::{Pixels, Point, ShapedLine, SharedString, TextStyle, Window};
+use gpui::{Bounds, Pixels, Point, ShapedLine, SharedString, TextStyle, Window, point, px, size};
 use rustide_editor::{Movement, character_length_after, character_length_before, home_offset, word_step_after, word_step_before};
 
 use crate::{
@@ -102,6 +102,14 @@ impl TextField {
     /// Returns how far the byte `offset`, which is in the row `row`, is from the left side of the text, or `None` before the field was drawn.
     pub(crate) fn left_of(&self, row: usize, offset: usize, window: &Window) -> Option<Pixels> {
         Some(self.left_in_row(row, offset, &self.drawn.as_ref()?.shape(self.row_text(row), window)))
+    }
+
+    /// Returns where the byte `offset` of a field with one line was drawn last in the window: a place without width, as high as the field. It is at the side
+    /// of the field when the text there is scrolled out of view. Returns `None` before the field was drawn.
+    pub fn place_of(&self, offset: usize, window: &Window) -> Option<Bounds<Pixels>> {
+        let field = self.scrolling.handle.bounds();
+        let left = field.left() + self.scrolling.handle.offset().x + self.left_of(self.rows.row_of(offset), offset, window)?;
+        Some(Bounds::new(point(left.max(field.left()).min(field.right()), field.top()), size(px(0.0), field.size.height)))
     }
 
     /// Returns how far the byte `offset`, which is in the row `row` drawn as `line`, is from the left side of the text.

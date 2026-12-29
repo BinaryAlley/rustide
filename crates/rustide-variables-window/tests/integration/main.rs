@@ -1,7 +1,9 @@
 //! Integration tests for the public API of `rustide-variables-window`.
 
+mod completion_shell;
 mod editor_watch;
 mod editor_watch_for_agents;
+mod expression_box;
 mod hostile_input;
 mod quick_watch;
 mod quick_watch_dialog;

@@ -8,6 +8,7 @@
 //! [`rustide_user_interface::DebugService`]. The behavior is specified in `specs/debugger/variables.md`.
 
 mod editor_watch;
+mod expression_box;
 mod hexadecimal;
 mod member_list;
 mod named_variable;

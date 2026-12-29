@@ -77,7 +77,7 @@ impl WatchNumber {
         match self {
             Self::One => (
                 "debug.watch-1",
-                "The window Watch 1: the expressions that the user watches, with the same fields as debug.locals. The row of an expression, whose name it is, also says whether its value is an error, whether it is of an earlier moment, and whether evaluating it can change the program; such a one is evaluated again only by watch.evaluate.",
+                "The window Watch 1: the expressions that the user watches, with the same fields as debug.locals. The row of an expression, whose name it is, also says whether its value is an error, whether it is of an earlier moment, and whether evaluating it can change the program; such a one is evaluated again only by watch.evaluate. The user also reads completionList, the list of names that is open at the text box of an expression, or null; AI agents have no part in that.",
             ),
             Self::Two => ("debug.watch-2", "The window Watch 2, with expressions of its own and the same fields as debug.watch-1."),
             Self::Three => ("debug.watch-3", "The window Watch 3, with expressions of its own and the same fields as debug.watch-1."),

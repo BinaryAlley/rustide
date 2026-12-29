@@ -6,6 +6,7 @@ use rustide_commands::{CommandArguments, CommandId, CommandOrigin, ReadingNeeds}
 use rustide_user_interface::{CommandDispatcher, READ_PROGRAM_OUTPUT, SelectionChange, TextField, TextFieldEvent, agent_refusal, dialog_text_field_style};
 
 use crate::{
+    expression_box::{ExpressionBox, give_up_awaited_list},
     variable_column::VariableColumn,
     variable_row::VariableRowKey,
     variables_service::VariablesService,
@@ -41,6 +42,8 @@ pub(crate) struct RowBox {
     pub(crate) column: VariableColumn,
     /// The text.
     pub(crate) field: Entity<TextField>,
+    /// The box as one of an expression, with its completion list: that of a name (VARIABLES-137).
+    pub(crate) expression: Option<Entity<ExpressionBox>>,
     /// What the row says there.
     pub(crate) before: String,
     /// Who works with it.
@@ -121,23 +124,26 @@ impl VariablesService {
     pub(crate) fn open_box(&mut self, kind: VariablesWindowKind, start: BoxStart, context: &mut Context<'_, Self>) {
         self.give_up_opening(kind, context);
         let BoxStart { key, column, before, typed, origin } = start;
-        let style = dialog_text_field_style(context);
-        let field = context.new(|field_context| {
-            let mut field = TextField::new(typed.as_deref().unwrap_or(&before), style, field_context).keeping_focus();
-            field.set_reading_needs(&ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT)));
-            if typed.is_none() {
-                field.select_all(field_context);
-            }
-            field
-        });
+        let (text, service) = (typed.as_deref().unwrap_or(&before), context.weak_entity());
+        let expression =
+            (column == VariableColumn::Name).then(|| context.new(|box_context| ExpressionBox::new(kind, service, text, typed.is_none(), box_context)));
+        let field = match &expression {
+            Some(open) => open.read(context).field().clone(),
+            None => new_value_field(text, typed.is_none(), context),
+        };
         let subscription = context.subscribe(&field, move |this, _, event: &TextFieldEvent, event_context| match event {
-            TextFieldEvent::Submitted(_) => run_in_window(APPLY_EDIT, kind, event_context),
-            TextFieldEvent::Cancelled => run_in_window(CANCEL_EDIT, kind, event_context),
+            TextFieldEvent::Submitted(_) => event_context.defer(move |app| run_in_window(APPLY_EDIT, kind, app)),
+            TextFieldEvent::Cancelled => {
+                let completed = this.expression_box(kind).cloned();
+                if !completed.is_some_and(|open| give_up_awaited_list(&open, event_context)) {
+                    event_context.defer(move |app| run_in_window(CANCEL_EDIT, kind, app));
+                }
+            }
             // Only a person types.
             TextFieldEvent::Changed => this.give_box_to_person(kind, false),
         });
         let used_by = if matches!(origin, CommandOrigin::Agent(_)) { BoxUse::Agent } else { BoxUse::WantsFocus };
-        self.view_mut(kind).text_box = Some(RowBox { key, column, field, before, used_by, _subscription: subscription });
+        self.view_mut(kind).text_box = Some(RowBox { key, column, field, expression, before, used_by, _subscription: subscription });
         self.select_key(kind, key, SelectionChange::Only, context);
     }
 
@@ -254,10 +260,21 @@ impl VariablesService {
     }
 }
 
-/// Runs `command` for the window `kind` after the current update, as the keys in its box do (AGENTS.md rule 22).
-fn run_in_window(command: CommandId, kind: VariablesWindowKind, context: &mut Context<'_, VariablesService>) {
-    context.defer(move |app| {
-        let outcome = CommandDispatcher::run(command, &CommandArguments::default().with("window", kind.name()), app);
-        tracing::debug!(%command, ?outcome, "the text box of a row");
-    });
+/// Runs `command` for the window `kind`, as the keys in its box do (AGENTS.md rule 22).
+pub(crate) fn run_in_window(command: CommandId, kind: VariablesWindowKind, app: &mut App) {
+    let outcome = CommandDispatcher::run(command, &CommandArguments::default().with("window", kind.name()), app);
+    tracing::debug!(%command, ?outcome, "the text box of a row");
+}
+
+/// Returns the field for a value with `text` in it, selected if `is_selected` says so.
+fn new_value_field(text: &str, is_selected: bool, context: &mut Context<'_, VariablesService>) -> Entity<TextField> {
+    let style = dialog_text_field_style(context);
+    context.new(|field_context| {
+        let mut field = TextField::new(text, style, field_context).keeping_focus();
+        field.set_reading_needs(&ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT)));
+        if is_selected {
+            field.select_all(field_context);
+        }
+        field
+    })
 }

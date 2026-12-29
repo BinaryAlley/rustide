@@ -125,7 +125,7 @@ impl VariablesWindowKind {
             Self::Watch(number) => number.state(),
             Self::QuickWatch => (
                 "debug.quick-watch",
-                "The dialog Quick Watch: whether it is open, the expression in its box, the expressions that were evaluated there before in this session, the newest first, and the row of the watch with what is open below it, with the same fields as those of debug.watch-1. All of it is kept from AI agents without a permission: withheld says so instead and names it.",
+                "The dialog Quick Watch: whether it is open, the expression in its box, the expressions that were evaluated there before in this session, the newest first, and the row of the watch with what is open below it, with the same fields as those of debug.watch-1. The user also reads completionList, the list of names that is open at the box, or null; AI agents have no part in that. All of it is kept from AI agents without a permission: withheld says so instead and names it.",
             ),
         }
     }

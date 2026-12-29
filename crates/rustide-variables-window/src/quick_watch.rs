@@ -3,17 +3,16 @@
 use std::mem;
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription};
-use rustide_commands::{CommandOrigin, ReadingNeeds};
+use rustide_commands::CommandOrigin;
 use rustide_user_interface::{
-    CommandDispatcher, DebugPhase, DebugService, ModalDialog, READ_PROGRAM_OUTPUT, StatusMessage, TextField, TextFieldEvent, agent_refusal,
-    dialog_text_field_style, drop_in_background,
+    CommandDispatcher, DebugPhase, DebugService, ModalDialog, StatusMessage, TextField, TextFieldEvent, agent_refusal, drop_in_background,
 };
 use rustide_workspace::characters_in_one_line;
 
 use crate::{
-    quick_watch_dialog::QuickWatchDialog, variable_row::VariableRowKey, variables_service::VariablesService, variables_window::VariablesWindow,
-    variables_window_kind::VariablesWindowKind, watch::WatchNeed, watch_changes::expression_of, watch_holder::WatchHolder, watch_lists::WatchPlace,
-    watch_number::WatchNumber,
+    expression_box::ExpressionBox, quick_watch_dialog::QuickWatchDialog, variable_row::VariableRowKey, variables_service::VariablesService,
+    variables_window::VariablesWindow, variables_window_kind::VariablesWindowKind, watch::WatchNeed, watch_changes::expression_of, watch_holder::WatchHolder,
+    watch_lists::WatchPlace, watch_number::WatchNumber,
 };
 
 /// Why a command for the dialog does nothing without it.
@@ -30,6 +29,8 @@ const CHOOSING: &str = "Choose Expression";
 pub(crate) struct QuickWatch {
     /// The box with the expression.
     pub(crate) field: Entity<TextField>,
+    /// The same box with its completion list (VARIABLES-137).
+    pub(crate) expression: Entity<ExpressionBox>,
     /// Its window, when there is a main window that it opens over.
     window: Option<ModalDialog>,
     /// Whether a person works with it, and not only the agent that opened it.
@@ -68,11 +69,13 @@ impl VariablesService {
         self.check_can_open_quick_watch(context)?;
         let expression = if is_blank(text) { None } else { expression_of(text).map_err(|reason| StatusMessage::set(context, reason)).ok() };
         let given_text = expression.clone().unwrap_or_default();
-        let field = new_field(&given_text, context);
-        let window = QuickWatchDialog::open(&context.entity(), &field, list, context).map_err(|error| error.to_string())?;
-        let subscription = context.subscribe(&field, |this, typed_in, event: &TextFieldEvent, event_context| match event {
+        let service = context.weak_entity();
+        let typed_in = context.new(|box_context| ExpressionBox::new(VariablesWindowKind::QuickWatch, service, &given_text, true, box_context));
+        let field = typed_in.read(context).field().clone();
+        let window = QuickWatchDialog::open(&context.entity(), &typed_in, list, context).map_err(|error| error.to_string())?;
+        let subscription = context.subscribe(&field, |this, changed, event: &TextFieldEvent, event_context| match event {
             TextFieldEvent::Changed => {
-                if let Some(open) = this.quick_watch.as_mut().filter(|open| open.given_text != typed_in.read(event_context).text()) {
+                if let Some(open) = this.quick_watch.as_mut().filter(|open| open.given_text != changed.read(event_context).text()) {
                     open.is_of_person = true;
                 }
                 event_context.notify();
@@ -81,7 +84,8 @@ impl VariablesService {
             TextFieldEvent::Submitted(_) | TextFieldEvent::Cancelled => {}
         });
         let is_of_person = !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_));
-        self.quick_watch = Some(QuickWatch { field, window, is_of_person, given_text, used_before: self.last_used(), _subscription: subscription });
+        self.quick_watch =
+            Some(QuickWatch { field, expression: typed_in, window, is_of_person, given_text, used_before: self.last_used(), _subscription: subscription });
         self.follow_docking(context);
         if let Some(started) = expression {
             self.remember_expression(&started);
@@ -211,17 +215,6 @@ impl VariablesService {
     fn remember_expression(&mut self, expression: &str) {
         self.earlier_expressions = self.earlier_expressions.with_latest(expression);
     }
-}
-
-/// Returns the box of the dialog with `text` in it, selected.
-fn new_field(text: &str, context: &mut Context<'_, VariablesService>) -> Entity<TextField> {
-    let style = dialog_text_field_style(context);
-    context.new(|field_context| {
-        let mut field = TextField::new(text, style, field_context).keeping_focus();
-        field.set_reading_needs(&ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT)));
-        field.select_all(field_context);
-        field
-    })
 }
 
 /// Returns whether there is nothing in `text` that could be an expression.
