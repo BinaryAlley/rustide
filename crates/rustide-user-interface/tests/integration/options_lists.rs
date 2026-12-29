@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{App, Global, VisualTestContext};
-use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome, CommandParameter, ParameterKind};
 use rustide_user_interface::{
     CommandDispatcher, GroupPlace, OptionsDraft, OptionsEntry, OptionsItem, OptionsList, OptionsListRow, OptionsListTool, OptionsPage, OptionsTextBox,
     refresh_options_page, register_options_draft, register_options_page,
@@ -17,6 +17,12 @@ use crate::options_shell::{OptionsShell, click, drawn, press};
 const PAGE: &str = "test-lists";
 /// Another page, which has no draft.
 const OTHER_PAGE: &str = "alpha.general";
+
+/// What the commands of the test feature take.
+const PARAMETERS: &[CommandParameter] = &[
+    CommandParameter { name: "row", description: "The row.", kind: ParameterKind::Text, is_required: false },
+    CommandParameter { name: "text", description: "The text.", kind: ParameterKind::Text, is_required: false },
+];
 
 /// What the test feature keeps for its page, with what the window has called.
 #[derive(Debug, Default)]
@@ -73,9 +79,13 @@ fn contents(app: &App) -> Vec<OptionsItem> {
     vec![OptionsItem::List(list), OptionsItem::TextBox(text_box)]
 }
 
+/// Changes the draft with the row or the text of a command.
+type DraftChange = fn(&mut Draft, &str);
+
 /// Registers the page with its commands and its draft.
+#[expect(clippy::expect_used, reason = "a page that cannot be registered must fail the test that shows it")]
 fn register(app: &mut App) {
-    let commands: [(&'static str, fn(&mut Draft, &str)); 7] = [
+    let commands: [(&'static str, DraftChange); 7] = [
         ("test.select-row", |draft, row| draft.selected = Some(row.to_owned())),
         ("test.switch-row", |draft, row| draft.rows.iter_mut().filter(|(id, _)| *id == row).for_each(|(_, is_checked)| *is_checked = !*is_checked)),
         ("test.move-up", |draft, _| draft.calls.push("up")),
@@ -90,7 +100,7 @@ fn register(app: &mut App) {
             change(handler_app, |draft| act(draft, &argument));
             Ok(())
         });
-        CommandDispatcher::register(app, Command::new(CommandId::new(id), "Test"), Some(handler)).expect("the command is new");
+        CommandDispatcher::register(app, Command::new(CommandId::new(id), "Test").with_parameters(PARAMETERS), Some(handler)).expect("the command is new");
     }
     let entry = OptionsEntry { id: PAGE, name: "Lists", parent: None, place: Some(GroupPlace::new(900)), search_words: &[] };
     register_options_page(app, OptionsPage { entry, contents: vec![OptionsItem::Following(Rc::new(contents))] }).expect("the page is new");
@@ -114,6 +124,7 @@ fn register(app: &mut App) {
 }
 
 /// Returns the shell with the page.
+#[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
 fn shell() -> OptionsShell {
     let shell = OptionsShell::with_boxes().expect("the shell can be set up");
     shell.shell.context.update(register);
@@ -122,7 +133,7 @@ fn shell() -> OptionsShell {
 
 /// Returns what the window has called.
 fn calls(shell: &OptionsShell) -> Vec<&'static str> {
-    shell.shell.context.read(|app| app.try_global::<Draft>().map(|draft| draft.calls.clone()).unwrap_or_default())
+    shell.shell.context.read(|app| app.try_global::<Draft>().map_or_default(|draft| draft.calls.clone()))
 }
 
 /// Returns the state of the item number `index` of the page.
@@ -216,8 +227,7 @@ fn read<Seen>(window: &VisualTestContext, read: impl FnOnce(&Draft) -> Seen) -> 
 #[test]
 fn list_when_used_with_mouse_and_keys_should_select_switch_and_move() {
     // Arrange
-    let shell = shell();
-    let mut window = shell.open_window(PAGE);
+    let (_main_window, mut window) = shell().open_windows(PAGE);
     // Act
     click(&mut window, "options-row-check-box-rows-b");
     let after_check_box = read(&window, |draft| (draft.selected.clone(), draft.rows.get(1).copied()));
@@ -239,8 +249,7 @@ fn list_when_used_with_mouse_and_keys_should_select_switch_and_move() {
 #[test]
 fn list_when_a_row_out_of_view_is_selected_should_scroll_to_it() {
     // Arrange
-    let shell = shell();
-    let mut window = shell.open_window(PAGE);
+    let (_main_window, mut window) = shell().open_windows(PAGE);
     let list = drawn(&mut window, "options-list-rows");
 
     // Act

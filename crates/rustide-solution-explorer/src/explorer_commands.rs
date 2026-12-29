@@ -466,20 +466,9 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(BACK, "Back").with_icon("navigate-backward"),
         Command::new(FORWARD, "Forward").with_icon("navigate-forward"),
         Command::new(HOME, "Home").with_icon("home"),
-        Command::new(ADD_NEW_ITEM, "New Item...")
-            .with_long_label("Add New Item...")
-            .with_shortcut("Ctrl+Shift+A")
-            .with_more_shortcuts(&["Shift+F2"])
-            .with_icon("new-item")
-            .with_agent_access(ADDS_ITEMS)
-            .with_parameters(ADD_NEW_ITEM_PARAMETERS),
-        Command::new(ADD_NEW_FOLDER, "New Folder").with_agent_access(ADDS_ITEMS).with_icon("new-folder").with_parameters(ADD_NEW_FOLDER_PARAMETERS),
-        Command::new(SET_NEW_ITEM_NAME, "Set New Item Name").with_parameters(NEW_ITEM_NAME_PARAMETERS),
-        Command::new(CONFIRM_NEW_ITEM, "Add New Item").with_agent_access(ADDS_ITEMS),
-        Command::new(CANCEL_NEW_ITEM, "Cancel New Item"),
-        Command::new(STOP_FILE_OPERATION, "Stop File Operation").with_parameters(STOP_FILE_OPERATION_PARAMETERS),
     ];
     commands.extend(renaming_commands());
+    commands.extend(item_commands());
     commands.extend(project_commands());
     commands.extend(reference_commands());
     commands.extend(forwarded_commands());
@@ -510,6 +499,24 @@ fn renaming_commands() -> [Command; 4] {
         Command::new(SET_RENAME_TEXT, "Set New Name").with_parameters(RENAME_TEXT_PARAMETERS),
         Command::new(CONFIRM_RENAME, "Confirm Rename").with_agent_access(renames),
         Command::new(CANCEL_RENAME, "Cancel Rename"),
+    ]
+}
+
+/// Returns the commands that add files and folders to a project, and the one that stops the work on files.
+fn item_commands() -> [Command; 6] {
+    [
+        Command::new(ADD_NEW_ITEM, "New Item...")
+            .with_long_label("Add New Item...")
+            .with_shortcut("Ctrl+Shift+A")
+            .with_more_shortcuts(&["Shift+F2"])
+            .with_icon("new-item")
+            .with_agent_access(ADDS_ITEMS)
+            .with_parameters(ADD_NEW_ITEM_PARAMETERS),
+        Command::new(ADD_NEW_FOLDER, "New Folder").with_agent_access(ADDS_ITEMS).with_icon("new-folder").with_parameters(ADD_NEW_FOLDER_PARAMETERS),
+        Command::new(SET_NEW_ITEM_NAME, "Set New Item Name").with_parameters(NEW_ITEM_NAME_PARAMETERS),
+        Command::new(CONFIRM_NEW_ITEM, "Add New Item").with_agent_access(ADDS_ITEMS),
+        Command::new(CANCEL_NEW_ITEM, "Cancel New Item"),
+        Command::new(STOP_FILE_OPERATION, "Stop File Operation").with_parameters(STOP_FILE_OPERATION_PARAMETERS),
     ]
 }
 
@@ -613,6 +620,7 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.open-containing-folder"
         | "solution-explorer.open-folder-in-file-explorer"
         | "solution-explorer.open-with"
+        | "solution-explorer.refresh"
         | "solution-explorer.remove-unused-references"
         | "solution-explorer.save-as-solution-filter"
         | "solution-explorer.sync-namespaces" => AgentAccess::UNDECIDED,

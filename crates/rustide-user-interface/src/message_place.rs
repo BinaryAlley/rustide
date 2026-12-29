@@ -5,7 +5,7 @@ use std::{ops::Range, path::Path, rc::Rc};
 
 use gpui::{App, Entity, Global, Subscription};
 use rustide_commands::CommandError;
-use rustide_text::{LineIndex, TextPosition, TextSnapshot, TextVersion};
+use rustide_text::{ByteOffset, LineIndex, TextPosition, TextSnapshot, TextVersion};
 use rustide_workspace::SourcePosition;
 
 use crate::{
@@ -203,9 +203,12 @@ pub fn place_in_document(entry: &DocumentEntry, place: &Range<SourcePosition>, a
 }
 
 /// Returns `position`, whose column counts UTF-16 units, as a position in the text of the document of `entry`. Without a column it is the start of the line.
+/// When the text has fewer lines by now, it is the end of the text (BOOKMARK-023).
 fn text_position(entry: &DocumentEntry, position: SourcePosition, app: &App) -> TextPosition {
     let line = LineIndex::new(index(position.line));
-    let text = entry.line_text(line, app).unwrap_or_default();
+    let Some(text) = entry.line_text(line, app) else {
+        return entry.text_snapshot(app).map_or_else(|| TextPosition::new(line, ByteOffset::default()), |whole| whole.position_of(whole.length()));
+    };
     TextPosition::new(line, TextSnapshot::new(&text, TextVersion::default()).offset_of_utf16(position.column.map_or(0, index)))
 }
 

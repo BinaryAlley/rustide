@@ -1,5 +1,7 @@
 //! Integration tests for what an agent sees and does with bookmarks (BOOKMARK-060, BOOKMARK-061).
 
+use std::fs;
+
 use rustide_commands::CommandOutcome;
 use tempfile::TempDir;
 
@@ -7,11 +9,12 @@ use crate::bookmarks_shell::{BookmarksShell, CART};
 
 /// Returns a shell with a bookmark on line 5 of `Shop/Cart.cs`, in the folder "Mine", and one on line 3 of a file outside the solution, in the folder "Secret",
 /// with the path of that file and what deletes it.
+#[expect(clippy::expect_used, reason = "a shell or a file that cannot be set up must fail the test that needs it")]
 fn shell_with_outside_bookmark() -> (BookmarksShell, String, TempDir) {
     let shell = BookmarksShell::new().expect("the shell sets up");
     let outside = tempfile::tempdir().expect("a folder can be made");
     let path = outside.path().join("Private.cs");
-    std::fs::write(&path, CART).expect("the file can be written");
+    fs::write(&path, CART).expect("the file can be written");
     let path = path.to_string_lossy().into_owned();
     shell.set("Cart.cs", &[5]);
     shell.run("edit.toggle-bookmark", &[("file", &path), ("line", "3")]);

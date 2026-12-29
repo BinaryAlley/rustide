@@ -9,7 +9,7 @@ use rustide_user_interface::{
     CommandDispatcher, GroupPlace, OPEN_FILE, OptionsDraft, OptionsEntry, OptionsItem, OptionsList, OptionsListRow, OptionsListTool, OptionsPage, OptionsText,
     OptionsTextBox, PathDialog, RegistrationError, refresh_options_page, register_options_draft, register_options_page,
 };
-use rustide_workspace::{ConfiguredSource, MoveDirection, told_address};
+use rustide_workspace::{ConfiguredSource, MoveDirection, NugetFile, NugetFiles, told_address};
 
 use crate::{
     source_draft::{SourceDraft, told_name},
@@ -101,6 +101,9 @@ const TEXT_PARAMETERS: &[CommandParameter] =
 /// Changes the draft with the row or the text that a command got.
 type DraftAction = fn(&mut SourceDraft, &str) -> Result<(), String>;
 
+/// Returns what is on a page.
+type PageContents = fn(&SourceDraft) -> Vec<OptionsItem>;
+
 /// Returns whether a command can run with the draft as it is.
 type DraftCheck = fn(&SourceDraft) -> bool;
 
@@ -111,11 +114,10 @@ type DraftCheck = fn(&SourceDraft) -> bool;
 /// Returns that something of it is registered already.
 pub(crate) fn register_source_pages(app: &mut App) -> Result<(), RegistrationError> {
     register_page_commands(app)?;
-    let pages: [(OptionsEntry, fn(&SourceDraft) -> Vec<OptionsItem>); 3] =
-        [(FILES_PAGE, file_contents), (SOURCES_PAGE, source_contents), (MAPPING_PAGE, mapping_contents)];
+    let pages: [(OptionsEntry, PageContents); 3] = [(FILES_PAGE, file_contents), (SOURCES_PAGE, source_contents), (MAPPING_PAGE, mapping_contents)];
     for (entry, contents) in pages {
-        let following = Rc::new(move |app: &App| {
-            app.try_global::<SourceSettings>().map_or_else(Vec::new, |settings| {
+        let following = Rc::new(move |shown_app: &App| {
+            shown_app.try_global::<SourceSettings>().map_or_else(Vec::new, |settings| {
                 let draft = &settings.draft;
                 state_of_reading(draft).into_iter().chain(contents(draft)).collect()
             })
@@ -224,7 +226,11 @@ fn register(app: &mut App, command: Command, argument: &'static str, act: DraftA
 
 /// Lets the command `id` run only while `check` holds for the draft.
 fn enable(app: &mut App, id: CommandId, check: DraftCheck) {
-    CommandDispatcher::set_enablement(app, id, Rc::new(move |app| app.try_global::<SourceSettings>().is_some_and(|settings| check(&settings.draft))));
+    CommandDispatcher::set_enablement(
+        app,
+        id,
+        Rc::new(move |enabled_app| enabled_app.try_global::<SourceSettings>().is_some_and(|settings| check(&settings.draft))),
+    );
 }
 
 /// Opens the selected configuration file in the editor, behind the options window (OPTNUGET-030).
@@ -253,8 +259,8 @@ fn state_of_reading(draft: &SourceDraft) -> Option<OptionsItem> {
 
 /// Returns what is on the page Configuration Files (OPTNUGET-030).
 fn file_contents(draft: &SourceDraft) -> Vec<OptionsItem> {
-    let files = draft.files().map(|files| files.files()).unwrap_or_default();
-    let row = |(number, file): (usize, &rustide_workspace::NugetFile)| OptionsListRow {
+    let files = draft.files().map_or_default(NugetFiles::files);
+    let row = |(number, file): (usize, &NugetFile)| OptionsListRow {
         id: number.to_string(),
         text: file.path.to_string_lossy().into_owned().into(),
         detail: None,
@@ -289,13 +295,13 @@ fn source_row(source: &ConfiguredSource) -> OptionsListRow {
         text: told_name(source).into(),
         told: format!("{}: {}", told_name(source), told_address(&address)).into(),
         detail: Some(address.into()),
-        is_checked: source.is_enabled,
+        is_checked: source.is_enabled(),
     }
 }
 
 /// Returns what is on the page Package Sources (OPTNUGET-014 to OPTNUGET-020).
 fn source_contents(draft: &SourceDraft) -> Vec<OptionsItem> {
-    let (machine_wide, own): (Vec<_>, Vec<_>) = draft.sources().into_iter().partition(|source| source.is_machine_wide);
+    let (machine_wide, own): (Vec<_>, Vec<_>) = draft.sources().into_iter().partition(ConfiguredSource::is_machine_wide);
     let selected = draft.source().map(|source| told_name(&source));
     let list = |name, label, sources: &[ConfiguredSource], visible_rows| OptionsList {
         name,
@@ -350,7 +356,7 @@ fn mapping_contents(draft: &SourceDraft) -> Vec<OptionsItem> {
         row(mapping.pattern.clone(), mapping.pattern.into(), Some(sources.into()), false)
     });
     let sources = draft.sources().into_iter().map(|source| {
-        let is_ticked = draft.is_ticked(&source.name);
+        let is_ticked = draft.is_ticked(source.name());
         row(told_name(&source), told_name(&source).into(), None, is_ticked)
     });
     let list = |name, label, rows, selected: Option<&str>, visible_rows, select, switch| {

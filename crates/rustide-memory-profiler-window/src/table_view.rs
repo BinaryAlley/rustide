@@ -164,7 +164,7 @@ impl TableView {
         let analysis = self.analysis.read(context);
         let block = analysis.trail.present_id();
         let Some(table) = analysis.table() else { return };
-        let (kind, sorting) = (table.kind(), Some(table.sorting()).filter(|_| table.kind().is_sortable()));
+        let (kind, sorting) = (table.kind(), table.kind().is_sortable().then_some(table.sorting()));
         let message: Option<SharedString> = table.message().map(|text| text.to_owned().into());
         let listed = Some((kind, table.revision(), message.clone()));
         if self.listed == listed {

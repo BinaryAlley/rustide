@@ -82,9 +82,8 @@ impl SolutionExplorer {
     pub(crate) fn referenced_project(&self, key: Option<&str>, app: &App) -> Result<PathBuf, String> {
         let node_id = self.node_or_selected(key)?;
         let node = self.shown_tree().and_then(|shown| shown.node(node_id)).ok_or_else(no_selection)?;
-        let path = match (node.kind(), node.path()) {
-            (NodeKind::Dependency(DependencyGroupKind::Projects), Some(path)) => path,
-            _ => return Err(format!("{} is not a reference to a project.", node.text())),
+        let (NodeKind::Dependency(DependencyGroupKind::Projects), Some(path)) = (node.kind(), node.path()) else {
+            return Err(format!("{} is not a reference to a project.", node.text()));
         };
         let session = self.solution.read(app).session().ok_or_else(no_solution)?;
         let known = session.solution().project_paths().into_iter().find(|project| is_same_path(project, path));

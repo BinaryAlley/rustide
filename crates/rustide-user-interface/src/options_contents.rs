@@ -477,8 +477,9 @@ impl ItemReader<'_> {
 
     /// Returns what is shown for the button or link labelled `label` that runs `command`.
     fn button(&self, label: &'static str, command: CommandId, is_allowed: bool) -> ShownButton {
-        let is_enabled = is_allowed && CommandDispatcher::is_enabled(self.app, command);
-        ShownButton { label, command, is_enabled, is_implemented: CommandDispatcher::is_implemented(self.app, command) }
+        let is_implemented = CommandDispatcher::is_implemented(self.app, command);
+        // What does nothing yet is disabled (OPTIONS-033).
+        ShownButton { label, command, is_enabled: is_allowed && is_implemented && CommandDispatcher::is_enabled(self.app, command), is_implemented }
     }
 
     /// Returns whether the setting `name` is shown as on.

@@ -174,8 +174,8 @@ impl ProfilerDocument {
         // What is being looked for, or why it was not opened, stands below the line (MEMPROF-063).
         let news = if analysis.opening.is_some() { Some("The objects are being looked for...".to_owned()) } else { analysis.notice.clone() };
         let news = news.map(|text| {
-            let line = div().debug_selector(|| "memory-profiler-notice".to_owned()).flex_none().px(to_pixels(theme.metrics.list_cell_inset));
-            line.text_color(to_color(theme.colors.text_secondary)).child(text)
+            let notice = div().debug_selector(|| "memory-profiler-notice".to_owned()).flex_none().px(to_pixels(theme.metrics.list_cell_inset));
+            notice.text_color(to_color(theme.colors.text_secondary)).child(text)
         });
         let shown = match analysis.view() {
             Some(ProfilerView::Overview) => Some(self.overview.clone().into_any_element()),

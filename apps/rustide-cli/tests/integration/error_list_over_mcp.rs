@@ -4,9 +4,12 @@
 use std::{fs, path::PathBuf};
 
 use gpui::TestAppContext;
-use rustide::Workbench;
+use rustide::{Workbench, main_window_bounds, open_main_window};
 use rustide_automation::start_automation;
-use rustide_user_interface::{ErrorListService, fixtures::with_mcp_on};
+use rustide_user_interface::{
+    ErrorListService,
+    fixtures::{expect_other_threads, with_mcp_on},
+};
 use rustide_workspace::{EntryPlace, ErrorListEntry, HostLaunchOptions, Severity, SourcePosition};
 use serde_json::{Value, json};
 
@@ -31,6 +34,7 @@ fn entry(severity: Severity, description: &str, path: PathBuf) -> ErrorListEntry
 /// Covers ERRORLIST-018, ERRORLIST-025, ERRORLIST-026, ERRORLIST-029, ERRORLIST-060 to ERRORLIST-063 and BUILDBASE-003 and MENUBAR-030. None of it needs a
 /// permission but the help, which starts the browser.
 #[test]
+#[expect(clippy::too_many_lines, reason = "one agent looks at the list, arranges it, uses it and edits in it, in order")]
 fn serve_mcp_when_an_agent_works_with_the_error_list_should_do_what_a_person_can() {
     // Arrange
     let context = TestAppContext::single();
@@ -38,7 +42,13 @@ fn serve_mcp_when_an_agent_works_with_the_error_list_should_do_what_a_person_can
     let file = folder.path().join("Orders.txt");
     fs::write(&file, "first line\nsecond line\n").expect("the file can be written");
     let host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let _workbench = context.update(|app| Workbench::create_with_git(app, host, git_that_reads_nothing())).expect("the workbench is created once");
+    expect_other_threads(&context);
+    let workbench = context.update(|app| Workbench::create_with_git(app, host, git_that_reads_nothing())).expect("the workbench is created once");
+    // The rows are those on the screen, so there has to be one (ERRORLIST-064).
+    context.update(|app| {
+        let bounds = main_window_bounds(app, false);
+        open_main_window(app, &workbench, bounds);
+    });
     let source = context.update(|app| ErrorListService::source(app, "Test")).expect("no feature has this source");
     source.begin_run(1);
     for (severity, description) in [(Severity::Error, "broken"), (Severity::Warning, "doubtful"), (Severity::Warning, ODD), (Severity::Message, "a hint")] {

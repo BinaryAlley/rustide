@@ -94,7 +94,7 @@ impl MemoryAnalysis {
                 format!("{found}A shortest way from {object} to a root in {name}, one for each object that a root holds.{missing}")
             }
             ProfilerView::Table(TableKind::MergedPaths) => format!("All shortest ways from {object} to the roots in {name}, merged where they meet."),
-            _ => format!("What holds {object} in {name}."),
+            ProfilerView::Overview | ProfilerView::Table(_) | ProfilerView::WhatHoldsIt => format!("What holds {object} in {name}."),
         })
     }
 

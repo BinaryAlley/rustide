@@ -495,7 +495,9 @@ fn type_value(list: &TypeList, key: RowKey, column: TableColumn) -> CellValue {
             };
             if column == TableColumn::Name { CellValue::Text(group.name.clone()) } else { total_value(group.total, groups.retained(number), column) }
         }
-        _ => total_value(figures.map(SetFigures::total).unwrap_or_default(), figures.and_then(SetFigures::retained_total), column),
+        RowKey::Program(_) | RowKey::Total | RowKey::Object(_) | RowKey::Compared(_) | RowKey::Generation(_) | RowKey::Node(_) | RowKey::Step(_) => {
+            total_value(figures.map_or_default(SetFigures::total), figures.and_then(SetFigures::retained_total), column)
+        }
     }
 }
 
@@ -517,7 +519,21 @@ fn generation_value(list: &GenerationList, number: u32, column: TableColumn) -> 
         TableColumn::UsedBytes => CellValue::Number(Some(row.total.bytes)),
         TableColumn::FreePieces => of_all(|fill| fill.free_piece_count),
         TableColumn::LargestFreePiece => of_all(|fill| fill.largest_free_piece),
-        _ => CellValue::Text(generation_name(row.generation).to_owned()),
+        TableColumn::Name
+        | TableColumn::Process
+        | TableColumn::Start
+        | TableColumn::Address
+        | TableColumn::Bytes
+        | TableColumn::RetainedBytes
+        | TableColumn::ObjectsBefore
+        | TableColumn::ObjectsAfter
+        | TableColumn::ObjectsDifference
+        | TableColumn::BytesBefore
+        | TableColumn::BytesAfter
+        | TableColumn::BytesDifference
+        | TableColumn::Field
+        | TableColumn::References
+        | TableColumn::Roots => CellValue::Text(generation_name(row.generation).to_owned()),
     }
 }
 

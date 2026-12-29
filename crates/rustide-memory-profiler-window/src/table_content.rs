@@ -386,7 +386,14 @@ impl TableContent {
         let expansion = |key| match key {
             RowKey::Group(number) if is_open(number) => RowExpansion::Expanded,
             RowKey::Group(_) => RowExpansion::Collapsed,
-            _ => RowExpansion::None,
+            RowKey::Program(_)
+            | RowKey::Total
+            | RowKey::Type(_)
+            | RowKey::Object(_)
+            | RowKey::Compared(_)
+            | RowKey::Generation(_)
+            | RowKey::Node(_)
+            | RowKey::Step(_) => RowExpansion::None,
         };
         let children = |key| {
             let RowKey::Group(number) = key else { return Vec::new() };

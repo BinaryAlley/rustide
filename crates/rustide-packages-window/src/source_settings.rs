@@ -1,6 +1,6 @@
 //! The [`SourceSettings`] type.
 
-use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{mem, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use async_channel::Receiver;
 use gpui::{App, AppContext as _, Entity, FutureExt as _, Global, Task};
@@ -121,7 +121,7 @@ impl SourceSettings {
     pub(crate) fn accept_draft(app: &mut App) {
         let this = app.global_mut::<Self>();
         this.reading = None;
-        let Some((before, after)) = std::mem::take(&mut this.draft).changed() else { return };
+        let Some((before, after)) = mem::take(&mut this.draft).changed() else { return };
         if this.is_writing() {
             Self::tell_failure(app, STILL_WRITING);
             return;

@@ -211,6 +211,29 @@ impl TestExplorerWindow {
         window
     }
 
+    /// Returns the handlers of the commands that copy and select the text of the details of `window`.
+    fn details_handlers(window: &Entity<Self>) -> [(CommandId, CommandHandler); 2] {
+        let (copied, selected) = (window.clone(), window.clone());
+        let copy_details: CommandHandler = Rc::new(move |_, handler_app| {
+            let shown = copied.read(handler_app);
+            let text = shown.details_selection.text(&shown.shown_details(handler_app).1).ok_or("No text of the details is selected.")?;
+            copy_to_clipboard(ClipboardItem::new_string(text), handler_app);
+            Ok(())
+        });
+        let select_all_details: CommandHandler = Rc::new(move |_, handler_app| {
+            selected.update(handler_app, |this, context| {
+                let (_, texts) = this.shown_details(context);
+                context.notify();
+                if this.details_selection.select_all(texts) {
+                    Ok(())
+                } else {
+                    Err("The details show no text, because not exactly one row is selected.".to_owned())
+                }
+            })
+        });
+        [(COPY_DETAILS, copy_details), (SELECT_ALL_DETAILS, select_all_details)]
+    }
+
     /// Returns the handlers of the commands that open and close the menus of `window` and the bar with what does not fit into its toolbar, go to a line of the
     /// stack trace and move the border before the details (TESTEXP-113).
     fn handlers(window: &Entity<Self>) -> Vec<(CommandId, CommandHandler)> {
@@ -241,24 +264,7 @@ impl TestExplorerWindow {
             });
             Ok(())
         });
-        let (copied, selected) = (window.clone(), window.clone());
-        let copy_details: CommandHandler = Rc::new(move |_, handler_app| {
-            let shown = copied.read(handler_app);
-            let text = shown.details_selection.text(&shown.shown_details(handler_app).1).ok_or("No text of the details is selected.")?;
-            copy_to_clipboard(ClipboardItem::new_string(text), handler_app);
-            Ok(())
-        });
-        let select_all_details: CommandHandler = Rc::new(move |_, handler_app| {
-            selected.update(handler_app, |this, context| {
-                let (_, texts) = this.shown_details(context);
-                context.notify();
-                if this.details_selection.select_all(texts) {
-                    Ok(())
-                } else {
-                    Err("The details show no text, because not exactly one row is selected.".to_owned())
-                }
-            })
-        });
+        let [copy_details, select_all_details] = Self::details_handlers(window);
         let (with_overflow, with_open_bar) = (window.clone(), window.clone());
         let open_bar: CommandHandler = Rc::new(move |_, handler_app| {
             let overflow = with_overflow.read(handler_app).toolbar_overflow.clone();
@@ -270,8 +276,8 @@ impl TestExplorerWindow {
             Ok(())
         });
         vec![
-            (COPY_DETAILS, copy_details),
-            (SELECT_ALL_DETAILS, select_all_details),
+            copy_details,
+            select_all_details,
             (TOOLBAR_OVERFLOW, open_bar),
             (CLOSE_TOOLBAR_OVERFLOW, close_bar),
             (OPEN_RUN_MENU, opening(Some(OpenMenu::Run))),

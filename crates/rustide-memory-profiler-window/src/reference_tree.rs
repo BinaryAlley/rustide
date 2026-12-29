@@ -37,9 +37,10 @@ pub(crate) struct ReferenceTree {
     /// The paths to its roots, which only the merged ones need, once they are found.
     paths: Option<Arc<RootPaths>>,
     /// The rows that were found.
+    #[expect(clippy::rc_buffer, reason = "it grows with every row that is opened, and is copied only when somebody else still has the tree")]
     nodes: Arc<Vec<ReferenceNode>>,
     /// The first rows, once they were looked up.
-    top: Option<Arc<Vec<u32>>>,
+    top: Option<Arc<[u32]>>,
 }
 
 /// A row of the tree.
@@ -101,7 +102,7 @@ impl ReferenceTree {
 
     /// Returns the first rows.
     pub(crate) fn top(&self) -> &[u32] {
-        self.top.as_ref().map_or(&[], |rows| rows.as_slice())
+        self.top.as_deref().unwrap_or_default()
     }
 
     /// Returns the rows below the row `number`.
@@ -166,7 +167,7 @@ impl ReferenceTree {
                 let found = self.below(self.object);
                 self.add((None, Some(self.object)), found, progress)?
             };
-            self.top = Some(Arc::new(rows));
+            self.top = Some(Arc::from(rows));
         }
         for number in toggled {
             if progress.is_canceled() {

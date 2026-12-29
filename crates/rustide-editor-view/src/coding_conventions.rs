@@ -201,7 +201,7 @@ impl EditorView {
     /// (RENAME-018). `asking` is this editor.
     fn text_to_tidy(&self, asking: EntityId, app: &App) -> Option<(TextToChange, TextTidying, Vec<ByteOffset>)> {
         let model = self.model().filter(|model| model.is_modified())?;
-        if self.embedding.is_inside() || self.rename.is_some() || self.draws_other_name() {
+        if self.embedding.is_inside() || self.rename_box.is_some() || self.rename.is_some() || self.draws_other_name() {
             return None;
         }
         let tidying = self.conventions.found.tidying(model.line_ending())?;

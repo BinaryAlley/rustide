@@ -38,5 +38,5 @@ fn bar_pieces_when_neighbors_are_alike_should_join_them_and_keep_the_order() {
 #[test]
 fn bar_pieces_when_there_is_nothing_should_be_empty() {
     // Act and assert
-    assert!(bar_pieces(&[FillSlice { used: 0, pinned: 0, free: 0 }]).is_empty());
+    assert_eq!(bar_pieces(&[FillSlice { used: 0, pinned: 0, free: 0 }]), Vec::<(u64, FillPiece)>::new());
 }

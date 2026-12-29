@@ -99,7 +99,7 @@ fn with_change_when_a_source_is_added_should_add_one_line_only() {
 #[test]
 fn with_change_when_a_closer_file_clears_the_sources_should_add_there() {
     // Arrange
-    let clearing = r#"<configuration><packageSources><clear /></packageSources></configuration>"#;
+    let clearing = "<configuration><packageSources><clear /></packageSources></configuration>";
     let before = files(&[clearing, USER]);
 
     // Act

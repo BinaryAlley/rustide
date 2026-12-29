@@ -1,6 +1,6 @@
 //! Unit tests for [`SourceDraft`].
 
-use rustide_workspace::{MoveDirection, NugetFile, NugetFiles};
+use rustide_workspace::{ConfiguredSource, MoveDirection, NugetFile, NugetFiles};
 
 use super::SourceDraft;
 
@@ -25,7 +25,7 @@ fn draft() -> SourceDraft {
 
 /// Returns the names of the sources.
 fn names(draft: &SourceDraft) -> Vec<String> {
-    draft.sources().into_iter().map(|source| source.name).collect()
+    draft.sources().into_iter().map(|source| source.name().to_owned()).collect()
 }
 
 /// Covers OPTNUGET-010 and OPTNUGET-020: the first source of the user is selected, and an address is shown without its account.
@@ -45,10 +45,13 @@ fn select_source_when_a_source_is_chosen_should_fill_the_boxes() {
     assert!(!draft.can_edit_source(), "a source of the whole computer can only be switched");
 }
 
+/// A way to take over what stands in the boxes.
+type Way = fn(&mut SourceDraft) -> Result<(), String>;
+
 /// Covers OPTNUGET-011 and OPTNUGET-014: a new source is in the list once its boxes are taken over, by Update, by selecting another one or by OK.
 #[test]
 fn begin_source_when_the_boxes_are_filled_should_add_the_source() {
-    let ways: [fn(&mut SourceDraft) -> Result<(), String>; 3] = [SourceDraft::take_source, |draft| draft.select_source("River"), SourceDraft::settle];
+    let ways: [Way; 3] = [SourceDraft::take_source, |draft| draft.select_source("River"), SourceDraft::settle];
     for (number, take) in ways.into_iter().enumerate() {
         // Arrange
         let mut draft = draft();
@@ -106,7 +109,7 @@ fn draft_when_sources_are_moved_switched_and_removed_should_follow() {
     draft.move_source(MoveDirection::Down).expect("there is a place");
     let moved = names(&draft);
     draft.switch_source("Company").expect("the source is there");
-    let is_on = draft.sources().iter().find(|source| source.name == "Company").map(|source| source.is_enabled);
+    let is_on = draft.sources().iter().find(|source| source.name() == "Company").map(ConfiguredSource::is_enabled);
     draft.remove_source().expect("the source can go");
 
     // Assert

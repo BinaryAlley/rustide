@@ -1762,6 +1762,7 @@ const TEST_COMMANDS_NOT_DECIDED: [&str; 12] = [
 
 /// Covers TESTEXP-113: every command of its table is registered, with what its row says an agent needs. The rows are in the order of the table.
 #[test]
+#[expect(clippy::too_many_lines, reason = "the test holds the whole table of the specification, one command in each line")]
 fn create_when_called_should_register_every_command_of_the_test_explorer_as_its_table_says() {
     // Arrange
     let needs_run_programs = [

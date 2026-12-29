@@ -171,11 +171,11 @@ impl Expansion<'_> {
             expanded.push_str(before);
             if let Some(named) = from.strip_prefix("$(") {
                 let property = named.split_once(')').and_then(|(name, after)| Some((self.property(name)?, after)));
-                let (value, after) = property.ok_or_else(|| LaunchSettingsError::UnknownProperty { setting: setting.to_owned() })?;
-                expanded.push_str(&value);
+                let (known, after) = property.ok_or_else(|| LaunchSettingsError::UnknownProperty { setting: setting.to_owned() })?;
+                expanded.push_str(&known);
                 rest = after;
-            } else if let Some((value, after)) = from.strip_prefix('%').and_then(|named| self.variable(named)) {
-                expanded.push_str(&value);
+            } else if let Some((known, after)) = from.strip_prefix('%').and_then(|named| self.variable(named)) {
+                expanded.push_str(&known);
                 rest = after;
             } else {
                 let mut signs = from.chars();

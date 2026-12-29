@@ -304,8 +304,8 @@ fn retained_by_group_when_types_are_in_one_group_should_count_each_object_once()
     let groups_of = |object: ObjectNumber| if object.get() == 0 { vec![0] } else { vec![0, 1] };
 
     // Act
-    let sizes = graph.analyzed().tree.as_tree().retained_by_group(&objects, groups_of, 3, &AnalysisProgress::default()).expect("nobody cancels");
+    let retained = graph.analyzed().tree.as_tree().retained_by_group(&objects, groups_of, 3, &AnalysisProgress::default()).expect("nobody cancels");
 
     // Assert
-    assert_eq!(sizes, [111, 110, 0]);
+    assert_eq!(retained, [111, 110, 0]);
 }

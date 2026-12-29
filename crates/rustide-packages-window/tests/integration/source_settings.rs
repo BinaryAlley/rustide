@@ -5,7 +5,7 @@ use std::{cell::RefCell, fs, path::PathBuf, time::Instant};
 
 use rustide_commands::{CommandOrigin, CommandOutcome};
 use rustide_host_protocol::{MessageToHost, PackageFile};
-use rustide_user_interface::{StatusMessage, is_options_page_implemented};
+use rustide_user_interface::{OptionsEntry, StatusMessage, is_options_page_implemented, register_options_entry};
 use rustide_workspace::fixtures::FakeHostProcess;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -56,8 +56,11 @@ struct SourcesShell {
 
 impl SourcesShell {
     /// Sets the shell up with `solution_text` in the file of the solution.
+    #[expect(clippy::expect_used, reason = "files and a window that cannot be set up must fail the test that needs them")]
     fn new(solution_text: &str) -> Self {
         let mut changing = ChangingShell::new(ShopHost::default()).expect("the window opens");
+        let section = OptionsEntry { id: "nuget-package-manager", name: "NuGet Package Manager", parent: None, place: None, search_words: &[] };
+        changing.shell.context.update(|app| register_options_entry(app, section)).expect("the section is new");
         let home = tempfile::tempdir().expect("there is a place for the folder");
         let project = changing.project_path();
         let folder = project.parent().and_then(|folder| folder.parent()).expect("the project is in a folder of the solution").to_path_buf();
@@ -74,10 +77,11 @@ impl SourcesShell {
 
     /// Returns the path of the file of the solution.
     fn solution_file(&self) -> PathBuf {
-        self.changing.shell.answers.files.first().map(|file| PathBuf::from(&file.path)).unwrap_or_default()
+        self.changing.shell.answers.files.first().map_or_default(|file| PathBuf::from(&file.path))
     }
 
     /// Returns what the file of the solution and that of the user hold now.
+    #[expect(clippy::expect_used, reason = "a file that cannot be read must fail the test that looks at it")]
     fn texts(&self) -> (String, String) {
         let read = |path: PathBuf| fs::read_to_string(path).expect("the file can be read");
         (read(self.solution_file()), read(self.home.path().join("NuGet.Config")))
@@ -166,7 +170,7 @@ fn page_when_opened_should_list_the_sources_without_secrets() {
     // Assert
     let rows = shell.state("options.window", "/contents/0/rows");
     let ids: Vec<&Value> = rows.as_array().into_iter().flatten().filter_map(|row| row.get("id")).collect();
-    assert_eq!(ids, ["River", "Lake", "Sea"]);
+    assert_eq!(ids, ["Sea", "River", "Lake"], "the file with the lowest priority comes first");
     shell.check_no_secret();
     shell.run("packages.select-listed-source", &[("row", "Lake")]);
     shell.check_no_secret();
@@ -243,6 +247,7 @@ fn accept_when_the_file_is_in_other_use_should_keep_it() {
         // Arrange
         let shell = SourcesShell::new(SOLUTION_TEXT);
         shell.open(SOURCES_PAGE);
+        shell.run("packages.select-listed-source", &[("row", "River")]);
         shell.run("packages.remove-listed-source", &[]);
         if is_in_tab {
             shell.changing.open_unsaved(shell.solution_file());
@@ -307,7 +312,7 @@ fn commands_when_run_should_change_the_files() {
     // Assert
     let sources = shell.state("packages.sources", "/sources");
     let shown: Vec<(&Value, &Value)> = sources.as_array().into_iter().flatten().filter_map(|source| source.get("name").zip(source.get("isEnabled"))).collect();
-    assert_eq!(shown, [(&json!("Stream"), &json!(false)), (&json!("Sea"), &json!(true)), (&json!("Brook"), &json!(true))]);
+    assert_eq!(shown, [(&json!("Sea"), &json!(true)), (&json!("Brook"), &json!(true)), (&json!("Stream"), &json!(false))]);
     assert_eq!(mapped.get(4), Some(&json!([{ "pattern": "Own.*", "sources": ["Brook"] }])));
     assert_eq!(mapped.last(), Some(&json!([])));
     let (solution_text, user_text) = shell.texts();
@@ -412,7 +417,7 @@ fn sources_when_an_address_holds_an_account_and_a_key_should_tell_the_server_alo
 
     // Act
     let read = shell.change(AGENT, "packages.read-sources", &[]);
-    let source = shell.state("packages.sources", "/sources/1");
+    let source = shell.state("packages.sources", "/sources/2");
     let refused = shell.change(AGENT, "packages.remove-source", &[("source", "Sea")]).expect("the file of the user is outside the folders of the agent");
 
     // Assert

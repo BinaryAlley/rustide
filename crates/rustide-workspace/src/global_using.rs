@@ -57,7 +57,7 @@ impl ProjectProperties {
             written.push_str(&written_attribute("Static", "true"));
         }
         written.push_str(" />");
-        self.with_item(&file, USING, written)
+        self.with_item(&file, USING, &written)
     }
 
     /// Returns the file in which the first plain entry for `before` says `after`, or `None` when there is none. What else its element says stays.
@@ -95,7 +95,7 @@ impl ProjectProperties {
             return self.clone();
         }
         let folder = escape_attribute(package_folder(path));
-        self.with_item(&file, NO_CODE, format!("<{NO_CODE} Include=\"{}\" Pack=\"true\" PackagePath=\"{folder}\" />", escape_attribute(path)))
+        self.with_item(&file, NO_CODE, &format!("<{NO_CODE} Include=\"{}\" Pack=\"true\" PackagePath=\"{folder}\" />", escape_attribute(path)))
     }
 
     /// Returns the file without the entry that [`Self::with_packed_file`] made for `path`. One that says more stays. A group that becomes empty goes too.
@@ -111,11 +111,11 @@ impl ProjectProperties {
     }
 
     /// Returns the file with the item `line`: behind the last one called `name` that always counts, or in a group of its own at the end.
-    fn with_item(&self, file: &XmlElements<'_>, name: &str, line: String) -> Self {
+    fn with_item(&self, file: &XmlElements<'_>, name: &str, line: &str) -> Self {
         let mut edits = TextInsertions::new(self.text());
         let last = always_counting_items(file).filter(|index| file.get(*index).is_some_and(|element| element.name == name)).last();
         if let Some(index) = last {
-            file.insert_after(&mut edits, index, &line);
+            file.insert_after(&mut edits, index, line);
         } else {
             let lines = [format!("<{GROUP}>"), format!("{}{line}", file.step()), format!("</{GROUP}>")];
             file.insert_child(&mut edits, 0, ChildPlace::Last, &lines);

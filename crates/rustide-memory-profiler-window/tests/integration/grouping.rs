@@ -103,7 +103,7 @@ fn simulate_click_when_a_menu_is_opened_should_show_its_rows() {
     click(&mut window, "memory-profiler.open-grouping-menu-button", MouseButton::Left, 1);
     draw(&mut window);
     let menu = shell.state("/menu");
-    click(&mut window, "menu-1", MouseButton::Left, 1);
+    click(&mut window, "menu-0-row-1", MouseButton::Left, 1);
     shell.settle();
 
     // Assert

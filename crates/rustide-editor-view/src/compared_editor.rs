@@ -143,7 +143,7 @@ impl EditorView {
         let path = document.read(app).file_path().to_path_buf();
         let followed = document.downgrade();
         let text = document.update(app, |view, _| view.text_to_follow(followed));
-        let editor = Self::open_as(path, embedding, text.map_or(TextSource::Awaited, TextSource::Followed), app);
+        let editor = Self::open_as(path, embedding, text.map_or(TextSource::Awaited, |taken| TextSource::Followed(Box::new(taken))), app);
         Self::register_embedded(&editor, app);
         editor
     }

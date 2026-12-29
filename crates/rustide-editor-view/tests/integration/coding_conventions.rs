@@ -295,7 +295,7 @@ fn save_as_when_the_new_place_has_other_conventions_should_tidy_by_the_old_ones_
     let fixture = fixture_with("trim_trailing_whitespace = true\nindent_size = 2").expect("the shell can be set up");
     let old = fixture.open(NAME, "a  \nb").expect("the file opens");
     let folder = old.with_file_name("inner");
-    fs::create_dir(&folder).expect("the folder can be made");
+    fs::create_dir_all(&folder).expect("the folder can be made");
     fs::write(folder.join(".editorconfig"), "[*]\nindent_size = 6\n").expect("the file can be written");
     let new = folder.join(NAME);
     fixture.run("editor.insert-text", &[("text", "z")]);

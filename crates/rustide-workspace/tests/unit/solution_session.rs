@@ -890,7 +890,8 @@ fn mark_unreadable_when_the_project_was_loaded_should_keep_its_contents() {
     assert_eq!(after.node(after.root()).map(SolutionNode::text), Some("Solution 'SampleSolution' (1 of 2 projects)"));
     session.mark_unreadable(&library_path(), "still broken".to_owned());
     assert_eq!(session.project_state(&library_path()), Some(&ProjectState::Outdated { project: Arc::clone(&project), message: "still broken".to_owned() }));
-    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(EvaluatedProject::clone(&project)) });
+    let evaluated = project_of(&[&library_path().with_file_name("Models/Customer.cs")]);
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(evaluated) });
     assert_eq!(project_at(&session, &library_path()), Some(project));
 }
 

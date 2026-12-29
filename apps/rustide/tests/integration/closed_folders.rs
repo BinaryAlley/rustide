@@ -1033,7 +1033,7 @@ fn answer_request_when_an_entry_about_a_closed_file_has_details_should_not_tell_
         });
         source.publish();
         shell.settle();
-        let id = shell.shell.state("error-list.entries").pointer("/entries/0/id").map(Value::to_string).unwrap_or_default();
+        let id = shell.shell.state("error-list.entries").pointer("/entries/0/id").map_or_default(Value::to_string);
         let read_by_agent = |state: &str| {
             let request = AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None };
             let response = shell.shell.context.update(|app| CommandDispatcher::run_for(app, AGENT, |agent_app| answer_request(request, agent_app)));

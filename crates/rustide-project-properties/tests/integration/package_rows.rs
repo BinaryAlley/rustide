@@ -11,6 +11,7 @@ use crate::properties_shell::{GATE, PropertiesShell};
 const SET: &str = "project-properties.set";
 
 /// Puts a file of `byte_count` bytes at `path`, from the folder of River.Gate on.
+#[expect(clippy::expect_used, reason = "a file that cannot be written must fail the test that needs it")]
 fn write_file(shell: &PropertiesShell, path: &str, byte_count: usize) {
     let full = shell.project("River.Gate").with_file_name(path);
     fs::create_dir_all(full.parent().expect("the file is in a folder")).expect("the folder can be made");

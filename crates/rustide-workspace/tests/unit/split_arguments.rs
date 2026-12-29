@@ -1,6 +1,6 @@
 //! Unit tests for [`split_arguments`].
 
-use proptest::prelude::*;
+use proptest::{collection::vec, prelude::*};
 
 use crate::split_arguments::split_arguments;
 
@@ -34,7 +34,7 @@ fn split_arguments_when_given_a_command_line_should_follow_the_rules_of_windows(
 proptest! {
     /// Covers DEBUGRUN-181: whatever the text is, words without quotes and backslashes come out as they are.
     #[test]
-    fn split_arguments_when_given_plain_words_should_return_them(words in proptest::collection::vec("[^ \t\"\\\\]{1,12}", 0..=6)) {
+    fn split_arguments_when_given_plain_words_should_return_them(words in vec("[^ \t\"\\\\]{1,12}", 0..=6)) {
         // Act
         let arguments = split_arguments(&words.join(" "));
 

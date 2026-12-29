@@ -206,7 +206,9 @@ impl BookmarksView {
             if !folders.is_empty() {
                 let removed = service.change_folders(
                     |list| {
-                        folders.iter().for_each(|folder| list.remove_folder(*folder));
+                        for folder in &folders {
+                            list.remove_folder(*folder);
+                        }
                         Ok(())
                     },
                     service_context,
@@ -240,6 +242,8 @@ impl BookmarksView {
     ///
     /// Returns that the window does not show the row.
     pub(crate) fn begin_renaming(&mut self, key: BookmarkRowKey, context: &mut Context<'_, Self>) -> Result<(), String> {
+        // A folder that the same command has just made is not in the rows that were kept before it.
+        drop_in_background(self.rows.take(), context);
         let rows = self.rows(context);
         let row = rows.row_of(key).ok_or(NO_SUCH_ROW)?;
         let name = match row {
