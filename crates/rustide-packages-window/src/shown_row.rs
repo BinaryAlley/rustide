@@ -17,8 +17,6 @@ pub(crate) enum RowChange {
     Install,
     /// It can be uninstalled, and updated when there is an update.
     UninstallOrUpdate,
-    /// It can only be uninstalled.
-    Uninstall,
     /// Nothing.
     None,
 }
@@ -109,8 +107,7 @@ pub(crate) const fn change_of(entry: &InstalledEntry) -> RowChange {
     match (entry.is_top_level(), entry.obstacle()) {
         (false, _) => RowChange::Install,
         (true, None) => RowChange::UninstallOrUpdate,
-        (true, Some(PackageObstacle::VersionRange)) => RowChange::Uninstall,
-        (true, Some(PackageObstacle::FromSdk | PackageObstacle::CentralVersions | PackageObstacle::SomeFrameworks)) => RowChange::None,
+        (true, Some(PackageObstacle::FromSdk | PackageObstacle::SomeFrameworks)) => RowChange::None,
     }
 }
 
@@ -118,8 +115,6 @@ pub(crate) const fn change_of(entry: &InstalledEntry) -> RowChange {
 pub(crate) const fn obstacle_text(obstacle: PackageObstacle) -> &'static str {
     match obstacle {
         PackageObstacle::FromSdk => "The .NET SDK brings this package, so it cannot be changed here.",
-        PackageObstacle::CentralVersions => "Its version stands in a file for the whole solution, so it cannot be changed here.",
-        PackageObstacle::VersionRange => "The project asks for a range of versions, so the package can be uninstalled, but not updated here.",
         PackageObstacle::SomeFrameworks => "Only some of the project's frameworks use this package, so it cannot be changed here.",
     }
 }

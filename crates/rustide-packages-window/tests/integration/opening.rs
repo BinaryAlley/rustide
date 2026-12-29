@@ -60,20 +60,18 @@ fn close_when_a_window_is_open_should_close_its_tab() {
     assert!(failure_of(shell.run("packages.refresh", &[])).contains("No NuGet window is open"));
 }
 
-/// Covers NUGET-034 and NUGET-071: the preview of a change is there but does nothing yet, and says so. What changes packages is implemented.
+/// Covers NUGET-034 and NUGET-071: what changes packages is implemented, and the preview can be switched on also without a window.
 #[test]
-fn changes_when_run_should_say_that_they_are_not_implemented() {
+fn changes_when_the_feature_is_registered_should_be_implemented() {
     // Arrange
-    let shell = PackagesShell::with_window(ShopHost::default()).expect("the shell starts");
-
-    let changes = ["packages.install", "packages.update", "packages.uninstall", "packages.update-checked", "packages.cancel-change"];
+    let shell = PackagesShell::new(ShopHost::default()).expect("the shell starts");
+    let changes = ["packages.install", "packages.update", "packages.uninstall", "packages.update-checked", "packages.cancel-change", "packages.toggle-preview"];
 
     // Act
     let outcome = shell.run("packages.toggle-preview", &[]);
 
     // Assert
     let is_implemented = |id| shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new(id)));
-    assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{outcome:?}");
-    assert!(!is_implemented("packages.toggle-preview"));
+    assert_eq!(outcome, CommandOutcome::Completed);
     assert!(changes.into_iter().all(is_implemented));
 }

@@ -33,7 +33,7 @@ fn failed(reason: &str) -> PackageRestoreEnd {
 fn host_with_license() -> ShopHost {
     let license = PackageLicense::Expression { expression: "MIT".to_owned(), address: Some("https://licenses.example/MIT".to_owned()) };
     let package = PackageIdentity { name: "Tea.Leaves".to_owned(), version: "4.0.0".to_owned() };
-    let demand = PackageLicenseDemand { package, authors: None, license: Some(license) };
+    let demand = PackageLicenseDemand { package, authors: Some("Leaf Works".to_owned()), license: Some(license) };
     ShopHost {
         change: Some(PreparePackageChangeOutcome::Prepared { effects: Vec::new(), licenses: vec![demand], still_needed: Vec::new() }),
         ..ShopHost::default()
@@ -448,8 +448,9 @@ fn change_when_a_license_has_to_be_accepted_should_go_on_only_when_a_person_acce
         let (result, message) = changing.wait_for_end();
 
         // Assert
-        assert_eq!(asked["items"][0]["text"], "Tea.Leaves 4.0.0", "{given}");
-        assert_eq!((&asked["items"][0]["detail"], &asked["items"][0]["link"]), (&"MIT".into(), &"https://licenses.example/MIT".into()), "{given}");
+        assert_eq!((&asked["title"], &asked["items"][0]["text"]), (&"License Acceptance".into(), &"Tea.Leaves".into()), "{given}");
+        assert_eq!(asked["items"][1]["text"], "Author(s): Leaf Works", "{given}");
+        assert_eq!((&asked["items"][2]["detail"], &asked["items"][2]["link"]), (&"MIT".into(), &"https://licenses.example/MIT".into()), "{given}");
         assert_eq!(result, result_expected, "{given}: {message}");
         assert_eq!(changing.project_text() != PROJECT_TEXT, is_changed, "{given}");
     }

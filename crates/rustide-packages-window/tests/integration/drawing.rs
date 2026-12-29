@@ -3,7 +3,7 @@
 use gpui::{AppContext as _, Bounds, Modifiers, Pixels, VisualTestContext, px, size};
 use rustide_commands::{CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::MessageToHost;
-use rustide_user_interface::{CommandDispatcher, DockingService, MainWindow, is_options_page_implemented};
+use rustide_user_interface::{CommandDispatcher, DockingService, MainWindow, Setting, SettingsRegistry, is_options_page_implemented};
 
 use crate::{
     packages_shell::{PackagesShell, failure_of},
@@ -155,6 +155,26 @@ fn render_when_a_command_is_not_implemented_should_mark_its_button() {
     let is_implemented = shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new("packages.uninstall")));
     assert_eq!(is_marked, !is_implemented);
     assert!(part(&mut window, "packages-cover").is_none(), "nothing is being changed");
+}
+
+/// Covers NUGET-025 and NUGET-034: the check box in the options switches the preview on and off.
+#[test]
+fn click_when_the_preview_is_wanted_should_change_its_setting() {
+    // Arrange
+    let (shell, mut window) = drawn(ShopHost::default()).expect("the window opens");
+    let setting = Setting { name: "packages.show-preview", default: false, description: "" };
+    let is_on = || shell.context.read(|app| SettingsRegistry::get(app, &setting));
+    click(&shell, &mut window, "packages-row-1");
+    click(&shell, &mut window, "packages-options");
+    let before = is_on();
+
+    // Act
+    click(&shell, &mut window, "packages-preview");
+    let clicked = is_on();
+    click(&shell, &mut window, "packages-preview");
+
+    // Assert
+    assert_eq!([before, clicked, is_on()], [false, true, false]);
 }
 
 /// Covers NUGET-005 and AGENTS.md rule 30: the gear is marked exactly as long as its page of the options window does nothing.

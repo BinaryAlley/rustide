@@ -7,7 +7,11 @@ use crate::RestoreFiles;
 #[test]
 fn serialize_when_called_should_produce_the_wire_format() {
     // Arrange
-    let files = RestoreFiles { folder: "C:/Shop/obj".to_owned(), inputs: vec!["C:/Shop/Shop.csproj".to_owned(), "C:/Directory.Packages.props".to_owned()], central_versions_file: None };
+    let files = RestoreFiles {
+        folder: "C:/Shop/obj".to_owned(),
+        inputs: vec!["C:/Shop/Shop.csproj".to_owned(), "C:/Directory.Packages.props".to_owned()],
+        central_versions_file: None,
+    };
 
     // Act
     let json = serde_json::to_string(&files).expect("files always serialize");

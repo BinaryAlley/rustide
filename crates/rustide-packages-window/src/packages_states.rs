@@ -183,6 +183,8 @@ fn selection_state(window: &PackagesWindow, selection: &PackageSelection, is_ope
         "name": selection.name,
         "installedVersion": selection.installed_version,
         "chosenVersion": is_told.then_some(selection.chosen_version.as_ref()),
+        "range": selection.range,
+        "isRangeChosen": is_told.then_some(selection.is_range_chosen),
         "isOtherVersionChosen": is_told.then(|| selection.is_other_version_chosen()),
         "latestStableVersion": is_open.then(|| selection.latest_stable_version()),
         "latestPrereleaseVersion": is_open.then(|| selection.latest_prerelease_version()),
@@ -311,8 +313,6 @@ fn text_state(window: &PackagesWindow, part: StatePart, app: &App) -> Value {
 const fn obstacle_name(obstacle: PackageObstacle) -> &'static str {
     match obstacle {
         PackageObstacle::FromSdk => "from-sdk",
-        PackageObstacle::CentralVersions => "central-versions",
-        PackageObstacle::VersionRange => "version-range",
         PackageObstacle::SomeFrameworks => "some-frameworks",
     }
 }

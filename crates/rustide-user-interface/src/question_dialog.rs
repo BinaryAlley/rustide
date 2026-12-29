@@ -10,8 +10,8 @@ use rustide_commands::{CommandArguments, CommandId, CommandOrigin};
 use rustide_theme::Theme;
 
 use crate::{
-    ANSWER_QUESTION, ActiveTheme, COPY_QUESTION, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ModalDialog, QuestionAnswer,
-    QuestionId, QuestionService, SettingsRegistry,
+    ANSWER_QUESTION, ActiveTheme, COPY_QUESTION, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ModalDialog,
+    QuestionAnswer, QuestionId, QuestionService, SettingsRegistry,
     asked_question::AskedQuestion,
     comparison_commands::{NEXT_DIFFERENCE, PREVIOUS_DIFFERENCE},
     comparison_view::{ComparisonView, run_step},
@@ -220,9 +220,8 @@ impl QuestionDialog {
         if !self.question.look.is_some_and(|look| look.can_copy) {
             return text;
         }
-        let button =
-            DialogButton::new(COPY_LABEL.into(), COPY_QUESTION, question_argument(self.question.id), DialogButtonRole::Plain, self.copy_focus.clone())
-                .with_selector("question-copy");
+        let button = DialogButton::new(COPY_LABEL.into(), COPY_QUESTION, question_argument(self.question.id), DialogButtonRole::Plain, self.copy_focus.clone())
+            .with_selector("question-copy");
         div().flex_none().w_full().flex().items_center().child(div().flex_1().min_w_0().child(text)).child(div().flex_none().child(button))
     }
 

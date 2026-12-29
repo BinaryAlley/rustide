@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use rustide_host_protocol::{InstalledPackage, InstalledPackageLevel, PackageIdentity, PackageObstacle, PackageReference};
+use rustide_workspace::PackageReferences;
 
 use crate::{package_news::PackageNews, package_version_number::PackageVersionNumber};
 
@@ -27,6 +28,15 @@ impl InstalledEntry {
             InstalledPackageLevel::TopLevel { obstacle, .. } => obstacle,
             InstalledPackageLevel::Transitive => None,
         }
+    }
+
+    /// Returns the range of versions that the project names for the package, or `None` when it names one version or the package comes with others (NUGET-022).
+    /// It is as `references`, those of the evaluated project, have it. One in a central file is as NuGet writes it, because evaluating does not tell it.
+    pub(crate) fn range(&self, references: &[PackageReference]) -> Option<String> {
+        let InstalledPackageLevel::TopLevel { version_range, obstacle: None } = &self.package.level else { return None };
+        let reference = references.iter().find(|reference| reference.name.to_lowercase() == self.key);
+        let named = reference.and_then(|named| named.version.as_deref()).or_else(|| version_range.as_deref().map(without_open_end))?;
+        (!named.is_empty() && !PackageReferences::is_plain_version(named)).then(|| named.to_owned())
     }
 
     /// Returns the package with its version, or `None` when it has no plain one, as before the first restore of a range.
@@ -129,6 +139,11 @@ impl InstalledPackages {
         }
         news.get(&entry.key)?.update_of(entry.package.version.as_deref()?, should_include_prerelease)
     }
+}
+
+/// Returns the version of `range` when that is NuGet's way of writing a single one, such as `[1.0.0, )` for `1.0.0`; otherwise `range` itself.
+fn without_open_end(range: &str) -> &str {
+    range.strip_prefix('[').and_then(|rest| rest.strip_suffix(", )")).unwrap_or(range)
 }
 
 #[cfg(test)]

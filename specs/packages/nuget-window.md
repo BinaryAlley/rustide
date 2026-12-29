@@ -91,7 +91,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   version, then a separator, then all versions, newest first (observed 2026-12-29); with Include prerelease also "Latest prerelease" (inferred). A package that
   is not installed has no first entry. The user may type in it (inferred from its look).
   - **With a range** (observed 2026-12-29) "Installed:" shows the version in use and "Version:" the range, as the project has it, with Update disabled until
-    a version is chosen. Choosing the range in the list goes back to that. The version in use is the marked one among all versions.
+    a version is chosen. Choosing the range in the list goes back to that. The version in use is the marked one among all versions. Choosing it is a change too,
+    because one version takes the place of the range. A range in a central file is shown as NuGet writes it, such as `[1.0.0, 2.0.0)`, because evaluating the
+    project does not tell its text. On Browse and Updates the latest version is chosen at first, as for every package (decision, 2026-12-30).
 - **NUGET-023** (stage 2) — **For the solution** (observed) a table stands above these lines: a check box per project
   and one for all in the heading, then the columns Project, Version, Installed and Package Level ("Top-level" or
   "Transitive"). Above it "Versions:" and the number of different versions. The buttons act on the checked projects and

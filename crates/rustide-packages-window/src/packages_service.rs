@@ -9,6 +9,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription};
 use rustide_commands::{CommandArguments, CommandOrigin, Guarded};
+use rustide_host_protocol::PackageChange;
 use rustide_user_interface::{
     CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, Evaluations, ExitWork, FileAccess, QuestionService, RegistrationError, SolutionService,
     StatusMessage, package_turns, register_exit_work,
@@ -16,6 +17,7 @@ use rustide_user_interface::{
 use rustide_workspace::{EvaluationWork, ProjectState};
 
 use crate::{
+    central_versions::CentralVersions,
     change_report::ChangeReport,
     license_question::ACCEPT_LICENSES,
     package_change_run::PackageChangeRun,
@@ -28,6 +30,7 @@ use crate::{
     packages_states::register_states,
     packages_window::PackagesWindow,
     planned_change::{ChangeKind, PlannedChange},
+    preview_question::PREVIEW_CHANGES,
     project_file_writer::check_saved,
     source_commands::register_source_changes,
     source_pages::register_source_pages,
@@ -96,6 +99,7 @@ pub fn register_packages_window(
 ) -> Result<Entity<PackagesService>, RegistrationError> {
     register_packages_permission(app)?;
     QuestionService::register(app, ACCEPT_LICENSES)?;
+    QuestionService::register(app, PREVIEW_CHANGES)?;
     let report = ChangeReport::register(app)?;
     let host = app.new(|context| PackageHost::new(Arc::clone(&options.connect), context));
     let service = app.new(|context| PackagesService::new((host, report), solution.clone(), documents.clone(), context));
@@ -254,18 +258,15 @@ impl PackagesService {
     ) -> Result<(), String> {
         let origin = CommandDispatcher::origin(context);
         let changes = kind.changes_in(window.read(context), arguments)?;
-        let project = window.read(context).project().to_path_buf();
-        FileAccess::now(context).check(&project, None)?;
-        check_saved(&project, context)?;
         let turns = package_turns(context).ok_or("Packages cannot be restored here, so they cannot be changed either.")?;
         turns.check(context)?;
-        let state = self.solution.read(context).session().and_then(|session| session.project_state(&project));
-        let restore = state.and_then(ProjectState::last_evaluated).and_then(|evaluated| evaluated.restore.as_ref());
-        let restore_folder = restore.map(|files| files.folder.clone()).ok_or("The project has no package references that Rustide can restore.")?;
+        let plan = self.plan_of(window.read(context), changes, origin, context)?;
+        for file in plan.files() {
+            FileAccess::now(context).check(file, None)?;
+            check_saved(file, context)?;
+        }
         // A person who changes packages accepts by that what agents have written for the build, as when they build or restore.
         Evaluations::clear(context, EvaluationWork::Build)?;
-        let project_name = window.read(context).project_name();
-        let plan = PlannedChange { project, project_name, restore_folder, changes, origin };
         let (run, cancelled) = PackageChangeRun::new(Rc::clone(&turns));
         let run = context.new(|_| run);
         window.update(context, |this, window_context| {
@@ -277,6 +278,18 @@ impl PackagesService {
         let app: &mut App = context;
         app.spawn(async move |task_app| work.carry_out(task_app).await).detach();
         Ok(())
+    }
+
+    /// Returns the plan of `changes` in the project of `window`, which `origin` wants.
+    fn plan_of(&self, window: &PackagesWindow, changes: Vec<PackageChange>, origin: CommandOrigin, app: &App) -> Result<PlannedChange, String> {
+        let session = self.solution.read(app).session().ok_or(NO_SOLUTION)?;
+        let project = window.project().to_path_buf();
+        let evaluated = session.project_state(&project).and_then(ProjectState::last_evaluated);
+        let (evaluated, restore) = evaluated
+            .and_then(|evaluated| evaluated.restore.as_ref().map(|restore| (evaluated, restore)))
+            .ok_or("The project has no package references that Rustide can restore.")?;
+        let central = CentralVersions::of(session, &project, evaluated, &changes);
+        Ok(PlannedChange { project, project_name: window.project_name(), restore_folder: restore.folder.clone(), central, changes, origin })
     }
 
     /// Returns the project at `named`, or the only one, with the folder of its solution.

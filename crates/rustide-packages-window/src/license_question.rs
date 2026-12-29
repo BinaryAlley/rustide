@@ -1,8 +1,9 @@
 //! The question whether the licenses of packages are accepted (NUGET-033). Only a person answers it (NUGET-043).
 
+use gpui::size;
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{PackageLicense, PackageLicenseDemand};
-use rustide_user_interface::{Question, QuestionAnswer, QuestionItem, QuestionKind};
+use rustide_user_interface::{Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionLook, to_pixels};
 
 use crate::packages_permission::ASK_PACKAGE_SOURCES;
 
@@ -20,6 +21,13 @@ pub(crate) const ACCEPT_LICENSES: QuestionKind = QuestionKind {
     user_only: Some("Only a person can accept the license of a package."),
 };
 
+/// How the dialog looks.
+pub(crate) const LICENSE_LOOK: QuestionLook = QuestionLook {
+    size: |theme| size(to_pixels(theme.metrics.packages_licenses_width), to_pixels(theme.metrics.packages_licenses_height)),
+    can_copy: false,
+    check_box: None,
+};
+
 /// Returns the question about `demands`, for a change of the project `project_name` that `origin` wants.
 pub(crate) fn license_question(demands: &[PackageLicenseDemand], project_name: &str, origin: CommandOrigin) -> Question {
     let text = match demands.len() {
@@ -29,10 +37,10 @@ pub(crate) fn license_question(demands: &[PackageLicenseDemand], project_name: &
     Question {
         kind: ACCEPT_LICENSES.id,
         origin,
-        title: "Accept Licenses".into(),
+        title: "License Acceptance".into(),
         text: text.into(),
-        items: demands.iter().map(license_item).collect(),
-        note: Some("If you decline, nothing is changed.".into()),
+        items: demands.iter().flat_map(license_items).collect(),
+        note: Some("I Accept means that you agree to the license of each package above. If you do not agree to one of them, choose I Decline: then nothing is changed.".into()),
         labels: vec![(ACCEPT.id, "I Accept".into()), (DECLINE.id, "I Decline".into())],
     }
 }
@@ -43,22 +51,24 @@ pub(crate) fn demanding_packages(demands: &[PackageLicenseDemand]) -> String {
     names.join(", ")
 }
 
-/// Returns the line of `demand`: the package, and its license as a link where it has an address. An agent reads it only when it may know what a person has
-/// found.
-fn license_item(demand: &PackageLicenseDemand) -> QuestionItem {
-    let item = QuestionItem::new(format!("{} {}", demand.package.name, demand.package.version));
+/// Returns the lines of `demand`: the package, who wrote it, and its license as a link by its short name where it has an address. An agent reads them only when
+/// it may know what a person has found.
+fn license_items(demand: &PackageLicenseDemand) -> Vec<QuestionItem> {
+    let name = QuestionItem::new(demand.package.name.clone()).bold();
+    let authors = demand.authors.as_ref().map(|authors| QuestionItem::new(format!("Author(s): {authors}")));
     let (license, address) = match &demand.license {
         Some(PackageLicense::Expression { expression, address }) => (expression.as_str(), address.as_deref()),
-        Some(PackageLicense::File { address }) => ("license text in the package", address.as_deref()),
-        Some(PackageLicense::Address { address }) => (address.as_str(), Some(address.as_str())),
-        None => ("names no license", None),
+        Some(PackageLicense::File { address }) => ("a text in the package", address.as_deref()),
+        Some(PackageLicense::Address { address }) => ("View License", Some(address.as_str())),
+        None => ("none is named", None),
     };
-    let described = item.with_detail(license.to_owned());
+    let described = QuestionItem::new("License:").with_detail(license.to_owned());
     let linked = match address {
         Some(address) => described.with_link(address.to_owned()),
         None => described,
     };
-    linked.guarded(Some(&ASK_PACKAGE_SOURCES), "A package")
+    let guard = |item: QuestionItem| item.guarded(Some(&ASK_PACKAGE_SOURCES), "A line about a package");
+    [Some(name), authors, Some(linked)].into_iter().flatten().map(guard).collect()
 }
 
 #[cfg(test)]

@@ -519,7 +519,6 @@ fn render_versions(said: &ShownRow<'_>, (row, group, is_selected): (usize, &str,
             (Some(install), None)
         }
         RowChange::UninstallOrUpdate => (Some(uninstall()), said.update.map(update_to)),
-        RowChange::Uninstall => (Some(uninstall()), None),
         RowChange::None => (None, None),
     };
     let version_line = |version: &str, mark: Option<gpui::Div>, change: Option<AnyElement>| {

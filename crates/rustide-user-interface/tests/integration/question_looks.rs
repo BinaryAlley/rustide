@@ -76,7 +76,10 @@ fn ask_prepared_when_the_question_has_a_look_should_give_the_dialog_its_size_and
     assert!(f32::from(list.size.height) > metrics.question_list_height.get(), "the list is as high as in other dialogs: {list:?}");
     assert!(copy.bottom() <= list.top() && (copy.right() - list.right()).abs() < px(1.0), "{copy:?}, {list:?}");
     assert!(check_box.left() < save.left() && check_box.right() <= save.left() && check_box.top() >= list.bottom(), "{check_box:?}, {save:?}");
-    assert_eq!((f32::from(save.size.width), f32::from(cancel.size.width)), (metrics.question_wide_button_width.get(), metrics.question_wide_button_width.get()));
+    assert_eq!(
+        (f32::from(save.size.width), f32::from(cancel.size.width)),
+        (metrics.question_wide_button_width.get(), metrics.question_wide_button_width.get())
+    );
 }
 
 /// Covers QUESTION-072: the check box runs its command at once, by a click and by Space, and the question stays open.
@@ -131,9 +134,8 @@ fn copy_question_when_an_agent_may_not_read_an_item_should_copy_what_it_reads_in
     let arguments = CommandArguments::default().with("question", ask(&context, items, LOOK).to_string());
 
     // Act
-    let outcome = context.update(|app| {
-        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |origin_app| CommandDispatcher::run(COPY_QUESTION, &arguments, origin_app))
-    });
+    let outcome = context
+        .update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |origin_app| CommandDispatcher::run(COPY_QUESTION, &arguments, origin_app)));
 
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);

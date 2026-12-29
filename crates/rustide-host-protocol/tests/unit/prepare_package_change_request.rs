@@ -55,17 +55,18 @@ fn any_value() -> impl Strategy<Value = PreparePackageChangeRequest> {
         ("\\PC{0,32}", "\\PC{0,16}").prop_map(|(name, version)| PackageChange::Update { package: PackageIdentity { name, version } }),
         "\\PC{0,32}".prop_map(|package_name| PackageChange::Uninstall { package_name }),
     ];
-    (0..=u64::MAX, "\\PC{0,32}", "\\PC{0,32}", "\\PC{0,32}", collection::vec(change, 0..=4), any::<NonZeroU32>(), collection::vec("\\PC{0,32}", 0..=2)).prop_map(
-        |(request_id, folder, project_path, restore_folder, changes, maximum_pending_batch_count, central_project_paths)| PreparePackageChangeRequest {
-            request_id: RequestId::new(request_id),
-            folder,
-            project_path,
-            restore_folder,
-            changes,
-            maximum_pending_batch_count,
-            central_project_paths,
-        },
-    )
+    (0..=u64::MAX, "\\PC{0,32}", "\\PC{0,32}", "\\PC{0,32}", collection::vec(change, 0..=4), any::<NonZeroU32>(), collection::vec("\\PC{0,32}", 0..=2))
+        .prop_map(|(request_id, folder, project_path, restore_folder, changes, maximum_pending_batch_count, central_project_paths)| {
+            PreparePackageChangeRequest {
+                request_id: RequestId::new(request_id),
+                folder,
+                project_path,
+                restore_folder,
+                changes,
+                maximum_pending_batch_count,
+                central_project_paths,
+            }
+        })
 }
 
 /// Covers NUGET-053 and NUGET-063: the fields in their order, and a field that may be `null` is always there.

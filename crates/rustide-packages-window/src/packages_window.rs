@@ -461,15 +461,40 @@ impl PackagesWindow {
         let may_ask = cause != CommandOrigin::Rustide || installed.is_restored();
         self.news.clear();
         self.news_sources.clear();
-        if let Some(selection) = &mut self.selection {
-            selection.installed_version = installed.find(&selection.name).and_then(|entry| entry.package.version.clone());
-        }
+        let has_other_details = self.follow_installed(&installed);
         self.installed = Some(Ok(Arc::new(installed)));
+        if has_other_details {
+            self.load_details(context);
+        }
         self.arrange_updates();
         if may_ask {
             self.ask_for_news(self.origin, context);
         }
         self.load_pictures(self.origin, context);
+    }
+
+    /// Takes over what `installed` says about the selected package. Returns whether that is another version to show: with a range, it is the one in use.
+    fn follow_installed(&mut self, installed: &InstalledPackages) -> bool {
+        let entry = self.selection.as_ref().and_then(|selection| installed.find(&selection.name));
+        let range = entry.and_then(|entry| self.range_of(entry));
+        let Some(selection) = &mut self.selection else { return false };
+        selection.installed_version = entry.and_then(|entry| entry.package.version.clone());
+        selection.range = range;
+        if !selection.is_range_chosen {
+            return false;
+        }
+        selection.is_range_chosen = selection.range.is_some();
+        let in_use = entry.and_then(InstalledEntry::identity).map(|identity| identity.version);
+        let has_changed = in_use.is_some() && selection.chosen_version != in_use;
+        if has_changed {
+            selection.chosen_version = in_use;
+        }
+        has_changed
+    }
+
+    /// Returns the range of versions that the project names for the package `entry`, if it names no single one (NUGET-022).
+    pub(crate) fn range_of(&self, entry: &InstalledEntry) -> Option<String> {
+        entry.range(self.evaluated.as_ref().map_or(&[], |project| project.package_references.as_slice()))
     }
 
     // What is new about the installed packages.
@@ -907,6 +932,8 @@ impl PackagesWindow {
         selection.installed_version = installed.and_then(|entry| entry.package.version.clone());
         selection.chosen_version = chosen_version;
         selection.found_at = found_at;
+        selection.range = installed.and_then(|entry| self.range_of(entry));
+        selection.is_range_chosen = selection.range.is_some() && self.page == PackagePage::Installed;
         self.selection = Some(selection);
         self.load_selection(context);
         context.notify();
@@ -922,16 +949,24 @@ impl PackagesWindow {
         selected.or_else(installed).or_else(found)
     }
 
-    /// Chooses the version `version` of the selected package, on behalf of `origin` (NUGET-022).
+    /// Chooses the version `version` of the selected package, or the range that the project names, on behalf of `origin` (NUGET-022).
     ///
     /// # Errors
     ///
-    /// Returns that nothing is selected, or that this is no plain version.
+    /// Returns that nothing is selected, or that this is neither a plain version nor that range.
     pub(crate) fn choose_version(&mut self, version: &str, origin: CommandOrigin, context: &mut Context<'_, Self>) -> Result<(), String> {
         let selection = self.selection.as_mut().ok_or(NOTHING_SELECTED)?;
-        check_version(version)?;
+        let is_range = selection.range.as_deref() == Some(version);
+        if !is_range {
+            check_version(version)?;
+        }
         selection.origin = origin;
-        selection.chosen_version = Some(version.to_owned());
+        selection.is_range_chosen = is_range;
+        // Before the first restore of a range no version is in use, and the details stay those of the version before.
+        let shown = if is_range { selection.installed_version.clone().filter(|installed| check_version(installed).is_ok()) } else { Some(version.to_owned()) };
+        if shown.is_some() {
+            selection.chosen_version = shown;
+        }
         self.load_details(context);
         context.notify();
         Ok(())

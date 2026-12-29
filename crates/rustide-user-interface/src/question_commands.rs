@@ -6,10 +6,8 @@ use gpui::{App, ClipboardItem};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 
 use crate::{
-    AgentPermissions, CommandDispatcher, CommandHandler, QuestionService, RUN_PROGRAMS, StateRegistry, StatusMessage, WebPages,
-    asked_question::AskedQuestion,
-    comparison_commands::register_comparison_commands,
-    copy_to_clipboard,
+    AgentPermissions, CommandDispatcher, CommandHandler, QuestionService, RUN_PROGRAMS, StateRegistry, StatusMessage, WebPages, asked_question::AskedQuestion,
+    comparison_commands::register_comparison_commands, copy_to_clipboard,
 };
 
 /// Answers the open question, as its buttons do.

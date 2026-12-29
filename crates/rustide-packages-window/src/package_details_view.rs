@@ -9,7 +9,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, ReadingNeeds};
 use rustide_host_protocol::{DeprecationReason, PackageDetails, PackageLicense};
 use rustide_user_interface::{
-    ActiveTheme, ListScrollBar, MenuChoice, MenuPopup, MenuPopupEvent, TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_box,
+    ActiveTheme, ListScrollBar, MenuChoice, MenuPopup, MenuPopupEvent, SettingsRegistry, TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_box,
     dialog_text_field_style, group_digits, icon, moving_line, to_color, to_pixels,
 };
 
@@ -18,11 +18,11 @@ use crate::{
     installed_packages::InstalledEntry,
     package_list_view::alternative_link,
     package_page::DetailsPage,
-    package_selection::{Loaded, PackageSelection},
+    package_selection::{Loaded, PackageSelection, VersionChoice},
     package_text_view::PackageTextView,
     packages_commands::{CHOOSE_VERSION, SHOW_DETAILS, TOGGLE_OPTIONS},
     packages_permission::ASK_PACKAGE_SOURCES,
-    packages_view_commands::{INSTALL, TOGGLE_PREVIEW, UNINSTALL, UPDATE},
+    packages_view_commands::{INSTALL, SHOW_PREVIEW, TOGGLE_PREVIEW, UNINSTALL, UPDATE},
     packages_window::PackagesWindow,
     shown_pictures::ShownPictures,
     shown_row::{RowChange, change_of, installed_list, obstacle_text, weakness_text},
@@ -51,8 +51,8 @@ pub(crate) struct PackageDetailsView {
     pictures: ShownPictures,
     /// The keyboard focus of the buttons Uninstall and Install or Update.
     button_focus: [FocusHandle; 2],
-    /// The subscriptions to the window and to the box with the version.
-    _subscriptions: [Subscription; 2],
+    /// The subscriptions to the window, to the box with the version and to the settings.
+    _subscriptions: [Subscription; 3],
 }
 
 impl PackageDetailsView {
@@ -78,6 +78,7 @@ impl PackageDetailsView {
                 }
                 TextFieldEvent::Changed => {}
             }),
+            context.observe_global::<SettingsRegistry>(|_, observer_context| observer_context.notify()),
         ];
         let text = context.new(|text_context| PackageTextView::new(text_context));
         let mut view = Self {
@@ -105,7 +106,7 @@ impl PackageDetailsView {
     /// Shows the version and the text as they are now.
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
         let shown = self.shown.clone();
-        let version = shown.read(context).selection().and_then(|selection| selection.chosen_version.clone()).unwrap_or_default();
+        let version = shown.read(context).selection().and_then(PackageSelection::chosen_text).unwrap_or_default().to_owned();
         if self.filled_version != version {
             self.version_field.update(context, |field, field_context| field.set_text(&version, field_context));
             self.filled_version = version;
@@ -125,22 +126,18 @@ impl PackageDetailsView {
         context.notify();
     }
 
-    /// Opens the list of the versions below their box, with the latest ones above a line (NUGET-022).
+    /// Opens the list of the versions below their box, with what the project has and the latest ones above a line (NUGET-022).
     fn open_versions(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some(selection) = self.shown.read(context).selection() else { return };
-        let choice = |label: String, version: &str, is_checked| MenuChoice {
-            label: harmless_line(&label),
-            is_checked,
+        let choice = |entry: VersionChoice| MenuChoice {
+            label: harmless_line(&entry.label),
+            is_checked: entry.is_marked,
             command: CHOOSE_VERSION,
-            arguments: with_argument("version", version),
+            arguments: with_argument("version", &entry.version),
         };
-        let stable = selection.latest_stable_version().map(|version| choice(format!("Latest stable {version}"), version, false));
-        let prerelease = selection.latest_prerelease_version().map(|version| choice(format!("Latest prerelease {version}"), version, false));
-        let latest: Vec<MenuChoice> = [stable, prerelease].into_iter().flatten().collect();
-        let line_above = Some(latest.len()).filter(|count| *count > 0);
-        let chosen = selection.chosen_version.as_deref();
-        let all = selection.versions.iter().map(|version| choice(version.version.clone(), &version.version, chosen == Some(version.version.as_str())));
-        let choices: Vec<MenuChoice> = latest.into_iter().chain(all).collect();
+        let (first, all) = (selection.first_choices(), selection.all_choices());
+        let line_above = Some(first.len()).filter(|count| *count > 0 && !all.is_empty());
+        let choices: Vec<MenuChoice> = first.into_iter().chain(all).map(choice).collect();
         if choices.is_empty() {
             return;
         }
@@ -211,7 +208,7 @@ impl PackageDetailsView {
                 .border_1()
                 .border_color(to_color(theme.colors.dialog_text_box_border))
                 .child(harmless_line(version));
-            let can_uninstall = matches!(change, RowChange::UninstallOrUpdate | RowChange::Uninstall);
+            let can_uninstall = change == RowChange::UninstallOrUpdate;
             let button =
                 can_uninstall.then(|| change_button(("Uninstall", "packages-uninstall"), (UNINSTALL, package.clone()), true, uninstall_focus, context));
             row("Installed:").child(shown).children(button)
@@ -223,7 +220,7 @@ impl PackageDetailsView {
             RowChange::UninstallOrUpdate => {
                 Some(change_button(("Update", "packages-update"), (UPDATE, with_version), selection.is_other_version_chosen(), change_focus, context))
             }
-            RowChange::Uninstall | RowChange::None => None,
+            RowChange::None => None,
         };
         let obstacle =
             entry.and_then(InstalledEntry::obstacle).map(|obstacle| div().debug_selector(|| "packages-obstacle".to_owned()).child(obstacle_text(obstacle)));
@@ -255,7 +252,9 @@ impl PackageDetailsView {
         let arrow = if is_open { "chevron-up" } else { "chevron-down" };
         let heading = div().id("packages-options").debug_selector(|| "packages-options".to_owned()).flex().items_center().gap(gap);
         let heading = heading.on_click(on_click((TOGGLE_OPTIONS, CommandArguments::default()))).child(icon(arrow, window)).child(bold("Options"));
-        let preview = || labelled_check_box("packages-preview", ("Show preview window", false), (TOGGLE_PREVIEW, CommandArguments::default()), window, context);
+        let is_shown = SettingsRegistry::get(context, &SHOW_PREVIEW);
+        let preview =
+            || labelled_check_box("packages-preview", ("Show preview window", is_shown), (TOGGLE_PREVIEW, CommandArguments::default()), window, context);
         div().flex().flex_col().gap(gap).child(heading).children(is_open.then(preview)).into_any_element()
     }
 

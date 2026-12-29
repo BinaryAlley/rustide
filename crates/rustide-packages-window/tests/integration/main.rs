@@ -2,6 +2,7 @@
 
 mod agent_access;
 mod browse_page;
+mod central_packages;
 mod changing_packages;
 mod changing_shell;
 mod drawing;
@@ -10,6 +11,7 @@ mod installed_page;
 mod opening;
 mod package_host_process;
 mod packages_shell;
+mod previewing;
 mod real_host;
 mod selected_package;
 mod shop_host;

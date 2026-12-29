@@ -99,7 +99,8 @@ const GROUP_PARAMETERS: &[CommandParameter] = &[parameter("group", "top-level or
 const PACKAGE_PARAMETERS: &[CommandParameter] = &[parameter("package", "The name of a package on the page. It has to be given.")];
 
 /// The input of [`CHOOSE_VERSION`].
-const VERSION_PARAMETERS: &[CommandParameter] = &[parameter("version", "One plain version, such as 1.2.3. It has to be given.")];
+const VERSION_PARAMETERS: &[CommandParameter] =
+    &[parameter("version", "One plain version, such as 1.2.3, or the range that the project names. It has to be given.")];
 
 /// The input of the commands that install and update a package.
 const CHANGE_PARAMETERS: &[CommandParameter] = &[
@@ -136,9 +137,7 @@ pub(crate) fn register_commands(app: &mut App, service: &Entity<PackagesService>
     register_source_commands(app, service)?;
     register_details_commands(app, service)?;
     register_view_commands(app, service)?;
-    register_change_commands(app, service)?;
-    let toggle_preview = Command::new(CommandId::new("packages.toggle-preview"), "Show Preview of Package Changes");
-    CommandDispatcher::register(app, toggle_preview, None)
+    register_change_commands(app, service)
 }
 
 /// Returns the input of the command that makes a change of `kind`.

@@ -1,13 +1,19 @@
 //! The [`PlannedChange`] and [`ChangeKind`] types: what a command wants to change, checked against what the window knows (NUGET-090).
 
-use std::{num::NonZeroU32, path::PathBuf};
+use std::{
+    iter,
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+};
 
 use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_host_protocol::{
     MessageToHost, PackageChange, PackageChangeRefusal, PackageIdentity, PackageMessageLimits, PackageObstacle, PreparePackageChangeRequest, RequestId,
 };
+use rustide_workspace::PackageFileNote;
 
 use crate::{
+    central_versions::CentralVersions,
     installed_packages::{InstalledEntry, InstalledPackages},
     packages_window::{NOT_LISTED, NOTHING_SELECTED, PackagesWindow, check_version},
 };
@@ -27,6 +33,8 @@ pub(crate) struct PlannedChange {
     pub(crate) project_name: String,
     /// The folder with the notes of its last restore.
     pub(crate) restore_folder: String,
+    /// The central file with the versions, if the project follows one.
+    pub(crate) central: Option<CentralVersions>,
     /// What changes, all of it or nothing.
     pub(crate) changes: Vec<PackageChange>,
     /// Who wants it.
@@ -47,14 +55,58 @@ pub(crate) enum ChangeKind {
 }
 
 impl PlannedChange {
+    /// Returns the central file, if the change looks at it.
+    pub(crate) fn central_file(&self) -> Option<&Path> {
+        self.central.as_ref().filter(|central| central.is_concerned).map(|central| central.file.as_path())
+    }
+
+    /// Returns the files that the change looks at, and may write.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &Path> {
+        iter::once(self.project.as_path()).chain(self.central_file())
+    }
+
+    /// Returns the projects whose packages change by what `notes` say: this one, and those that a changed central version reaches.
+    pub(crate) fn changed_projects(&self, notes: &[PackageFileNote]) -> Vec<PathBuf> {
+        let mut projects = vec![self.project.clone()];
+        for note in notes {
+            if let PackageFileNote::CentralVersionChanged { package, .. } = note
+                && let Some(central) = &self.central
+            {
+                let reached: Vec<PathBuf> =
+                    central.reached_by(package).filter(|path| projects.iter().all(|known| known != path)).map(Path::to_path_buf).collect();
+                projects.extend(reached);
+            }
+        }
+        projects
+    }
+
+    /// Returns the change with the versions that count in the end: one that stays in the central file takes the place of the one that was chosen.
+    pub(crate) fn with_kept_versions(mut self, notes: &[PackageFileNote]) -> Self {
+        for note in notes {
+            let PackageFileNote::CentralVersionKept { package: name, version, .. } = note else { continue };
+            for change in &mut self.changes {
+                if let PackageChange::Install { package } = change
+                    && package.name == *name
+                {
+                    package.version.clone_from(version);
+                }
+            }
+        }
+        self
+    }
+
     /// Returns the message that lets the host try the change out for the solution in `folder`.
     pub(crate) fn into_message(self, request_id: RequestId, folder: String) -> MessageToHost {
+        let followers = self.central.into_iter().flat_map(|central| central.followers);
+        let central_project_paths =
+            followers.take(PackageMessageLimits::CENTRAL_PROJECT_COUNT).map(|other| other.project.to_string_lossy().into_owned()).collect();
         MessageToHost::PreparePackageChangeRequest(PreparePackageChangeRequest {
             request_id,
             folder,
             project_path: self.project.to_string_lossy().into_owned(),
             restore_folder: self.restore_folder,
             changes: self.changes,
+            central_project_paths,
             maximum_pending_batch_count: MOST_PENDING_BATCHES,
         })
     }
@@ -120,7 +172,7 @@ impl ChangeKind {
             if let Some(version) = arguments.get("version") {
                 check_version(version).map(|()| version.to_owned())
             } else {
-                let selected = selection.filter(|selected| selected.name == name);
+                let selected = selection.filter(|selected| selected.name == name && !selected.is_range_chosen);
                 selected.and_then(|selected| selected.chosen_version.clone()).ok_or_else(|| format!("No version of {name} is chosen."))
             }
         };
@@ -129,15 +181,16 @@ impl ChangeKind {
             (Self::Install, None) => PackageChange::Install { package: PackageIdentity { version: chosen()?, name } },
             (Self::Update | Self::Uninstall | Self::UpdateChecked, None) => return Err(format!("The project file does not reference {name}.")),
             (Self::Update | Self::UpdateChecked, Some(found)) => {
-                check_obstacle(found, false)?;
+                check_obstacle(found)?;
                 let version = chosen()?;
-                if found.package.version.as_ref() == Some(&version) {
+                // In place of a range the version in use is a change too.
+                if found.package.version.as_ref() == Some(&version) && window.range_of(found).is_none() {
                     return Err(format!("{name} has the version {version} already."));
                 }
                 PackageChange::Update { package: PackageIdentity { name: found.package.name.clone(), version } }
             }
             (Self::Uninstall, Some(found)) => {
-                check_obstacle(found, true)?;
+                check_obstacle(found)?;
                 PackageChange::Uninstall { package_name: found.package.name.clone() }
             }
         };
@@ -154,7 +207,7 @@ fn checked_updates(window: &PackagesWindow, installed: &InstalledPackages) -> Re
     let checked = installed.entries().iter().filter(|entry| window.checked().contains(&entry.key));
     let mut changes = Vec::new();
     for entry in checked {
-        check_obstacle(entry, false)?;
+        check_obstacle(entry)?;
         if let Some(version) = InstalledPackages::update_of(entry, window.news(), window.includes_prerelease()) {
             changes.push(PackageChange::Update { package: PackageIdentity { name: entry.package.name.clone(), version: version.to_owned() } });
         }
@@ -168,17 +221,13 @@ fn checked_updates(window: &PackagesWindow, installed: &InstalledPackages) -> Re
     Ok(changes)
 }
 
-/// Checks that nothing stands in the way of changing `entry`. A range of versions is none when it `is_uninstalled` (NUGET-057).
+/// Checks that nothing stands in the way of changing `entry` (NUGET-057).
 ///
 /// # Errors
 ///
 /// Returns what does.
-fn check_obstacle(entry: &InstalledEntry, is_uninstalled: bool) -> Result<(), String> {
-    match entry.obstacle() {
-        None => Ok(()),
-        Some(PackageObstacle::VersionRange) if is_uninstalled => Ok(()),
-        Some(obstacle) => Err(obstacle_text(&entry.package.name, obstacle)),
-    }
+fn check_obstacle(entry: &InstalledEntry) -> Result<(), String> {
+    entry.obstacle().map_or(Ok(()), |obstacle| Err(obstacle_text(&entry.package.name, obstacle)))
 }
 
 /// Returns why the host did not try a change out, as a sentence.
@@ -198,10 +247,6 @@ pub(crate) fn refusal_text(refusal: &PackageChangeRefusal) -> String {
 fn obstacle_text(name: &str, obstacle: PackageObstacle) -> String {
     match obstacle {
         PackageObstacle::FromSdk => format!("The .NET SDK brings {name} along, so the project cannot change or remove it."),
-        PackageObstacle::CentralVersions => {
-            format!("The version of {name} stands in a file for several projects, Directory.Packages.props, which Rustide does not change yet.")
-        }
-        PackageObstacle::VersionRange => format!("The project names a range of versions for {name}. Rustide changes only a single version."),
         PackageObstacle::SomeFrameworks => {
             format!("Only some of the target frameworks reference {name}, or in different versions. Rustide does not change such a reference yet.")
         }

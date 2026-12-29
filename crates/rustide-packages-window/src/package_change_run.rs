@@ -31,13 +31,15 @@ pub(crate) enum ChangeStep {
     Preparing,
     /// The host works out what it leads to.
     TryingOut,
+    /// It waits until somebody has read the preview.
+    Previewing,
     /// It waits until somebody has read the licenses.
     AskingAboutLicenses,
-    /// It writes the project file.
+    /// It writes the project file and the central one.
     Writing,
     /// The packages are restored with it.
     Restoring,
-    /// The project file gets its former text back, and the packages are restored with that.
+    /// The files get their former texts back, and the packages are restored with that.
     TakingBack,
 }
 
@@ -102,7 +104,7 @@ impl PackageChangeRun {
     /// Cancels it when its file is not written yet, because its window was closed (NUGET-090).
     pub(crate) fn leave(&mut self, context: &mut Context<'_, Self>) {
         let is_before_writing = match self.step {
-            Some(ChangeStep::Waiting | ChangeStep::Preparing | ChangeStep::TryingOut | ChangeStep::AskingAboutLicenses) => true,
+            Some(ChangeStep::Waiting | ChangeStep::Preparing | ChangeStep::TryingOut | ChangeStep::Previewing | ChangeStep::AskingAboutLicenses) => true,
             Some(ChangeStep::Writing | ChangeStep::Restoring | ChangeStep::TakingBack) | None => false,
         };
         if is_before_writing && let Err(reason) = self.cancel(context) {
@@ -124,6 +126,7 @@ impl ChangeStep {
             Self::Waiting => "waiting",
             Self::Preparing => "preparing",
             Self::TryingOut => "trying-out",
+            Self::Previewing => "previewing",
             Self::AskingAboutLicenses => "asking-about-licenses",
             Self::Writing => "writing",
             Self::Restoring => "restoring",

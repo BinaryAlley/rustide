@@ -1,0 +1,83 @@
+//! The [`CentralVersions`] and [`CentralFollower`] types.
+
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
+
+use rustide_host_protocol::{PackageChange, PackageReference};
+use rustide_platform::is_same_path;
+use rustide_workspace::{LoadedProject, ProjectState, SolutionSession};
+
+/// The central file with the versions of packages that a project follows, usually `Directory.Packages.props`, and who else follows it (NUGET-057).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CentralVersions {
+    /// The file, as evaluating the project names it.
+    pub(crate) file: PathBuf,
+    /// Whether the change looks at it. Uninstalling, and changing a version of the project's own, leave it alone.
+    pub(crate) is_concerned: bool,
+    /// The other projects of the solution that follow it, if it is concerned.
+    pub(crate) followers: Vec<CentralFollower>,
+}
+
+/// Another project that follows a central file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CentralFollower {
+    /// The project file.
+    pub(crate) project: PathBuf,
+    /// The changed packages, in lowercase, that it references in the central version.
+    pub(crate) packages: BTreeSet<String>,
+}
+
+impl CentralVersions {
+    /// Returns the central file of the project at `project`, which was `evaluated`, for `changes` of its packages in the solution of `session`. A project whose
+    /// versions stand in its own file has none.
+    pub(crate) fn of(session: &SolutionSession, project: &Path, evaluated: &LoadedProject, changes: &[PackageChange]) -> Option<Self> {
+        let file = central_file_of(evaluated)?;
+        let is_concerned = changes.iter().any(|change| is_central(change, &evaluated.package_references));
+        let names: BTreeSet<String> = changes.iter().map(|change| name_of(change).to_lowercase()).collect();
+        let follower = |other: PathBuf| {
+            let state = session.project_state(&other).and_then(ProjectState::last_evaluated)?;
+            let is_following = other != project && central_file_of(state).is_some_and(|followed| is_same_path(followed, file));
+            is_following.then(|| CentralFollower { packages: central_packages(&state.package_references, &names), project: other })
+        };
+        let followers = if is_concerned { session.solution().project_paths().into_iter().filter_map(follower).collect() } else { Vec::new() };
+        Some(Self { file: file.to_path_buf(), is_concerned, followers })
+    }
+
+    /// Returns the other projects that get another version when that of `package` changes in the file.
+    pub(crate) fn reached_by<'versions>(&'versions self, package: &str) -> impl Iterator<Item = &'versions Path> {
+        let key = package.to_lowercase();
+        self.followers.iter().filter(move |follower| follower.packages.contains(&key)).map(|follower| follower.project.as_path())
+    }
+}
+
+/// Returns the central file that the project `evaluated` follows.
+fn central_file_of(evaluated: &LoadedProject) -> Option<&Path> {
+    evaluated.restore.as_ref()?.central_versions_file.as_deref().map(Path::new)
+}
+
+/// Returns the name of the package that `change` is about.
+fn name_of(change: &PackageChange) -> &str {
+    match change {
+        PackageChange::Install { package } | PackageChange::Update { package } => &package.name,
+        PackageChange::Uninstall { package_name } => package_name,
+    }
+}
+
+/// Returns whether `change` looks at the central file in a project with `references`.
+fn is_central(change: &PackageChange, references: &[PackageReference]) -> bool {
+    match change {
+        PackageChange::Install { .. } => true,
+        PackageChange::Update { package } => {
+            let key = package.name.to_lowercase();
+            !references.iter().any(|reference| reference.version.is_some() && reference.name.to_lowercase() == key)
+        }
+        PackageChange::Uninstall { .. } => false,
+    }
+}
+
+/// Returns those of the packages `names`, in lowercase, that `references` name without a version of their own.
+fn central_packages(references: &[PackageReference], names: &BTreeSet<String>) -> BTreeSet<String> {
+    references.iter().filter(|reference| reference.version.is_none()).map(|reference| reference.name.to_lowercase()).filter(|key| names.contains(key)).collect()
+}

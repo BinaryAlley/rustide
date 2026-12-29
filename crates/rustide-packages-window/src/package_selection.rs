@@ -47,6 +47,17 @@ impl<Known> Loaded<Known> {
     }
 }
 
+/// An entry of the list of versions (NUGET-022).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VersionChoice {
+    /// What the entry says.
+    pub(crate) label: String,
+    /// The version or range that it chooses.
+    pub(crate) version: String,
+    /// Whether it has the mark.
+    pub(crate) is_marked: bool,
+}
+
 /// The package whose details are shown (NUGET-020 to NUGET-026).
 #[derive(Debug)]
 pub(crate) struct PackageSelection {
@@ -58,6 +69,10 @@ pub(crate) struct PackageSelection {
     pub(crate) origin: CommandOrigin,
     /// The version that the project has, if it has one.
     pub(crate) installed_version: Option<String>,
+    /// The range of versions that the project names for it, as the project has it, if it names no single version.
+    pub(crate) range: Option<String>,
+    /// Whether that range is chosen, so that nothing changes until a version is. The details are those of the version in use then.
+    pub(crate) is_range_chosen: bool,
     /// The source in whose results it stands, if it was found.
     pub(crate) found_at: Option<String>,
     /// The version whose details are shown. `None` only until the versions are known.
@@ -88,6 +103,8 @@ impl PackageSelection {
             page,
             origin,
             installed_version: None,
+            range: None,
+            is_range_chosen: false,
             found_at: None,
             chosen_version: None,
             versions: Vec::new(),
@@ -162,7 +179,34 @@ impl PackageSelection {
 
     /// Returns whether another version than the installed one is chosen, so that Update has something to do (NUGET-021).
     pub(crate) fn is_other_version_chosen(&self) -> bool {
-        self.installed_version.is_some() && self.chosen_version.is_some() && self.installed_version != self.chosen_version
+        // One version in place of a range is a change, also when it is the version in use.
+        let is_other = self.range.is_some() || self.installed_version != self.chosen_version;
+        !self.is_range_chosen && self.installed_version.is_some() && self.chosen_version.is_some() && is_other
+    }
+
+    /// Returns what the box with the version shows: the range while that is chosen, otherwise the chosen version.
+    pub(crate) fn chosen_text(&self) -> Option<&str> {
+        self.range.as_deref().filter(|_| self.is_range_chosen).or(self.chosen_version.as_deref())
+    }
+
+    /// Returns the entries at the top of the list of versions, which stand above its line: what the project has, and the latest versions (NUGET-022).
+    pub(crate) fn first_choices(&self) -> Vec<VersionChoice> {
+        let choice = |label: String, version: &str| VersionChoice { label, version: version.to_owned(), is_marked: false };
+        let installed = self.range.as_deref().or(self.installed_version.as_deref()).map(|version| choice(version.to_owned(), version));
+        let stable = self.latest_stable_version().map(|version| choice(format!("Latest stable {version}"), version));
+        let prerelease = self.latest_prerelease_version().map(|version| choice(format!("Latest prerelease {version}"), version));
+        [installed, stable, prerelease].into_iter().flatten().collect()
+    }
+
+    /// Returns the entries below that line: all versions, the newest first. The chosen one has the mark, or with a range the one in use.
+    pub(crate) fn all_choices(&self) -> Vec<VersionChoice> {
+        let marked = if self.range.is_some() { &self.installed_version } else { &self.chosen_version };
+        let choice = |version: &PackageVersion| VersionChoice {
+            label: version.version.clone(),
+            version: version.version.clone(),
+            is_marked: marked.as_ref() == Some(&version.version),
+        };
+        self.versions.iter().map(choice).collect()
     }
 
     /// Returns whether something about the package is asked for now.
@@ -170,3 +214,7 @@ impl PackageSelection {
         !self.version_requests.is_empty() || self.details.is_loading() || self.readme.is_loading() || self.license.is_loading()
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/package_selection.rs"]
+mod tests;

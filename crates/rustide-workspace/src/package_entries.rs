@@ -14,7 +14,6 @@ use crate::{
     xml_elements::{ChildPlace, XmlElement, XmlElements, list_parts, unescape_xml},
 };
 
-
 /// The name of the elements that hold entries.
 const GROUP: &str = "ItemGroup";
 
@@ -208,8 +207,12 @@ impl PackageEntries {
         let version = match (self.kind, has(VERSION), has(VERSION_OVERRIDE)) {
             (PackageEntryKind::CentralReference, false, false) => Some(None),
             (PackageEntryKind::CentralReference, false, true) => version_place(elements, index, VERSION_OVERRIDE).filter(is_written).map(Some),
-            (PackageEntryKind::Reference | PackageEntryKind::CentralVersion, true, false) => version_place(elements, index, VERSION).filter(is_written).map(Some),
-            (PackageEntryKind::CentralReference, true, _) | (PackageEntryKind::Reference | PackageEntryKind::CentralVersion, false, _) | (_, true, true) => None,
+            (PackageEntryKind::Reference | PackageEntryKind::CentralVersion, true, false) => {
+                version_place(elements, index, VERSION).filter(is_written).map(Some)
+            }
+            (PackageEntryKind::CentralReference, true, _) | (PackageEntryKind::Reference | PackageEntryKind::CentralVersion, false, _) | (_, true, true) => {
+                None
+            }
         };
         match version.filter(|_| is_alone) {
             Some(version) => Ok(SimpleEntry { index, group, version }),
@@ -317,4 +320,3 @@ pub(crate) fn is_plain_version(version: &str) -> bool {
     let is_part = |character: char| character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '+');
     version.starts_with(|character: char| character.is_ascii_digit()) && version.chars().all(is_part)
 }
-
