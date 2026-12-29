@@ -305,6 +305,18 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
     the person presses a key or a button in it.
   - The state is `debug.quick-watch`: `isOpen`, `expression`, `earlierExpressions`, `columns` and `columnWidths`, and the fields that the rows of `debug.watch-1` have. An agent without Read Program Output reads only
     `withheld`.
+- **VARIABLES-137** (stage 2) — **The completion list in the boxes of expressions** (decision, 2026-12-29, except where marked). While a person types in the box of a watch's name or in "Expression:" of
+  Quick Watch, the completion list of the editor opens below the box (observed). It works as in the last line of the Immediate window: IMMEDIATE-030 to IMMEDIATE-035 hold, with the text of the box as the
+  input, except for what is said here.
+  - No snippets are offered (the product offers some, observed): a statement is no expression. The box of a value has no list yet.
+  - **Enter** takes a row that was chosen with the arrow keys or the mouse, and leaves the box open; without a chosen row it closes the list and does what Enter does in the box. **Tab** takes the outlined or
+    the chosen row; without a list it does what it did. **Esc** closes only the list, or gives up the one that is awaited (VARIABLES-112, VARIABLES-123). **Up** and **Down** belong to the list while it is open.
+  - Ctrl+Space and Ctrl+J ask for the list in the box as in the editor.
+  - A click on a row of the list takes nothing away from the box: it stays open with the keyboard in it. The list closes with the box, when the box loses the keyboard, and when the program goes on or ends.
+    Without a paused program there is no list, and typing goes on as before.
+  - What is taken can be undone in the box as one step.
+  - The list runs nothing and asks the debugger nothing, also behind a period.
+  - **For agents** IMMEDIATE-027 holds here too: no state tells an agent that a person has such a list open or what is in it, whatever its permissions are; the commands of the list never act on it for an agent.
 - **VARIABLES-041** (stage 1) — **With the pointer on a name** in the editor, while paused, a small box shows the row of
   this spec for it: triangle, icon, name and value (observed). The triangle opens the members below it (inferred). It
   takes the place of the usual tooltip (observed). Keeping it open with a pin is stage 3. VARIABLES-100 to
