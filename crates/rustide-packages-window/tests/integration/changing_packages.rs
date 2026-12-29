@@ -1,6 +1,6 @@
 //! Behavior tests for installing, updating and uninstalling packages (NUGET-030 to NUGET-036, NUGET-053 to NUGET-058, NUGET-067, NUGET-090, NUGET-091).
 
-use std::{fs, path::Path};
+use std::fs;
 
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::{
