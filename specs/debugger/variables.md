@@ -232,6 +232,7 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
     an expression that is too long, leaves the box open, and the status bar says why.
   - The state has the empty row as `emptyRow` (`id`, `name`, `isSelected`; null while it is not there), not among `rows`, and the open box as `textBox` (`row`, `text`; null without one).
   - An agent that opens a box takes the focus from nobody. While a box is open that a person opened, an agent can neither open another one in that window nor apply or cancel it.
+    A box that an agent opened belongs to the person as soon as the person gives it the focus or types in it.
 - **VARIABLES-132** — **Dragging a watch** (decision). It goes with what is open below it. A line between two watches shows where it lands; Esc gives the drag up, and so does the removal of the
   dragged watch. Members and the empty row cannot be dragged.
 
