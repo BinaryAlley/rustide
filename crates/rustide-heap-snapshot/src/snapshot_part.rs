@@ -25,6 +25,10 @@ pub enum SnapshotPart {
     RetainedSizes,
     /// The distances of the objects from the roots.
     RootDistances,
+    /// The bytes of the objects with their values.
+    Contents,
+    /// The places of the fields in the objects of each type.
+    Layouts,
 }
 
 impl fmt::Display for SnapshotPart {
@@ -40,6 +44,8 @@ impl fmt::Display for SnapshotPart {
             Self::Dominators => "dominators",
             Self::RetainedSizes => "retained sizes",
             Self::RootDistances => "distances from the roots",
+            Self::Contents => "bytes of the contents",
+            Self::Layouts => "layouts of the types",
         })
     }
 }

@@ -28,6 +28,8 @@ fn to_string_when_parts_differ_should_name_each_in_its_own_words() {
         SnapshotPart::Dominators,
         SnapshotPart::RetainedSizes,
         SnapshotPart::RootDistances,
+        SnapshotPart::Contents,
+        SnapshotPart::Layouts,
     ];
 
     // Act
