@@ -267,7 +267,8 @@ const OUTPUT_TYPES: [RowChoice; 3] = [
 ];
 
 /// The versions of .NET, the newest first.
-const FRAMEWORKS: [RowChoice; 13] = [
+const FRAMEWORKS: [RowChoice; 14] = [
+    RowChoice { value: "net11.0", label: ".NET 11.0" },
     RowChoice { value: "net10.0", label: ".NET 10.0" },
     RowChoice { value: "net9.0", label: ".NET 9.0" },
     RowChoice { value: "net8.0", label: ".NET 8.0" },

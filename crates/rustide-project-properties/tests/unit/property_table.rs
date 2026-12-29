@@ -43,6 +43,17 @@ fn all_rows_when_a_list_has_a_value_for_nothing_should_have_an_entry_for_it() {
     assert_eq!(wrong.next(), None);
 }
 
+/// Covers PROJPROP-044: the versions of .NET have their names, also the one that is newest today.
+#[test]
+fn find_row_when_it_is_the_target_framework_should_name_the_newest_version_first() {
+    // Act
+    let row = find_row("target-framework").expect("the row is in the table");
+
+    // Assert
+    let RowControl::List(choices) = row.control else { panic!("the versions are a list") };
+    assert_eq!(choices.first().map(|choice| (choice.value, choice.label)), Some(("net11.0", ".NET 11.0")));
+}
+
 /// Covers PROJPROP-050.
 #[test]
 fn find_row_when_a_row_is_named_in_any_way_should_return_it() {

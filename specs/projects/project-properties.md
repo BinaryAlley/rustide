@@ -239,7 +239,7 @@ For a session that may use the product:
    | "Debug symbols" (01-10-28) | none; a file for the current platform; a portable file (chosen); portable and embedded in the program |
    | "Warning level" (01-10-58) | 0 to 8 and 9999, each with a few words; empty while the project sets none |
    | "When to run the post-build event" (01-10-40) | "Always", "When the build succeeds", "When the output is updated" |
-   | "Target framework" (01-10-46) | .NET 10.0 down to 5.0, then .NET Core 3.1 and older |
+   | "Target framework" (01-10-46) | .NET 10.0 down to 5.0, then .NET Core 3.1 and older; Rustide begins with .NET 11.0 (decision) |
 
    The chosen entry is marked when a list opens, and Esc closes it. Choosing "Windows" as the system wrote
    `net9.0-windows` into `TargetFramework` and brought two more rows below at once: "Target OS version", a list (7.0,
