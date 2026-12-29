@@ -2,12 +2,12 @@
 
 use std::{cmp::Ordering, ops::Range, path::Path, rc::Rc};
 
-use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription, WeakEntity};
 use rustide_commands::AgentPermission;
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentWell, EditTarget, GlobalActions, StatePart, ToolWindowHistory, ToolWindowInUse, UndoDirection, global_action_plan::Steps, open_document,
+    DocumentWell, EditTarget, GlobalActions, StatePart, TextField, ToolWindowHistory, ToolWindowInUse, UndoDirection, global_action_plan::Steps, open_document,
     text_field_in_use::TextFieldInUse,
 };
 
@@ -28,7 +28,7 @@ pub(crate) struct UndoService {
     /// Whether there was something to undo, and to redo, when the observers were last told.
     shown: (bool, bool),
     /// The text field in use, or the history of the tool window in use, whose changes are followed.
-    followed: Option<(EditTarget, Subscription)>,
+    followed: Option<FollowedHistory>,
     /// Follow the documents and which text field and which tool window is in use.
     _subscriptions: Vec<Subscription>,
 }
@@ -212,30 +212,49 @@ impl UndoService {
     /// Watches the text field in use, or else the history of the tool window in use, for changes; the document well tells of the documents' changes.
     fn follow_history(&mut self, context: &mut Context<'_, Self>) {
         if let Some(field) = TextFieldInUse::current(context) {
-            let target = EditTarget::TextField(field.clone());
-            if !self.is_following(&target) {
-                self.followed = Some((target, context.observe(&field, |this, _, observer_context| this.refresh(observer_context))));
+            let is_followed = matches!(&self.followed, Some(FollowedHistory::TextField { field: followed, .. }) if *followed == field);
+            if !is_followed {
+                let subscriptions = [
+                    context.observe(&field, |this, _, observer_context| this.refresh(observer_context)),
+                    context.observe_release(&field, |this, _, release_context| this.refresh(release_context)),
+                ];
+                self.followed = Some(FollowedHistory::TextField { field: field.downgrade(), _subscriptions: subscriptions });
             }
         } else if let Some(history) = ToolWindowHistory::in_use(context) {
-            let target = EditTarget::ToolWindowHistory(history.clone());
-            if !self.is_following(&target) {
+            let is_followed = matches!(&self.followed, Some(FollowedHistory::ToolWindow { history: followed, .. }) if followed.is_same(&history));
+            if !is_followed {
                 let service = context.weak_entity();
                 let refresh = move |app: &mut App| {
                     if service.update(app, Self::refresh).is_err() {
                         tracing::trace!("the steps of a tool window have changed after the undo service had gone");
                     }
                 };
-                self.followed = Some((target, history.observe(Rc::new(refresh), context)));
+                let subscription = history.observe(Rc::new(refresh), context);
+                self.followed = Some(FollowedHistory::ToolWindow { history, _subscription: subscription });
             }
         } else {
             self.followed = None;
         }
     }
+}
 
-    /// Returns whether the changes of `target` are followed.
-    fn is_following(&self, target: &EditTarget) -> bool {
-        self.followed.as_ref().is_some_and(|(followed, _)| followed.is_same(target))
-    }
+/// The history whose changes are followed.
+#[derive(Debug)]
+enum FollowedHistory {
+    /// That of a text field. This does not keep the field, which goes with its dialog and is not in use from then on.
+    TextField {
+        /// The field.
+        field: WeakEntity<TextField>,
+        /// The subscriptions to its changes and to its end.
+        _subscriptions: [Subscription; 2],
+    },
+    /// That of a tool window.
+    ToolWindow {
+        /// The history.
+        history: ToolWindowHistory,
+        /// The subscription to its changes.
+        _subscription: Subscription,
+    },
 }
 
 /// A list of steps that is open.
