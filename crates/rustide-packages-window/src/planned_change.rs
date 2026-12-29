@@ -2,14 +2,14 @@
 
 use std::{num::NonZeroU32, path::PathBuf};
 
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_host_protocol::{
     MessageToHost, PackageChange, PackageChangeRefusal, PackageIdentity, PackageMessageLimits, PackageObstacle, PreparePackageChangeRequest, RequestId,
 };
 
 use crate::{
     installed_packages::{InstalledEntry, InstalledPackages},
-    packages_window::{NOTHING_SELECTED, PackagesWindow},
+    packages_window::{NOT_LISTED, NOTHING_SELECTED, PackagesWindow, check_version},
 };
 
 /// How many batches of output the host may send ahead while it tries a change out, as for a build.
@@ -99,20 +99,30 @@ impl PlannedChange {
 }
 
 impl ChangeKind {
-    /// Returns what a command of this kind changes in the project of `window`.
+    /// Returns what a command of this kind changes in the project of `window`: the package and the version that `arguments` name, or the selected package and
+    /// the version chosen for it (NUGET-071).
     ///
     /// # Errors
     ///
     /// Returns why nothing can be changed, as a sentence.
-    pub(crate) fn changes_in(self, window: &PackagesWindow) -> Result<Vec<PackageChange>, String> {
+    pub(crate) fn changes_in(self, window: &PackagesWindow, arguments: &CommandArguments) -> Result<Vec<PackageChange>, String> {
         let installed = window.installed().and_then(|known| known.as_ref().ok()).ok_or(NOT_KNOWN)?;
         if self == Self::UpdateChecked {
             return checked_updates(window, installed);
         }
-        let selection = window.selection().ok_or(NOTHING_SELECTED)?;
-        let name = selection.name.clone();
+        let selection = window.selection();
+        let name = match arguments.get("package") {
+            Some(named) => window.listed_name(named).ok_or(NOT_LISTED)?.to_owned(),
+            None => selection.ok_or(NOTHING_SELECTED)?.name.clone(),
+        };
         let entry = installed.find(&name).filter(|entry| entry.is_top_level());
-        let chosen = || selection.chosen_version.clone().ok_or_else(|| format!("No version of {name} is chosen."));
+        let chosen = || match arguments.get("version") {
+            Some(version) => check_version(version).map(|()| version.to_owned()),
+            None => {
+                let selected = selection.filter(|selected| selected.name == name);
+                selected.and_then(|selected| selected.chosen_version.clone()).ok_or_else(|| format!("No version of {name} is chosen."))
+            }
+        };
         let change = match (self, entry) {
             (Self::Install, Some(_)) => return Err(format!("The project references {name} already. Updating it changes its version.")),
             (Self::Install, None) => PackageChange::Install { package: PackageIdentity { version: chosen()?, name } },

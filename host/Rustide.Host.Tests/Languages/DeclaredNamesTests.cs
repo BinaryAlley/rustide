@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Rustide.Host.Languages;
 using Rustide.Host.Protocol;
@@ -52,10 +53,16 @@ public sealed class DeclaredNamesTests
     public void Of_WhenTypesAreNestedVeryDeeply_ShouldReturnTheOuterOnes()
     {
         // Arrange
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         string code = string.Concat(Enumerable.Range(0, 2_000).Select(number => $"class A{number} {{ "));
+        SyntaxNode? root = null;
+        // On a thread of the usual size Roslyn gives up such a text as a whole, and there would be nothing nested to go through.
+        Thread parsing = new(() => root = CSharpSyntaxTree.ParseText(code, cancellationToken: cancellationToken).GetRoot(cancellationToken), maxStackSize: 256 * 1024 * 1024);
+        parsing.Start();
+        parsing.Join();
 
         // Act
-        IReadOnlyList<Declaration> names = NamesIn(code);
+        IReadOnlyList<Declaration> names = DeclaredNames.Of(root!, cancellationToken);
 
         // Assert
         Assert.Equal("A0", names[0].Name);

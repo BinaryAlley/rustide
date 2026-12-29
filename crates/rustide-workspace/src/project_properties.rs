@@ -8,7 +8,7 @@ use crate::{
     ProjectPropertiesError, TextInsertions,
     text_insertions::{ending_at, line_start},
     text_lines::escape_xml,
-    xml_elements::{ChildPlace, XmlElements, escape_attribute, unescape_xml},
+    xml_elements::{ChildPlace, XmlElement, XmlElements, escape_attribute, unescape_xml},
 };
 
 /// The element that holds properties.
@@ -243,7 +243,7 @@ impl ProjectProperties {
 
     /// Puts a group for `pair` that holds `line` behind the one at `index`, laid out as that one is.
     fn insert_group_after(&self, file: &XmlElements<'_>, edits: &mut TextInsertions<'_>, index: usize, (pair, line): (&ConfigurationPair, &str)) {
-        let Some(place) = file.get(index).map(|group| group.place()) else { return };
+        let Some(place) = file.get(index).map(XmlElement::place) else { return };
         let ending = ending_at(&self.text, place.end);
         let start = line_start(&self.text, place.start);
         let indentation: String = file.source(start..place.start).chars().take_while(|character| matches!(character, ' ' | '\t')).collect();
@@ -387,7 +387,7 @@ fn holds_nothing_but(file: &XmlElements<'_>, index: usize, leaving: &[usize]) ->
     let Some(element) = file.get(index) else { return false };
     let Some(end) = element.end_tag.as_ref().map(|end_tag| end_tag.start) else { return true };
     let mut start = element.tag.end;
-    for place in leaving.iter().filter_map(|index| file.get(*index)).map(|child| child.place()) {
+    for place in leaving.iter().filter_map(|child| file.get(*child)).map(XmlElement::place) {
         if !file.source(start..place.start).trim().is_empty() {
             return false;
         }
@@ -398,7 +398,7 @@ fn holds_nothing_but(file: &XmlElements<'_>, index: usize, leaving: &[usize]) ->
 
 /// Takes the element at `index` out of `text`, with the blank line above it if there is another one below, or the project ends there.
 fn remove_with_blank_line(file: &XmlElements<'_>, text: &str, edits: &mut TextInsertions<'_>, index: usize) {
-    let Some(place) = file.get(index).map(|element| element.place()) else { return };
+    let Some(place) = file.get(index).map(XmlElement::place) else { return };
     let start = line_start(text, place.start);
     let below = text.get(place.end..).unwrap_or_default();
     let is_alone = file.source(start..place.start).trim().is_empty() && below.split('\n').next().is_none_or(|rest| rest.trim().is_empty());

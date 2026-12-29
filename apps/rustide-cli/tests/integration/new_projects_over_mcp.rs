@@ -40,7 +40,7 @@ const WAIT_LIMIT: Duration = Duration::from_secs(150);
 /// # Errors
 ///
 /// Returns what to do when there is none.
-fn real_host() -> Result<HostLaunchOptions, String> {
+pub(crate) fn real_host() -> Result<HostLaunchOptions, String> {
     let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../host/Rustide.Host/bin/Debug/net11.0/Rustide.Host.dll");
     let assembly = env::var_os("RUSTIDE_HOST_PATH").map_or(built, PathBuf::from);
     if !assembly.exists() {

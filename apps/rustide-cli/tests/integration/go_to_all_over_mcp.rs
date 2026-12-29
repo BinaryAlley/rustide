@@ -3,7 +3,10 @@
 
 use serde_json::json;
 
-use crate::find_in_files_over_mcp::{SharedWorkbench, solution_that_leads_outside};
+use crate::{
+    find_in_files_over_mcp::{SharedWorkbench, solution_that_leads_outside},
+    real_host_shell::RealHostShell,
+};
 
 /// The tool that opens the box.
 const GO_TO_ALL: &str = "command_edit_go-to-all";
@@ -67,4 +70,27 @@ fn serve_mcp_when_the_word_is_from_a_closed_document_should_withhold_it_with_its
     assert_eq!((&state["isOpen"], &state["rowCount"], &state["rows"]), (&json!(true), &json!(0), &json!([])), "{state}");
     assert!(state["withheld"].is_string() && state.get("text").is_none(), "{state}");
     assert!(!state.to_string().contains("Total"), "{state}");
+}
+
+/// Covers GOTOALL-019 and GOTOALL-022: the types and members come from the real language host, and a row leads to the line of the name.
+#[test]
+fn serve_mcp_when_the_real_host_lists_the_names_should_find_a_type_and_a_member() {
+    // Arrange
+    let shell = RealHostShell::new("namespace Shop;\n\npublic class Shelf\n{\n    public int CountBooks() => 3;\n}\n").expect("the solution opens");
+    let row = || shell.agent_call(STATE, &json!({})).0["rows"][0].clone();
+
+    // Act
+    let opened = shell.agent_call(GO_TO_ALL, &json!({ "text": "t:Shelf" }));
+    shell.wait_until("the type is found", || row()["title"] == "Shelf");
+    let found_type = row();
+    let changed = shell.agent_call("command_go-to-all_set-text", &json!({ "text": "m:CountB" }));
+    shell.wait_until("the member is found", || row()["title"].as_str().is_some_and(|title| title.starts_with("CountBooks")));
+    let found_member = row();
+    let gone = shell.agent_call("command_go-to-all_go", &json!({}));
+
+    // Assert
+    assert!(!opened.1 && !changed.1 && !gone.1, "{opened:?}, {changed:?}, {gone:?}");
+    assert_eq!((&found_type["line"], &found_member["line"]), (&json!(3), &json!(5)), "{found_type}, {found_member}");
+    let documents = shell.agent_call("state_shell_documents", &json!({})).0;
+    assert!(documents["active"].as_str().is_some_and(|path| path.ends_with("Shelf.cs")), "{documents}");
 }

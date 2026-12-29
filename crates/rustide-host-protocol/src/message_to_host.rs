@@ -1,7 +1,14 @@
 //! The [`MessageToHost`] type.
 
 use crate::{
-    BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, CheckPackagesRequest, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest, CompletionRequest, CountReferencesRequest, CreateProjectRequest, DeclarationsTakenNotification, DescribePackageRequest, DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest, InheritanceMarginRequest, ListDeclarationsRequest, ListInstalledPackagesRequest, ListPackageSourcesRequest, ListPackageVersionsRequest, ListProjectKindsRequest, OpenWorkspaceRequest, ParameterInfoRequest, PreparePackageChangeRequest, ProjectPropertiesRequest, QuickActionChangesRequest, QuickActionsRequest, ReadExpressionRequest, ReadPackageIconRequest, ReadPackageTextRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SearchPackagesRequest, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
+    BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, CheckPackagesRequest, ClassifyRequest, CompletionCommitRequest,
+    CompletionDescriptionRequest, CompletionRequest, CountReferencesRequest, CreateProjectRequest, DeclarationsTakenNotification, DescribePackageRequest,
+    DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
+    EvaluateProjectsRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest, InheritanceMarginRequest, ListDeclarationsRequest,
+    ListInstalledPackagesRequest, ListPackageSourcesRequest, ListPackageVersionsRequest, ListProjectKindsRequest, OpenWorkspaceRequest, ParameterInfoRequest,
+    PreparePackageChangeRequest, ProjectPropertiesRequest, QuickActionChangesRequest, QuickActionsRequest, ReadExpressionRequest, ReadPackageIconRequest,
+    ReadPackageTextRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SearchPackagesRequest,
+    SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.

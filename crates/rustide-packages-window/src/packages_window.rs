@@ -35,7 +35,7 @@ use crate::{
 const TYPING_PAUSE: Duration = Duration::from_millis(300);
 
 /// Why a package cannot be selected.
-const NOT_LISTED: &str = "The page has no package with this name.";
+pub(crate) const NOT_LISTED: &str = "The page has no package with this name.";
 
 /// Why a command cannot act on a package.
 pub(crate) const NOTHING_SELECTED: &str = "No package is selected.";
@@ -913,6 +913,15 @@ impl PackagesWindow {
         Ok(())
     }
 
+    /// Returns how the package `name` is written, when it is selected, installed or found by the search.
+    pub(crate) fn listed_name(&self, name: &str) -> Option<&str> {
+        let key = name.to_lowercase();
+        let selected = self.selection.as_ref().map(|selection| selection.name.as_str()).filter(|selected| selected.to_lowercase() == key);
+        let installed = || entries_of(self.installed.as_ref()).iter().find(|entry| entry.key == key).map(|entry| entry.package.name.as_str());
+        let found = || self.search.iter().flat_map(|search| search.found()).map(|found| found.package.name.as_str()).find(|found| found.to_lowercase() == key);
+        selected.or_else(installed).or_else(found)
+    }
+
     /// Chooses the version `version` of the selected package, on behalf of `origin` (NUGET-022).
     ///
     /// # Errors
@@ -920,9 +929,7 @@ impl PackagesWindow {
     /// Returns that nothing is selected, or that this is no plain version.
     pub(crate) fn choose_version(&mut self, version: &str, origin: CommandOrigin, context: &mut Context<'_, Self>) -> Result<(), String> {
         let selection = self.selection.as_mut().ok_or(NOTHING_SELECTED)?;
-        if version.chars().nth(PackageMessageLimits::NAME_LENGTH).is_some() || PackageVersionNumber::parse(version).is_none() {
-            return Err("This is not one plain version, such as 1.2.3 or 2.0.0-beta.1.".to_owned());
-        }
+        check_version(version)?;
         selection.origin = origin;
         selection.chosen_version = Some(version.to_owned());
         self.load_details(context);
@@ -1049,6 +1056,18 @@ impl PackagesWindow {
             selection.set_words(page, Loaded::Loading(task));
         }
     }
+}
+
+/// Checks that `version` is one plain version.
+///
+/// # Errors
+///
+/// Returns that it is none, or too long to be one, as a sentence.
+pub(crate) fn check_version(version: &str) -> Result<(), String> {
+    if version.chars().nth(PackageMessageLimits::NAME_LENGTH).is_some() || PackageVersionNumber::parse(version).is_none() {
+        return Err("This is not one plain version, such as 1.2.3 or 2.0.0-beta.1.".to_owned());
+    }
+    Ok(())
 }
 
 /// Returns the packages of `installed`, or none while they are not known.

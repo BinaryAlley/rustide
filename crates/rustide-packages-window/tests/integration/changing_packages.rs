@@ -95,6 +95,49 @@ fn update_when_another_version_is_chosen_should_write_that_version() {
     }
 }
 
+/// Covers NUGET-071: the buttons in the rows name their package and version, which count and not what is selected.
+#[test]
+fn change_when_a_package_and_a_version_are_named_should_take_these() {
+    // Arrange
+    let changing = ChangingShell::new(ShopHost::default()).expect("the shell starts");
+    changing.shell.run("packages.select-package", &[("package", "Gamma")]);
+    changing.shell.settle();
+    changing.restore_as([PackageRestoreEnd::Succeeded]);
+
+    // Act
+    let outcome = changing.shell.run("packages.update", &[("package", "alpha"), ("version", "1.1.0")]);
+    let (result, message) = changing.wait_for_end();
+
+    // Assert
+    assert_eq!((outcome, result.as_str()), (CommandOutcome::Completed, "succeeded"), "{message}");
+    assert_eq!(changing.project_text(), PROJECT_TEXT.replace("1.0.0", "1.1.0"));
+}
+
+/// Covers NUGET-071: a name that the window does not know and a version that is none begin nothing, and neither does a named package without a version.
+#[test]
+fn change_when_the_named_package_or_version_is_no_good_should_begin_nothing() {
+    let cases = [
+        ("unknown package", "packages.install", vec![("package", "Not.Listed"), ("version", "1.0.0")]),
+        ("no plain version", "packages.update", vec![("package", "Alpha"), ("version", "[1.0,2.0)")]),
+        ("no version", "packages.update", vec![("package", "Alpha")]),
+        ("unknown package to uninstall", "packages.uninstall", vec![("package", "Not.Listed")]),
+    ];
+    for (case, id, arguments) in cases {
+        // Arrange
+        let changing = ChangingShell::new(ShopHost::default()).expect("the shell starts");
+        changing.shell.run("packages.select-package", &[("package", "Gamma")]);
+        changing.shell.settle();
+
+        // Act
+        let outcome = changing.shell.run(id, &arguments);
+
+        // Assert
+        let reason = failure_of(outcome);
+        assert!(!reason.is_empty(), "case: {case}");
+        assert_eq!((changing.shell.state("/isChanging"), changing.tried_out().len()), (false.into(), 0), "case: {case}");
+    }
+}
+
 /// Covers NUGET-035: a package that another one needs is uninstalled all the same, and whoever needs it is named.
 #[test]
 fn uninstall_when_others_need_the_package_should_name_them() {

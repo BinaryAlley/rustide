@@ -9,6 +9,7 @@ use std::{
 use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::start_automation;
+use rustide_commands::CommandOutcome;
 use rustide_user_interface::{
     RUN_PROGRAMS,
     fixtures::{switch_agent_permissions_on, with_mcp_on},
@@ -16,7 +17,10 @@ use rustide_user_interface::{
 use rustide_workspace::{NodeKey, fixtures::FakeHostProgram};
 use serde_json::{Value, json};
 
-use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, tool_call, tool_result};
+use crate::{
+    real_host_shell::RealHostShell,
+    workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, tool_call, tool_result},
+};
 
 /// How long the test waits for something to happen.
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
@@ -72,4 +76,57 @@ fn serve_mcp_when_an_agent_changes_properties_should_do_what_a_person_can() {
     assert_eq!(state["pages"][0]["title"], "River.Gate", "{state}");
     assert!(refused.1 && refused.0.to_string().contains(RUN_PROGRAMS.name), "{refused:?}");
     assert!(!allowed.1 && wait_until(&|| holds("echo before")), "{allowed:?}");
+}
+
+/// Returns the property `id` of the page that an agent reads in `shell`, or null.
+fn property(shell: &RealHostShell, id: &str) -> Value {
+    let state = shell.agent_call("state_project-properties_pages", &json!({})).0;
+    let shown = state.pointer("/pages/0/properties").and_then(Value::as_array).cloned().unwrap_or_default();
+    shown.into_iter().find(|property| property.get("property") == Some(&json!(id))).unwrap_or_default()
+}
+
+/// Covers PROJPROP-036, PROJPROP-037 and PROJPROP-050: the page shows what the real language host makes of the project, and after a change the editor follows
+/// the project that was loaded anew.
+#[test]
+fn serve_mcp_when_nullable_is_switched_off_with_the_real_host_should_take_its_warnings_out_of_the_editor() {
+    // Arrange
+    let shell = RealHostShell::new("namespace Shop;\n\npublic class Shelf\n{\n    public string Name = null;\n}\n").expect("the solution opens");
+    let file = shell.path("Shelf.cs").to_string_lossy().into_owned();
+    shell.person_runs("file.open-file", &[("path", &file)]);
+    let has_warning = |is_expected: bool| {
+        let documents = shell.agent_call("state_shell_documents", &json!({})).0;
+        let all = documents.get("documents").and_then(Value::as_array).cloned().unwrap_or_default();
+        let shown = all.iter().find(|document| document.get("path") == Some(&json!(file))).and_then(|document| document.pointer("/state/diagnostics"));
+        shown.is_some_and(|found| found["isSyntaxOnly"] == false && found["isCurrent"] == true && found.to_string().contains("CS8625") == is_expected)
+    };
+    shell.wait_until("the warning is there", || has_warning(true));
+
+    // Act
+    let opened = shell.person_runs("project-properties.open", &[("project", "Shop")]);
+    shell.wait_until("the page shows what the host says", || property(&shell, "assembly-name").pointer("/values/0/result") == Some(&json!("Shop")));
+    let changed = shell.agent_call("command_project-properties_set", &json!({ "property": "nullable", "value": "disable" }));
+
+    // Assert
+    assert!(opened == CommandOutcome::Completed && !changed.1, "{opened:?}, {changed:?}");
+    shell.wait_until("the warning has gone", || has_warning(false));
+}
+
+/// Covers PROJPROP-041: after a change of the framework the packages are restored for the new one.
+#[test]
+fn set_when_the_framework_changes_with_the_real_host_should_restore_the_packages() {
+    // Arrange
+    let shell = RealHostShell::new("namespace Shop;\n\npublic class Shelf\n{\n}\n").expect("the solution opens");
+    let restored = || fs::read_to_string(shell.path("obj/project.assets.json")).unwrap_or_default();
+    shell.wait_until("the packages are restored when the solution opens", || restored().contains("net11.0"));
+    shell.person_runs("project-properties.open", &[("project", "Shop")]);
+    shell.wait_until("the page shows its rows", || property(&shell, "target-system") != Value::Null);
+    let before = restored();
+
+    // Act
+    let outcome = shell.person_runs("project-properties.set", &[("property", "target-system"), ("value", "Windows")]);
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
+    shell.wait_until("the packages are restored for Windows", || restored().contains("net11.0-windows"));
+    assert!(!before.contains("net11.0-windows"), "it was not so before");
 }

@@ -256,8 +256,9 @@ pub use entry_sources::EntrySources;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
     AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError,
-    LaunchProfilesError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, PackageReferencesError, ProjectAdditionError, ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError, SettingsFileError,
-    SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
+    LaunchProfilesError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, PackageReferencesError, ProjectAdditionError,
+    ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError,
+    SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;

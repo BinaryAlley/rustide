@@ -84,9 +84,9 @@ mod package_message_limits;
 mod package_obstacle;
 mod package_owner;
 mod package_reference;
+mod package_vulnerability;
 mod parameter_info_request;
 mod parameter_info_response;
-mod package_vulnerability;
 mod prepare_package_change_request;
 mod prepare_package_change_response;
 mod project_build_finished_notification;
@@ -219,9 +219,9 @@ pub use package_message_limits::PackageMessageLimits;
 pub use package_obstacle::PackageObstacle;
 pub use package_owner::PackageOwner;
 pub use package_reference::PackageReference;
+pub use package_vulnerability::{PackageVulnerability, VulnerabilitySeverity};
 pub use parameter_info_request::ParameterInfoRequest;
 pub use parameter_info_response::{DescribedCall, DescribedOverload, DescribedParameter, ParameterInfoOutcome, ParameterInfoResponse};
-pub use package_vulnerability::{PackageVulnerability, VulnerabilitySeverity};
 pub use prepare_package_change_request::{PackageChange, PreparePackageChangeRequest};
 pub use prepare_package_change_response::{
     PackageChangeRefusal, PackageEffect, PackageLicenseDemand, PreparePackageChangeOutcome, PreparePackageChangeResponse, StillNeededPackage,

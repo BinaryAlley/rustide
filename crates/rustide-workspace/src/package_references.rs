@@ -76,15 +76,15 @@ impl PackageReferences {
     ///
     /// Returns why the first change that is no simple case cannot be made (NUGET-057), as a [`PackageReferencesError`].
     pub fn with_changes(&self, changes: &[PackageChange]) -> Result<String, PackageReferencesError> {
-        let mut changed = self.clone();
+        let mut project = self.clone();
         for change in changes {
-            changed.text = match change {
-                PackageChange::Install { package } => changed.with_reference(package)?,
-                PackageChange::Update { package } => changed.with_version(package)?,
-                PackageChange::Uninstall { package_name } => changed.without_reference(package_name)?,
+            project.text = match change {
+                PackageChange::Install { package } => project.with_reference(package)?,
+                PackageChange::Update { package } => project.with_version(package)?,
+                PackageChange::Uninstall { package_name } => project.without_reference(package_name)?,
             };
         }
-        Ok(changed.text)
+        Ok(project.text)
     }
 
     /// Returns the text with a reference to `package`: among the others in the order of their names if they are in it, otherwise after them, and without
@@ -200,7 +200,7 @@ impl PackageReferences {
         let (above, below) = (self.text.get(..line_start(&self.text, last.start)).unwrap_or_default(), self.text.get(next_line..).unwrap_or_default());
         let is_after_blank_line = above.ends_with("\n\n") || above.ends_with("\n\r\n");
         let blank = (is_after_blank_line || below.starts_with(['\r', '\n'])).then(String::new);
-        let indented: Vec<String> = blank.into_iter().chain(lines.iter().map(|line| format!("{indent}{line}"))).collect();
+        let indented: Vec<String> = blank.into_iter().chain(lines.iter().map(|added| format!("{indent}{added}"))).collect();
         edits.add_lines(next_line, &indented);
     }
 }

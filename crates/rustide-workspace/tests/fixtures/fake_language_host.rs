@@ -252,63 +252,15 @@ impl FakeHostProcess {
     pub fn mirrored_document(&self, path: &str) -> Option<(u64, String)> {
         let mut documents: HashMap<&str, Option<(u64, String)>> = HashMap::new();
         for message in &self.received {
-            match message {
-                MessageToHost::DocumentOpenedNotification(opened) => {
-                    documents.insert(&opened.path, Some((opened.version, opened.text.clone())));
+            if let MessageToHost::DocumentOpenedNotification(opened) = message {
+                documents.insert(&opened.path, Some((opened.version, opened.text.clone())));
+            } else if let MessageToHost::DocumentChangedNotification(changed) = message {
+                if let Some(document) = documents.get_mut(changed.path.as_str()) {
+                    let changed_text = document.as_ref().and_then(|(_, text)| apply_changes(text, &changed.changes));
+                    *document = changed_text.map(|text| (changed.version, text));
                 }
-                MessageToHost::DocumentChangedNotification(changed) => {
-                    if let Some(document) = documents.get_mut(changed.path.as_str()) {
-                        let changed_text = document.as_ref().and_then(|(_, text)| apply_changes(text, &changed.changes));
-                        *document = changed_text.map(|text| (changed.version, text));
-                    }
-                }
-                MessageToHost::DocumentClosedNotification(closed) => {
-                    documents.remove(closed.path.as_str());
-                }
-                MessageToHost::EvaluateProjectsRequest(_)
-                | MessageToHost::ProjectPropertiesRequest(_)
-                | MessageToHost::CancelRequestNotification(_)
-                | MessageToHost::OpenWorkspaceRequest(_)
-                | MessageToHost::WorkspaceClosedNotification(_)
-                | MessageToHost::SourceFilesAddedNotification(_)
-                | MessageToHost::SourceFilesChangedNotification(_)
-                | MessageToHost::ClassifyRequest(_)
-                | MessageToHost::CountReferencesRequest(_)
-                | MessageToHost::HighlightSymbolRequest(_)
-                | MessageToHost::DescribeSymbolRequest(_)
-                | MessageToHost::ParameterInfoRequest(_)
-                | MessageToHost::InheritanceMarginRequest(_)
-                | MessageToHost::SymbolLocationRequest(_)
-                | MessageToHost::FindReferencesRequest(_)
-                | MessageToHost::ReferencesTakenNotification(_)
-                | MessageToHost::ListDeclarationsRequest(_)
-                | MessageToHost::DeclarationsTakenNotification(_)
-                | MessageToHost::UnnecessaryCodeRequest(_)
-                | MessageToHost::DiagnosticsRequest(_)
-                | MessageToHost::QuickActionsRequest(_)
-                | MessageToHost::QuickActionChangesRequest(_)
-                | MessageToHost::RenamePlacesRequest(_)
-                | MessageToHost::RenameRequest(_)
-                | MessageToHost::ReadExpressionRequest(_)
-                | MessageToHost::FormatRequest(_)
-                | MessageToHost::CompletionRequest(_)
-                | MessageToHost::CompletionDescriptionRequest(_)
-                | MessageToHost::CompletionCommitRequest(_)
-                | MessageToHost::BuildSolutionRequest(_)
-                | MessageToHost::BuildOutputTakenNotification(_)
-                | MessageToHost::DiscoverTestsRequest(_)
-                | MessageToHost::RunTestsRequest(_)
-                | MessageToHost::ListProjectKindsRequest(_)
-                | MessageToHost::ListPackageSourcesRequest(_)
-                | MessageToHost::SearchPackagesRequest(_)
-                | MessageToHost::ListInstalledPackagesRequest(_)
-                | MessageToHost::CheckPackagesRequest(_)
-                | MessageToHost::ListPackageVersionsRequest(_)
-                | MessageToHost::DescribePackageRequest(_)
-                | MessageToHost::ReadPackageTextRequest(_)
-                | MessageToHost::ReadPackageIconRequest(_)
-                | MessageToHost::PreparePackageChangeRequest(_)
-                | MessageToHost::CreateProjectRequest(_) => {}
+            } else if let MessageToHost::DocumentClosedNotification(closed) = message {
+                documents.remove(closed.path.as_str());
             }
         }
         documents.remove(path).flatten()

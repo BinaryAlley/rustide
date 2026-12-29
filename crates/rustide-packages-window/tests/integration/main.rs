@@ -2,9 +2,9 @@
 
 mod agent_access;
 mod browse_page;
-mod drawing;
 mod changing_packages;
 mod changing_shell;
+mod drawing;
 mod fake_turns;
 mod installed_page;
 mod opening;

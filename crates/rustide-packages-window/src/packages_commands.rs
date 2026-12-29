@@ -13,7 +13,7 @@ use crate::{
     package_rows::PackageGroup,
     packages_permission::{ASK_PACKAGE_SOURCES, NEEDS_CHANGES, NEEDS_SOURCES},
     packages_service::{NOT_OPEN, PackagesService},
-    packages_view_commands::register_view_commands,
+    packages_view_commands::{INSTALL, UNINSTALL, UPDATE, UPDATE_CHECKED, register_view_commands},
     packages_window::PackagesWindow,
     planned_change::ChangeKind,
 };
@@ -55,10 +55,10 @@ const CANCEL_CHANGE: CommandId = CommandId::new("packages.cancel-change");
 
 /// The commands that change the packages of the project (NUGET-030).
 const CHANGES: [(CommandId, &str, ChangeKind); 4] = [
-    (CommandId::new("packages.install"), "Install Package", ChangeKind::Install),
-    (CommandId::new("packages.update"), "Update Package", ChangeKind::Update),
-    (CommandId::new("packages.uninstall"), "Uninstall Package", ChangeKind::Uninstall),
-    (CommandId::new("packages.update-checked"), "Update Checked Packages", ChangeKind::UpdateChecked),
+    (INSTALL, "Install Package", ChangeKind::Install),
+    (UPDATE, "Update Package", ChangeKind::Update),
+    (UNINSTALL, "Uninstall Package", ChangeKind::Uninstall),
+    (UPDATE_CHECKED, "Update Checked Packages", ChangeKind::UpdateChecked),
 ];
 
 /// Returns an argument of a command.
@@ -101,6 +101,15 @@ const PACKAGE_PARAMETERS: &[CommandParameter] = &[parameter("package", "The name
 /// The input of [`CHOOSE_VERSION`].
 const VERSION_PARAMETERS: &[CommandParameter] = &[parameter("version", "One plain version, such as 1.2.3. It has to be given.")];
 
+/// The input of the commands that install and update a package.
+const CHANGE_PARAMETERS: &[CommandParameter] = &[
+    parameter("package", "The name of a package that is installed or that the search has found. Without it, it is the selected package."),
+    parameter("version", "One plain version, such as 1.2.3. Without it, it is the version chosen for the selected package."),
+];
+
+/// The input of the command that uninstalls a package.
+const UNINSTALL_PARAMETERS: &[CommandParameter] = &[parameter("package", "The name of an installed package. Without it, it is the selected package.")];
+
 /// The input of [`SHOW_DETAILS`].
 const DETAILS_PARAMETERS: &[CommandParameter] = &[parameter("page", "readme, details or license. It has to be given.")];
 
@@ -132,16 +141,26 @@ pub(crate) fn register_commands(app: &mut App, service: &Entity<PackagesService>
     CommandDispatcher::register(app, toggle_preview, None)
 }
 
+/// Returns the input of the command that makes a change of `kind`.
+const fn kind_parameters(kind: ChangeKind) -> &'static [CommandParameter] {
+    match kind {
+        ChangeKind::Install | ChangeKind::Update => CHANGE_PARAMETERS,
+        ChangeKind::Uninstall => UNINSTALL_PARAMETERS,
+        ChangeKind::UpdateChecked => &[],
+    }
+}
+
 /// Registers the commands that change packages, and the one that cancels a change.
 fn register_change_commands(app: &mut App, service: &Entity<PackagesService>) -> Result<(), CommandError> {
     for (id, label, kind) in CHANGES {
         let changed = service.clone();
-        let change: CommandHandler = Rc::new(move |_, handler_app| {
-            let outcome = changed.update(handler_app, |this, context| this.change(kind, context));
+        let change: CommandHandler = Rc::new(move |arguments, handler_app| {
+            let outcome = changed.update(handler_app, |this, context| this.change(kind, arguments, context));
             // The reason can name a package that a person has found (NUGET-043).
             outcome.map_err(|reason| CommandDispatcher::reason_for(handler_app, Guarded::new(reason, Some(&ASK_PACKAGE_SOURCES))))
         });
-        register(app, Command::new(id, label).with_agent_access(NEEDS_CHANGES).with_result_note(CHANGE_RESULT_NOTE), change)?;
+        let command = Command::new(id, label).with_parameters(kind_parameters(kind)).with_agent_access(NEEDS_CHANGES);
+        register(app, command.with_result_note(CHANGE_RESULT_NOTE), change)?;
     }
     let cancel = acting(service, |this, _, context| this.cancel_change(context));
     CommandDispatcher::register(app, Command::new(CANCEL_CHANGE, "Cancel Package Change"), Some(cancel))?;

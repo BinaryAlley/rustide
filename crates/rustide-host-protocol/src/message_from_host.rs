@@ -1,7 +1,15 @@
 //! The [`MessageFromHost`] type.
 
 use crate::{
-    BuildOutputNotification, BuildSolutionResponse, BuildStartedNotification, CheckPackagesResponse, ClassifyResponse, CompletionCommitResponse, CompletionDescriptionResponse, CompletionResponse, CountReferencesResponse, CreateProjectResponse, DeclarationsFoundNotification, DescribePackageResponse, DescribeSymbolResponse, DiagnosticsResponse, DiscoverTestsResponse, EvaluateProjectsResponse, FindReferencesResponse, FormatResponse, HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse, LanguageKnowledgeChangedNotification, ListDeclarationsResponse, ListInstalledPackagesResponse, ListPackageSourcesResponse, ListPackageVersionsResponse, ListProjectKindsResponse, OpenWorkspaceResponse, ParameterInfoResponse, PreparePackageChangeResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification, ProjectCreationPlannedNotification, ProjectEvaluatedNotification, ProjectPropertiesResponse, QuickActionChangesResponse, QuickActionsResponse, ReadExpressionResponse, ReadPackageIconResponse, ReadPackageTextResponse, ReferencesFoundNotification, RenamePlacesResponse, RenameResponse, RequestId, RunTestsResponse, SearchPackagesResponse, SymbolLocationResponse, TestOutputNotification, TestResultsNotification, TestRunStartedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
+    BuildOutputNotification, BuildSolutionResponse, BuildStartedNotification, CheckPackagesResponse, ClassifyResponse, CompletionCommitResponse,
+    CompletionDescriptionResponse, CompletionResponse, CountReferencesResponse, CreateProjectResponse, DeclarationsFoundNotification, DescribePackageResponse,
+    DescribeSymbolResponse, DiagnosticsResponse, DiscoverTestsResponse, EvaluateProjectsResponse, FindReferencesResponse, FormatResponse,
+    HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse, LanguageKnowledgeChangedNotification, ListDeclarationsResponse,
+    ListInstalledPackagesResponse, ListPackageSourcesResponse, ListPackageVersionsResponse, ListProjectKindsResponse, OpenWorkspaceResponse,
+    ParameterInfoResponse, PreparePackageChangeResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification, ProjectCreationPlannedNotification,
+    ProjectEvaluatedNotification, ProjectPropertiesResponse, QuickActionChangesResponse, QuickActionsResponse, ReadExpressionResponse, ReadPackageIconResponse,
+    ReadPackageTextResponse, ReferencesFoundNotification, RenamePlacesResponse, RenameResponse, RequestId, RunTestsResponse, SearchPackagesResponse,
+    SymbolLocationResponse, TestOutputNotification, TestResultsNotification, TestRunStartedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
 };
 
 /// Any message the host sends to the frontend.
@@ -118,6 +126,7 @@ impl MessageFromHost {
         match self {
             Self::ProjectEvaluatedNotification(message) => Some(message.request_id),
             Self::EvaluateProjectsResponse(message) => Some(message.request_id),
+            Self::ProjectPropertiesResponse(message) => Some(message.request_id),
             Self::OpenWorkspaceResponse(message) => Some(message.request_id),
             Self::ClassifyResponse(message) => Some(message.request_id),
             Self::CompletionResponse(message) => Some(message.request_id),
@@ -126,10 +135,13 @@ impl MessageFromHost {
             Self::CountReferencesResponse(message) => Some(message.request_id),
             Self::HighlightSymbolResponse(message) => Some(message.request_id),
             Self::DescribeSymbolResponse(message) => Some(message.request_id),
+            Self::ParameterInfoResponse(message) => Some(message.request_id),
             Self::InheritanceMarginResponse(message) => Some(message.request_id),
             Self::SymbolLocationResponse(message) => Some(message.request_id),
             Self::ReferencesFoundNotification(message) => Some(message.request_id),
             Self::FindReferencesResponse(message) => Some(message.request_id),
+            Self::DeclarationsFoundNotification(message) => Some(message.request_id),
+            Self::ListDeclarationsResponse(message) => Some(message.request_id),
             Self::UnnecessaryCodeResponse(message) => Some(message.request_id),
             Self::DiagnosticsResponse(message) => Some(message.request_id),
             Self::QuickActionsResponse(message) => Some(message.request_id),

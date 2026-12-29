@@ -12,7 +12,10 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{
-    BuildOutputTakenNotification, CancelRequestNotification, ConfigurationPair, DeclarationsFoundNotification, DeclarationsTakenNotification, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, MessageFromHost, MessageToHost, OpenWorkspaceRequest, ProjectPropertiesRequest, ReferencesFoundNotification, ReferencesTakenNotification, RequestId, SourceFilesAddedNotification, SourceFilesChangedNotification, WorkspaceClosedNotification,
+    BuildOutputTakenNotification, CancelRequestNotification, ConfigurationPair, DeclarationsTakenNotification, DocumentChange, DocumentChangedNotification,
+    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, MessageFromHost, MessageToHost, OpenWorkspaceRequest,
+    ProjectPropertiesRequest, ReferencesTakenNotification, RequestId, SourceFilesAddedNotification, SourceFilesChangedNotification,
+    WorkspaceClosedNotification,
 };
 use rustide_platform::ProcessTree;
 use rustide_text::TextSnapshot;

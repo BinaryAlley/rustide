@@ -170,10 +170,10 @@ impl PackagesService {
     /// # Errors
     ///
     /// Returns why nothing begins, as a sentence.
-    pub(crate) fn change(&self, kind: ChangeKind, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn change(&self, kind: ChangeKind, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let window = self.current().cloned().ok_or(NOT_OPEN)?;
         let origin = CommandDispatcher::origin(context);
-        let changes = kind.changes_in(window.read(context))?;
+        let changes = kind.changes_in(window.read(context), arguments)?;
         let project = window.read(context).project().to_path_buf();
         FileAccess::now(context).check(&project, None)?;
         check_saved(&project, context)?;

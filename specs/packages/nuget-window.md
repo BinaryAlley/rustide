@@ -183,6 +183,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   | `packages.open-link` | opens a page of the web in the browser | Run Programs |
   | `packages.hide-license-note` | hides the note of NUGET-009 for good | none |
 
+  Without these arguments the commands act on the selected package and the version chosen for it. A named package has to be installed, found by the
+  search or selected; any other is refused, and so is what is not one plain version.
+
   The buttons of the window give `packages.install` and `packages.update` the arguments `package` and `version`, and `packages.uninstall` the
   argument `package`.
 
@@ -415,8 +418,8 @@ each field.
 
   Every one can also end as `cancelled` or as `failed`, whose `failure` says why. While a change is tried out, NuGet's words
   come as `buildOutputNotification`s, with the pace of `buildOutputTakenNotification`, as in a build. The paths of the project
-  and of its notes come from the frontend, which knows them from evaluating. The version of the protocol stays, because no
-  message of an existing process has changed.
+  and of its notes come from the frontend, which knows them from evaluating. The version of the protocol is 30, which
+  the messages about the properties of a project, the parameters of a call and the list of all declarations came with too.
 - **NUGET-064** (stage 1) — **What is refused**, before anything is asked or downloaded: `notRestored`; `notSupported`, a project
   without package references; `obstacle`, with the package and the case of NUGET-057; `notInstalled`, to update or uninstall
   something that is not a top-level package; `alreadyInstalled`, to install one that is. A transitive package can be installed

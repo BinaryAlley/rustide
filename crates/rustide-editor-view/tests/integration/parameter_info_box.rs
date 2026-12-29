@@ -322,3 +322,22 @@ fn box_when_the_text_is_zoomed_should_keep_its_size() {
     shell.shell.run(OPEN, &[]);
     assert_eq!(shown_overload(&shell), Some(0));
 }
+
+/// Covers PARAMINFO-003 and PARAMINFO-005: of a split document only the pane with the keyboard has the box, and it goes when the other pane gets the keyboard.
+#[test]
+fn box_when_the_document_is_split_should_belong_to_the_pane_with_the_keyboard() {
+    // Arrange
+    let mut shell = open(SHOP, BODY, call("Add", 0, ADD));
+    shell.shell.run("window.split-editor", &[]);
+    type_text(&mut shell, "Add(");
+    let before = (shown_overload(&shell), shell.drawn(BOX).is_some());
+
+    // Act
+    shell.shell.run("window.next-split-pane", &[]);
+    shell.shell.draw();
+
+    // Assert
+    assert_eq!(before, (Some(0), true));
+    assert_eq!((shown_overload(&shell), shell.drawn(BOX)), (None, None));
+    assert!(shell.shell.fixture.text().contains("Add("), "both panes show the typed text");
+}

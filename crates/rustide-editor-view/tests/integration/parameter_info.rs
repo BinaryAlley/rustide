@@ -1,7 +1,7 @@
 //! Integration tests for the box about the parameters of a call: when it is asked for, what it shows and when it goes (specs/editor/parameter-info.md),
 //! driven through commands and read through the state, as automation does.
 
-use std::sync::Arc;
+use std::{fs, sync::Arc};
 
 use rustide_commands::{CommandAvailability, CommandOutcome};
 use rustide_editor::fixtures::FakeStructureProvider;
@@ -10,7 +10,10 @@ use rustide_text::ByteOffset;
 use rustide_user_interface::{GroupPlace, OptionsEntry, StateRegistry, register_options_entry};
 use serde_json::{Value, json};
 
-use crate::editor_fixture::EditorFixture;
+use crate::{
+    editor_fixture::EditorFixture,
+    peek_definition::{peeking_fixture_on, run_peek},
+};
 
 /// The setting that opens the box while arguments are typed.
 pub(crate) const SHOW_WHILE_TYPING: &str = "parameter-info.show-while-typing";
@@ -489,4 +492,31 @@ fn options_page_should_show_the_setting_beside_those_that_are_not_implemented() 
     let listed =
         settings.as_array().and_then(|all| all.iter().find(|setting| setting.get("name") == Some(&json!(SHOW_WHILE_TYPING)))).cloned().unwrap_or_default();
     assert_eq!(listed.get("isForUserOnly"), Some(&json!(false)), "{listed}");
+}
+
+/// Covers PARAMINFO-002: in a peek view that has the keyboard the command is about the call there, and the document around it has no box.
+#[test]
+fn parameter_info_when_the_peek_view_has_the_keyboard_should_be_about_its_text() {
+    // Arrange
+    let (fixture, service, target) = peeking_fixture_on("class Use { Target target; }\n").expect("the fixture can be set up");
+    let text = "// first\n// second\nclass Target {\n    void Go() { Add(1, 2); }\n}\n";
+    fs::write(&target, text).expect("the file can be written");
+    fixture.register_structure_provider(|path| path.extension().is_some_and(|extension| extension == "cs"), Arc::new(FakeStructureProvider));
+    let start = text.find("Add(").expect("the call is there");
+    let start_behind_body = start.checked_sub(BODY).expect("the call is far behind the beginning");
+    service.describe_call(call("Add", start_behind_body, ADD), ')');
+    run_peek(&fixture);
+    let caret = (start + "Add(1,".len()).to_string();
+    fixture.run("editor.set-selection", &[("anchor", &caret), ("head", &caret)]);
+
+    // Act
+    let outcome = fixture.run(OPEN, &[]);
+    fixture.settle();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    let asked: Vec<_> = service.call_requests().into_iter().map(|(_, snapshot, place, _)| (snapshot.to_text(), place.get().to_string())).collect();
+    assert_eq!(asked, [(text.to_owned(), caret)]);
+    assert_eq!(shown(&fixture), Value::Null, "the document around it has no box");
+    assert_eq!(fixture.run(NEXT, &[]), CommandOutcome::Completed, "the peek view has one");
 }
