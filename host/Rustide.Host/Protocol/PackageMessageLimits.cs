@@ -15,6 +15,9 @@ internal static class PackageMessageLimits
     /// <summary>The packages in one check.</summary>
     public const int CheckedCount = 100;
 
+    /// <summary>The configuration files in a list.</summary>
+    public const int ConfigurationFileCount = 256;
+
     /// <summary>The dependencies of a version, for all frameworks together.</summary>
     public const int DependencyCount = 1_000;
 

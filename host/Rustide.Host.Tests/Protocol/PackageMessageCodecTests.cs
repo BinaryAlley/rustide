@@ -13,6 +13,8 @@ public sealed class PackageMessageCodecTests
     private const string Search =
         """{"type":"searchPackagesRequest","body":{"requestId":3,"folder":"C:/Water","sourceName":"nuget.org","text":"json \"é\"","shouldIncludePrerelease":true,"skippedCount":20,"maximumCount":100,"maximumWaitMilliseconds":30000}}""";
 
+    private const string ListFiles = """{"type":"listPackageFilesRequest","body":{"requestId":3,"folder":null}}""";
+
     private const string ListInstalled =
         """{"type":"listInstalledPackagesRequest","body":{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj"}}""";
 
@@ -40,6 +42,7 @@ public sealed class PackageMessageCodecTests
     private static IEnumerable<(string Line, IMessageToHost Message)> Requests =>
     [
         (ListSources, new ListPackageSourcesRequest(3, "C:/Café/Water")),
+        (ListFiles, new ListPackageFilesRequest(3, null)),
         (Search, new SearchPackagesRequest(3, "C:/Water", "nuget.org", "json \"é\"", true, 20, 100, 30_000)),
         (ListInstalled, new ListInstalledPackagesRequest(3, "C:/Water", "C:/Water/Water.csproj", "C:/Water/obj")),
         (Check, new CheckPackagesRequest(3, "C:/Water", "nuget.org", [RiverPackage], 30_000)),
@@ -60,6 +63,12 @@ public sealed class PackageMessageCodecTests
         (new ListPackageSourcesResponse(3, new ListPackageSourcesOutcome.Cancelled()), "listPackageSourcesResponse", """{"kind":"cancelled"}"""),
         (new ListPackageSourcesResponse(3, new ListPackageSourcesOutcome.Failed(new PackageFailure.Failed("bad file"))),
             "listPackageSourcesResponse", """{"kind":"failed","failure":{"kind":"failed","message":"bad file"}}"""),
+        (new ListPackageFilesResponse(3, new ListPackageFilesOutcome.Listed([new("D:/Water/nuget.config", false), new("D:/All/Own.Config", true)])),
+            "listPackageFilesResponse",
+            """{"kind":"listed","files":[{"path":"D:/Water/nuget.config","isMachineWide":false},{"path":"D:/All/Own.Config","isMachineWide":true}]}"""),
+        (new ListPackageFilesResponse(3, new ListPackageFilesOutcome.Cancelled()), "listPackageFilesResponse", """{"kind":"cancelled"}"""),
+        (new ListPackageFilesResponse(3, new ListPackageFilesOutcome.Failed(new PackageFailure.Failed("bad file"))),
+            "listPackageFilesResponse", """{"kind":"failed","failure":{"kind":"failed","message":"bad file"}}"""),
         (new SearchPackagesResponse(3, new SearchPackagesOutcome.Found([new("River.Water", "2.0.0", "Flows.", "Ann, Bo", [new("river", null)], 187_000_000, true)], true)),
             "searchPackagesResponse",
             """{"kind":"found","packages":[{"name":"River.Water","version":"2.0.0","description":"Flows.","authors":"Ann, Bo","owners":[{"name":"river","address":null}],"downloadCount":187000000,"isNameReserved":true}],"mayHaveMore":true}"""),

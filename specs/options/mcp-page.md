@@ -110,7 +110,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Containers | Read Container Contents | "Agents may read the values of a container's environment variables and labels, the paths of its mounts and volumes, how the layers of an image were made, and descriptions, logs and files. These can hold passwords and other private text, and they lie outside the solution's folder." | `mcp.allow-read-container-contents` |
   | Packages | Ask Package Sources | "Agents may search the package sources, such as nuget.org, and load versions, details, texts and pictures of packages from them. What an agent searches for leaves this computer, and nobody can take it back. Agents also read what you have searched for in the NuGet windows and what was found." | `mcp.allow-ask-package-sources` |
 
-  The group Packages belongs to the NuGet windows, which register its permission themselves (NUGET-043). The group Containers belongs to the Containers window, which registers its permissions itself (CONTAINERS-100); it
+  The group Packages belongs to the NuGet windows, which register its permission themselves (NUGET-043). Adding, changing, removing, switching, moving and mapping package
+  sources needs Run Programs and Ask Package Sources, as installing a package does: a source decides which code a build runs, which the text of Run Programs covers with
+  "install packages" (OPTNUGET-041; decision, 2026-12-29). The group Containers belongs to the Containers window, which registers its permissions itself (CONTAINERS-100); it
   stands below Rustide's own groups, as the group of any feature does.
 
   The descriptions of Delete Files, Run Programs and Read Program Output grew with the Memory Profiler (MEMPROF-142,

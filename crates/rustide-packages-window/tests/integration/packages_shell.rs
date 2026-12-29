@@ -26,7 +26,7 @@ use serde_json::Value;
 use crate::shop_host::ShopHost;
 
 /// How long a test waits for something that has to happen: longer than the slowest computer needs.
-const WAIT_LIMIT: Duration = Duration::from_secs(120);
+pub(crate) const WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// How much time passes for the application each time a test looks: as much as for the test, so that no limit of the application is reached by waiting.
 const STEP: Duration = Duration::from_millis(5);

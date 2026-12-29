@@ -7,7 +7,7 @@ use rustide_commands::CommandOrigin;
 use serde_json::{Value, json};
 
 use crate::{
-    AgentPermissionEntry, AgentPermissions, ModalDialog, SettingsRegistry, StatusMessage,
+    AgentPermissionEntry, AgentPermissions, ModalDialog, OptionsDraft, SettingsRegistry, StatusMessage,
     agent_permissions::MCP_ENABLED,
     mcp_pages::DANGEROUS_ACTIONS_PAGE,
     options_contents::{ShownControl, ShownItem, ShownNumber},
@@ -68,6 +68,8 @@ struct OpenOptions {
     dialog: Option<ModalDialog>,
     /// Whether the user has seen the permissions for agents in it (MCPOPTIONS-034).
     has_shown_permissions: bool,
+    /// The drafts of features that have begun because one of their pages was shown (OPTIONS-077).
+    drafts: Vec<OptionsDraft>,
 }
 
 impl Global for OptionsWindow {}
@@ -106,11 +108,11 @@ impl OptionsWindow {
             if let Some(dialog) = open.dialog {
                 dialog.bring_to_front(app);
             }
-            Self::note_shown_permissions(app);
+            Self::note_shown_page(app);
             return Ok(());
         }
         window.open = Some(OpenOptions { dialog: new_dialog, ..OpenOptions::default() });
-        Self::note_shown_permissions(app);
+        Self::note_shown_page(app);
         Ok(())
     }
 
@@ -126,7 +128,7 @@ impl OptionsWindow {
         let window = app.default_global::<Self>();
         window.selected = Some(selected);
         window.expanded.extend(tree.ancestors(selected));
-        Self::note_shown_permissions(app);
+        Self::note_shown_page(app);
         Ok(())
     }
 
@@ -194,7 +196,7 @@ impl OptionsWindow {
                 let entry = choice.choices.iter().find(|entry| entry.value == value);
                 Some(Value::from(entry.ok_or_else(|| format!("\"{}\" is none of the values of \"{}\".", shortened(value), declared.label()))?.value))
             }
-            ShownControl::Button(_) => None,
+            ShownControl::Button(_) | ShownControl::List(_) | ShownControl::TextBox(_) => None,
         };
         if let Some(open) = &mut app.default_global::<Self>().open {
             match chosen {
@@ -281,6 +283,10 @@ impl OptionsWindow {
         if let Some(refusal) = Self::refuse_wrong_input(app) {
             return Err(refusal);
         }
+        if let Some(refusal) = Self::refuse_wrong_draft(app) {
+            return Err(refusal);
+        }
+        let drafts = Self::drafts(app);
         let seen = Self::seen_permissions(app);
         let mut changed = Self::close(app)?;
         for (setting, value) in seen {
@@ -299,6 +305,9 @@ impl OptionsWindow {
         if needs_restart {
             StatusMessage::set(app, RESTART_MESSAGE);
         }
+        for draft in drafts {
+            (draft.accept)(app);
+        }
         Ok(())
     }
 
@@ -308,7 +317,12 @@ impl OptionsWindow {
     ///
     /// Returns that the window is closed.
     pub(crate) fn cancel(app: &mut App) -> Result<(), String> {
-        Self::close(app).map(drop)
+        let drafts = Self::drafts(app);
+        Self::close(app)?;
+        for draft in drafts {
+            (draft.cancel)(app);
+        }
+        Ok(())
     }
 
     /// Returns whether the window is open.
@@ -386,7 +400,7 @@ impl OptionsWindow {
                 let items = ShownItem::of(&OptionsRegistry::contents(app, node.id)?, &open.chosen, &open.wrong_texts, app);
                 ShownItem::controls(&items).into_iter().find_map(|control| match control {
                     ShownControl::Number(number) => Some((node.id, number.declared.setting()?, number.declared.label(), number.message()?)),
-                    ShownControl::CheckBox(_) | ShownControl::Choice(_) | ShownControl::Button(_) => None,
+                    ShownControl::CheckBox(_) | ShownControl::Choice(_) | ShownControl::Button(_) | ShownControl::List(_) | ShownControl::TextBox(_) => None,
                 })
             })?
         };
@@ -397,7 +411,7 @@ impl OptionsWindow {
             open.refused = Some(setting);
             open.refusal_count += 1;
         }
-        Self::note_shown_permissions(app);
+        Self::note_shown_page(app);
         Some(format!("Nothing was saved, because the input of \"{label}\" is wrong. {message}"))
     }
 
@@ -447,6 +461,40 @@ impl OptionsWindow {
         Value::Array(settings)
     }
 
+    /// Notes which page is shown now: that the user sees the permissions for agents, or that a feature has to begin with its draft (OPTIONS-077).
+    fn note_shown_page(app: &mut App) {
+        Self::note_shown_permissions(app);
+        let Some(page) = Self::page(app, &OptionsTree::of(app)).map(|page| page.id) else { return };
+        let beginning: Vec<OptionsDraft> = OptionsDraft::all(app).into_iter().filter(|draft| draft.has_page(page)).collect();
+        for draft in beginning {
+            let is_new = app.default_global::<Self>().open.as_mut().is_some_and(|open| {
+                let is_new = open.drafts.iter().all(|begun| begun.page != draft.page);
+                if is_new {
+                    open.drafts.push(draft);
+                }
+                is_new
+            });
+            if is_new {
+                (draft.begin)(app);
+            }
+        }
+    }
+
+    /// Returns the drafts of features that have begun since the window was opened.
+    fn drafts(app: &App) -> Vec<OptionsDraft> {
+        app.try_global::<Self>().and_then(|window| window.open.as_ref()).map_or_else(Vec::new, |open| open.drafts.clone())
+    }
+
+    /// Lets each feature with a draft say what is wrong in its boxes, and goes to the page of the first with something wrong (OPTIONS-054, OPTIONS-077).
+    fn refuse_wrong_draft(app: &mut App) -> Option<String> {
+        let (page, message) = Self::drafts(app).into_iter().find_map(|draft| (draft.check)(app).err().map(|message| (draft.page, message)))?;
+        let ancestors = OptionsTree::of(app).ancestors(page);
+        let window = app.default_global::<Self>();
+        window.selected = Some(page);
+        window.expanded.extend(ancestors);
+        Some(format!("Nothing was saved. {message}"))
+    }
+
     /// Remembers that the user sees the permissions for agents, if the page that is shown has them.
     fn note_shown_permissions(app: &mut App) {
         let is_shown = !SettingsRegistry::is_loading(app) && Self::page(app, &OptionsTree::of(app)).is_some_and(|page| page.id == DANGEROUS_ACTIONS_PAGE);
@@ -493,7 +541,12 @@ impl OptionsWindow {
 fn wrong_settings(items: &[ShownItem]) -> Vec<&'static str> {
     let wrong = ShownItem::controls(items).into_iter().filter_map(|control| match control {
         ShownControl::Number(number) if number.is_wrong => number.declared.setting(),
-        ShownControl::Number(_) | ShownControl::CheckBox(_) | ShownControl::Choice(_) | ShownControl::Button(_) => None,
+        ShownControl::Number(_)
+        | ShownControl::CheckBox(_)
+        | ShownControl::Choice(_)
+        | ShownControl::Button(_)
+        | ShownControl::List(_)
+        | ShownControl::TextBox(_) => None,
     });
     wrong.collect()
 }

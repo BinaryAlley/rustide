@@ -41,6 +41,21 @@ internal sealed class PackageConfiguration
         return new PackageConfiguration(settings, new PackageSourceProvider(settings).LoadPackageSources());
     }
 
+    /// <summary>Lists the configuration files that count for a folder, the one with the highest priority first (OPTNUGET-012).</summary>
+    /// <param name="folder">The absolute path of the folder, or <see langword="null"/> for the files of the user and of the computer alone.</param>
+    /// <returns>The files, at most as many as a message can hold.</returns>
+    /// <exception cref="NuGetConfigurationException">Thrown when a file cannot be read.</exception>
+    public static IReadOnlyList<PackageFile> ListFiles(string? folder)
+    {
+        HashSet<string> machineWide = [.. new XPlatMachineWideSetting().Settings.GetConfigFilePaths()];
+        return
+        [
+            .. NuGet.Configuration.Settings.LoadDefaultSettings(folder).GetConfigFilePaths()
+                .Take(PackageMessageLimits.ConfigurationFileCount)
+                .Select(path => new PackageFile(path, machineWide.Contains(path))),
+        ];
+    }
+
     /// <summary>Returns the same configuration with <paramref name="more"/> sources behind its own, which then have names too.</summary>
     public PackageConfiguration With(IEnumerable<NuGet.Configuration.PackageSource> more) => new(_settings, _sources.Select(source => source.Source).Concat(more));
 

@@ -29,6 +29,9 @@ use crate::{
     packages_window::PackagesWindow,
     planned_change::{ChangeKind, PlannedChange},
     project_file_writer::check_saved,
+    source_commands::register_source_changes,
+    source_pages::register_source_pages,
+    source_settings::SourceSettings,
 };
 
 /// How long Rustide waits for what was chosen to be written when it exits.
@@ -84,6 +87,9 @@ pub fn register_packages_window(
     app.set_global(MainPackagesService(service.clone()));
     register_commands(app, &service)?;
     register_states(app, &service)?;
+    SourceSettings::register(app, Arc::clone(&options.connect), solution.clone(), service.read(app).host.clone())?;
+    register_source_pages(app)?;
+    register_source_changes(app)?;
     let ending = service.clone();
     let finish = Rc::new(move |exiting_app: &mut App| {
         let ending_host = ending.read(exiting_app).host.clone();

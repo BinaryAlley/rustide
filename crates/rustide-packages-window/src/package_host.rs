@@ -24,7 +24,7 @@ const MOST_RUNNING: usize = 8;
 const MOST_RUNNING_BEHIND: usize = 6;
 
 /// How long the host may say nothing about a request (NUGET-070). It gives every source less time.
-const SILENCE_LIMIT: Duration = Duration::from_secs(60);
+pub(crate) const SILENCE_LIMIT: Duration = Duration::from_secs(60);
 
 /// How many answers are kept for when a package is selected again.
 const MOST_KEPT: usize = 64;
@@ -259,6 +259,14 @@ impl PackageHost {
         }
     }
 
+    /// Reads the configuration again because Rustide has changed its files (OPTNUGET-021). Answers of sources that are gone or lead elsewhere now are
+    /// forgotten. Nothing happens while no window needs the host.
+    pub(crate) fn follow_files(&mut self, context: &mut Context<'_, Self>) {
+        if self.folder.is_some() {
+            self.refresh(context);
+        }
+    }
+
     /// Ends the host and gives up everything that was asked, because nobody needs it any more.
     pub(crate) fn end(&mut self, context: &mut Context<'_, Self>) {
         self.asked.clear();
@@ -414,7 +422,7 @@ fn follow(number: u64, response: PendingResponse, context: &Context<'_, PackageH
 }
 
 /// Returns the answer in what came of waiting for a response: an error stands for a host that does not run or says nothing.
-fn answered<Failure: ToString, Timeout>(waited: Result<Result<MessageFromHost, Failure>, Timeout>) -> PackageAnswer {
+pub(crate) fn answered<Failure: ToString, Timeout>(waited: Result<Result<MessageFromHost, Failure>, Timeout>) -> PackageAnswer {
     match waited {
         Ok(Ok(message)) => Ok(Arc::new(message)),
         Ok(Err(failure)) => Err(PackageTrouble::HostStopped(failure.to_string())),

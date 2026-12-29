@@ -116,7 +116,7 @@ pub(crate) fn check_saved(project: &Path, app: &App) -> Result<(), String> {
 }
 
 /// Returns why the file at `project` cannot be used, as a sentence.
-fn unusable(project: &Path, error: &TextFileError) -> String {
+pub(crate) fn unusable(project: &Path, error: &TextFileError) -> String {
     format!("{} could not be changed: {}.", file_name(project), error.reason().trim_end_matches('.'))
 }
 

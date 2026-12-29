@@ -5,7 +5,7 @@ use std::{fmt, rc::Rc};
 use gpui::App;
 use rustide_commands::CommandId;
 
-use crate::{OptionsSetting, OptionsText};
+use crate::{OptionsList, OptionsSetting, OptionsText, OptionsTextBox};
 
 /// Returns the items that there are now.
 pub type OptionsItemSource = Rc<dyn Fn(&App) -> Vec<OptionsItem>>;
@@ -38,6 +38,10 @@ pub enum OptionsItem {
         /// The command, as for a button.
         command: CommandId,
     },
+    /// A list whose rows the user can select, switch and change.
+    List(OptionsList),
+    /// A box for one line of text that is no setting.
+    TextBox(OptionsTextBox),
     /// Items that follow something, such as what other features have registered. They are asked for each time the page is shown or read, so the answer comes
     /// from memory. What [`OptionsText::Following`] says about drawing the window again holds for them too.
     Following(OptionsItemSource),
@@ -65,7 +69,7 @@ impl OptionsItem {
                 });
                 vec![Self::Group { heading, items: Self::resolved(inside, app) }]
             }
-            Self::Text(_) | Self::Button { .. } | Self::Link { .. } => vec![item.clone()],
+            Self::Text(_) | Self::Button { .. } | Self::Link { .. } | Self::List(_) | Self::TextBox(_) => vec![item.clone()],
         };
         items.iter().flat_map(resolve).collect()
     }
@@ -82,7 +86,7 @@ impl OptionsItem {
                     }
                     settings.extend(Self::settings(inside));
                 }
-                Self::Text(_) | Self::Button { .. } | Self::Link { .. } | Self::Following(_) => {}
+                Self::Text(_) | Self::Button { .. } | Self::Link { .. } | Self::List(_) | Self::TextBox(_) | Self::Following(_) => {}
             }
         }
         settings
@@ -97,6 +101,8 @@ impl OptionsItem {
                 matches!(heading, Some(OptionsHeading::CheckBox(setting)) if setting.is_implemented()) || Self::contains_working(inside, is_implemented)
             }
             Self::Button { command, .. } | Self::Link { command, .. } => is_implemented(*command),
+            Self::List(list) => is_implemented(list.select),
+            Self::TextBox(text_box) => is_implemented(text_box.command),
         })
     }
 
@@ -106,7 +112,7 @@ impl OptionsItem {
             && items.iter().all(|item| match item {
                 Self::Text(_) => true,
                 Self::Group { heading, items: inside } => !matches!(heading, Some(OptionsHeading::CheckBox(_))) && Self::are_texts(inside),
-                Self::Setting(_) | Self::Button { .. } | Self::Link { .. } | Self::Following(_) => false,
+                Self::Setting(_) | Self::Button { .. } | Self::Link { .. } | Self::List(_) | Self::TextBox(_) | Self::Following(_) => false,
             })
     }
 }
@@ -119,6 +125,8 @@ impl fmt::Debug for OptionsItem {
             Self::Group { heading, items } => formatter.debug_struct("Group").field("heading", heading).field("items", items).finish(),
             Self::Button { label, command } => formatter.debug_struct("Button").field("label", label).field("command", command).finish(),
             Self::Link { label, command } => formatter.debug_struct("Link").field("label", label).field("command", command).finish(),
+            Self::List(list) => formatter.debug_struct("List").field("name", &list.name).finish_non_exhaustive(),
+            Self::TextBox(text_box) => formatter.debug_struct("TextBox").field("name", &text_box.name).finish_non_exhaustive(),
             Self::Following(_) => formatter.write_str("Following"),
         }
     }

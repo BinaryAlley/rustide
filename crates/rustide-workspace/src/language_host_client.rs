@@ -595,6 +595,7 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         MessageFromHost::ListProjectKindsResponse(response) => Some(response.request_id),
         MessageFromHost::CreateProjectResponse(response) => Some(response.request_id),
         MessageFromHost::ListPackageSourcesResponse(response) => Some(response.request_id),
+        MessageFromHost::ListPackageFilesResponse(response) => Some(response.request_id),
         MessageFromHost::SearchPackagesResponse(response) => Some(response.request_id),
         MessageFromHost::ListInstalledPackagesResponse(response) => Some(response.request_id),
         MessageFromHost::CheckPackagesResponse(response) => Some(response.request_id),
@@ -698,6 +699,7 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
         | MessageToHost::ListProjectKindsRequest(_)
         | MessageToHost::CreateProjectRequest(_)
         | MessageToHost::ListPackageSourcesRequest(_)
+        | MessageToHost::ListPackageFilesRequest(_)
         | MessageToHost::SearchPackagesRequest(_)
         | MessageToHost::ListInstalledPackagesRequest(_)
         | MessageToHost::CheckPackagesRequest(_)
@@ -749,6 +751,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::ListProjectKindsRequest(request) => request.request_id,
         MessageToHost::CreateProjectRequest(request) => request.request_id,
         MessageToHost::ListPackageSourcesRequest(request) => request.request_id,
+        MessageToHost::ListPackageFilesRequest(request) => request.request_id,
         MessageToHost::SearchPackagesRequest(request) => request.request_id,
         MessageToHost::ListInstalledPackagesRequest(request) => request.request_id,
         MessageToHost::CheckPackagesRequest(request) => request.request_id,

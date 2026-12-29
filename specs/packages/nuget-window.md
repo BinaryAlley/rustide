@@ -46,7 +46,7 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **NUGET-005** (stage 1) — **Second line** (observed): a search box, hint "Search (Ctrl+L)", with a list of earlier
   searches; Refresh; the check box Include prerelease; on Installed also Show only vulnerable (stage 3); at the right
   "Package source:" with a list of the sources and "All" (inferred); and a gear that opens the options page
-  Package Sources (inferred).
+  Package Sources (inferred; OPTNUGET-022).
 - **NUGET-006** (stage 1) — Below are the **list** at the left and the **details** of the selected package at the right,
   with a splitter between them (observed). Nothing is selected at first, and the details are empty (observed).
 - **NUGET-007** (stage 1) — The search text stays when the page changes and applies to each page (observed). Include
@@ -407,6 +407,7 @@ each field.
   | Request | Asks a source | Successful outcome |
   |---|---|---|
   | `listPackageSourcesRequest` | no | `listed`: the sources in their order, also those that are switched off |
+  | `listPackageFilesRequest` | no | `listed`: the paths of the NuGet configuration files that count, the highest priority first, each with whether it is for the whole computer (OPTNUGET-012) |
   | `searchPackagesRequest` | yes | `found`: a part of the results and whether there may be more; an empty text finds the most used ones |
   | `listInstalledPackagesRequest` | no | `listed`, or `notRestored` |
   | `checkPackagesRequest` | yes | `checked`: one entry for each package asked about, in the same order |
@@ -419,7 +420,8 @@ each field.
   Every one can also end as `cancelled` or as `failed`, whose `failure` says why. While a change is tried out, NuGet's words
   come as `buildOutputNotification`s, with the pace of `buildOutputTakenNotification`, as in a build. The paths of the project
   and of its notes come from the frontend, which knows them from evaluating. The version of the protocol is 30, which
-  the messages about the properties of a project, the parameters of a call and the list of all declarations came with too.
+  the messages about the properties of a project, the parameters of a call and the list of all declarations came with too;
+  `listPackageFilesRequest` came with version 33.
 - **NUGET-064** (stage 1) — **What is refused**, before anything is asked or downloaded: `notRestored`; `notSupported`, a project
   without package references; `obstacle`, with the package and the case of NUGET-057; `notInstalled`, to update or uninstall
   something that is not a top-level package; `alreadyInstalled`, to install one that is. A transitive package can be installed
@@ -436,7 +438,7 @@ each field.
   | a path | 32,767 characters |
   | a README or a license as text | 262,144 characters |
   | a picture | 1,048,576 bytes, before Base64 |
-  | sources | 256 |
+  | sources; configuration files | 256 of each |
   | results in a part; packages in a check; packages in a change | 100 of each |
   | results that a search can leave out before a part | 10,000 |
   | installed packages; packages that a change affects | 10,000 of each |

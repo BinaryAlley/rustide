@@ -1033,6 +1033,70 @@ pub enum ProjectReferencesError {
     },
 }
 
+/// The error returned when the NuGet configuration files cannot be read or changed as wanted. The messages stand on the page of the options window and go to
+/// agents, so they name a file without its folder, and never quote it, because it can hold a password (OPTNUGET-020).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NugetFilesError {
+    /// A file cannot be read.
+    #[error("{file} cannot be read: {reason}")]
+    Unreadable {
+        /// The name of the file.
+        file: String,
+        /// Why not.
+        reason: String,
+    },
+    /// A file is not valid.
+    #[error("{file} is no valid NuGet configuration file, so nothing is written to it. Open it and correct it.")]
+    Broken {
+        /// The name of the file.
+        file: String,
+    },
+    /// No file can be written.
+    #[error("There is no NuGet configuration file that can be written.")]
+    NoFile,
+    /// The change needs a file for the whole computer.
+    #[error("{file} decides that for the whole computer, and Rustide does not write that file.")]
+    OnlyReadable {
+        /// The name of the file.
+        file: String,
+    },
+    /// The source is one for the whole computer.
+    #[error("This source is set for the whole computer. It can only be switched on and off.")]
+    MachineWide,
+    /// No source has the name.
+    #[error("There is no source with this name.")]
+    UnknownSource,
+    /// A source has the name already.
+    #[error("Another source has this name already.")]
+    KnownName,
+    /// The name cannot be one of a source.
+    #[error("A source needs a name of at most 256 characters in one line.")]
+    NoName,
+    /// The address cannot be one of a source.
+    #[error("A source needs the address of a web server, or the full path of a folder.")]
+    NoAddress,
+    /// Another server would get an account.
+    #[error("{file} holds an account for a source with this name, which another server would get then. Take the account out of the file first.")]
+    AccountKept {
+        /// The name of the file.
+        file: String,
+    },
+    /// The source is the first or the last one.
+    #[error("The source cannot move further.")]
+    NoPlace,
+    /// The neighbor of the source is in another file.
+    #[error("The next source is in another configuration file, and the order of the files decides which one comes first.")]
+    OtherFile,
+    /// The pattern is none that NuGet takes.
+    #[error("A pattern is the name of a package, or the beginning of one with a star at its end.")]
+    NoPattern,
+    /// No source was chosen for a pattern.
+    #[error("Choose at least one source for the pattern.")]
+    NoSourceChosen,
+    /// The mapping does not have the pattern.
+    #[error("The mapping does not have this pattern.")]
+    UnknownPattern,
+}
 /// Why the references to packages in a project file could not be changed (NUGET-057). The texts are the ones the user sees.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PackageReferencesError {

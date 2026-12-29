@@ -117,6 +117,7 @@ mod new_item;
 mod node_id;
 mod node_key;
 mod node_kind;
+mod nuget_files;
 mod open_decision;
 mod open_expression;
 mod ordered_json;
@@ -206,6 +207,8 @@ mod solution_session;
 mod solution_state_folder;
 mod solution_state_lock;
 mod solution_tree;
+mod source_address;
+mod source_element_name;
 mod source_position;
 mod split_arguments;
 mod standstill_watch;
@@ -261,7 +264,7 @@ pub use entry_sources::EntrySources;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
     AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError,
-    LaunchProfilesError, LaunchSettingsError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, PackageReferencesError,
+    LaunchProfilesError, LaunchSettingsError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, NugetFilesError, PackageReferencesError,
     ProjectAdditionError, ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError,
     RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError,
     WindowLayoutFileError, WorkspaceError,
@@ -319,6 +322,7 @@ pub use new_item::{NewItem, check_item_name};
 pub use node_id::NodeId;
 pub use node_key::NodeKey;
 pub use node_kind::{DependencyGroupKind, NodeKind};
+pub use nuget_files::{ConfiguredMapping, ConfiguredSource, MoveDirection, NugetChange, NugetFile, NugetFiles};
 pub use output_block::OUTPUT_TAB_SIZE;
 pub use output_entry::OutputEntry;
 pub use output_limits::OutputLimits;
@@ -383,6 +387,7 @@ pub use solution_session::{ProjectState, SolutionSession};
 pub use solution_state_folder::SolutionStateFolder;
 pub use solution_state_lock::SolutionStateLock;
 pub use solution_tree::SolutionTree;
+pub use source_address::told_address;
 pub use source_position::SourcePosition;
 pub use startup_choice::StartupChoice;
 pub use state_file_name::StateFileName;

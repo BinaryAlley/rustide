@@ -248,7 +248,7 @@ choice of this project).
   | Text | 1 | one or more lines of information that cannot be changed (capture) |
   | Choice from a list | 2 | label at the left, a drop-down box at the right, or label above and the box below it (capture); wide enough for its longest entry (public documentation), also where the captured one is as wide as the page (decision). Built with the label at the left: OPTENV-024 |
   | Number | 2 | label at the left, a narrow box at the right (capture); the digits right-aligned (capture on one page; on another they are left-aligned, and Rustide has one kind, decision). Built: OPTENV-024 |
-  | Text box | 2 | label at the left or above, a box for one line; for a folder or file with a "Browse..." button that opens the operating system's picker (public documentation) |
+  | Text box | 2 | label at the left or above, a box for one line; for a folder or file with a "Browse..." button that opens the operating system's picker (public documentation). Built with the label at the left, buttons at the right and a line below it for what is wrong: OPTNUGET-015 |
   | Button | 1 | changes settings of its page or opens a question; what it changes waits for OK like any other change (decision) |
   | Link | 1 | opens something to read, such as a part of the manual (public documentation) |
   | Description | 1 | one to three sentences under a label, dimmer than the label (THEMEDARK-243; decision) |
@@ -284,7 +284,8 @@ choice of this project).
 - **OPTIONS-046** (stage: with the first page that needs it) — **List.** All lists, checklists and tables of the pages
   are one kind of control with the parts a page asks for (decision; AGENTS.md rule 58). It is a frame with a scroll bar
   and rows that can be selected with the mouse and the arrow keys, and it draws only its visible rows. Each part is
-  added when the page named here, or an earlier built one, needs it:
+  added when the page named here, or an earlier built one, needs it. Built for Package Sources (OPTNUGET-010 to OPTNUGET-018): rows with one or two
+  lines, check boxes in rows (Space switches), icon buttons above the list, and Ctrl+Up and Ctrl+Down to move a row:
 
   | Part | First needed by | Look and behavior |
   |---|---|---|
@@ -421,6 +422,10 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
 
 ### Settings that exist today
 
+- **OPTIONS-077** (stage 1) — **Values that are no settings**, such as entries of a file that other programs read too, belong to the feature that has the page.
+  It registers a draft: the window tells it when the first of its pages is shown, asks it at OK whether something is wrong,
+  and then tells it OK or Cancel. If something is wrong, nothing is saved, and the window goes to the page (OPTIONS-054). The
+  first such pages are those of OPTNUGET-010 (decision, 2026-12-29).
 - **OPTIONS-078** (stage 1) — **Projects and Solutions > General** has the check box "Search within external items", the
   setting of SESEARCH-017, outside any group. Changing it here and in the search box's list is the same. The captured page does not have it, only other check boxes about Solution Explorer, in
   a list without a heading; it is the page where a user looks for it (decision). When the page gets its spec, it goes to
@@ -465,7 +470,8 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
 - **OPTIONS-083** (stage 1) — **What agents can read** (AGENTS.md rule 61):
   - `options.window`: null while it is closed; otherwise the selected page, the tree with each entry's name, whether it
     is expanded and `isImplemented` (NOTDONE-006), and the page's settings with label, value shown, whether it was
-    changed and not yet confirmed, whether it is enabled, and any message about wrong input;
+    changed and not yet confirmed, whether it is enabled, and any message about wrong input. Of a list it has the rows with
+    what the feature tells agents about them, and of a text box the text, or that it is withheld because it can be secret;
   - `options.settings`, also while the window is closed: each registered setting with its name, page, label,
     description, value in force, default, what is allowed, whether it requires a restart, and whether an agent may
     change it. `allowed` has a `kind`: `boolean`, `number` with `minimum` and `maximum`, `choice` with `values`, or
