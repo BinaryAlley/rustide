@@ -1,0 +1,100 @@
+//! Integration tests for the moment and the call that watches are evaluated in (VARIABLES-087, VARIABLES-115, VARIABLES-126, EXPREAD-005, EXPREAD-010).
+
+use std::sync::Arc;
+
+use rustide_commands::CommandOutcome;
+use rustide_host_protocol::ReadExpressionOutcome;
+use rustide_user_interface::{ExpressionReaders, fixtures::FakeExpressionReader};
+use serde_json::json;
+
+use crate::{
+    value_shell::ValueShell,
+    variables_shell::{VariablesShell, frame, plain, text_in},
+    watch_shell::{SECOND_WATCH, WATCH, WatchShell, count_of, evaluated},
+};
+
+/// Covers VARIABLES-087 and VARIABLES-115: a call that is added while the program is paused is evaluated once. When the debugger has not listed the calls yet,
+/// it is taken for one that was added without a session, and waits for its button.
+#[test]
+fn add_when_the_calls_are_not_listed_yet_should_evaluate_the_call_once() {
+    // Arrange
+    let watched = WatchShell::new().expect("the shell can be set up");
+    watched.knows_call("basket.Take()", &["1"]);
+    watched.shell.fake_adapter.hold_next_frames(json!({"stackFrames": [frame(1, "Add")], "totalFrames": 1}));
+    let program = watched.shell.begin().expect("the program runs");
+    program.pause("breakpoint");
+    let is_paused = watched.shell.wait_until(|waiting| waiting.state("debug.session").get("state") == Some(&json!("paused")));
+
+    // Act
+    let added = watched.shell.run("watch.add", &[("expression", "basket.Take()"), ("window", "watch-1")]);
+    program.answer_late();
+    watched.shell.wait_until(|waiting| waiting.is_settled() && !text_in(&watched.row("basket.Take()"), "value").is_empty());
+    watched.settle();
+
+    // Assert
+    assert!(is_paused, "the program is paused: {added:?}");
+    assert_eq!((watched.value_of("basket.Take()"), count_of(&program, "basket.Take()")), (("1".to_owned(), false), 1));
+}
+
+/// Covers EXPREAD-005 and EXPREAD-010: an expression is read as if it stood before the current statement. The debugger tells its line in the text that the
+/// file had at the pause, so after a line was typed above, the statement is one line further down in the text that the language service has.
+#[test]
+fn add_when_a_line_was_typed_above_the_statement_should_read_it_at_the_statement() {
+    // Arrange
+    let paused = ValueShell::paused_with(vec![plain("count", "4", "int")]).expect("the program is paused");
+    let reader = FakeExpressionReader::default();
+    let registered = reader.clone();
+    paused.shell.context.update(|app| ExpressionReaders::register(app, Arc::new(registered)));
+    let read = ReadExpressionOutcome::UnknownPlace {};
+    for expression in ["before", "after"] {
+        reader.set_answer(expression, Ok(read.clone()));
+    }
+    let shown_when = |expression: &'static str| move |waiting: &VariablesShell| waiting.names(WATCH).iter().any(|name| name == expression);
+    reader.set_version(Some(1));
+    paused.shell.run("view.watch-1", &[]);
+    paused.shell.run("watch.add", &[("expression", "before"), ("window", "watch-1")]);
+    paused.shell.wait_until(shown_when("before"));
+
+    // Act
+    paused.shell.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+    paused.shell.run("editor.insert-text", &[("text", "// new\n")]);
+    reader.set_version(Some(2));
+    paused.shell.run("watch.add", &[("expression", "after"), ("window", "watch-1")]);
+    paused.shell.wait_until(shown_when("after"));
+
+    // Assert
+    let asked = reader.asked();
+    let line_of = |expression: &str| asked.iter().rev().find(|asked| asked.expression == expression).map(|asked| (asked.version, asked.line));
+    let before = line_of("before");
+    assert!(before.is_some(), "{asked:?}");
+    assert_eq!(line_of("after"), before.map(|(_, line)| (Some(2), line + 1)));
+}
+
+/// Covers VARIABLES-126: what the user asked for goes before what is evaluated by itself, also when its window is hidden.
+#[test]
+fn evaluate_when_others_wait_should_go_first() {
+    // Arrange
+    let (watched, program) = WatchShell::paused().expect("the program is paused");
+    for name in ["first", "second", "third"] {
+        watched.knows_variable(name, &["1"]);
+        watched.add(name);
+    }
+    watched.knows_call("basket.Take()", &["1"]);
+    watched.shell.run("watch.add", &[("expression", "basket.Take()"), ("window", "watch-2")]);
+    watched.settle();
+    let hidden = watched.shell.rows(SECOND_WATCH).first().map_or_default(|row| text_in(row, "id"));
+    watched.shell.fake_adapter.hold_next_value("first", "2");
+    let before = evaluated(&program).len();
+    watched.shell.pause(&program).expect("the program pauses again");
+    let is_held = watched.shell.wait_until(|_| evaluated(&program).len() > before);
+
+    // Act
+    let asked = watched.shell.run("watch.evaluate", &[("row", &hidden), ("window", "watch-2")]);
+    program.answer_late();
+    watched.settle();
+
+    // Assert
+    let order: Vec<String> = evaluated(&program).into_iter().skip(before).take(2).collect();
+    assert_eq!((is_held, asked), (true, CommandOutcome::Completed));
+    assert_eq!(order, ["first", "basket.Take()"]);
+}
