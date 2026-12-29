@@ -469,6 +469,15 @@ drop-downs".
   and, while a list is open, `list`: `{ box, highlighted, firstVisibleRow, items }`, where each item is
   `{ text, kind, accessibility, icon }` in the list's order (DOCWELL-046).
 
+- **DOCWELL-056** — **Next Method and Previous Method** (rows of the Edit menu, MENUBAR-028, observed without a shortcut; the
+  public documentation does not describe them, so this is a decision of 2026-12-29). `edit.next-method` puts the caret
+  before the name of the first method that begins behind the caret, and `edit.previous-method` before that of the last one
+  whose name begins before it; from inside a method that is the method itself. Methods are the methods, constructors and
+  operators that the member list shows as methods (DOCWELL-046), of all types of the file in the order of the text. The
+  caret is brought into view, and the movement counts for the navigation history. Behind the last method, or before the
+  first one, the caret stays and the status bar says so; it does not go round. The commands use the types and members
+  that are known already and wait for nothing. They are disabled in a file whose methods Rustide does not know.
+
 ### Preview tab
 
 - **DOCWELL-023** — A document can be opened as a preview: its tab appears on the right side of the tab strip, and it

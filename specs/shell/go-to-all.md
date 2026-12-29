@@ -28,11 +28,11 @@ Each requirement names its source: **observed**, **documented**, **inferred** or
   | `edit.go-to-type` | Go To Type... | Ctrl+1, Ctrl+T (observed) | types |
   | `edit.go-to-member` | Go To Member... | Alt+\\ | members |
   | `edit.go-to-text` | Go To Text... | Shift+Alt+F | text |
+  | `edit.go-to-recent-file` | Go To Recent File... | Ctrl+1, Ctrl+R | recent-files (GOTOALL-024) |
+  | `edit.go-to-symbol` | Go To Symbol... | Ctrl+1, Ctrl+S | symbols (GOTOALL-025) |
 
-  Go To Recent File... and Go To Symbol... of the menu stay not implemented (decision: the list of recent files is what the
-  empty box shows, GOTOALL-005, and symbols are types and members together). Without a solution the commands are disabled
-  (decision). Ctrl+Shift+T swaps words in the editor (EDITOR-111), and one key cannot do both, so Go To File shows no
-  shortcut (decision, 2026-12-29).
+  Without a solution the commands are disabled (decision). Ctrl+Shift+T swaps words in the editor (EDITOR-111), and one
+  key cannot do both, so Go To File shows no shortcut (decision, 2026-12-29).
 - **GOTOALL-002** — **The box** (observed, 2026-12-25-03-20-35.png) is a window of its own over the main window, without a
   system title bar, 790 × 495 px, in the middle of the main window. It can be moved by its upper edge and resized, and
   keeps its size and place (inferred). It has the keyboard focus, in its text field, as soon as it opens. From top to
@@ -74,6 +74,18 @@ Each requirement names its source: **observed**, **documented**, **inferred** or
 - **GOTOALL-008** — **Options for text** (observed for the buttons and their place; documented for the meaning). Only with
   the filter text, the field has three small buttons left of the scope: regular expression, whole word, match case, all
   off at the start (2026-12-25-03-22-03.png).
+
+- **GOTOALL-024** — **The filter recent-files** (documented on the page about the predecessor: the letter r and the
+  shortcut; the rest is a decision, 2026-12-29). Its prefix is `r:`. With nothing behind the prefix the box lists the
+  recent files as GOTOALL-005 says; a text leaves those whose name or path matches it (GOTOALL-009), the best match first
+  and of equal ones the one opened last. Nothing else is searched, and a line behind the name is not understood. The
+  command starts with an empty text instead of the word at the caret, so that the list is there at once.
+- **GOTOALL-025** — **The filter symbols** (documented: it finds types and members; the rest is a decision, 2026-12-29).
+  Its prefix is `s:`, because the documented # begins lines that people look for, such as #region. It finds what the
+  filters types and members find together, in the order of GOTOALL-010.
+- **GOTOALL-026** — **No buttons for these two** (decision, 2026-12-29). The box keeps the four buttons that were observed
+  (GOTOALL-006); the two filters are turned on by their commands, by typing the prefix, or by an agent. Each remembers a
+  scope of its own like the others (GOTOALL-007).
 
 ### Finding
 

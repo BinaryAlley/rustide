@@ -314,8 +314,8 @@ The File menu names the active document in some items; this spec writes it as Cu
   | 21 | Refactor ▸ | | none | submenu, MENUBAR-031 |
   | 22 | [Repeated Edit Suggestions] ▸ | | none | none yet |
   | — | | | | |
-  | 23 | Next Method | | none | none yet |
-  | 24 | Previous Method | | none | none yet |
+  | 23 | Next Method | | none | `edit.next-method` |
+  | 24 | Previous Method | | none | `edit.previous-method` |
 
   The menu has the same row height, separators, padding, columns and arrows as the File menu (MENUBAR-009 to
   MENUBAR-014). Its icons for Cut, Copy, Paste and Delete show the same things as those of the Solution Explorer context
@@ -367,7 +367,7 @@ The File menu names the active document in some items; this spec writes it as Cu
 
   | Submenu | Rows |
   |---|---|
-  | Go To | Go To Line... (Ctrl+G) `edit.go-to-line`, Go To Text... (Shift+Alt+F), Go To All... (Ctrl+T), Go To File... (Ctrl+Shift+T), Go To Recent File... (Ctrl+1, Ctrl+R), Go To Type... (Ctrl+1, Ctrl+T), Go To Member... (Alt+\\), Go To Symbol... (Ctrl+1, Ctrl+S) — Go To Next Issue in File (Alt+PgDn), Go To Previous Issue in File (Alt+PgUp), Go To Last Edit Location (Ctrl+Shift+Bkspce) |
+  | Go To | Go To Line... (Ctrl+G) `edit.go-to-line`, Go To Text... (Shift+Alt+F), Go To All... (Ctrl+T), Go To File... (Ctrl+Shift+T), Go To Recent File... (Ctrl+1, Ctrl+R) `edit.go-to-recent-file`, Go To Type... (Ctrl+1, Ctrl+T), Go To Member... (Alt+\\), Go To Symbol... (Ctrl+1, Ctrl+S) `edit.go-to-symbol` — Go To Next Issue in File (Alt+PgDn), Go To Previous Issue in File (Alt+PgUp), Go To Last Edit Location (Ctrl+Shift+Bkspce) `edit.go-to-last-edit-location` |
   | Find and Replace | Quick Find (Ctrl+F), Quick Replace (Ctrl+H), Find in Files (Ctrl+Shift+F), Replace in Files (Ctrl+Shift+H) |
   | Advanced | Format Document `edit.format-document`, Format Selection `edit.format-selection`, Tabify Selected Lines, Untabify Selected Lines, Make Uppercase `edit.make-uppercase`, Make Lowercase `edit.make-lowercase`, Move Selected Lines Up `edit.move-selected-lines-up`, Move Selected Lines Down `edit.move-selected-lines-down`, Delete Horizontal White Space `edit.delete-horizontal-white-space`, Expand Selection to Containing Block `edit.expand-selection-to-containing-block`, Expand Selection `edit.expand-selection`, Contract Selection `edit.contract-selection`, View White Space `edit.view-white-space`, Word Wrap (Ctrl+E, W), Incremental Search (Ctrl+I), Toggle Line Comment `edit.toggle-line-comment`, Toggle Block Comment (Ctrl+Shift+/), Sort Lines (Shift+Alt+L, Shift+Alt+S), Join Lines (Shift+Alt+L, Shift+Alt+J), Next subword (Ctrl+Alt+Right Arrow), Previous subword (Ctrl+Alt+Left Arrow), Expand Selection to Line (Shift+Alt+E), Comment Selection `edit.comment-selection`, Uncomment Selection `edit.uncomment-selection`, Increase Line Indent, Decrease Line Indent, Set End of Line Sequence ▸, Set Indentation ▸ |
   | Bookmarks | Toggle Bookmark `edit.toggle-bookmark`, Enable All Bookmarks `edit.enable-all-bookmarks`, Enable Bookmark `edit.enable-bookmark`, Previous Bookmark `edit.previous-bookmark`, Next Bookmark `edit.next-bookmark`, Clear Bookmarks `edit.clear-bookmarks` — Previous Bookmark In Folder `edit.previous-bookmark-in-folder`, Next Bookmark In Folder `edit.next-bookmark-in-folder` — Previous Bookmark In Document `edit.previous-bookmark-in-document`, Next Bookmark In Document `edit.next-bookmark-in-document`, Clear All Bookmarks In Document `edit.clear-all-bookmarks-in-document` — Add Task List Shortcut (Ctrl+K, H) |
