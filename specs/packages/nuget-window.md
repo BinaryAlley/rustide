@@ -282,7 +282,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   written gets its former text back (NUGET-055). A central file that several of the projects follow is changed once.
 - **NUGET-099** (stage 2) — **When the solution changes meanwhile.** A project that is added, changed or removed is followed in the lists without asking for the packages
   of the others again. If a project of a running change is removed from the solution before the files are written, nothing is written, and the
-  message names it.
+  message names it. What a change does in each project is worked out (NUGET-102) for the solution as it is once the change has its turn. If the solution changes while that is
+  going on, it is worked out again. The checked projects, the package and the version are those of the moment of the click.
 - **NUGET-100** (stage 2) — **For agents** the permissions are those of the window of a project. An agent may not change a project, or a central file, outside of
   the folders that it may use: if one of the checked projects is there, the whole change is refused before anything begins. The states name such a project only by its name,
   without its path and its packages: a package that such a project has is there without its version, and without its name when no other project has it.
@@ -293,6 +294,10 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   projects of the selected package; one that names another package is refused.
 - **NUGET-102** (stage 2) — **Speed.** Reading, bringing together and comparing the packages of the projects happens in the background, for at most eight projects at a time.
   Only the rows in view are drawn, in the list and in the table.
+  - Working out what a change does in each project, and which other projects a central version reaches, happens in the background too, also in the window of one project.
+    From the click on the window counts as changing (NUGET-090), so that a second click does nothing. While the change is worked out its step is `preparing` and the
+    status bar says that it is being prepared. It can be cancelled then, which changes nothing.
+  - What cannot be done is still refused at once (NUGET-090, NUGET-100). Only what shows when it is worked out ends the change with a message.
 
 ### How it works
 All of this is decided (2026-12-29). The messages are defined in `crates/rustide-host-protocol`, with the meaning of
