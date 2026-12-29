@@ -719,3 +719,26 @@ fn answer_question_when_an_agent_answers_remove_for_a_project_outside_its_folder
     assert_eq!(by_the_person, CommandOutcome::Completed, "the person's answer to the same number");
     assert!(!has_configuration(&shell, "Tools", "Release"), "the person's answer removed nothing");
 }
+
+/// Covers BUILD-072 and BUILDBASE-053: an agent that names a project outside its folders, by its path or by its name, hears the same as for one that there is
+/// not, and nothing is built.
+#[test]
+fn build_project_when_an_agent_names_a_project_outside_its_folders_should_not_find_it() {
+    // Arrange
+    let (files, shell) = shop_with_a_project_outside();
+    let tools = path_text(&files, TOOLS);
+
+    for named in ["Tools", tools.as_str()] {
+        // Act
+        let outcomes = [named, "Nothing"].map(|project| run_as_agent(&shell, None, &[RUN_PROGRAMS.name], "build.build-project", &[("projects", project)]));
+
+        // Assert
+        let [outside, missing] = outcomes.map(|outcome| match outcome {
+            CommandOutcome::Failed { message } => message,
+            other => format!("{other:?}"),
+        });
+        assert!(missing.contains("no project \"Nothing\""), "{missing}");
+        assert_eq!(outside, missing.replace("Nothing", named), "case: {named}");
+        assert_eq!(shell.state("build.status").get("current"), Some(&Value::Null), "case: {named}");
+    }
+}

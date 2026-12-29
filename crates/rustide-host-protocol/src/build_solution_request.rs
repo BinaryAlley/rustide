@@ -4,8 +4,8 @@ use std::num::NonZeroU32;
 
 use crate::{BuildTask, RequestId, RestoreChoice};
 
-/// Asks a host that was started to build (`Rustide.Host.dll build`) to build a solution, or some of its projects, with MSBuild. Such a host takes one request and is ended by closing its
-/// input; a host that runs the language services builds nothing.
+/// Asks a host that was started to build (`Rustide.Host.dll build`) to build a solution, or some of its projects, with MSBuild. Such a host takes one request
+/// and is ended by closing its input; a host that runs the language services builds nothing.
 ///
 /// The host answers with a [`crate::BuildStartedNotification`] once it knows the projects, then with a [`crate::ProjectBuildStartedNotification`] and a
 /// [`crate::ProjectBuildFinishedNotification`] for each project and a [`crate::BuildOutputNotification`] for each batch of output, in the order things

@@ -4,6 +4,7 @@ use std::{cell::RefCell, path::Path, rc::Rc};
 
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOutcome, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_user_interface::{CommandDispatcher, DELETE_FILES, RUN_PROGRAMS};
+use rustide_workspace::fixtures::SampleSolutionLoad;
 use serde_json::{Value, json};
 
 use crate::search_shell::{SOLUTION_ROW, SearchShell};
@@ -23,14 +24,36 @@ const PARAMETERS: &[CommandParameter] = &[
     CommandParameter { name: "file", description: "The source file.", kind: ParameterKind::Path, is_required: false },
     CommandParameter { name: "page", description: "The page.", kind: ParameterKind::Text, is_required: false },
     CommandParameter { name: "package", description: "The package.", kind: ParameterKind::Text, is_required: false },
+    CommandParameter { name: "projects", description: "The project files.", kind: ParameterKind::Text, is_required: false },
 ];
 
-/// The commands of other features that the rows run and the shell does not have. That of the Test Explorer is a placeholder of the shell.
-const OF_OTHER_FEATURES: [&str; 7] =
-    ["test.run-all", "test.run", "debug.start", "debug.start-without-debugging", "debug.step-into", "packages.manage", "packages.show-page"];
+/// The commands of other features that the rows run and the shell does not have, or has as a placeholder that a stand-in can replace. That of the Test
+/// Explorer is one of the latter and is left alone.
+const OF_OTHER_FEATURES: [&str; 14] = [
+    "build.build-solution",
+    "build.rebuild-solution",
+    "build.clean-solution",
+    "build.build-project",
+    "build.rebuild-project",
+    "build.clean-project",
+    "build.pack",
+    "test.run-all",
+    "test.run",
+    "debug.start",
+    "debug.start-without-debugging",
+    "debug.step-into",
+    "packages.manage",
+    "packages.show-page",
+];
 
 /// The rows that need another feature.
-const ROWS: [&str; 6] = [
+const ROWS: [&str; 12] = [
+    "solution-explorer.rebuild-solution",
+    "solution-explorer.clean-solution",
+    "solution-explorer.build",
+    "solution-explorer.rebuild",
+    "solution-explorer.clean",
+    "solution-explorer.pack",
     "solution-explorer.run-tests",
     "solution-explorer.show-in-test-explorer",
     "solution-explorer.start-new-instance",
@@ -39,7 +62,8 @@ const ROWS: [&str; 6] = [
     "solution-explorer.update-packages",
 ];
 
-/// The commands that were run, each with the name of the file that it was given, the page or the package.
+/// The commands that were run, each with the name of the file that it was given, the page, the package, or the names of the project files, which it was given
+/// by their full paths.
 type Runs = Rc<RefCell<Vec<(&'static str, Option<String>)>>>;
 
 /// Registers stand-ins for the commands `ids`, which end as `result` says, and returns what they are run with.
@@ -59,7 +83,7 @@ fn register_stand_ins(shell: &SearchShell, ids: &[&'static str], result: &Result
                 Some(Rc::new(move |arguments, _| {
                     let file = arguments.get("project").or_else(|| arguments.get("file")).and_then(|path| Path::new(path).file_name());
                     let other = arguments.get("page").or_else(|| arguments.get("package")).map(str::to_owned);
-                    let named = file.map(|name| name.to_string_lossy().into_owned()).or(other);
+                    let named = file.map(|name| name.to_string_lossy().into_owned()).or(other).or_else(|| arguments.get("projects").map(names_of));
                     recorded.borrow_mut().push((id, named));
                     end.clone()
                 })),
@@ -68,6 +92,84 @@ fn register_stand_ins(shell: &SearchShell, ids: &[&'static str], result: &Result
         assert_eq!(registered.map_err(|error| error.to_string()), Ok(()), "the stand-in for {id} registers");
     }
     runs
+}
+
+/// Returns the file names of the project files that `projects` lists by their full paths, separated by semicolons and sorted. One that is no full path is
+/// marked with a question mark.
+fn names_of(projects: &str) -> String {
+    let mut names: Vec<String> = projects
+        .split(';')
+        .map(|project| {
+            let path = Path::new(project);
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if path.parent().is_some_and(|folder| folder.components().count() > 1) { name.into_owned() } else { format!("{name}?") }
+        })
+        .collect();
+    names.sort();
+    names.join(";")
+}
+
+/// Covers SECTX-045, SECTX-012 and BUILD-003: Build, Rebuild, Clean and Pack of a project name it by its file, whichever project is the current one.
+#[test]
+fn build_when_run_on_a_project_should_build_that_project() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    let runs = register_stand_ins(&shell, &OF_OTHER_FEATURES, &Ok(()));
+    let cases = [
+        ("solution-explorer.build", "build.build-project"),
+        ("solution-explorer.rebuild", "build.rebuild-project"),
+        ("solution-explorer.clean", "build.clean-project"),
+        ("solution-explorer.pack", "build.pack"),
+    ];
+
+    for (row, built) in cases {
+        // Act
+        let outcome = shell.run_on(row, "Sample.Library");
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "case: {row}");
+        assert_eq!(*runs.borrow(), [(built, Some("Sample.Library.csproj".to_owned()))], "case: {row}");
+        runs.borrow_mut().clear();
+    }
+}
+
+/// Covers SECTX-045 and SECTX-010: Rebuild Solution and Clean Solution run the commands of the Build menu, which name no project.
+#[test]
+fn rebuild_solution_when_run_should_rebuild_the_whole_solution() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    let runs = register_stand_ins(&shell, &OF_OTHER_FEATURES, &Ok(()));
+
+    // Act
+    let outcomes = ["solution-explorer.rebuild-solution", "solution-explorer.clean-solution"].map(|row| shell.run_on(row, SOLUTION_ROW));
+
+    // Assert
+    assert_eq!(outcomes, [CommandOutcome::Completed, CommandOutcome::Completed]);
+    assert_eq!(*runs.borrow(), [("build.rebuild-solution", None), ("build.clean-solution", None)]);
+}
+
+/// Covers BUILD-006 and SECTX-029: Build and Rebuild of a solution folder are for all projects in it, at any depth, and a folder without one builds nothing.
+#[test]
+fn build_when_run_on_a_solution_folder_should_build_every_project_in_it() {
+    // Arrange
+    let mut shell = SearchShell::new().expect("the shell can be set up");
+    shell.load = SampleSolutionLoad::with_project_in_folders();
+    shell.open_solution();
+    shell.load.finish_everything();
+    shell.context.run_until_parked();
+    let runs = register_stand_ins(&shell, &OF_OTHER_FEATURES, &Ok(()));
+
+    for (row, built) in [("solution-explorer.build", "build.build-project"), ("solution-explorer.rebuild", "build.rebuild-project")] {
+        // Act
+        let of_the_outer = shell.run_on(row, "outer");
+        let without_projects = shell.run_on(row, "docs");
+
+        // Assert
+        assert_eq!(of_the_outer, CommandOutcome::Completed, "case: {row}");
+        assert!(matches!(&without_projects, CommandOutcome::Failed { message } if message.contains("docs")), "case: {row}: {without_projects:?}");
+        assert_eq!(*runs.borrow(), [(built, Some("Sample.Library.csproj".to_owned()))], "case: {row}");
+        runs.borrow_mut().clear();
+    }
 }
 
 /// Covers SECTX-045 and SECTX-026: the tests of the solution are all, those of a project and of a file are named by its path, and a folder has none.

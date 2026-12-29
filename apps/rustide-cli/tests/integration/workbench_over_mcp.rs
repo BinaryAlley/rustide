@@ -1086,8 +1086,10 @@ fn serve_mcp_when_a_person_has_built_should_let_an_agent_read_what_the_person_se
     assert_eq!(status_bar.get("text"), Some(&json!("Build failed, 1 error")), "status bar: {status_bar}");
     let build_menu = menus.as_array().and_then(|all| all.iter().find(|menu| menu.get("label") == Some(&json!("Build")))).cloned().unwrap_or_default();
     let rows = build_menu.get("rows").cloned().unwrap_or_default();
-    let shown = ["build.build-solution", "build.rebuild-solution"].map(|id| entry_of(&rows, id)).map(|row| row.get("isImplemented").and_then(Value::as_bool));
-    assert_eq!(shown, [Some(true), Some(false)], "the Build menu: {build_menu}");
+    let shown = ["build.build-solution", "build.rebuild-solution", "build.batch-build"]
+        .map(|id| entry_of(&rows, id))
+        .map(|row| row.get("isImplemented").and_then(Value::as_bool));
+    assert_eq!(shown, [Some(true), Some(true), Some(false)], "the Build menu: {build_menu}");
     assert_eq!((was_refused, status_bar_later), (true, status_bar));
 }
 

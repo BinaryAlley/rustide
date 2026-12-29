@@ -11,7 +11,7 @@ use async_channel::{Receiver, Sender};
 use gpui::{App, BackgroundExecutor};
 use parking_lot::Mutex;
 use rustide_host_protocol::{
-    BuildDiagnostic, BuildOutput, BuildOutputNotification, BuildProject, BuildSeverity, BuildStartedNotification, ProjectBuildFinishedNotification,
+    BuildDiagnostic, BuildOutput, BuildOutputNotification, BuildProject, BuildSeverity, BuildStartedNotification, BuildTask, ProjectBuildFinishedNotification,
     ProjectBuildOutcome, ProjectNumber,
 };
 use rustide_platform::plain_path_on_disk;
@@ -113,6 +113,18 @@ impl BuildReporter {
         self.entries.publish();
     }
 
+    /// Takes away the entries that the last restore added for `projects`, because a build of these is about to say itself what they lack. The others stay
+    /// (BUILD-015).
+    pub(crate) fn forget_restore_of(&mut self, projects: &[PathBuf]) {
+        self.entries.begin_run_without_number();
+        for project in projects {
+            if self.restored_projects.remove(project) {
+                self.entries.finish_project(project, EarlierEntries::Remove);
+            }
+        }
+        self.entries.publish();
+    }
+
     /// Takes away what the build of `record` still wrote after its solution was closed, and ends its turn.
     pub(crate) fn withdraw(&mut self, record: &BuildRecord) {
         if let Some(withdrawn) = self.record.take_if(|current| current.number() == record.number()) {
@@ -125,7 +137,7 @@ impl BuildReporter {
         if self.has_turn(record) && record.start(started) {
             let solution = project_name(&record.solution_path().to_string_lossy());
             let line = match record.kind() {
-                WorkKind::Build => build_started(&solution, started),
+                WorkKind::Build => build_started(record.job(), &solution, started),
                 WorkKind::Restore => restore_started(&solution),
             };
             self.write(line, None, OutputLineKind::BuildMessage);
@@ -136,7 +148,7 @@ impl BuildReporter {
     pub(crate) fn start_project(&mut self, record: &BuildRecord, project: &BuildProject) {
         if self.has_turn(record) && record.start_project(project) {
             self.note_project(project);
-            self.write(project_started(project), Some(project.number), OutputLineKind::BuildMessage);
+            self.write(project_started(record.job(), project), Some(project.number), OutputLineKind::BuildMessage);
         }
     }
 
@@ -150,7 +162,9 @@ impl BuildReporter {
             self.write(line, Some(finished.project.number), OutputLineKind::BuildMessage);
         }
         if !matches!(finished.outcome, ProjectBuildOutcome::Skipped { .. }) {
-            let earlier = if finished.is_compiled { EarlierEntries::Remove } else { EarlierEntries::KeepWarnings };
+            // What was found in files that are gone does not hold any more.
+            let is_looked_at_again = finished.is_compiled || record.job().task() == BuildTask::Clean;
+            let earlier = if is_looked_at_again { EarlierEntries::Remove } else { EarlierEntries::KeepWarnings };
             self.entries.finish_project(&PathBuf::from(&finished.project.path), earlier);
             self.publish_soon();
         }
@@ -209,7 +223,7 @@ impl BuildReporter {
         let ended = record.outcome(&actual_ending);
         if self.has_turn(record) {
             let line = match record.kind() {
-                WorkKind::Build => build_ended(&ended),
+                WorkKind::Build => build_ended(record.job().task(), &ended),
                 WorkKind::Restore => restore_ended(&ended),
             };
             self.write(line, None, kind_of_end(ended.state));

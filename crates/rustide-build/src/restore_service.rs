@@ -40,6 +40,7 @@ use crate::{
     restore_need::{RestoreNeed, restore_need},
     restore_options::DOWNLOAD_MISSING,
     restore_turns::RestoreTurns,
+    restored_by_build::RestoredByBuild,
     restored_packages::{RestoredPackages, projects_to_restore, unread_projects},
 };
 
@@ -758,9 +759,17 @@ impl RestoreService {
         context.background_spawn(async move { reporter.lock().forget_restore() }).detach();
     }
 
-    /// Takes note that the build has ended in `state`. If `has_restored` says that it could restore packages, Rustide looks whether some came, and does not
-    /// restore by itself afterwards: what is missing still could not be restored. What was remembered while it ran follows (RESTORE-045).
-    pub(crate) fn build_ended(&mut self, has_restored: bool, state: BuildState, context: &mut Context<'_, Self>) {
+    /// Takes away the errors that the last restore found in `projects`, because the build of these that begins now restores them itself. A restore that was
+    /// remembered is for the whole solution, so it still follows (RESTORE-045).
+    pub(crate) fn build_restores_projects(&self, projects: Vec<PathBuf>, context: &Context<'_, Self>) {
+        let reporter = Arc::clone(&self.reporter);
+        context.background_spawn(async move { reporter.lock().forget_restore_of(&projects) }).detach();
+    }
+
+    /// Takes note that the build has ended in `state`. If `restored` says that it could restore packages, Rustide looks whether some came. After one that
+    /// could restore those of the whole solution it does not restore by itself: what is missing still could not be restored. What was remembered while it
+    /// ran follows (RESTORE-045).
+    pub(crate) fn build_ended(&mut self, restored: RestoredByBuild, state: BuildState, context: &mut Context<'_, Self>) {
         let Some(started_at) = self.build_start.take() else { return };
         let in_build = mem::take(&mut self.in_build);
         if state == BuildState::Cancelled {
@@ -771,13 +780,17 @@ impl RestoreService {
         }
         self.give_turn(context);
         context.notify();
-        let Some(session) = self.solution.read(context).session().cloned().filter(|_| has_restored) else {
+        let Some(session) = self.solution.read(context).session().cloned().filter(|_| restored != RestoredByBuild::Nothing) else {
             self.look_when_ready(context);
             return;
         };
         let was_missing = mem::take(&mut self.is_missing);
         // The build may have restored before the change.
-        self.look = if mem::take(&mut self.is_changed_in_build) { Look::Due } else { Look::Done };
+        if mem::take(&mut self.is_changed_in_build) {
+            self.look = Look::Due;
+        } else if restored == RestoredByBuild::Solution {
+            self.look = Look::Done;
+        }
         let looking = context.background_spawn(async move {
             let projects = projects_to_restore(&session);
             let is_missing = restore_need(&projects).is_some();

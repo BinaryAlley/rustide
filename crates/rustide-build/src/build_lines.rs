@@ -1,20 +1,34 @@
 //! The lines that Rustide adds to the output of a build (BUILD-045, OUTPUT-044).
 
-use rustide_host_protocol::{BuildProject, BuildStartedNotification, ProjectBuildOutcome, SkipReason};
+use std::path::Path;
 
-use crate::{build_state::BuildState, ended_build::EndedBuild, project_record::project_name};
+use rustide_host_protocol::{BuildProject, BuildStartedNotification, BuildTask, ProjectBuildOutcome, SkipReason};
 
-/// Returns the line that says that the build of the solution `solution_name` started.
-pub(crate) fn build_started(solution_name: &str, started: &BuildStartedNotification) -> String {
+use crate::{
+    build_job::BuildJob,
+    build_state::BuildState,
+    build_task_words::{task_name, task_progress},
+    ended_build::EndedBuild,
+    project_record::project_name,
+};
+
+/// Returns the line that says that `job` started, a build of the solution `solution_name` or of projects in it.
+pub(crate) fn build_started(job: &BuildJob, solution_name: &str, started: &BuildStartedNotification) -> String {
     // The time of day without the fractions and the offset from UTC that can follow it.
     let time = started.started_at.split_once('T').and_then(|(_, time)| time.get(..8)).unwrap_or(&started.started_at);
-    format!("Building solution {solution_name}{} at {time}", parenthesized(&[Some(&started.configuration), Some(&started.platform)]))
+    let what = match job.project_paths() {
+        None => format!("solution {solution_name}"),
+        Some([project]) => format!("project {}", project_name(&project.to_string_lossy())),
+        Some(projects) => format!("{} projects", projects.len()),
+    };
+    format!("{} {what}{} at {time}", task_progress(job.task()), parenthesized(&[Some(&started.configuration), Some(&started.platform)]))
 }
 
-/// Returns the line that says that `project` started. The output puts the project's number before it.
-pub(crate) fn project_started(project: &BuildProject) -> String {
+/// Returns the line that says that `project` started, which `job` covers. The output puts the project's number before it.
+pub(crate) fn project_started(job: &BuildJob, project: &BuildProject) -> String {
     let settings = parenthesized(&[project.configuration.as_deref(), project.platform.as_deref()]);
-    format!(" --- {}: building{settings}", project_name(&project.path))
+    let doing = task_progress(job.task_for(Path::new(&project.path))).to_lowercase();
+    format!(" --- {}: {doing}{settings}", project_name(&project.path))
 }
 
 /// Returns the line that says that `project` ended with `outcome`, or `None` when the tools have said it. The output puts the project's number before it.
@@ -36,12 +50,13 @@ pub(crate) fn lines_left_out(count: u64) -> String {
     format!("--- {count} {lines} left out here, because the build wrote faster than Rustide could read ---")
 }
 
-/// Returns the line that says how the build ended.
-pub(crate) fn build_ended(ended: &EndedBuild) -> String {
+/// Returns the line that says how a build that did `task` ended.
+pub(crate) fn build_ended(task: BuildTask, ended: &EndedBuild) -> String {
     let what = if ended.state == BuildState::Cancelled { "cancelled after" } else { "finished in" };
     let projects = ended.projects;
     format!(
-        "=== Build {what} {:.1} seconds: {} succeeded, {} failed, {} up to date, {} skipped ===",
+        "=== {} {what} {:.1} seconds: {} succeeded, {} failed, {} up to date, {} skipped ===",
+        task_name(task),
         ended.duration.as_secs_f64(),
         projects.succeeded,
         projects.failed,

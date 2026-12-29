@@ -2,11 +2,15 @@
 
 use std::time::Duration;
 
+use rustide_host_protocol::BuildTask;
+
 use crate::{build_state::BuildState, ended_build::ProjectCounts};
 
 /// What the status bar shows of a build at one moment (BUILD-053, BUILD-054).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShownBuild {
+    /// What it does.
+    pub(crate) task: BuildTask,
     /// What has become of it.
     pub(crate) state: BuildState,
     /// How long it took, or runs already.

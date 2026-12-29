@@ -1,12 +1,15 @@
-//! The rows of the context menus that other features carry out: running the tests of a node, starting its project and updating its packages. Each runs the
-//! command of that feature with the file of the node, and is dimmed while no such feature is installed (SECTX-045).
+//! The rows of the context menus that other features carry out: building the projects of a node, running its tests, starting its project and updating its
+//! packages. Each runs the command of that feature with the file of the node, and is dimmed while no such feature is installed (SECTX-045).
 
-use std::{path::Path, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{App, Entity};
-use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, PermissionNeed};
+use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, PermissionNeed, list_argument_item};
 use rustide_user_interface::{CommandDispatcher, MANAGE_PACKAGES, RUN_PROGRAMS};
-use rustide_workspace::{DependencyGroupKind, NodeKey, NodeKind};
+use rustide_workspace::{DependencyGroupKind, NodeId, NodeKey, NodeKind, SolutionTree};
 
 use crate::{
     SolutionExplorer,
@@ -14,6 +17,18 @@ use crate::{
     solution_explorer::no_selection,
 };
 
+/// The solution's menu: Rebuild Solution (SECTX-045).
+const REBUILD_SOLUTION: CommandId = CommandId::new("solution-explorer.rebuild-solution");
+/// The solution's menu: Clean Solution (SECTX-045).
+const CLEAN_SOLUTION: CommandId = CommandId::new("solution-explorer.clean-solution");
+/// The menus of projects and of solution folders: Build (SECTX-012, SECTX-029).
+const BUILD: CommandId = CommandId::new("solution-explorer.build");
+/// The menus of projects and of solution folders: Rebuild (SECTX-012, SECTX-029).
+const REBUILD: CommandId = CommandId::new("solution-explorer.rebuild");
+/// A project's menu: Clean (SECTX-012).
+const CLEAN: CommandId = CommandId::new("solution-explorer.clean");
+/// A project's menu: Pack (SECTX-012).
+const PACK: CommandId = CommandId::new("solution-explorer.pack");
 /// The menus of the solution, of projects and of C# files: Run Tests (SECTX-026).
 const RUN_TESTS: CommandId = CommandId::new("solution-explorer.run-tests");
 /// A project's menu: Show in Test Explorer (SECTX-026).
@@ -29,6 +44,20 @@ const UPDATE_PACKAGES: CommandId = CommandId::new("solution-explorer.update-pack
 /// The menu of a reference to a project: Navigate to Project (SECTX-033).
 const NAVIGATE_TO_PROJECT: CommandId = CommandId::new("solution-explorer.navigate-to-project");
 
+/// Builds the solution. The feature that builds brings it, and the next six. It can be used whenever something can be built.
+const BUILD_THE_SOLUTION: CommandId = CommandId::new("build.build-solution");
+/// Builds the solution from scratch.
+const REBUILD_THE_SOLUTION: CommandId = CommandId::new("build.rebuild-solution");
+/// Deletes what earlier builds of the solution produced.
+const CLEAN_THE_SOLUTION: CommandId = CommandId::new("build.clean-solution");
+/// Builds the projects that it is given.
+const BUILD_PROJECTS: CommandId = CommandId::new("build.build-project");
+/// Builds the projects that it is given from scratch.
+const REBUILD_PROJECTS: CommandId = CommandId::new("build.rebuild-project");
+/// Deletes what earlier builds of the projects that it is given produced.
+const CLEAN_PROJECTS: CommandId = CommandId::new("build.clean-project");
+/// Makes NuGet packages of the projects that it is given.
+const PACK_PROJECTS: CommandId = CommandId::new("build.pack");
 /// Runs all tests. The feature with the tests brings it, and the next three.
 const RUN_ALL_TESTS: CommandId = CommandId::new("test.run-all");
 /// Runs the tests of the project or the file that it is given.
@@ -64,7 +93,37 @@ struct ForwardedCommand {
 }
 
 /// The rows, top to bottom as the menus have them.
-const FORWARDED: [ForwardedCommand; 7] = [
+const FORWARDED: [ForwardedCommand; 13] = [
+    ForwardedCommand {
+        command: Command::new(REBUILD_SOLUTION, "Rebuild Solution").with_agent_access(RUNS_PROGRAMS),
+        needs: Some(BUILD_THE_SOLUTION),
+        run: |_, _, app| forward(REBUILD_THE_SOLUTION, &CommandArguments::default(), app),
+    },
+    ForwardedCommand {
+        command: Command::new(CLEAN_SOLUTION, "Clean Solution").with_agent_access(RUNS_PROGRAMS),
+        needs: Some(BUILD_THE_SOLUTION),
+        run: |_, _, app| forward(CLEAN_THE_SOLUTION, &CommandArguments::default(), app),
+    },
+    ForwardedCommand {
+        command: Command::new(BUILD, "Build").with_icon("build").with_agent_access(RUNS_PROGRAMS),
+        needs: Some(BUILD_THE_SOLUTION),
+        run: |explorer, arguments, app| build_projects(explorer, BUILD_PROJECTS, arguments, app),
+    },
+    ForwardedCommand {
+        command: Command::new(REBUILD, "Rebuild").with_agent_access(RUNS_PROGRAMS),
+        needs: Some(BUILD_THE_SOLUTION),
+        run: |explorer, arguments, app| build_projects(explorer, REBUILD_PROJECTS, arguments, app),
+    },
+    ForwardedCommand {
+        command: Command::new(CLEAN, "Clean").with_agent_access(RUNS_PROGRAMS),
+        needs: Some(BUILD_THE_SOLUTION),
+        run: |explorer, arguments, app| build_projects(explorer, CLEAN_PROJECTS, arguments, app),
+    },
+    ForwardedCommand {
+        command: Command::new(PACK, "Pack").with_agent_access(RUNS_PROGRAMS),
+        needs: Some(BUILD_THE_SOLUTION),
+        run: |explorer, arguments, app| build_projects(explorer, PACK_PROJECTS, arguments, app),
+    },
     ForwardedCommand {
         command: Command::new(RUN_TESTS, "Run Tests").with_icon("run-tests").with_agent_access(RUNS_PROGRAMS),
         needs: Some(RUN_ALL_TESTS),
@@ -99,7 +158,7 @@ const FORWARDED: [ForwardedCommand; 7] = [
 ];
 
 /// Returns the commands of the rows.
-pub(crate) fn forwarded_commands() -> [Command; 7] {
+pub(crate) fn forwarded_commands() -> [Command; 13] {
     FORWARDED.map(|forwarded| forwarded.command.with_parameters(OPTIONAL_NODE_PARAMETERS))
 }
 
@@ -123,6 +182,41 @@ fn forward(id: CommandId, arguments: &CommandArguments, app: &mut App) -> Result
         CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
         CommandOutcome::Unknown => Err(format!("nothing is installed that has the command {id}", id = id.as_str())),
     }
+}
+
+/// Runs the command `id`, which builds in one way or another, for the project of the node, or for all projects in it when it is a solution folder (BUILD-006).
+fn build_projects(explorer: &Entity<SolutionExplorer>, id: CommandId, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
+    let shown = explorer.read(app);
+    let node_id = shown.node_or_selected(arguments.get("node"))?;
+    let tree = shown.shown_tree().ok_or_else(no_selection)?;
+    let node = tree.node(node_id).ok_or_else(no_selection)?;
+    let projects =
+        if node.kind() == NodeKind::SolutionFolder { projects_in(tree.solution_tree(), node_id) } else { vec![shown.project_at(arguments.get("node"))?] };
+    if projects.is_empty() {
+        return Err(format!("There is no project in {}.", node.text()));
+    }
+    let named: Option<Vec<String>> = projects.iter().map(|path| list_argument_item(&path.to_string_lossy())).collect();
+    let named = named.ok_or_else(|| "The path of a project has both a semicolon and a double quote, so it cannot be named among others.".to_owned())?;
+    forward(id, &CommandArguments::default().with("projects", named.join(";")), app)
+}
+
+/// Returns the files of the projects in the solution folder `folder` of `tree` and in those below it, loaded or not. The files of a folder, of which there can
+/// be many, come after its folders and projects, so none of them is looked at but the first.
+fn projects_in(tree: &SolutionTree, folder: NodeId) -> Vec<PathBuf> {
+    let mut projects = Vec::new();
+    let mut waiting = vec![folder];
+    while let Some(node) = waiting.pop().and_then(|node_id| tree.node(node_id)) {
+        for (child_id, child) in node.children().iter().filter_map(|child_id| tree.node(*child_id).map(|child| (*child_id, child))) {
+            if matches!(child.kind(), NodeKind::Project(_) | NodeKind::FailedProject) {
+                projects.extend(child.path().cloned());
+            } else if child.kind() == NodeKind::SolutionFolder {
+                waiting.push(child_id);
+            } else {
+                break;
+            }
+        }
+    }
+    projects
 }
 
 /// Runs the tests of the node: all of the solution, or those of the project or of the file.

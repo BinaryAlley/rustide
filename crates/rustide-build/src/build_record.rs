@@ -12,13 +12,15 @@ use std::{
 
 use async_channel::Sender;
 use parking_lot::Mutex;
-use rustide_host_protocol::{BuildOutcome, BuildProject, BuildSeverity, BuildStartedNotification, ProjectBuildFinishedNotification, ProjectNumber};
+use rustide_host_protocol::{BuildOutcome, BuildProject, BuildSeverity, BuildStartedNotification, BuildTask, ProjectBuildFinishedNotification, ProjectNumber};
 use rustide_user_interface::{FileAccess, FileSentences, StatePart};
 use serde_json::{Value, json};
 
 use crate::{
     build_ending::BuildEnding,
+    build_job::BuildJob,
     build_state::BuildState,
+    build_task_words::task_word,
     ended_build::{EndedBuild, ProjectCounts},
     failed_project::FailedProject,
     project_record::{ProjectRecord, ProjectResult, project_name},
@@ -34,6 +36,8 @@ use crate::{
 pub(crate) struct BuildRecord {
     /// Whether it is a build or a restore.
     kind: WorkKind,
+    /// What the build does, and with which projects.
+    job: BuildJob,
     /// The number of the build.
     number: u64,
     /// The solution that is built.
@@ -77,7 +81,7 @@ struct RecordContent {
 }
 
 impl BuildRecord {
-    /// Creates the record of the build `number` of the solution at `solution_path`, which begins now and tells `changes` when something changes.
+    /// Creates the record of the build `number` of the whole solution at `solution_path`, which begins now and tells `changes` when something changes.
     pub(crate) fn new(number: u64, solution_path: PathBuf, changes: Sender<()>) -> Self {
         let content = RecordContent {
             state: BuildState::Running,
@@ -94,6 +98,7 @@ impl BuildRecord {
         };
         Self {
             kind: WorkKind::Build,
+            job: BuildJob::default(),
             number,
             solution_path,
             begun: Instant::now(),
@@ -108,6 +113,18 @@ impl BuildRecord {
     pub(crate) fn waiting(mut self) -> Self {
         self.content.get_mut().state = BuildState::Waiting;
         self
+    }
+
+    /// Makes it the record of a build that does `job`.
+    #[must_use]
+    pub(crate) fn doing(mut self, job: BuildJob) -> Self {
+        self.job = job;
+        self
+    }
+
+    /// Returns what the build does, and with which projects.
+    pub(crate) const fn job(&self) -> &BuildJob {
+        &self.job
     }
 
     /// Makes it the record of a restore of the packages.
@@ -302,12 +319,13 @@ impl BuildRecord {
 
     /// Ends the build as `ended` says. From now on it counts as ended, so everything else about it has to be readable already. The projects that it built
     /// again are listed here, once and by the thread that listens to the build, so that telling the other features of them is no work for the user
-    /// interface thread.
+    /// interface thread. Cleaning builds none (BUILD-076).
     pub(crate) fn finish(&self, ended: &EndedBuild) {
         self.change(|content| {
             let unfinished = if ended.state == BuildState::Cancelled { ProjectResult::Skipped } else { ProjectResult::Failed };
             content.projects.iter_mut().for_each(|project| project.end(unfinished));
-            let rebuilt = content.projects.iter().filter(|project| project.result == ProjectResult::Succeeded);
+            let is_building = self.job.task() != BuildTask::Clean;
+            let rebuilt = content.projects.iter().filter(|project| is_building && project.result == ProjectResult::Succeeded);
             content.rebuilt_project_paths = rebuilt.map(|project| PathBuf::from(&project.project.path)).collect();
             content.state = ended.state;
             content.duration = Some(ended.duration);
@@ -333,6 +351,7 @@ impl BuildRecord {
     pub(crate) fn shown_build(&self) -> ShownBuild {
         let content = self.content.lock();
         ShownBuild {
+            task: self.job.task(),
             state: content.state,
             duration: content.duration.unwrap_or_else(|| self.begun.elapsed()),
             project_count: content.project_count(),
@@ -349,8 +368,8 @@ impl BuildRecord {
         let started = content.started.as_ref();
         json!({
             "number": self.number,
-            "kind": "build",
-            "scope": "solution",
+            "kind": task_word(self.job.task()),
+            "scope": self.job.project_paths().map_or_else(|| json!("solution"), |paths| paths.iter().map(|path| path.to_string_lossy()).collect()),
             "configuration": started.map(|known| &known.configuration),
             "platform": started.map(|known| &known.platform),
             "state": content.state.name(),
@@ -371,7 +390,8 @@ impl BuildRecord {
     /// Returns the build as the state `build.status` lists the last ones, or `None` while it runs.
     pub(crate) fn to_summary_json(&self) -> Option<Value> {
         let content = self.content.lock();
-        let summary = json!({ "number": self.number, "kind": "build", "state": content.state.name(), "durationMilliseconds": self.milliseconds(&content) });
+        let kind = task_word(self.job.task());
+        let summary = json!({ "number": self.number, "kind": kind, "state": content.state.name(), "durationMilliseconds": self.milliseconds(&content) });
         (!content.state.is_running()).then_some(summary)
     }
 

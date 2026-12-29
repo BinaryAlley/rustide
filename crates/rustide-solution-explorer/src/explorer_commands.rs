@@ -305,7 +305,7 @@ const FOCUSED_SHORTCUTS: [&str; 11] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 54] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -313,8 +313,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
     ("solution-explorer.refresh", "Refresh", None, Some("refresh")),
     ("solution-explorer.add-custom-file-nesting", "Add Custom Settings...", None, Some("plus")),
     ("solution-explorer.search-within-file-contents", "Search within file contents", None, None),
-    ("solution-explorer.rebuild-solution", "Rebuild Solution", None, None),
-    ("solution-explorer.clean-solution", "Clean Solution", None, None),
     ("solution-explorer.batch-build", "Batch Build...", None, None),
     ("solution-explorer.manage-packages-for-solution", "Manage NuGet Packages for Solution...", None, Some("packages")),
     ("solution-explorer.debug-tests", "Debug Tests", None, Some("debug-tests")),
@@ -327,9 +325,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
     ("solution-explorer.open-in-terminal", "Open in Terminal", None, Some("terminal")),
     ("solution-explorer.save-as-solution-filter", "Save As Solution Filter", None, None),
     ("solution-explorer.hide-unloaded-projects", "Hide Unloaded Projects", None, None),
-    ("solution-explorer.build", "Build", None, Some("build")),
-    ("solution-explorer.rebuild", "Rebuild", None, None),
-    ("solution-explorer.clean", "Clean", None, None),
     ("solution-explorer.scope-to-this", "Scope to This", None, None),
     ("solution-explorer.cut", "Cut", Some("Ctrl+X"), Some("cut")),
     ("solution-explorer.copy", "Copy", Some("Ctrl+C"), Some("copy")),
@@ -339,7 +334,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
     ("solution-explorer.unload-project", "Unload Project", None, None),
     ("solution-explorer.hide-folder", "Hide Folder", None, None),
     ("solution-explorer.unhide-folders", "Unhide Folders", None, Some("unhide")),
-    ("solution-explorer.pack", "Pack", None, None),
     ("solution-explorer.publish", "Publish...", None, Some("publish")),
     ("solution-explorer.manage-user-secrets", "Manage User Secrets", None, None),
     ("solution-explorer.remove-unused-references", "Remove Unused References...", None, None),
@@ -577,16 +571,9 @@ pub(crate) const fn restore_packages_placeholder() -> Command {
 /// Returns what agents need for the command `id` (ADR 0006).
 fn agent_access(id: &str) -> AgentAccess {
     match id {
-        "solution-explorer.build"
-        | "solution-explorer.rebuild"
-        | "solution-explorer.clean"
-        | "solution-explorer.rebuild-solution"
-        | "solution-explorer.clean-solution"
-        | "solution-explorer.batch-build"
-        | "solution-explorer.pack"
-        | "solution-explorer.debug-tests"
-        | "solution-explorer.open-in-terminal"
-        | "solution-explorer.view-in-browser" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
+        "solution-explorer.batch-build" | "solution-explorer.debug-tests" | "solution-explorer.open-in-terminal" | "solution-explorer.view-in-browser" => {
+            AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)])
+        }
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
         "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
         "solution-explorer.rename-in-solution" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),

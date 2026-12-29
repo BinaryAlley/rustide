@@ -3,11 +3,11 @@
 use std::num::NonZeroU32;
 
 use crate::{
-    BuildOutputTakenNotification, BuildSolutionRequest, BuildTask, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
-    CompletionRequest, CompletionTrigger, CountReferencesRequest, CreateProjectRequest, DescribeSymbolRequest, DocumentChange, DocumentChangedNotification,
-    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, HighlightSymbolRequest, ListProjectKindsRequest, MessageFromHost,
-    MessageToHost, OpenWorkspaceRequest, RequestId, RestoreChoice, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest,
-    SymbolRelation, Utf16Offset, WorkspaceClosedNotification,
+    BuildOutputTakenNotification, BuildSolutionRequest, BuildTask, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest,
+    CompletionDescriptionRequest, CompletionRequest, CompletionTrigger, CountReferencesRequest, CreateProjectRequest, DescribeSymbolRequest, DocumentChange,
+    DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, HighlightSymbolRequest,
+    ListProjectKindsRequest, MessageFromHost, MessageToHost, OpenWorkspaceRequest, RequestId, RestoreChoice, SourceFilesAddedNotification,
+    SourceFilesChangedNotification, SymbolLocationRequest, SymbolRelation, Utf16Offset, WorkspaceClosedNotification,
 };
 
 #[test]
