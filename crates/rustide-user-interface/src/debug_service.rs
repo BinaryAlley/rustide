@@ -47,6 +47,10 @@ const KNOWN_OUTCOME_LIMIT: usize = 100;
 /// Tells how much processor time the process with a number has used, or `None` when that is not known. It is asked away from the user interface thread.
 pub type ProcessorClock = Arc<dyn Fn(u32) -> Option<Duration> + Send + Sync>;
 
+/// Why the commands that let go of a debugged program are not implemented yet, as whoever runs one is told. A debugger can let go of a program that it was
+/// attached to, but Rustide only starts programs (DEBUGRUN-161).
+pub const DETACHING_OBSTACLE: &str = "The debugger ends a program that it has started when it lets go of it, so the program would not run on.";
+
 /// The application's debug service.
 struct MainDebug(Entity<DebugService>);
 
@@ -67,7 +71,8 @@ impl Global for MainDebug {}
 ///   one, and everything here that speaks of the program means that one, so a feature that shows something of the session has nothing to do for the others.
 ///   When another program becomes the current one, the number of the pause changes and the observers are told, and what follows the program in time is told the
 ///   end of the one and the beginning of the other. [`DebugService::programs`] lists all; [`DebugService::choose_program`], [`DebugService::detach_program`]
-///   and [`DebugService::terminate_program`] do something with one of them. Commands and breakpoints are for all (DEBUGRUN-154 to DEBUGRUN-157).
+///   and [`DebugService::terminate_program`] do something with one of them. Commands and breakpoints are for all (DEBUGRUN-154 to DEBUGRUN-157). No command
+///   detaches yet, because the debugger ends a program that it has started when it lets go of it ([`DETACHING_OBSTACLE`]).
 /// - [`DebugService::resume`], [`DebugService::pause`], [`DebugService::step`] and [`DebugService::stop`] ask the debugger and return at once. Each fails with
 ///   the state of the session when the session is not in a state for it, and changes nothing then. The state tells what came of a request: it never says that
 ///   the program runs or is paused before the debugger said so (rule 30). What the debugger refuses is told in the status bar.

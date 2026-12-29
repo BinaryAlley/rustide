@@ -458,7 +458,7 @@ pub use copy_badge::copy_badge;
 pub use corner_box::CornerBox;
 pub use debug_phase::DebugPhase;
 pub use debug_progress::DebugProgress;
-pub use debug_service::{DebugService, ProcessorClock};
+pub use debug_service::{DETACHING_OBSTACLE, DebugService, ProcessorClock};
 pub use debug_start::{DebugStart, DebuggerStarter};
 pub use debugged_expression::DebuggedExpression;
 pub use debugged_module::DebuggedModule;

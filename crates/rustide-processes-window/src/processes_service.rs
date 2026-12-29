@@ -15,7 +15,7 @@ use crate::{
 const NOTHING_SELECTED: &str = "No process is selected.";
 
 /// What a command asks of the debugging session for the program with the given process.
-pub(crate) type ProgramRequest = fn(&mut DebugService, u32, &mut Context<'_, DebugService>) -> Result<(), DebugServiceError>;
+type ProgramRequest = fn(&mut DebugService, u32, &mut Context<'_, DebugService>) -> Result<(), DebugServiceError>;
 
 /// The debugged programs, the rows for them and those that are selected. Which program is the current one belongs to the [`DebugService`].
 #[derive(Debug)]

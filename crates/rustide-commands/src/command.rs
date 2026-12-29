@@ -35,6 +35,9 @@ pub struct Command {
     pub icon: Option<&'static str>,
     /// Whether the command does something yet.
     pub availability: CommandAvailability,
+    /// A sentence that says why the command does nothing yet, which whoever runs it is told. `None` for a command that works, and for one that nobody has
+    /// built yet without a cause worth telling.
+    pub obstacle: Option<&'static str>,
     /// Whether AI agents may run the command. People always may.
     pub agent_access: AgentAccess,
     /// Sentences that tell an agent where it reads how the command's work ended, for a command whose work goes on after it has returned
@@ -58,6 +61,7 @@ impl Command {
             feature_parameters: &[],
             icon: None,
             availability: CommandAvailability::Available,
+            obstacle: None,
             agent_access: AgentAccess::Harmless,
             result_note: None,
         }
@@ -169,6 +173,13 @@ impl Command {
     #[must_use]
     pub const fn not_implemented(mut self) -> Self {
         self.availability = CommandAvailability::NotImplemented;
+        self
+    }
+
+    /// Returns the command that tells whoever runs it with the sentence `obstacle` why it does nothing yet, for one that is [`Command::not_implemented`].
+    #[must_use]
+    pub const fn with_obstacle(mut self, obstacle: &'static str) -> Self {
+        self.obstacle = Some(obstacle);
         self
     }
 

@@ -201,7 +201,7 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
     CommandDispatcher::set_enablement(app, BREAK_ALL, Rc::new(DebugService::can_pause));
     CommandDispatcher::set_run_check(app, BREAK_ALL, Rc::new(|checked_app| check_has_work(checked_app, BREAK_ALL, DebugService::can_pause(checked_app))));
     register_program_commands(app)?;
-    register_commands_for_all(app, starts)?;
+    register_commands_for_all(app)?;
     CommandDispatcher::set_enablement(app, STOP_DEBUGGING, Rc::new(DebugService::can_stop));
     CommandDispatcher::set_run_check(
         app,

@@ -1,19 +1,18 @@
 //! The commands about one of several debugged programs: choosing it, letting go of it and ending it (DEBUGRUN-163), and those that let go of all of them and
-//! end all of them (DEBUGRUN-166).
+//! end all of them (DEBUGRUN-166). Those that let go of programs do nothing yet and say why (DEBUGRUN-161).
 
 use std::rc::Rc;
 
-use gpui::{App, Context, Entity};
+use gpui::{App, Context};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandParameter, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, DebugService, DebugServiceError, RegistrationError};
+use rustide_user_interface::{CommandDispatcher, DETACHING_OBSTACLE, DebugService, DebugServiceError, RegistrationError};
 
 use crate::{
     build_menu::RUNS_PROGRAMS,
     session_commands::{ask_session, check_has_work},
-    start_service::StartService,
 };
 
-/// Lets go of every debugged program, which run on by themselves (DEBUGRUN-166).
+/// Lets go of every debugged program, which run on by themselves (DEBUGRUN-166). It does nothing yet.
 pub(crate) const DETACH_ALL: CommandId = CommandId::new("debug.detach-all");
 
 /// Ends every debugged program (DEBUGRUN-166).
@@ -22,7 +21,7 @@ pub(crate) const TERMINATE_ALL: CommandId = CommandId::new("debug.terminate-all"
 /// Makes a debugged program the current one (DEBUGRUN-153).
 const CHOOSE_PROGRAM: CommandId = CommandId::new("debug.choose-program");
 
-/// Lets go of a debugged program, which runs on by itself (DEBUGRUN-161).
+/// Lets go of a debugged program, which runs on by itself (DEBUGRUN-161). It does nothing yet.
 const DETACH_PROGRAM: CommandId = CommandId::new("debug.detach-program");
 
 /// Ends a debugged program (DEBUGRUN-161).
@@ -49,15 +48,14 @@ fn process_argument(arguments: &CommandArguments) -> Result<u32, String> {
     text.parse::<u32>().map_err(|_| format!("processId must be the number of a process, as the state debug.programs lists it, not \"{text}\"."))
 }
 
-/// Adds the commands to `app`. They can run while there is a session.
+/// Adds the commands to `app`. Those that are implemented can run while there is a session.
 ///
 /// # Errors
 ///
 /// Returns a [`RegistrationError`] when one of them is registered already.
 pub(crate) fn register_program_commands(app: &mut App) -> Result<(), RegistrationError> {
-    let commands: [(Command, ProgramRequest); 3] = [
+    let commands: [(Command, ProgramRequest); 2] = [
         (Command::new(CHOOSE_PROGRAM, "Switch To Process"), DebugService::choose_program),
-        (Command::new(DETACH_PROGRAM, "Detach Process").with_agent_access(RUNS_PROGRAMS), DebugService::detach_program),
         (Command::new(TERMINATE_PROGRAM, "Terminate Process").with_agent_access(RUNS_PROGRAMS), DebugService::terminate_program),
     ];
     for (command, ask) in commands {
@@ -71,33 +69,22 @@ pub(crate) fn register_program_commands(app: &mut App) -> Result<(), Registratio
         CommandDispatcher::set_enablement(app, id, Rc::new(|enabled_app| DebugService::phase(enabled_app).is_session()));
         CommandDispatcher::set_run_check(app, id, Rc::new(move |checked_app| check_has_work(checked_app, id, DebugService::phase(checked_app).is_session())));
     }
+    let detaching = Command::new(DETACH_PROGRAM, "Detach Process").with_agent_access(RUNS_PROGRAMS).with_parameters(PROCESS_PARAMETERS);
+    CommandDispatcher::register(app, detaching.not_implemented().with_obstacle(DETACHING_OBSTACLE), None)?;
     Ok(())
 }
 
-/// Adds Detach All and Terminate All to `app` (DEBUGRUN-166). They can run while there is a session; Detach All only once `starts` has started every program,
-/// because the debugger cannot let go of one that it has not started.
+/// Adds Detach All, which does nothing yet, and Terminate All, which can run while there is a session, to `app` (DEBUGRUN-166).
 ///
 /// # Errors
 ///
 /// Returns a [`RegistrationError`] when one of them is registered already.
-pub(crate) fn register_commands_for_all(app: &mut App, starts: &Entity<StartService>) -> Result<(), RegistrationError> {
+pub(crate) fn register_commands_for_all(app: &mut App) -> Result<(), RegistrationError> {
     let detaching = Command::new(DETACH_ALL, "Detach All").with_icon("detach-all").with_agent_access(RUNS_PROGRAMS);
-    CommandDispatcher::register(app, detaching, Some(Rc::new(|_, handler_app| ask_session(handler_app, DETACH_ALL, DebugService::detach_all))))?;
+    CommandDispatcher::register(app, detaching.not_implemented().with_obstacle(DETACHING_OBSTACLE), None)?;
     let terminating = Command::new(TERMINATE_ALL, "Terminate All").with_agent_access(RUNS_PROGRAMS);
     CommandDispatcher::register(app, terminating, Some(Rc::new(|_, handler_app| ask_session(handler_app, TERMINATE_ALL, DebugService::terminate_all))))?;
-    let of_enablement = starts.clone();
-    let can_detach = move |enabled_app: &App| DebugService::phase(enabled_app).is_session() && !of_enablement.read(enabled_app).is_starting();
-    CommandDispatcher::set_enablement(app, DETACH_ALL, Rc::new(can_detach));
     CommandDispatcher::set_enablement(app, TERMINATE_ALL, Rc::new(|enabled_app| DebugService::phase(enabled_app).is_session()));
-    let of_check = starts.clone();
-    let check_detaching = move |checked_app: &App| {
-        check_has_work(checked_app, DETACH_ALL, DebugService::phase(checked_app).is_session())?;
-        if of_check.read(checked_app).is_starting() {
-            return Err("Detach All cannot run now: not every program has been started yet.".to_owned());
-        }
-        Ok(())
-    };
-    CommandDispatcher::set_run_check(app, DETACH_ALL, Rc::new(check_detaching));
     let check_terminating = |checked_app: &App| check_has_work(checked_app, TERMINATE_ALL, DebugService::phase(checked_app).is_session());
     CommandDispatcher::set_run_check(app, TERMINATE_ALL, Rc::new(check_terminating));
     Ok(())

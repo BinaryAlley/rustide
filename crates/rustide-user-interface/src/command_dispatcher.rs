@@ -499,8 +499,8 @@ impl CommandDispatcher {
     }
 
     /// Runs the command `id` with `arguments`. A command that is not implemented, has no handler, or cannot run shows
-    /// a status bar message saying so, and the outcome says the same. A command that is disabled right now and gets no
-    /// arguments, or whose check says that it has nothing to do, does nothing and shows no message; only its outcome says
+    /// a status bar message saying so, and why if the command names an obstacle, and the outcome says the same. A command that is disabled right now and gets
+    /// no arguments, or whose check says that it has nothing to do, does nothing and shows no message; only its outcome says
     /// it did not run. A run with arguments names what to act on, so whether that can be done is the handler's to say.
     ///
     /// The command runs for the user, unless something runs it on behalf of somebody else ([`CommandDispatcher::run_for`]). When it ended well and a question
@@ -589,7 +589,7 @@ impl CommandDispatcher {
                     Err(error) => CommandOutcome::Failed { message: error.to_string() },
                 }
             }
-            None => CommandOutcome::NotImplemented { message: not_available_message(command.full_label()) },
+            None => CommandOutcome::NotImplemented { message: not_implemented_message(&command) },
         };
         match &outcome {
             CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => {
@@ -677,6 +677,15 @@ pub fn agent_refusal(reason: &str) -> String {
 /// bar: a disabled control does nothing, silently (NAVHIST-033).
 pub(crate) fn not_enabled_message(label: &str) -> String {
     format!("{} is disabled right now.", label.trim_end_matches("..."))
+}
+
+/// Returns the status bar message for `command`, which does nothing yet, with its obstacle when it names one.
+fn not_implemented_message(command: &Command) -> String {
+    let message = not_available_message(command.full_label());
+    match command.obstacle {
+        Some(obstacle) => format!("{message} {obstacle}"),
+        None => message,
+    }
 }
 
 /// Returns the status bar message for a command labelled `label` that does nothing yet.
