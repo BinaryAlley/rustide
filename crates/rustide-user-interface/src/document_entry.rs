@@ -205,11 +205,7 @@ impl FileFollower {
 impl DocumentEntry {
     /// Creates the entry of the document shown by `view`.
     pub fn new<V: DocumentView>(view: &Entity<V>, app: &App) -> Self {
-        let prepared_view = view.clone();
-        let save_view = view.clone();
-        let written_view = view.clone();
-        let renewed_view = view.clone();
-        let followed_view = view.clone();
+        let [prepared_view, save_view, written_view, renewed_view, followed_view] = [(); 5].map(|()| view.clone());
         let [line_view, selection_view] = [(); 2].map(|()| view.clone());
         let [counted_view, named_view, versioned_view, stepped_view, listed_view, observed_view] = [(); 6].map(|()| view.clone());
         Self {
