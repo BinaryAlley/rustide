@@ -250,7 +250,13 @@ async fn write_and_change(
             Ok::<_, String>(())
         })
     });
-    let Err(message) = changed else { return Ok(()) };
+    let Err(message) = changed else {
+        if !plan.renames.is_empty() {
+            // Before, a document could still have the name that is gone, and the host was not told of that name then.
+            tell_of(&on_disk, task_app).await;
+        }
+        return Ok(());
+    };
     let left = on_disk.put_back(&executor).await;
     tell_of(&on_disk, task_app).await;
     Err(format!("{message}{}", about_left(&left)))

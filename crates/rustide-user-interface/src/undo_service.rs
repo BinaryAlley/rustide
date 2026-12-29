@@ -2,7 +2,7 @@
 
 use std::{cmp::Ordering, ops::Range, path::Path, rc::Rc};
 
-use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, EntityId, Global, SharedString, Subscription};
 use rustide_commands::AgentPermission;
 use serde_json::{Value, json};
 
@@ -27,8 +27,9 @@ pub(crate) struct UndoService {
     open_list: Option<OpenList>,
     /// Whether there was something to undo, and to redo, when the observers were last told.
     shown: (bool, bool),
-    /// The text field in use, or the history of the tool window in use, whose changes are followed.
-    followed: Option<(EditTarget, Subscription)>,
+    /// The text field in use, or what has the history of the tool window in use, whose changes are followed. Only its id is kept: a field that nothing else
+    /// has any more is gone, and must not stay the one in use.
+    followed: Option<(EntityId, Vec<Subscription>)>,
     /// Follow the documents and which text field and which tool window is in use.
     _subscriptions: Vec<Subscription>,
 }
@@ -212,29 +213,31 @@ impl UndoService {
     /// Watches the text field in use, or else the history of the tool window in use, for changes; the document well tells of the documents' changes.
     fn follow_history(&mut self, context: &mut Context<'_, Self>) {
         if let Some(field) = TextFieldInUse::current(context) {
-            let target = EditTarget::TextField(field.clone());
-            if !self.is_following(&target) {
-                self.followed = Some((target, context.observe(&field, |this, _, observer_context| this.refresh(observer_context))));
+            if !self.is_following(field.entity_id()) {
+                let subscriptions = vec![
+                    context.observe(&field, |this, _, observer_context| this.refresh(observer_context)),
+                    context.observe_release(&field, |this, _, release_context| this.refresh(release_context)),
+                ];
+                self.followed = Some((field.entity_id(), subscriptions));
             }
         } else if let Some(history) = ToolWindowHistory::in_use(context) {
-            let target = EditTarget::ToolWindowHistory(history.clone());
-            if !self.is_following(&target) {
+            if !self.is_following(history.owner()) {
                 let service = context.weak_entity();
                 let refresh = move |app: &mut App| {
                     if service.update(app, Self::refresh).is_err() {
                         tracing::trace!("the steps of a tool window have changed after the undo service had gone");
                     }
                 };
-                self.followed = Some((target, history.observe(Rc::new(refresh), context)));
+                self.followed = Some((history.owner(), vec![history.observe(Rc::new(refresh), context)]));
             }
         } else {
             self.followed = None;
         }
     }
 
-    /// Returns whether the changes of `target` are followed.
-    fn is_following(&self, target: &EditTarget) -> bool {
-        self.followed.as_ref().is_some_and(|(followed, _)| followed.is_same(target))
+    /// Returns whether the changes of the text field `id`, or of the history that `id` has, are followed.
+    fn is_following(&self, id: EntityId) -> bool {
+        self.followed.as_ref().is_some_and(|(followed, _)| *followed == id)
     }
 }
 
