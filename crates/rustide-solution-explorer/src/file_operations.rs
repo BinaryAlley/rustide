@@ -24,8 +24,11 @@ const REMEMBERED_COUNT: usize = 20;
 /// What an agent reads in the place of the folder that something was added to, when it may not use it (FILEOP-217).
 pub(crate) const OUTSIDE_FOLDER: &str = "a folder outside the folders AI agents may use";
 
-/// What an agent reads in the place of the item that could not be added to such a folder.
+/// What an agent reads in the place of an item that it may not use, such as one that could not be added to such a folder.
 const OUTSIDE_ITEM: &str = "an item outside the folders AI agents may use";
+
+/// What an agent reads in the place of the reason why something was not renamed that it may not use (FILEOP-217).
+pub(crate) const NOT_RENAMED: &str = "The item could not be renamed.";
 
 /// What an agent reads in the place of the reason for that.
 pub(crate) const NOT_ADDED: &str = "The item could not be added.";
@@ -50,7 +53,7 @@ struct FileOperation {
     number: u64,
     /// What it does.
     kind: FileOperationKind,
-    /// The folder or the project file that it changes, as the user sees it.
+    /// The folder or the project file that it changes, or the item that it renames, as the user sees it.
     target: String,
     /// The project file or the folder that the target is, once it is known. An agent is told of it only when it may use it (REFS-056, FILEOP-217).
     target_file: Option<PathBuf>,
@@ -76,6 +79,8 @@ pub(crate) enum FileOperationKind {
     AddNewItem,
     /// It makes a folder.
     AddNewFolder,
+    /// It gives a file or folder another name.
+    Rename,
     /// It adds references between projects to a project file, and removes some (REFS-013).
     ChangeProjectReferences,
 }
@@ -194,6 +199,7 @@ impl FileOperations {
     pub(crate) fn long_text(&self) -> String {
         match self.operations.back() {
             Some(FileOperation { kind: FileOperationKind::ChangeProjectReferences, target, .. }) => format!("Changing {target}..."),
+            Some(FileOperation { kind: FileOperationKind::Rename, target, .. }) => format!("Renaming {target}..."),
             Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder, .. }) | None => {
                 format!("Adding {}...", self.progress_text())
             }
@@ -204,6 +210,7 @@ impl FileOperations {
     pub(crate) fn unnamed_long_text(&self) -> String {
         match self.operations.back() {
             Some(FileOperation { kind: FileOperationKind::ChangeProjectReferences, .. }) => format!("Changing {OUTSIDE_PROJECT}..."),
+            Some(FileOperation { kind: FileOperationKind::Rename, .. }) => format!("Renaming {OUTSIDE_ITEM}..."),
             Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder, .. }) | None => self.long_text(),
         }
     }
@@ -253,8 +260,9 @@ impl FileOperation {
     /// Returns the operation as somebody with `access` is told of it.
     fn for_reader(&self, access: &FileAccess) -> Self {
         let is_hidden = |file: &&PathBuf| access.check(file, None).is_err();
-        let (is_adding, unnamed_target, reason) = match self.kind {
+        let (is_about_item, unnamed_target, reason) = match self.kind {
             FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder => (true, OUTSIDE_FOLDER, NOT_ADDED),
+            FileOperationKind::Rename => (true, OUTSIDE_ITEM, NOT_RENAMED),
             FileOperationKind::ChangeProjectReferences => (false, OUTSIDE_PROJECT, NOT_CHANGED),
         };
         let target = if self.target_file.iter().any(|file| is_hidden(&file)) { unnamed_target.to_owned() } else { self.target.clone() };
@@ -263,7 +271,7 @@ impl FileOperation {
             if hidden.is_empty() {
                 return failure;
             }
-            if is_adding {
+            if is_about_item {
                 return CreationFailure { item: OUTSIDE_ITEM.to_owned(), reason: reason.to_owned(), message: reason.to_owned() };
             }
             let is_item_hidden = hidden.iter().any(|file| failure.item == project_name(file) || failure.item == file_name(file));
@@ -281,6 +289,7 @@ impl FileOperation {
             "kind": match self.kind {
                 FileOperationKind::AddNewItem => "add-new-item",
                 FileOperationKind::AddNewFolder => "add-new-folder",
+                FileOperationKind::Rename => "rename",
                 FileOperationKind::ChangeProjectReferences => "change-project-references",
             },
             "target": self.target,

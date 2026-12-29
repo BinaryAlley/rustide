@@ -1,7 +1,7 @@
 //! The Solution Explorer's commands (SETOOL-002 to SETOOL-020, SECTX-006 and the menus of SECTX-010 to SECTX-044).
 
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind, PermissionNeed};
-use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RESTORE_PACKAGES, RUN_PROGRAMS};
+use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RENAME_AND_MOVE_FILES, RESTORE_PACKAGES, RUN_PROGRAMS};
 
 use crate::forwarded_commands::forwarded_commands;
 
@@ -101,6 +101,8 @@ pub(crate) const CONFIRM_REFERENCES: CommandId = CommandId::new("solution-explor
 pub(crate) const CANCEL_REFERENCES: CommandId = CommandId::new("solution-explorer.cancel-references");
 /// Del and Remove on a reference to a project (REFS-020) and on a package. Nothing else can be removed so far (REFS-023).
 pub(crate) const REMOVE: CommandId = CommandId::new("solution-explorer.remove");
+/// Context menus and F2: gives a file or folder another name (FILEOP-070, FILEOP-210).
+pub(crate) const RENAME: CommandId = CommandId::new("solution-explorer.rename");
 /// Context menus: Delete.
 pub(crate) const DELETE: CommandId = CommandId::new("solution-explorer.delete");
 
@@ -177,6 +179,22 @@ const ADD_NEW_FOLDER_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "name",
         description: "The name of the folder; NewFolder1 or the next number that is free when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The input of the command that renames.
+const RENAME_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "node",
+        description: "The key of the file or folder, as the state solution-explorer.tree lists it; the selected node when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "name",
+        description: "The new name, with the extension of a file. Files that nest under the file and begin with its name follow.",
         kind: ParameterKind::Text,
         is_required: false,
     },
@@ -270,7 +288,7 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 59] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -288,7 +306,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
     ("solution-explorer.project-build-order", "Project Build Order...", None, None),
     ("solution-explorer.sync-namespaces", "Sync Namespaces", None, None),
     ("solution-explorer.paste", "Paste", Some("Ctrl+V"), Some("paste")),
-    ("solution-explorer.rename", "Rename", Some("F2"), Some("rename")),
     ("solution-explorer.open-folder-in-file-explorer", "Open Folder in File Explorer", None, Some("go-to")),
     ("solution-explorer.open-in-terminal", "Open in Terminal", None, Some("terminal")),
     ("solution-explorer.save-as-solution-filter", "Save As Solution Filter", None, None),
@@ -377,6 +394,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         CONFIRM_REFERENCES,
         CANCEL_REFERENCES,
         REMOVE,
+        RENAME,
         ADD_NEW_PROJECT,
         ADD_EXISTING_PROJECT,
         PROPERTIES,
@@ -435,6 +453,13 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(SET_NEW_ITEM_NAME, "Set New Item Name").with_parameters(NEW_ITEM_NAME_PARAMETERS),
         Command::new(CONFIRM_NEW_ITEM, "Add New Item").with_agent_access(ADDS_ITEMS),
         Command::new(CANCEL_NEW_ITEM, "Cancel New Item"),
+        // Without a name it opens the field in the tree, which is still missing (FILEOP-070).
+        Command::new(RENAME, "Rename")
+            .with_shortcut("F2")
+            .with_icon("rename")
+            .with_parameters(RENAME_PARAMETERS)
+            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]))
+            .implemented_only_with("name"),
         Command::new(STOP_FILE_OPERATION, "Stop File Operation").with_parameters(STOP_FILE_OPERATION_PARAMETERS),
     ];
     commands.extend(project_commands());
@@ -559,7 +584,6 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.open-folder-in-file-explorer"
         | "solution-explorer.open-with"
         | "solution-explorer.remove-unused-references"
-        | "solution-explorer.rename"
         | "solution-explorer.save-as-solution-filter"
         | "solution-explorer.sync-namespaces" => AgentAccess::UNDECIDED,
         _ => AgentAccess::Harmless,

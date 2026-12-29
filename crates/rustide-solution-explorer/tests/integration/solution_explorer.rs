@@ -264,8 +264,8 @@ fn open_when_a_file_is_double_clicked_or_entered_should_open_it_and_refuse_other
     assert_eq!(*opened.borrow(), vec![expected.clone(), expected], "a double click and Enter each open the file");
 }
 
-/// Covers NOTDONE-006 until FILEOP-078 and FILEOP-125 are built: nothing in the Solution Explorer renames or moves a file yet, and each command says so, so
-/// an open document cannot be left with a path that its file does not have any more. Whoever builds them makes the open document go along.
+/// Covers NOTDONE-006 until FILEOP-070 and FILEOP-125 are built: Rename without a name, which would open the field, and moving say that they do nothing yet, so
+/// an open document cannot be left with a path that its file does not have any more. Whoever builds moving makes the open document go along.
 #[test]
 fn rename_and_move_when_chosen_should_say_that_they_are_not_implemented_and_leave_the_file() {
     // Arrange

@@ -61,6 +61,7 @@ mod quick_find_over_mcp;
 mod real_debugged_console;
 mod real_host_shell;
 mod rename_over_mcp;
+mod renaming_items_over_mcp;
 mod restoring_after_additions_over_mcp;
 mod restoring_after_references_over_mcp;
 mod restoring_over_mcp;

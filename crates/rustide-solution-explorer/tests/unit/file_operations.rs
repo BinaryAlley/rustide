@@ -113,3 +113,16 @@ fn to_json_when_an_operation_failed_should_name_the_item_and_the_reason() {
     });
     assert_eq!(operations.to_json(), expected);
 }
+
+/// Covers FILEOP-213: a rename is an operation with a kind of its own.
+#[test]
+fn to_json_when_an_item_is_renamed_should_name_the_kind() {
+    // Arrange
+    let mut operations = FileOperations::default();
+
+    // Act
+    operations.start(FileOperationKind::Rename, "Sample.Library/Order.cs".to_owned(), 1, Arc::default(), Task::ready(()));
+
+    // Assert
+    assert_eq!((last(&operations, "kind"), last(&operations, "target")), (json!("rename"), json!("Sample.Library/Order.cs")));
+}

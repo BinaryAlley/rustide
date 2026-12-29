@@ -12,6 +12,7 @@ mod filtered_tree;
 mod forwarded_commands;
 mod item_adding;
 mod item_creation;
+mod item_renaming;
 mod menu_facts;
 mod new_item_dialog;
 mod new_item_form;

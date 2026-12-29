@@ -35,7 +35,7 @@ use crate::{
         CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, CLOSE_TOOLBAR_OVERFLOW, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES,
         COMPARE_WITH, CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE,
         EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME, KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN,
-        PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES,
+        PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE, RENAME, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES,
         SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME,
         SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, TOOLBAR_OVERFLOW, build_solution_placeholder,
         configure_startup_projects_placeholder, explorer_commands, properties_placeholder, restore_packages_placeholder,
@@ -233,7 +233,7 @@ impl SolutionExplorer {
         });
     }
 
-    /// Tells the explorer about files that are renamed anywhere in Rustide, so that a selected one stays selected (RENAME-037).
+    /// Tells the explorer about files and folders that are renamed anywhere in Rustide, so that they stay selected and expanded (RENAME-037, FILEOP-080).
     fn follow_renames(explorer: &Entity<Self>, app: &mut App) {
         let renamed = explorer.downgrade();
         RenamedFiles::follow(app, move |old, new, follower_app| {
@@ -325,7 +325,7 @@ impl SolutionExplorer {
             StateRegistry::register(
                 app,
                 "solution-explorer.file-operations",
-                "The last operations that made files and folders, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with the item and the reason. When references were changed and the packages could not be restored after it, restoreRefusal says why.",
+                "The last operations that made or renamed files and folders or changed references, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with the item and the reason. When references were changed and the packages could not be restored after it, restoreRefusal says why.",
                 Rc::new(move |reader_app| operations_explorer.read(reader_app).operations.to_json_for(&FileAccess::now(reader_app))),
             ),
         ];
@@ -334,8 +334,9 @@ impl SolutionExplorer {
         }
     }
 
-    /// Says when Back, Forward and Home can run and have something to do (SETOOL-017, SETOOL-020), when something can be added (FILEOP-004, FILEOP-011), and
-    /// when a startup project can be chosen (STARTBAR-013), a project added (NEWPROJ-065, NEWPROJ-066) or the nesting of files changed (SENEST-005).
+    /// Says when Back, Forward and Home can run and have something to do (SETOOL-017, SETOOL-020), when something can be added or renamed (FILEOP-004,
+    /// FILEOP-011), and when a startup project can be chosen (STARTBAR-013), a project added (NEWPROJ-065, NEWPROJ-066) or the nesting of files changed
+    /// (SENEST-005).
     fn limit_commands(explorer: &Entity<Self>, app: &mut App) {
         for (id, direction) in [(BACK, SearchHistoryDirection::Back), (FORWARD, SearchHistoryDirection::Forward)] {
             let enabled = explorer.clone();
@@ -343,6 +344,8 @@ impl SolutionExplorer {
         }
         let checked = explorer.clone();
         CommandDispatcher::set_run_check(app, HOME, Rc::new(move |checked_app| checked.read(checked_app).check_can_go_home(checked_app)));
+        let renaming = explorer.clone();
+        CommandDispatcher::set_run_check(app, RENAME, Rc::new(move |asked_app| renaming.read(asked_app).check_can_operate(asked_app)));
         let checks: [(CommandId, ExplorerCheck); 5] = [
             (ADD_NEW_ITEM, Self::check_can_add_item),
             (ADD_NEW_FOLDER, Self::check_can_operate),
@@ -357,7 +360,7 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 16] = [
+        let enablements: [(CommandId, ExplorerEnablement); 17] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
             // The same holds for the feature with the NuGet windows.
@@ -375,6 +378,7 @@ impl SolutionExplorer {
             (ADD_PROJECT_REFERENCE, Self::can_add_references_here),
             (CONFIRM_REFERENCES, |this, enabled_app| this.check_can_confirm_references(enabled_app).is_ok()),
             (REMOVE, Self::can_remove),
+            (RENAME, Self::can_rename_here),
             // Both have the shortcut Del, and what can be done with a reference is to remove it.
             (DELETE, |this, _enabled_app| !this.is_reference_selected()),
             (FILE_NESTING, |this, _enabled_app| this.full_tree.is_some()),
@@ -407,7 +411,8 @@ impl SolutionExplorer {
         self.search.results().or_else(|| self.base_tree())
     }
 
-    /// Has the file that was renamed from `old` to `new` stay selected once the trees have its new name (RENAME-037).
+    /// Has the file or folder that was renamed from `old` to `new`, and everything below it, stay selected and expanded once the trees have the new names
+    /// (RENAME-037, FILEOP-080).
     fn note_renamed(&mut self, old: &Path, new: &Path) {
         for tree in self.full_tree.iter_mut().chain(&mut self.filtered_tree).chain(self.search.results_mut()) {
             tree.note_renamed(old, new);
@@ -1230,6 +1235,11 @@ fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: 
             app,
             command,
             Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.add_new_folder(arguments, context))),
+        ),
+        RENAME => CommandDispatcher::register_maybe_starting(
+            app,
+            command,
+            Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.rename(arguments, context))),
         ),
         ADD_PROJECT_REFERENCE => CommandDispatcher::register_maybe_starting(
             app,
