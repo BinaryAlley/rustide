@@ -3,7 +3,7 @@
 use rustide_editor::NamedValueRoot;
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 
-use super::named_value;
+use super::{expression_at, named_value};
 
 /// What a name has to be found as: the text of the expression, its names, and what the first of them stands for.
 type Expected = Option<(&'static str, &'static [&'static str], NamedValueRoot)>;
@@ -209,5 +209,42 @@ fn named_value_when_the_text_is_strange_should_return_nothing_wrong() {
         // Assert
         assert_eq!(behind, None);
         assert!(found.is_none_or(|value| value.names == ["count"]), "{} bytes", text.len());
+    }
+}
+
+/// Covers VARIABLES-081 and VARIABLES-134: what is watched on a name is the expression that ends with it, with all that stands before it.
+#[test]
+fn expression_at_when_a_name_is_there_should_return_the_expression_that_ends_with_it() {
+    let cases = [
+        ("a variable", "Use($one);", Some("one")),
+        ("a member", "Use(one.$Label);", Some("one.Label")),
+        ("in the middle", "Use(one.$Label.Length);", Some("one.Label")),
+        ("behind a call", "Use(one.Get(1).$Label);", Some("one.Get(1).Label")),
+        ("behind an indexer", "Use(all[0].$Label);", Some("all[0].Label")),
+        ("a method", "one.$Get(1);", Some("one.Get")),
+        ("of this", "Use(this.$total);", Some("this.total")),
+        ("behind a question mark", "Use(one?.$Label);", Some("one?.Label")),
+        ("further behind it", "Use(one?.Label.$Length);", Some("one?.Label.Length")),
+        ("behind two", "Use(one?.Label?.$Length);", Some("one?.Label?.Length")),
+        ("behind one with an index", "Use(all?[0].$Label);", Some("all?[0].Label")),
+        ("beside one", "Use(one?.Label, two.$Label);", Some("two.Label")),
+        ("a name with a mark", "Use(@$one);", Some("@one")),
+        ("a type", "$Basket two = null;", None),
+        ("a keyword", "$return;", None),
+        ("in a text", "Use(\"one $two\");", None),
+        ("in a comment", "/* one.$Label */ Use();", None),
+        ("where nothing is", "Use();$ ", None),
+    ];
+    for (case, code, expected) in cases {
+        // Arrange
+        let (text, position, _) = without_marks(&format!("class Cart {{ void Add() {{ {code} }} }}^"));
+        let snapshot = TextSnapshot::new(&text, TextVersion::default());
+
+        // Act
+        let found = expression_at(&snapshot, position);
+
+        // Assert
+        let told = found.map(|range| snapshot.text_in(range).unwrap_or_default().into_owned());
+        assert_eq!(told.as_deref(), expected, "case: {case}");
     }
 }

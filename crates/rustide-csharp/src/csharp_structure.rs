@@ -55,6 +55,10 @@ impl StructureProvider for CSharpStructureProvider {
     fn named_value(&self, snapshot: &TextSnapshot, position: ByteOffset, statement: ByteOffset) -> Option<NamedValue> {
         csharp_named_value::named_value(snapshot, position, statement)
     }
+
+    fn expression_at(&self, snapshot: &TextSnapshot, position: ByteOffset) -> Option<Range<ByteOffset>> {
+        csharp_named_value::expression_at(snapshot, position)
+    }
 }
 
 /// Collects the declarations of a syntax tree.
