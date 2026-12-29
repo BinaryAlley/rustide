@@ -288,20 +288,68 @@ fn change_files_and_rename_when_the_name_is_taken_should_name_the_file() {
     assert_eq!(FileRenameError::Name { name: "Con".to_owned(), error: NewItemNameError::Reserved }.path(), None);
 }
 
-/// Covers RENAME-037: a file that is reached through a link keeps its name.
+/// Covers RENAME-037: what is itself a link keeps its name. A link to a folder stands for one to a file, which Windows makes with a special right only.
 #[test]
-fn change_files_and_rename_when_a_link_leads_to_the_file_should_change_nothing() {
+fn change_files_and_rename_when_the_file_is_a_link_should_change_nothing() {
     // Arrange
-    let shell = GlobalShell::new(&[("real/old.txt", BEFORE)]).expect("the shell can be set up");
-    link_folder(&shell.path("real"), &shell.path("link")).expect("the folder can be linked");
-    let files = vec![shell.edits_of("link/old.txt", ("old", "new"))];
+    let shell = GlobalShell::new(&[("b.txt", BEFORE), ("real/any.txt", BEFORE)]).expect("the shell can be set up");
+    link_folder(&shell.path("real"), &shell.path("link.txt")).expect("the folder can be linked");
+    let files = vec![shell.edits_of("b.txt", ("old", "new"))];
 
     // Act
-    let outcome = shell.change_files_and_rename(RENAME, files, rename(&shell, "link/old.txt", "link/new.txt"));
+    let outcome = shell.change_files_and_rename(RENAME, files, rename(&shell, "link.txt", "new.txt"));
 
     // Assert
-    assert_eq!(outcome, Err(FileChangesError::Rename(FileRenameError::ThroughLink { path: shell.path("link/old.txt") })));
-    assert_eq!(shell.on_disk("real/old.txt"), BEFORE);
+    assert_eq!(outcome, Err(FileChangesError::Rename(FileRenameError::Link { path: shell.path("link.txt") })));
+    assert_eq!((names(&shell), shell.on_disk("b.txt")), (["b.txt", "link.txt", "real"].map(str::to_owned).to_vec(), BEFORE.to_owned()));
+}
+
+/// Covers RENAME-037 and RENAME-022: a link to a folder above the file changes nothing, for an open and for a closed file, and undo and redo go the same way.
+#[test]
+fn change_files_and_rename_when_a_folder_above_is_a_link_should_rename_the_file_there() {
+    for is_open in [true, false] {
+        // Arrange
+        let shell = GlobalShell::new(&[("real/old.txt", BEFORE)]).expect("the shell can be set up");
+        link_folder(&shell.path("real"), &shell.path("link")).expect("the folder can be linked");
+        if is_open {
+            shell.open("link/old.txt");
+        }
+        let files = vec![shell.edits_of("link/old.txt", ("old", "new"))];
+        let there = |name: &str| (shell.path(&format!("real/{name}")).exists(), shell.entry(&format!("link/{name}")).is_some());
+
+        // Act
+        let outcome = shell.change_files_and_rename(RENAME, files, rename(&shell, "link/old.txt", "link/new.txt"));
+
+        // Assert
+        assert_eq!((outcome, shell.texts(["link/new.txt"])), (Ok(()), [AFTER.to_owned()]), "is open: {is_open}");
+        assert_eq!((there("old.txt"), there("new.txt")), ((false, false), (true, is_open)), "is open: {is_open}");
+        shell.run(UNDO_GLOBAL, &[]);
+        assert_eq!((there("old.txt"), there("new.txt")), ((true, is_open), (false, false)), "is open: {is_open}: {}", shell.status());
+        assert_eq!(shell.texts(["link/old.txt"]), [BEFORE], "is open: {is_open}");
+        shell.run(REDO_GLOBAL, &[]);
+        assert_eq!((there("old.txt"), there("new.txt")), ((false, false), (true, is_open)), "is open: {is_open}: {}", shell.status());
+        assert_eq!(shell.texts(["link/new.txt"]), [AFTER], "is open: {is_open}");
+    }
+}
+
+/// Covers RENAME-034 and RENAME-037: a link in an agent's folder that leads out of it does not let the agent rename there, and it hears nothing of the names.
+#[test]
+fn change_files_and_rename_when_a_link_leaves_the_folder_of_an_agent_should_refuse() {
+    for new_name in ["new.txt", "taken.txt"] {
+        // Arrange
+        let shell = GlobalShell::new(&[("own/a.txt", BEFORE), ("other/old.txt", BEFORE), ("other/taken.txt", "theirs")]).expect("the shell can be set up");
+        link_folder(&shell.path("other"), &shell.path("own").join("link")).expect("the folder can be linked");
+        let origin = agent_in(&shell, "own", &[CHANGE_CLOSED_FILES.name, RENAME_AND_MOVE_FILES.name]);
+        let files = vec![shell.edits_of("own/a.txt", ("old", "new"))];
+
+        // Act
+        let started = shell.start_renaming_for(origin, RENAME, files, rename(&shell, "own/link/old.txt", &format!("own/link/{new_name}")));
+        shell.context.run_until_parked();
+
+        // Assert
+        assert_eq!(started.outcome(), Some(Err(FileChangesError::Refused { refusal: OUTSIDE_REFUSAL.to_owned() })), "{new_name}");
+        assert_eq!([shell.on_disk("own/a.txt"), shell.on_disk("other/old.txt")], [BEFORE; 2], "{new_name}");
+    }
 }
 
 /// Covers FILEOP-076: the letter case alone can change, for an open and for a closed file, and is taken back.

@@ -47,8 +47,8 @@ impl FileRename {
     ///
     /// # Errors
     ///
-    /// Returns what is in the way: the new path is in another folder, no file may have such a name (FILEOP-075), a link leads to the file, it is not there or
-    /// no file, or something has the name already. A name that differs in its letter case only is free (FILEOP-076).
+    /// Returns what is in the way: the new path is in another folder, no file may have such a name (FILEOP-075), the file is a link, it is not there or no
+    /// file, or something has the name already. A link to a folder above the file is followed. A name that differs in its letter case only is free (FILEOP-076).
     pub fn check(&self) -> Result<(), FileRenameError> {
         self.place().map(drop)
     }
@@ -66,8 +66,8 @@ impl FileRename {
         }
         let name = name.to_string_lossy();
         check_item_name(&name).map_err(|error| FileRenameError::Name { name: name.into_owned(), error })?;
-        if self.old.ancestors().any(|part| fs::symlink_metadata(part).is_ok_and(|metadata| metadata.is_symlink())) {
-            return Err(FileRenameError::ThroughLink { path: self.old.clone() });
+        if fs::symlink_metadata(&self.old).is_ok_and(|metadata| metadata.is_symlink()) {
+            return Err(FileRenameError::Link { path: self.old.clone() });
         }
         let destination = PathDestination::of(&self.old);
         let real_old = destination.path().unwrap_or(&self.old).to_path_buf();

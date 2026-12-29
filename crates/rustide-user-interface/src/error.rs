@@ -241,10 +241,10 @@ pub enum FileRenameError {
         /// The new path.
         path: PathBuf,
     },
-    /// The path of the file goes through a link, or is one.
-    #[error("'{}' is reached through a link", name_of(.path))]
-    ThroughLink {
-        /// The file.
+    /// What has the path is a link.
+    #[error("'{}' is a link", name_of(.path))]
+    Link {
+        /// The link.
         path: PathBuf,
     },
     /// The file is not there.
@@ -285,7 +285,7 @@ impl FileRenameError {
             Self::Name { .. } => None,
             Self::AlreadyExists { path }
             | Self::OtherFolder { path }
-            | Self::ThroughLink { path }
+            | Self::Link { path }
             | Self::Missing { path }
             | Self::NoFile { path }
             | Self::Document { path, .. }
