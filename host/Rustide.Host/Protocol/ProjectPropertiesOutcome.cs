@@ -18,7 +18,13 @@ internal abstract record ProjectPropertiesOutcome
     /// <param name="StartupObjects">
     /// The full names of the types with a <c>Main</c> that a program can start with, sorted; empty while the language services do not know the project.
     /// </param>
-    public sealed record Evaluated(IReadOnlyList<EvaluatedConfiguration> Configurations, IReadOnlyList<string> StartupObjects) : ProjectPropertiesOutcome;
+    /// <param name="GlobalUsings">
+    /// The global usings in the first pair, those of the project file and those that others bring, in the order in which MSBuild has them.
+    /// </param>
+    public sealed record Evaluated(
+        IReadOnlyList<EvaluatedConfiguration> Configurations,
+        IReadOnlyList<string> StartupObjects,
+        IReadOnlyList<EvaluatedUsing> GlobalUsings) : ProjectPropertiesOutcome;
 
     /// <summary>The frontend cancelled the request.</summary>
     public sealed record Cancelled : ProjectPropertiesOutcome;

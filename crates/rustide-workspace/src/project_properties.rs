@@ -274,7 +274,7 @@ impl ProjectProperties {
     }
 
     /// Returns the same file with the text `text`.
-    fn with_text(&self, text: String) -> Self {
+    pub(crate) fn with_text(&self, text: String) -> Self {
         Self { path: self.path.clone(), text }
     }
 }
@@ -357,7 +357,7 @@ fn group_lines(step: &str, pair: Option<&ConfigurationPair>, line: &str) -> [Str
 }
 
 /// Returns what `content`, the text between two tags, means: without comments, and with the characters that XML writes by name.
-fn content_value(content: &str) -> String {
+pub(crate) fn content_value(content: &str) -> String {
     let mut value = String::new();
     let mut rest = content;
     while let Some(start) = rest.find("<!") {
@@ -383,7 +383,7 @@ fn opened(tag: &str) -> &str {
 }
 
 /// Returns whether the element at `index` holds nothing but white space and the elements at `leaving`.
-fn holds_nothing_but(file: &XmlElements<'_>, index: usize, leaving: &[usize]) -> bool {
+pub(crate) fn holds_nothing_but(file: &XmlElements<'_>, index: usize, leaving: &[usize]) -> bool {
     let Some(element) = file.get(index) else { return false };
     let Some(end) = element.end_tag.as_ref().map(|end_tag| end_tag.start) else { return true };
     let mut start = element.tag.end;
@@ -397,7 +397,7 @@ fn holds_nothing_but(file: &XmlElements<'_>, index: usize, leaving: &[usize]) ->
 }
 
 /// Takes the element at `index` out of `text`, with the blank line above it if there is another one below, or the project ends there.
-fn remove_with_blank_line(file: &XmlElements<'_>, text: &str, edits: &mut TextInsertions<'_>, index: usize) {
+pub(crate) fn remove_with_blank_line(file: &XmlElements<'_>, text: &str, edits: &mut TextInsertions<'_>, index: usize) {
     let Some(place) = file.get(index).map(XmlElement::place) else { return };
     let start = line_start(text, place.start);
     let below = text.get(place.end..).unwrap_or_default();

@@ -5,8 +5,12 @@
 //! specified in `specs/projects/project-properties.md`.
 
 mod navigation_view;
+mod package_license;
+mod package_rows;
+mod packed_file;
 mod page_changes;
 mod page_content;
+mod page_usings;
 mod project_file;
 mod properties_commands;
 mod properties_document;
@@ -17,5 +21,7 @@ mod property_row;
 mod property_table;
 mod row_view;
 mod target_framework;
+mod using_change;
+mod usings_table;
 
 pub use properties_service::{ProjectPropertiesService, register_project_properties};

@@ -5,10 +5,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rustide_host_protocol::{ConfigurationPair, EvaluatedConfiguration, EvaluatedProperty};
-use rustide_workspace::{BuildEvent, BuildEventEntry};
+use rustide_host_protocol::{ConfigurationPair, EvaluatedConfiguration, EvaluatedProperty, EvaluatedUsing};
+use rustide_workspace::{BuildEvent, BuildEventEntry, GlobalUsing};
 
 use crate::{
+    package_license::{LICENSE_ADDRESS, LICENSE_EXPRESSION, LICENSE_FILE, LicenseKind},
+    page_usings::{ShownUsing, UsingOrigin},
     project_file::{ProjectFile, SEVERAL_FRAMEWORKS, is_same_pair, property_names},
     property_change::added_symbols,
     property_row::{FrameworkPart, PropertyRow, RowCondition, RowControl, RowSource, RowVariation},
@@ -138,6 +140,10 @@ pub(crate) struct PageContent {
     startup_objects: Vec<String>,
     /// The rows for which the user has chosen how they vary, since that is not in the file before a value is.
     variations: BTreeMap<&'static str, Variation>,
+    /// How the package names its license, when the user has chosen another way than the file has. It is not in the file before the license is.
+    license_choice: Option<LicenseKind>,
+    /// The global usings that MSBuild has.
+    evaluated_usings: Vec<EvaluatedUsing>,
 }
 
 impl PageContent {
@@ -151,6 +157,8 @@ impl PageContent {
             is_evaluation_current: false,
             startup_objects: Vec::new(),
             variations: BTreeMap::new(),
+            license_choice: None,
+            evaluated_usings: Vec::new(),
         }
     }
 
@@ -162,7 +170,11 @@ impl PageContent {
     /// Takes the project file as it is now. What MSBuild made of the one before still shows where it is about the same text.
     pub(crate) fn take_file(&mut self, file: ProjectFile) {
         self.is_evaluation_current = self.is_evaluation_current && self.file.properties().text() == file.properties().text();
+        let license_before = self.license_in_project();
         self.file = file;
+        if self.license_in_project() != license_before {
+            self.license_choice = None;
+        }
     }
 
     /// Takes what MSBuild makes of the file, and the types with a start of a program.
@@ -170,6 +182,41 @@ impl PageContent {
         self.evaluated = evaluated;
         self.startup_objects = startup_objects;
         self.is_evaluation_current = true;
+    }
+
+    /// Takes the global usings that MSBuild has.
+    pub(crate) fn take_usings(&mut self, usings: Vec<EvaluatedUsing>) {
+        self.evaluated_usings = usings;
+    }
+
+    /// Returns the global usings: those of the project file in its order, and behind them those that others bring (PROJPROP-043).
+    pub(crate) fn usings(&self) -> Vec<ShownUsing> {
+        let own = self.file.usings().iter().map(|entry| {
+            let origin = if entry.is_plain { UsingOrigin::Own } else { UsingOrigin::OwnByHand };
+            ShownUsing { using: entry.using.clone(), origin }
+        });
+        let others = self.evaluated_usings.iter().filter(|evaluated| !self.is_own_source(Some(&evaluated.source_path))).map(|evaluated| ShownUsing {
+            using: GlobalUsing { name: evaluated.name.clone(), alias: evaluated.alias.clone(), is_static: evaluated.is_static },
+            origin: UsingOrigin::Imported(self.imported_from(Some(&evaluated.source_path))),
+        });
+        own.chain(others).collect()
+    }
+
+    /// Shows the package as naming its license as `kind`, which is not in the file before the license is (PROJPROP-042).
+    pub(crate) fn choose_license(&mut self, kind: LicenseKind) {
+        self.license_choice = (kind != self.license_in_project()).then_some(kind);
+    }
+
+    /// Returns how the package names its license, as far as the files say it.
+    pub(crate) fn license_in_project(&self) -> LicenseKind {
+        let has_value = |name: &str| !self.property_cell(name, CellPlace::default()).effective().trim().is_empty();
+        if has_value(LICENSE_FILE) {
+            LicenseKind::File
+        } else if has_value(LICENSE_EXPRESSION) {
+            LicenseKind::Expression
+        } else {
+            LicenseKind::None
+        }
     }
 
     /// Returns the properties that MSBuild is asked for.
@@ -190,7 +237,9 @@ impl PageContent {
                 let found = self.startup_objects.iter().map(|name| (name.clone(), name.clone()));
                 [(String::new(), "(Not set)".to_owned())].into_iter().chain(found).collect()
             }
-            RowControl::Text | RowControl::SeveralLines | RowControl::Check { .. } | RowControl::Browse(_) | RowControl::Symbols => Vec::new(),
+            RowControl::Text | RowControl::SeveralLines | RowControl::Check { .. } | RowControl::Browse(_) | RowControl::Symbols | RowControl::Usings => {
+                Vec::new()
+            }
         }
     }
 
@@ -237,7 +286,7 @@ impl PageContent {
         match row.source {
             RowSource::Framework(_) => self.property_cell("TargetFramework", place).effective().to_owned(),
             RowSource::Property(name) => self.property_cell(name, place).effective().to_owned(),
-            RowSource::Event(_) => String::new(),
+            RowSource::Event(_) | RowSource::License | RowSource::Usings => String::new(),
         }
     }
 
@@ -252,6 +301,7 @@ impl PageContent {
                     && self.several_frameworks().is_none()
             }
             RowCondition::Checked(name) => value(name).effective().trim().eq_ignore_ascii_case("true"),
+            RowCondition::License(kind) => self.license_choice.unwrap_or_else(|| self.license_in_project()) == kind,
         }
     }
 
@@ -264,6 +314,10 @@ impl PageContent {
             RowSource::Property(name) => shown.cells = self.places(variation).into_iter().map(|place| self.row_cell(row, name, place)).collect(),
             RowSource::Framework(part) => self.fill_framework(&mut shown, part),
             RowSource::Event(event) => self.fill_event(&mut shown, event),
+            RowSource::License => self.fill_license(&mut shown),
+            RowSource::Usings => {
+                shown.cells = vec![PropertyCell { place: CellPlace::default(), written: String::new(), result: None, is_set: false, origin: None }];
+            }
         }
         shown
     }
@@ -316,7 +370,7 @@ impl PageContent {
                     cell.result = None;
                 }
             }
-            RowControl::Text | RowControl::SeveralLines | RowControl::Browse(_) => {}
+            RowControl::Text | RowControl::SeveralLines | RowControl::Browse(_) | RowControl::Usings => {}
         }
         cell
     }
@@ -329,7 +383,7 @@ impl PageContent {
         let condition = self.file.other_condition(name);
         let is_in_file = own.is_some() || condition.is_some();
         // An entry with a condition that only MSBuild can tell counts when MSBuild took it.
-        let taken = evaluated.filter(|property| condition.is_some() && self.is_own_source(property));
+        let taken = evaluated.filter(|property| condition.is_some() && self.is_own_source(property.source_path.as_deref()));
         let written = match (taken, own, evaluated) {
             (Some(property), ..) | (None, None, Some(property)) => property.written.clone(),
             (None, Some(value), _) => value.to_owned(),
@@ -338,7 +392,7 @@ impl PageContent {
         let result = evaluated.filter(|property| self.is_evaluation_current || property.written == written).map(|property| property.value.clone());
         let origin = match condition {
             Some(text) if taken.is_some() || own.is_none() => Some(format!("Set in {} when {text}", file_name(&self.path))),
-            Some(_) | None => evaluated.filter(|_| own.is_none()).and_then(|property| self.imported_from(property)),
+            Some(_) | None => evaluated.filter(|_| own.is_none()).and_then(|property| self.imported_from(property.source_path.as_deref())),
         };
         PropertyCell { place, result: result.filter(|value| *value != written), written, is_set: is_in_file, origin }
     }
@@ -349,17 +403,18 @@ impl PageContent {
         configuration.properties.iter().find(|property| property.name.eq_ignore_ascii_case(name))
     }
 
-    /// Returns whether `property` comes from the project file itself.
-    fn is_own_source(&self, property: &EvaluatedProperty) -> bool {
-        property.source_path.as_deref().is_some_and(|source| rustide_platform::is_same_path(Path::new(source), &self.path))
+    /// Returns whether something that the file at `source_path` says comes from the project file itself.
+    fn is_own_source(&self, source_path: Option<&str>) -> bool {
+        source_path.is_some_and(|source| rustide_platform::is_same_path(Path::new(source), &self.path))
     }
 
-    /// Returns where `property` comes from, when that is another file which belongs to the solution and not to .NET (PROJPROP-036).
-    fn imported_from(&self, property: &EvaluatedProperty) -> Option<String> {
-        let source = Path::new(property.source_path.as_deref()?);
+    /// Returns where something that the file at `source_path` says comes from, when that is another file which belongs to the solution and not to .NET
+    /// (PROJPROP-036).
+    fn imported_from(&self, source_path: Option<&str>) -> Option<String> {
+        let source = Path::new(source_path?);
         let is_named_for_folders = file_name(source).to_ascii_lowercase().starts_with("directory.");
         let is_of_solution = source.starts_with(&self.solution_folder) && !source.components().any(|part| part.as_os_str().eq_ignore_ascii_case("obj"));
-        (!self.is_own_source(property) && (is_named_for_folders || is_of_solution)).then(|| format!("From {}", file_name(source)))
+        (!self.is_own_source(source_path) && (is_named_for_folders || is_of_solution)).then(|| format!("From {}", file_name(source)))
     }
 
     /// Returns the frameworks of a project with several, as they are written.
@@ -391,6 +446,26 @@ impl PageContent {
             shown.note = Some(format!("The installed .NET SDK builds for .NET up to {known}, so the project needs a later SDK."));
         }
         shown.cells = vec![cell];
+    }
+
+    /// Fills in how the package names its license (PROJPROP-042).
+    fn fill_license(&self, shown: &mut ShownRow) {
+        let in_project = self.license_in_project();
+        let kind = self.license_choice.unwrap_or(in_project);
+        let has_own = |name: &str| !self.file.entries(name).is_empty();
+        let origin = match in_project {
+            LicenseKind::None => None,
+            LicenseKind::Expression => self.property_cell(LICENSE_EXPRESSION, CellPlace::default()).origin,
+            LicenseKind::File => self.property_cell(LICENSE_FILE, CellPlace::default()).origin,
+        };
+        let is_set = [LICENSE_EXPRESSION, LICENSE_FILE, LICENSE_ADDRESS].into_iter().any(has_own);
+        shown.cells = vec![PropertyCell { place: CellPlace::default(), written: kind.value().to_owned(), result: None, is_set, origin }];
+        if !self.property_cell(LICENSE_ADDRESS, CellPlace::default()).effective().trim().is_empty() {
+            shown.note =
+                Some(format!("The project names the address of its license, {LICENSE_ADDRESS}, which NuGet has given up. Another choice replaces it."));
+        } else if kind != in_project {
+            shown.note = Some("The project file changes once the license is named below.".to_owned());
+        }
     }
 
     /// Fills in the commands that run at `event`.

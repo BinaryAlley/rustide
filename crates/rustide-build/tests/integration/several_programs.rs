@@ -32,6 +32,7 @@ use crate::{
     debugging_shell::{BREAK_ALL, CONTINUE, DebuggingShell, START, STEP_INTO, STEP_OVER, STOP_DEBUGGING, is_refused, launch_of},
     fake_starter::FakeStarter,
     launch_profiles::{ONE_DEBUGGED, TWO_DEBUGGED, choose_both, failure, of_starts, run},
+    launch_settings::write_settings,
     next_statement::{NEXT_STATEMENT, frame_at, painted_in},
     startup_item::{SOLUTION, projects},
 };
@@ -165,6 +166,47 @@ fn start_when_several_projects_have_the_debugger_should_debug_all_in_one_session
     assert!(shell.wait_until(|waiting| of_starts(waiting, "state") == ["running", "running"]), "{}", shell.state("debug.starts"));
     assert!(shell.wait_until(|waiting| waiting.status_bar().contains("2 of 2")), "the status bar says: {}", shell.status_bar());
     assert!(several.debugging.starter.asked().is_empty() && shell.host.try_next_start().is_none(), "something was started twice");
+}
+
+/// Covers DEBUGRUN-152 and DEBUGRUN-180 to DEBUGRUN-183: each program of a profile that is debugged gets the launch settings of its own project.
+#[test]
+fn start_when_several_projects_have_launch_settings_should_give_each_debugged_program_its_own() {
+    // Arrange
+    let several = SeveralPrograms::new().expect("the shell can be set up");
+    let shell = &several.debugging.shell;
+    for (project, word) in [("Alpha", "of-alpha"), ("Zeta", "of-zeta")] {
+        let profile = json!({ "commandName": "Project", "commandLineArgs": word, "environmentVariables": { "OWN_WORD": word } });
+        write_settings(shell, project, &json!({ "profiles": { project: profile } }).to_string()).expect("the file can be written");
+    }
+
+    // Act
+    several.begin(START).expect("the build succeeds");
+    let (alpha, zeta) = several.next_programs().expect("both are debugged");
+
+    // Assert
+    let launches = [&alpha, &zeta].map(|program| launch_of(program).expect("the debugger was handed a program"));
+    assert_eq!([&launches[0], &launches[1]].map(|launch| launch.arguments.last().map(String::as_str)), [Some("of-alpha"), Some("of-zeta")]);
+    assert_eq!([&launches[0], &launches[1]].map(|launch| launch.environment.get("OWN_WORD").map(String::as_str)), [Some("of-alpha"), Some("of-zeta")]);
+    let profiles: Vec<Value> = of_starts(shell, "launchSettings").iter().map(|settings| settings["profile"].clone()).collect();
+    assert_eq!(profiles, ["Alpha", "Zeta"]);
+}
+
+/// Covers DEBUGRUN-159 and DEBUGRUN-184: when the launch settings of the second project cannot be used, its program is not started and the first is ended.
+#[test]
+fn start_when_the_launch_settings_of_the_second_project_are_broken_should_end_the_first_and_say_why() {
+    // Arrange
+    let several = SeveralPrograms::new().expect("the shell can be set up");
+    let shell = &several.debugging.shell;
+    write_settings(shell, "Zeta", "{ broken").expect("the file can be written");
+
+    // Act
+    several.begin(START).expect("the build succeeds");
+    let is_over = shell.wait_until(|waiting| of_starts(waiting, "state") == ["ended", "notStarted"]);
+    let is_told = shell.wait_until(|waiting| waiting.status_bar().contains("launchSettings.json"));
+
+    // Assert
+    assert!(is_over && is_told, "{}", several.debugging.look());
+    assert_eq!((several.zeta_adapter.start_count(), several.processes()), (0, Vec::new()));
 }
 
 /// Covers DEBUGRUN-152: the second program is started only when the first one was.

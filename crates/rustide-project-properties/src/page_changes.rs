@@ -8,7 +8,13 @@ use rustide_user_interface::{FileAccess, RUN_PROGRAMS, UndoDirection};
 use rustide_workspace::{SolutionSaves, TextFile};
 use serde_json::{Value, json};
 
-use crate::{page_content::file_name, project_file::ProjectFile, property_change::PropertyChange, property_row::RowSource};
+use crate::{
+    page_content::file_name,
+    project_file::ProjectFile,
+    property_change::{PropertyChange, PropertyWork},
+    property_row::{BrowsedKind, RowControl, RowSource},
+    using_change::{USINGS_ROW, UsingChange},
+};
 
 /// How many of the last changes the state lists.
 const RECENT_CHANGE_COUNT: usize = 20;
@@ -36,6 +42,8 @@ pub(crate) struct PageStep {
 pub(crate) enum PageWork {
     /// A change of a row.
     Change(PropertyChange),
+    /// A change of the global usings.
+    Using(UsingChange),
     /// A step back, or one forward again. Which one is known when its turn comes.
     Step(UndoDirection),
 }
@@ -128,24 +136,22 @@ impl PageChanges {
     pub(crate) fn note_written(&mut self, write: &PageWrite, written: &WrittenFile) {
         self.step_version = self.step_version.saturating_add(1);
         match write {
-            PageWrite::Change(change) => {
-                if written.before == written.after {
-                    return;
-                }
-                self.undone.clear();
-                self.done.push(PageStep {
-                    name: format!("Change {}", change.row.name).into(),
-                    row: change.row.id,
-                    is_event: is_event(change),
-                    before: written.before.clone(),
-                    after: written.after.clone(),
-                });
-                let too_many = self.done.len().saturating_sub(MAXIMUM_STEP_COUNT);
-                self.done.drain(..too_many);
-            }
+            PageWrite::Change(change) => self.add_step(format!("Change {}", change.row.name).into(), write, written),
+            PageWrite::Using(change) => self.add_step(change.name().into(), write, written),
             PageWrite::Step(UndoDirection::Undo, _) => self.undone.extend(self.done.pop()),
             PageWrite::Step(UndoDirection::Redo, _) => self.done.extend(self.undone.pop()),
         }
+    }
+
+    /// Adds the step `name` for `write`, which made `written`, unless nothing has changed.
+    fn add_step(&mut self, name: SharedString, write: &PageWrite, written: &WrittenFile) {
+        if written.before == written.after {
+            return;
+        }
+        self.undone.clear();
+        self.done.push(PageStep { name, row: write.row(), is_event: write.is_event(), before: written.before.clone(), after: written.after.clone() });
+        let too_many = self.done.len().saturating_sub(MAXIMUM_STEP_COUNT);
+        self.done.drain(..too_many);
     }
 
     /// Returns the last changes as the state lists them, the newest first.
@@ -164,6 +170,8 @@ impl PageChanges {
 pub(crate) enum PageWrite {
     /// A change of a row.
     Change(PropertyChange),
+    /// A change of the global usings.
+    Using(UsingChange),
     /// This step, back or forward again.
     Step(UndoDirection, PageStep),
 }
@@ -182,17 +190,23 @@ pub(crate) struct WrittenFile {
 impl PageWrite {
     /// Returns what an agent needs for it: a build runs the commands of its events (PROJPROP-050).
     pub(crate) fn needs(&self) -> &'static [&'static AgentPermission] {
-        let runs_programs = match self {
-            Self::Change(change) => is_event(change),
+        if self.is_event() { &[&RUN_PROGRAMS] } else { &[] }
+    }
+
+    /// Returns whether it is about commands that a build runs.
+    const fn is_event(&self) -> bool {
+        match self {
+            Self::Change(change) => matches!(change.row.source, RowSource::Event(_)),
+            Self::Using(_) => false,
             Self::Step(_, step) => step.is_event,
-        };
-        if runs_programs { &[&RUN_PROGRAMS] } else { &[] }
+        }
     }
 
     /// Returns the row that it changes.
     pub(crate) const fn row(&self) -> &'static str {
         match self {
             Self::Change(change) => change.row.id,
+            Self::Using(_) => USINGS_ROW,
             Self::Step(_, step) => step.row,
         }
     }
@@ -207,9 +221,15 @@ impl PageWrite {
         let unusable = |reason: String| format!("{} was not changed: {}.", file_name(project), reason.trim_end_matches('.'));
         // What was checked is what is written: a link cannot lead elsewhere meanwhile (FILEOP-212).
         let place = access.place_to_write(project)?;
+        if let Self::Change(PropertyChange { row, work: PropertyWork::Set { value, .. } }) = self
+            && let RowControl::Browse(BrowsedKind::Packed(kind)) = row.control
+        {
+            kind.check(value, project, access)?;
+        }
         let before = TextFile::read_as(&place, saves.detection()).map_err(|error| unusable(error.reason()))?.text;
         let after = match self {
             Self::Change(change) => change.apply(&ProjectFile::read(project, &before)?)?.text().to_owned(),
+            Self::Using(change) => change.apply(&ProjectFile::read(project, &before)?)?.text().to_owned(),
             Self::Step(direction, step) => {
                 let (expected, wanted) = match direction {
                     UndoDirection::Undo => (&step.after, &step.before),
@@ -225,11 +245,6 @@ impl PageWrite {
         saves.replace_text(&place, &before, &after).map_err(|error| unusable(error.reason()))?;
         Ok(WrittenFile { before, after, file })
     }
-}
-
-/// Returns whether `change` is about commands that a build runs.
-const fn is_event(change: &PropertyChange) -> bool {
-    matches!(change.row.source, RowSource::Event(_))
 }
 
 #[cfg(test)]

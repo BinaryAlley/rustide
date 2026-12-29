@@ -150,10 +150,34 @@ library `River.Core`.
   name), "Project URL" (`PackageProjectUrl`), "Icon" (`PackageIcon`), "README" (`PackageReadmeFile`), "Repository URL"
   (`RepositoryUrl`), "Repository type" (`RepositoryType`), "Tags" (`PackageTags`), "Release notes"
   (`PackageReleaseNotes`), "Pack as a .NET tool" (`PackAsTool`), "Package Output Path" (`PackageOutputPath`); in the
-  section License "Package License", a list that begins with "None".
+  section License "Package License", a list that begins with "None"; in the section Symbols "Produce a symbol package"
+  (`IncludeSymbols`). After "Package Output Path" come "Assembly neutral language" (`NeutralLanguage`), "Assembly
+  version" (`AssemblyVersion`) and "File version" (`FileVersion`). Rustide calls the row of the icon "Package icon",
+  because the commands name a row by its label and "Icon" is that of the program (decision).
+  - **Files.** The icon (`.png`, `.jpg` or `.jpeg`, at most 1 MB), the README (`.md`) and the license file (`.txt`,
+    `.md` or no ending) are files in the folder of the project (limits from public documentation). A value that names a
+    file outside it, also through a link, none at all, or one of another kind is refused with a reason, and nothing is
+    written. An expression such as `$(Pictures)icon.png` is left to MSBuild.
+  - **Into the package.** The property alone does not put the file into the package, and packing would fail. So the same
+    change writes `<None Include="images\icon.png" Pack="true" PackagePath="images\" />` when no entry does that yet, and
+    takes the entry out again with the value, unless it says more than that or another row names the file (decision).
+  - **License.** The list has "None", a license by its identifier, and a file of the project. Each of the last two shows
+    its row below at once: "License expression" (`PackageLicenseExpression`) or "License file" (`PackageLicenseFile`).
+    The project file changes only once the license is named there; then the other way is taken out, because a package can
+    have only one. "None" takes out both, and `PackageLicenseUrl` too, which NuGet has given up and the row tells of
+    (decision; the opened list was not captured). An emptied row of a file or of the license removes the entry.
 - **PROJPROP-043** (stage 2) — **The table of global usings** (observed): below the check box a line with "Using",
   "Alias", "Static" and "Add Using"; a check box "Show imported usings"; and a table of all usings. Those the SDK brings
   are dimmed and cannot be deleted.
+  - The own ones come first, in the order of the file, then those that the evaluation of the first configuration has from
+    other files. Of these a file of the solution is named, .NET is not (decision).
+  - "Add Using" or Enter writes `<Using Include="..." Alias="..." Static="true" />` behind the last one of the file, or
+    into a new `ItemGroup` at its end. The boxes and the check box of an own one change that entry alone, "Delete" takes
+    it out, with a group that becomes empty. Nothing else of the file changes, and Ctrl+Z takes each back (decision).
+  - Refused with a reason: a name that is none, one that is there already, and a static using with an alias, which C# does
+    not know (decision).
+  - An own entry with a condition, an expression or several names is dimmed too and is changed in the file (decision).
+  - At most 500 lines are drawn; the state has all (decision).
 - **PROJPROP-044** (stage 1) — **An unknown value**, such as a framework the list does not have, is shown as it is
   written and is kept until the user chooses another (decision). A value that is empty in the project shows as an empty
   control, as "Warning level" does (observed).
@@ -165,7 +189,8 @@ library `River.Core`.
   row its name, written value, result, whether the project file sets it, and by configuration where it varies. Build
   events are commands that a build runs, so setting them as an agent needs the permission that running programs needs.
   The commands are `project-properties.open`, `.set`, `.reset`, `.vary`, `.unify`, `.search`, `.show-section`, `.browse`,
-  `.show-documentation` and `.open-project-file`, beside `solution-explorer.properties`; the state is
+  `.show-documentation`, `.open-project-file`, `.add-using`, `.change-using`, `.delete-using` and
+  `.show-imported-usings`, beside `solution-explorer.properties`; the state is
   `project-properties.pages`. A property is named by its identifier in the state, its label or the MSBuild property. A
   permission is looked at when a command runs and once more before the file is written, also for a step back that brings
   the commands of an event back. An agent acts on and reads only projects in its folders. Opening the documentation
@@ -216,10 +241,12 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-41-34.png (t
   After a change of the framework the packages are restored as after every change of packages.
 - **A project that does not load** keeps its page, since its file can still be changed.
 - **Before and after a build**: a target that does more than run commands is shown and changed only in the file.
+
 ## Out of scope
 
 - Win32 resources other than the icon, strong naming, publishing, code analysis, resources and the rows under Advanced.
-- Launch profiles of a project; property pages of projects that are not SDK-style.
+- Editing the launch settings of a project (what a start takes from them is in
+  [../debugger/running-and-stepping.md](../debugger/running-and-stepping.md), DEBUGRUN-180 to DEBUGRUN-186); property pages of projects that are not SDK-style.
 - Installing further .NET versions, which the product offers as a link.
 
 ## Open questions

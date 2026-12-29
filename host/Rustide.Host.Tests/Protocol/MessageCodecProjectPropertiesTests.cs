@@ -59,13 +59,18 @@ public sealed class MessageCodecProjectPropertiesTests
         Assert.Equal(isValid, exception is null);
     }
 
-    /// <summary>Covers PROJPROP-022: the value, how it is written and where go over as they are.</summary>
+    /// <summary>Covers PROJPROP-022 and PROJPROP-043: the value, how it is written and where go over as they are, and so do the global usings.</summary>
     [Fact]
     public void EncodeLine_WhenMessageIsProjectPropertiesResponse_ShouldWriteTheWireFormat()
     {
         // Arrange
         EvaluatedProperty[] properties = [new("AssemblyName", "River.Gate", "$(MSBuildProjectName)", "C:/sdk/Common.targets"), new("Configuration", "Debug", "Debug", null)];
-        ProjectPropertiesResponse response = new(7, new ProjectPropertiesOutcome.Evaluated([new EvaluatedConfiguration(Pair, properties)], ["River.Gate.Program"]));
+        EvaluatedUsing[] usings =
+        [
+            new("System.Math", null, IsStatic: true, "C:/sdk/Sdk.props"),
+            new("River.Depth", "Depth", IsStatic: false, "C:/River/River.Gate.csproj"),
+        ];
+        ProjectPropertiesResponse response = new(7, new ProjectPropertiesOutcome.Evaluated([new EvaluatedConfiguration(Pair, properties)], ["River.Gate.Program"], usings));
 
         // Act
         string line = Encoding.UTF8.GetString(MessageCodec.EncodeLine(response));
@@ -73,7 +78,9 @@ public sealed class MessageCodecProjectPropertiesTests
         // Assert
         const string Expected = """{"type":"projectPropertiesResponse","body":{"requestId":7,"outcome":{"kind":"evaluated","configurations":[{"pair":{"configuration":"Debug","platform":"AnyCPU"},"properties":["""
             + """{"name":"AssemblyName","value":"River.Gate","written":"$(MSBuildProjectName)","sourcePath":"C:/sdk/Common.targets"},"""
-            + """{"name":"Configuration","value":"Debug","written":"Debug","sourcePath":null}]}],"startupObjects":["River.Gate.Program"]}}}""" + "\n";
+            + """{"name":"Configuration","value":"Debug","written":"Debug","sourcePath":null}]}],"startupObjects":["River.Gate.Program"]"""
+            + ""","globalUsings":[{"name":"System.Math","alias":null,"isStatic":true,"sourcePath":"C:/sdk/Sdk.props"},"""
+            + """{"name":"River.Depth","alias":"Depth","isStatic":false,"sourcePath":"C:/River/River.Gate.csproj"}]}}}""" + "\n";
         Assert.Equal(Expected, line);
     }
 

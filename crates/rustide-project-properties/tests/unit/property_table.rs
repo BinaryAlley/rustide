@@ -4,14 +4,14 @@ use std::collections::BTreeSet;
 
 use super::*;
 
-/// Covers PROJPROP-040 and PROJPROP-041.
+/// Covers PROJPROP-040 to PROJPROP-042.
 #[test]
 fn categories_when_read_should_have_the_order_of_the_navigation_and_no_empty_section() {
     // Act
     let names = CATEGORIES.map(|category| category.name);
 
     // Assert
-    assert_eq!(names, ["Application", "Global Usings", "Build"]);
+    assert_eq!(names, ["Application", "Global Usings", "Build", "Package"]);
     assert!(CATEGORIES.iter().all(|category| !category.sections.is_empty() && category.sections.iter().all(|section| !section.rows.is_empty())));
 }
 

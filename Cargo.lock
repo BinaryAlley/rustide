@@ -5357,6 +5357,7 @@ name = "rustide-project-properties"
 version = "0.0.0"
 dependencies = [
  "gpui",
+ "proptest",
  "rustide-commands",
  "rustide-host-protocol",
  "rustide-platform",

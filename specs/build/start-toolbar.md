@@ -269,8 +269,9 @@ Each list's left border is 1 px right of its button's left edge, and its top bor
 
 - Everything that happens after a program has started with the debugger: stage R2,
   [../debugger/running-and-stepping.md](../debugger/running-and-stepping.md).
-- The launch settings of a project (environment variables, arguments and addresses for a start) and opening a browser
-  for a web project: no spec yet (open question 7).
+- The launch settings of a project (environment variables, arguments and the working folder of a start):
+  [../debugger/running-and-stepping.md](../debugger/running-and-stepping.md), DEBUGRUN-180 to DEBUGRUN-186. Opening a
+  browser for a web project has no spec yet (open question 7).
 - The dialog behind Configure Startup Projects..., which is specified in
   [../solution-explorer/references.md](../solution-explorer/references.md), as launch profiles are.
 - The two buttons after the separator, which are not about starting: a folder with a magnifier, and a window with a
@@ -297,3 +298,5 @@ requirements say until they are.
    started without the debugger? Default: no, that window always stays open until Enter (STARTBAR-023).
 7. Should a start follow the project's launch settings file, and open a browser for a web project? Default: not yet;
    the program starts with Rustide's environment and the arguments of its start target (STARTBAR-015).
+   *Answered in part (2026-12-29):* a start follows the file as DEBUGRUN-180 to DEBUGRUN-186 say. Browsers and addresses
+   are still open.

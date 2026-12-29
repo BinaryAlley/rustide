@@ -28,6 +28,7 @@ use crate::{
     properties_page::PropertiesPage,
     property_row::{PropertyRow, RowControl},
     row_view::RowRenderer,
+    usings_table::UsingsTable,
 };
 
 /// What the empty search box says.
@@ -69,6 +70,8 @@ pub(crate) struct PropertiesDocument {
     fields: HashMap<ControlKey, TypedValue>,
     /// The focus of the lists and check boxes.
     focuses: HashMap<ControlKey, FocusHandle>,
+    /// The table of the global usings, whose controls are its own.
+    usings: Entity<UsingsTable>,
     /// Where the controls are.
     places: ControlPlaces,
     /// How far the settings are scrolled.
@@ -117,6 +120,7 @@ impl PropertiesDocument {
             }),
             context.observe_global::<ActiveTheme>(|_, theme_context| theme_context.notify()),
         ];
+        let usings = context.new(|table_context| UsingsTable::new(page, table_context));
         let shown = page.read(context);
         Self {
             path: shown.place().id.clone(),
@@ -126,6 +130,7 @@ impl PropertiesDocument {
             search,
             fields: HashMap::new(),
             focuses: HashMap::new(),
+            usings,
             places: ControlPlaces::default(),
             scroll: ScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
@@ -142,6 +147,11 @@ impl PropertiesDocument {
     /// Returns what is shown.
     pub(crate) const fn page(&self) -> &Entity<PropertiesPage> {
         &self.page
+    }
+
+    /// Returns the table of the global usings.
+    pub(crate) const fn usings(&self) -> &Entity<UsingsTable> {
+        &self.usings
     }
 
     /// Returns where the controls are noted.
@@ -317,12 +327,18 @@ impl PropertiesDocument {
         context.notify();
     }
 
-    /// Returns every control of the page in the order of Tab: the search box first.
+    /// Returns every control of the page in the order of Tab: the search box first. That and those of the table of global usings have no key.
     fn controls(&self, app: &App) -> Vec<(Option<ControlKey>, FocusHandle)> {
-        let rows = self.page.read(app);
-        let keys = rows.shown_rows().filter(|shown| shown.lock.is_none()).flat_map(|shown| shown.cells.iter().map(|cell| (shown.row.id, cell.place.clone())));
-        let of_rows = keys.filter_map(|key| self.control_focus(&key, app).map(|focus| (Some(key), focus)));
-        [(None, self.search.focus_handle(app))].into_iter().chain(of_rows).collect()
+        let mut controls = vec![(None, self.search.focus_handle(app))];
+        for shown in self.page.read(app).shown_rows().filter(|shown| shown.lock.is_none()) {
+            if shown.row.control == RowControl::Usings {
+                controls.extend(self.usings.read(app).focus_handles(app).into_iter().map(|focus| (None, focus)));
+                continue;
+            }
+            let keys = shown.cells.iter().map(|cell| (shown.row.id, cell.place.clone()));
+            controls.extend(keys.filter_map(|key| self.control_focus(&key, app).map(|focus| (Some(key), focus))));
+        }
+        controls
     }
 
     /// Does what the key of `event` says to the page: Tab goes on to the next control, the keys of a control change it, and the menu key opens the menu of the
@@ -338,7 +354,8 @@ impl PropertiesDocument {
             let handles: Vec<FocusHandle> = controls.iter().map(|(_, focus)| focus.clone()).collect();
             move_focus(&handles, !modifiers.shift, window, context);
             let next = controls.into_iter().find(|(_, focus)| focus.is_focused(window)).and_then(|(key, _)| key);
-            if let Some(place) = next.and_then(|key| self.places.borrow().get(&key).copied()) {
+            let of_row = next.and_then(|key| self.places.borrow().get(&key).copied());
+            if let Some(place) = of_row.or_else(|| self.usings.read(context).focused_place(window, context)) {
                 scroll_into_view(&self.scroll, place);
             }
             context.notify();
@@ -384,7 +401,8 @@ impl PropertiesDocument {
             | RowControl::SeveralLines
             | RowControl::Text
             | RowControl::Browse(_)
-            | RowControl::Symbols => return false,
+            | RowControl::Symbols
+            | RowControl::Usings => return false,
         }
         true
     }
@@ -511,7 +529,7 @@ const fn direction_index(direction: UndoDirection) -> usize {
 }
 
 /// Runs `command` with `arguments`, and says in the status bar why it does not work.
-fn run_on_page(command: CommandId, arguments: &CommandArguments, app: &mut App) {
+pub(crate) fn run_on_page(command: CommandId, arguments: &CommandArguments, app: &mut App) {
     match CommandDispatcher::run(command, arguments, app) {
         CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => StatusMessage::set(app, message),
         CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => {}
@@ -542,7 +560,7 @@ pub(crate) fn is_checked(row: &PropertyRow, cell: &PropertyCell) -> bool {
 const fn is_typed(row: &PropertyRow) -> bool {
     match row.control {
         RowControl::Text | RowControl::SeveralLines | RowControl::Browse(_) | RowControl::Symbols => true,
-        RowControl::List(_) | RowControl::StartupObjects | RowControl::Check { .. } => false,
+        RowControl::List(_) | RowControl::StartupObjects | RowControl::Check { .. } | RowControl::Usings => false,
     }
 }
 

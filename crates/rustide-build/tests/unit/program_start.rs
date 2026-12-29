@@ -1,6 +1,7 @@
 //! Unit tests for starting the program of a project (STARTBAR-023).
 
 use std::{
+    collections::BTreeMap,
     ffi::OsStr,
     path::{Path, PathBuf},
     process::Command,
@@ -14,6 +15,7 @@ fn cargo_version(is_console_program: bool) -> ProgramStart {
         command: env!("CARGO").to_owned(),
         arguments: vec!["--version".to_owned()],
         working_directory: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        environment: BTreeMap::new(),
         is_console_program,
     }
 }
@@ -54,6 +56,24 @@ fn start_command_when_the_program_is_a_console_program_should_run_it_under_the_c
     let expected = ["rustide-cli", "console", "--window", "--", env!("CARGO"), "--version"].map(OsStr::new);
     assert_eq!(parts_of(&command), expected);
     assert_eq!(command.get_current_dir(), Some(Path::new(env!("CARGO_MANIFEST_DIR"))));
+}
+
+/// Covers DEBUGRUN-182: the variables of a start are given to what is started, which is the console host for a console program.
+#[test]
+fn start_command_when_the_start_has_variables_should_set_them() {
+    for is_console_program in [false, true] {
+        // Arrange
+        let environment = BTreeMap::from([("WATER".to_owned(), "high".to_owned())]);
+        let start = ProgramStart { environment, ..cargo_version(is_console_program) };
+
+        // Act
+        let command = start_command(&start, Some(Path::new("rustide-cli")), true);
+
+        // Assert
+        let command = command.expect("the program can be started");
+        let variables: Vec<_> = command.get_envs().collect();
+        assert_eq!(variables, [(OsStr::new("WATER"), Some(OsStr::new("high")))], "console program: {is_console_program}");
+    }
 }
 
 /// Covers STARTBAR-023: without the console host a console program is not started, and the reason names what is missing.

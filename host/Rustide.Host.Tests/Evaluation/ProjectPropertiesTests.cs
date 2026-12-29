@@ -74,6 +74,27 @@ public sealed class ProjectPropertiesTests : IDisposable
         Assert.Equal(propsPath, Text(PropertiesOf(outcome, 0)[0]!["sourcePath"]));
     }
 
+    /// <summary>Covers PROJPROP-043: the usings of the project and those of .NET come with the file that names them, and without the implicit ones only the own are left.</summary>
+    [Theory]
+    [InlineData("enable", true)]
+    [InlineData("disable", false)]
+    public async Task RunAsync_WhenTheProjectHasGlobalUsings_ShouldTellThemWithTheirFiles(string implicitUsings, bool hasImported)
+    {
+        // Arrange
+        string text = Project.Replace("<Nullable>enable</Nullable>", $"<ImplicitUsings>{implicitUsings}</ImplicitUsings>", StringComparison.Ordinal)
+            .Replace("</Project>", """<ItemGroup><Using Include="System.Math" Static="True" /><Using Include="River.Depth" Alias="Depth" /></ItemGroup></Project>""", StringComparison.Ordinal);
+        string projectPath = _projects.WriteProject("Gate", text);
+
+        // Act
+        JsonNode outcome = await AskAsync(projectPath, ["Debug", "Release"], []);
+
+        // Assert
+        JsonNode?[] usings = [.. outcome["globalUsings"]!.AsArray()];
+        JsonNode?[] own = [.. usings.Where(item => Text(item!["sourcePath"]) == projectPath)];
+        Assert.Equal([("System.Math", "", true), ("River.Depth", "Depth", false)], own.Select(item => (Text(item!["name"]), Text(item["alias"]), item["isStatic"]!.GetValue<bool>())));
+        Assert.Equal(hasImported, usings.Any(item => Text(item!["name"]) == "System.Linq" && Text(item["sourcePath"]) != projectPath));
+    }
+
     /// <summary>Covers the edge case of a broken file.</summary>
     [Theory]
     [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>")]

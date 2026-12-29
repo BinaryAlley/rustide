@@ -1,12 +1,12 @@
 //! The [`ConsoleService`] type: the console windows of debugged programs (DEBUGRUN-140 to DEBUGRUN-149), and the setting that closes them (OPTDEBUG-033).
 
-use std::{io, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, io, rc::Rc, time::Duration};
 
 use async_channel::Sender;
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use rustide_commands::Guarded;
 use rustide_debug_adapter::DebugAdapterError;
-use rustide_debug_console::{ConsoleEvent, ConsoleScreen, ConsoleWindow, HookStep, MessageToConsoleHost};
+use rustide_debug_console::{ConsoleEvent, ConsoleScreen, ConsoleWindow, HOOK_SEPARATOR, HookStep, MessageToConsoleHost, STARTUP_HOOKS_VARIABLE};
 use rustide_user_interface::{
     AgentPermissions, DebugProgress, DebugService, DebugStart, ExitWork, READ_PROGRAM_OUTPUT, RegistrationError, Setting, SettingsRegistry, StateRegistry,
     register_exit_work,
@@ -100,7 +100,12 @@ impl ConsoleService {
         });
         self.opening.push((number, taking));
         let late_environment = LateEnvironment::clone(&environment);
-        let connect_with_window = Box::new(move || if open_window(&open, &title, &late_environment, &opened) { connect() } else { Err(given_up()) });
+        // The hook of the window would take the place of those that the launch settings name (DEBUGRUN-182).
+        let own_hooks = launch.environment.get(STARTUP_HOOKS_VARIABLE).cloned();
+        let connect_with_window = Box::new(move || {
+            let is_wanted = open_window(&open, &title, (&late_environment, own_hooks.as_deref()), &opened);
+            if is_wanted { connect() } else { Err(given_up()) }
+        });
         (DebugStart { number, project, name, launch, connect: connect_with_window }, environment)
     }
 
@@ -344,16 +349,35 @@ fn closed_window() -> Map<String, Value> {
     Map::from_iter([("isOpen".to_owned(), json!(false))])
 }
 
-/// Opens a window called `title` with `open`, puts the variables of its program into `environment`, hands the window to the service through `opened`, and
-/// returns whether the debugger is still wanted. This is called on the thread that starts the debugger. A window that nobody wants any more is dropped here.
-fn open_window(open: &ConsoleOpener, title: &str, environment: &LateEnvironment, opened: &Sender<Result<ConsoleWindow, String>>) -> bool {
+
+/// Opens a window called `title` with `open`, puts the variables of its program into `environment`, where the hook of the window comes before `own_hooks`,
+/// those that the program has already, hands the window to the service through `opened`, and returns whether the debugger is still wanted. This is called on
+/// the thread that starts the debugger. A window that nobody wants any more is dropped here.
+fn open_window(
+    open: &ConsoleOpener,
+    title: &str,
+    (environment, own_hooks): (&LateEnvironment, Option<&str>),
+    opened: &Sender<Result<ConsoleWindow, String>>,
+) -> bool {
     let window = open(title);
     if let Ok(console) = &window
-        && environment.set(console.environment.clone()).is_err()
+        && environment.set(with_own_hooks(console.environment.clone(), own_hooks)).is_err()
     {
         tracing::warn!("the variables of a console window were there already");
     }
     opened.send_blocking(window).is_ok()
+}
+
+/// Returns `environment`, the variables of a window, with `own_hooks` behind the startup hook of the window.
+fn with_own_hooks(environment: BTreeMap<String, String>, own_hooks: Option<&str>) -> BTreeMap<String, String> {
+    let mut environment = environment;
+    if let Some(own_hooks) = own_hooks.filter(|hooks| !hooks.is_empty())
+        && let Some(hooks) = environment.get_mut(STARTUP_HOOKS_VARIABLE)
+    {
+        hooks.push(HOOK_SEPARATOR);
+        hooks.push_str(own_hooks);
+    }
+    environment
 }
 
 /// Returns why no debugger starts for a start that was given up while its window was opened. Nobody reads it, because the session has ended by then.
@@ -403,3 +427,7 @@ pub(crate) fn register_consoles(app: &mut App, open: Option<ConsoleOpener>) -> R
     register_exit_work(app, ExitWork { name: "Console windows", limit: EXIT_LIMIT, finish })?;
     Ok(service)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/console_service.rs"]
+mod tests;

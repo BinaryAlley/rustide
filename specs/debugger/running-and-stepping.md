@@ -245,6 +245,44 @@ The stages are shared by the three specs of this folder.
     start is `saving` (STARTBAR-043). When the program ends by itself meanwhile, the start goes on once the files are saved.
   - **Pressed twice** it starts once: from then until the new session is there, the command is not enabled and fails.
   - It returns the number of the new start. An agent needs Run Programs for it, as for DEBUGRUN-078.
+- **DEBUGRUN-180** (stage 1) — **The launch settings of a project** (public documentation: `dotnet run` and the public
+  schema of the file) are in `Properties/launchSettings.json` in the project's folder. The object `profiles` holds named
+  profiles. A start uses the first one, in the order of the file, whose `commandName` is exactly `Project`. Comments,
+  commas after the last entry and a byte order mark are accepted, and fields that Rustide does not know are passed over.
+  - Without the file, or without such a profile, the program starts as if there were no launch settings (STARTBAR-015).
+  - They count for every start: with the debugger and without it (STARTBAR-022), of a project alone and as one of a launch
+    profile of the solution (REFS-064), where each project has its own, and after Restart (DEBUGRUN-124).
+  - The file is read in the background once the build has succeeded, so it counts as it is on the disk then (decision).
+- **DEBUGRUN-181** (stage 1) — **Arguments.** `commandLineArgs` is split into arguments as Windows programs do it: at spaces
+  and tabs outside of double quotes, with `\"` for a quote itself. This is so on every system, as in .NET. They come behind
+  the arguments of the start target (public documentation).
+  - In this text, in the working folder and in the values of variables, `%NAME%` stands for the environment variable `NAME`
+    that Rustide has. A name that is not known stays as it is written (public documentation). `$NAME` is a plain text.
+  - `$(NAME)` stands for a property of MSBuild, as in the product (public documentation). Rustide knows `ProjectDir`,
+    `ProjectName`, `ProjectPath`, `ProjectFileName`, `SolutionDir`, `SolutionPath`, `MSBuildProjectDirectory`,
+    `MSBuildProjectName`, `MSBuildProjectFile` and `MSBuildProjectFullPath`. With any other the program is not started, and
+    the reason names the setting in which it stands, because the program would get a text that nobody meant (decision).
+  - What is put in is not looked at again.
+- **DEBUGRUN-182** (stage 1) — **Environment.** The variables of `environmentVariables` are added to those that the program
+  gets anyway, and win over one of the same name, also over those of OPTDEBUG-023 (public documentation: over inherited and
+  generated ones). On Windows names differ by more than letter case. A `DOTNET_STARTUP_HOOKS` of the profile runs behind the
+  hook of DEBUGRUN-144, which stays (decision).
+- **DEBUGRUN-183** (stage 1) — **Working folder.** `workingDirectory` replaces that of the start target. A relative one goes
+  from the project's folder (public documentation). Missing or empty, that of the start target counts. When the folder is not
+  there, the program is not started, and the reason says so (decision).
+- **DEBUGRUN-184** (stage 1) — **A broken file is told** (decision). When the file is there but cannot be read, is larger
+  than 1 MiB, is not valid, or has another kind of value in a setting that Rustide uses, the program is not started: the
+  start is `notStarted`, and its reason and the status bar name the file, and the line and column or the setting. No value
+  of the file is in the reason, since it can be secret. Rustide never writes the file.
+- **DEBUGRUN-185** (stage 1) — **For agents** (decision; ADR 0006). What starts a program needs Run Programs as before
+  (DEBUGRUN-078), whatever the launch settings say. A start in `debug.starts` that used launch settings has the field
+  `launchSettings` with the name of the profile (`profile`), the names of its variables (`variableNames`), and
+  `arguments`, `workingDirectory` and `environment` as the program got them from the profile. The last three can hold
+  secrets: an agent without Read Program Output, which the values of variables need too (DEBUGRUN-082), gets the field
+  `withheld` in their place, which names the permission.
+- **DEBUGRUN-186** (stage 1) — **What is not followed yet** (decision): choosing another profile than the first, profiles
+  with another `commandName`, `applicationUrl`, `launchBrowser` and the other settings of web projects, and an editor for the
+  file. Nothing in Rustide says that they were followed.
 - **DEBUGRUN-023** (stage 1) — **The program ends by itself**: the session ends, and the Output window says with which
   exit code (inferred).
 - **DEBUGRUN-024** (stage 1) — **Break All** pauses the running program (public documentation); the next statement may

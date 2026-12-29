@@ -15,17 +15,21 @@ use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DocumentEntry, DocumentWell, Evaluations, FileAccess, LanguageHost, OpenSolutionSaves, SolutionService, StatusMessage,
     UndoDirection, contains_ignoring_capitals, follow_changed_files, open_document, restore_packages_after_change,
 };
-use rustide_workspace::{EvaluationWork, TextFile, WorkspaceError};
+use rustide_workspace::{EvaluationWork, GlobalUsing, TextFile, WorkspaceError};
 use serde_json::{Value, json};
 
 use crate::{
+    package_license::LicenseKind,
+    packed_file::place_in_project,
     page_changes::{PageChanges, PageStep, PageWork, PageWrite, WrittenFile},
     page_content::{CellPlace, PageContent, ShownRow, Variation, file_name},
+    page_usings::{PageUsings, ShownUsing, UsingControl},
     project_file::ProjectFile,
     property_change::{PropertyChange, PropertyWork, written_value},
-    property_row::{FrameworkPart, PropertyRow, RowControl, RowSource, RowVariation},
+    property_row::{BrowsedKind, FrameworkPart, PropertyRow, RowControl, RowSource, RowVariation},
     property_table::find_row,
     target_framework::TargetFramework,
+    using_change::{USINGS_ROW, UsingChange, checked_using},
 };
 
 /// How long to wait after a change of a file by another program before it is read, since such a program often writes in several steps.
@@ -88,6 +92,10 @@ pub(crate) struct PropertiesPage {
     file: PageFile,
     /// Its rows, made anew with each change.
     rows: Rc<[ShownRow]>,
+    /// The global usings, made anew with each change too.
+    usings: Rc<[ShownUsing]>,
+    /// What is typed and chosen in their table.
+    usings_table: PageUsings,
     /// The text in the search box.
     query: String,
     /// The texts that are typed and not accepted yet (PROJPROP-030).
@@ -118,6 +126,8 @@ impl PropertiesPage {
             documents,
             file: PageFile::Reading,
             rows: Rc::from([]),
+            usings: Rc::from([]),
+            usings_table: PageUsings::default(),
             query: String::new(),
             typed: BTreeMap::new(),
             problem: None,
@@ -274,7 +284,12 @@ impl PropertiesPage {
     ) -> Result<Option<u64>, String> {
         let (ready, shown) = self.changeable_row(name)?;
         let row = shown.row;
-        let value = written_value(row, input, &ready.choices(row))?;
+        let folder = self.place.project.parent().unwrap_or(&self.place.project);
+        let input = if matches!(row.control, RowControl::Browse(BrowsedKind::Packed(_))) { place_in_project(folder, input.trim()) } else { input.to_owned() };
+        let value = written_value(row, &input, &ready.choices(row))?;
+        if row.source == RowSource::License {
+            return self.set_license(LicenseKind::of(&value), context);
+        }
         let (place, pairs) = ready.place(row, wanted.0, wanted.1)?;
         let present = ready.present_value(row);
         if row.source == RowSource::Framework(FrameworkPart::System) && !value.is_empty() && !TargetFramework::parse(&present).knows_systems() {
@@ -286,6 +301,159 @@ impl PropertiesPage {
         }
         self.forget_typed(row, &place);
         self.request(PageWork::Change(PropertyChange { row, work: PropertyWork::Set { value, pairs, present } }), context).map(Some)
+    }
+
+    /// Lets the package name its license as `kind` says (PROJPROP-042). Only that it names none is written at once; the others wait for the license.
+    fn set_license(&mut self, kind: LicenseKind, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        let (ready, shown) = self.changeable_row("package-license")?;
+        let (row, is_own, in_project) = (shown.row, shown.can_be_reset(), ready.license_in_project());
+        if kind == LicenseKind::None && in_project != kind && !is_own {
+            return Err("Another file names the license, so it is taken out there.".to_owned());
+        }
+        self.change_content(|content| content.choose_license(kind), context);
+        if kind != LicenseKind::None || !is_own {
+            return Ok(None);
+        }
+        self.request(PageWork::Change(PropertyChange { row, work: PropertyWork::Reset { pairs: None } }), context).map(Some)
+    }
+
+    /// Returns the global usings, the own ones first (PROJPROP-043).
+    pub(crate) const fn usings(&self) -> &Rc<[ShownUsing]> {
+        &self.usings
+    }
+
+    /// Returns what is typed and chosen in the table of the global usings.
+    pub(crate) const fn usings_table(&self) -> &PageUsings {
+        &self.usings_table
+    }
+
+    /// Returns what the box `control` of that table shows while nothing is typed there.
+    pub(crate) fn using_text(&self, control: UsingControl) -> String {
+        let own = control.place().and_then(|place| self.usings.get(place)).map(|shown| &shown.using);
+        match control {
+            UsingControl::Name(_) => own.map_or_default(|using| using.name.clone()),
+            UsingControl::Alias(_) => own.and_then(|using| using.alias.clone()).unwrap_or_default(),
+            UsingControl::NewName | UsingControl::NewAlias | UsingControl::NewStatic | UsingControl::ShowImported | UsingControl::Static(_) => String::new(),
+        }
+    }
+
+    /// Adds a global using to the project file and returns the number of the change (PROJPROP-043).
+    ///
+    /// # Errors
+    ///
+    /// Returns, as a sentence, why that is not possible.
+    pub(crate) fn add_using(&mut self, name: &str, alias: &str, is_static: bool, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        self.changeable_row(USINGS_ROW)?;
+        let using = checked_using(name, alias, is_static)?;
+        self.check_new_using(&using)?;
+        self.request(PageWork::Using(UsingChange::Add(using)), context)
+    }
+
+    /// Changes the own global using that `wanted` returns, by its name, its alias and whether it is static, into what `change` makes of these, and returns the
+    /// number of the change, or `None` when that is the same.
+    ///
+    /// # Errors
+    ///
+    /// Returns, as a sentence, why that is not possible.
+    pub(crate) fn change_using(
+        &mut self,
+        wanted: impl Fn(&GlobalUsing) -> bool,
+        change: impl FnOnce(&GlobalUsing) -> Result<GlobalUsing, String>,
+        context: &mut Context<'_, Self>,
+    ) -> Result<Option<u64>, String> {
+        let before = self.own_using(wanted)?;
+        let after = change(&before)?;
+        if after == before {
+            return Ok(None);
+        }
+        self.check_new_using(&after)?;
+        self.request(PageWork::Using(UsingChange::Replace { before, after }), context).map(Some)
+    }
+
+    /// Takes the own global using that `wanted` returns out of the project file, and returns the number of the change.
+    ///
+    /// # Errors
+    ///
+    /// Returns, as a sentence, why that is not possible.
+    pub(crate) fn delete_using(&mut self, wanted: impl Fn(&GlobalUsing) -> bool, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let using = self.own_using(wanted)?;
+        self.usings_table.forget_own();
+        self.request(PageWork::Using(UsingChange::Remove(using)), context)
+    }
+
+    /// Returns the own global using that `wanted` returns, if the table can change it.
+    fn own_using(&self, wanted: impl Fn(&GlobalUsing) -> bool) -> Result<GlobalUsing, String> {
+        self.changeable_row(USINGS_ROW)?;
+        let found: Vec<&ShownUsing> = self.usings.iter().filter(|shown| wanted(&shown.using)).collect();
+        if let Some(shown) = found.iter().find(|shown| shown.can_change()) {
+            return Ok(shown.using.clone());
+        }
+        Err(match found.first() {
+            Some(shown) if shown.is_own() => "This using has a condition or an expression, so it is changed in the project file.",
+            Some(_) => "This using comes from another file, so it cannot be changed here.",
+            None => "The project has no such global using.",
+        }
+        .to_owned())
+    }
+
+    /// Checks that the project does not have `using` already.
+    fn check_new_using(&self, using: &GlobalUsing) -> Result<(), String> {
+        let is_there = self.usings.iter().any(|shown| shown.using == *using);
+        if is_there { Err(format!("Every file knows \"{}\" already.", using.name)) } else { Ok(()) }
+    }
+
+    /// Shows the imported global usings, or hides them.
+    pub(crate) fn show_imported_usings(&mut self, is_shown: bool, context: &mut Context<'_, Self>) {
+        self.usings_table.shows_imported = is_shown;
+        context.notify();
+    }
+
+    /// Lets the new global using be static, or not.
+    pub(crate) fn toggle_new_static(&mut self, context: &mut Context<'_, Self>) {
+        self.usings_table.is_new_static = !self.usings_table.is_new_static;
+        context.notify();
+    }
+
+    /// Notes that `text` is typed in the box `control` of the table (PROJPROP-030).
+    pub(crate) fn note_typed_using(&mut self, control: UsingControl, text: String) {
+        let shown = self.using_text(control);
+        self.usings_table.note(control, text, &shown);
+    }
+
+    /// Forgets what is typed in the box `control` of the table.
+    pub(crate) fn forget_typed_using(&mut self, control: UsingControl, context: &mut Context<'_, Self>) {
+        self.usings_table.forget(control);
+        context.notify();
+    }
+
+    /// Adds the global using that is typed. What cannot be is told with the row, and stays typed.
+    pub(crate) fn accept_new_using(&mut self, context: &mut Context<'_, Self>) {
+        let typed = |control: UsingControl| self.usings_table.typed(control).unwrap_or_default().to_owned();
+        let (name, alias, is_static) = (typed(UsingControl::NewName), typed(UsingControl::NewAlias), self.usings_table.is_new_static);
+        match self.add_using(&name, &alias, is_static, context) {
+            Ok(_) => self.usings_table.forget_new(),
+            Err(reason) => self.tell(USINGS_ROW, reason, context),
+        }
+        context.notify();
+    }
+
+    /// Accepts what is typed for the own global using at `place`, if anything is (PROJPROP-030). What cannot be is told with the row, and stays typed.
+    pub(crate) fn accept_using(&mut self, place: usize, context: &mut Context<'_, Self>) {
+        let boxes = [UsingControl::Name(place), UsingControl::Alias(place)];
+        if boxes.iter().all(|control| self.usings_table.typed(*control).is_none()) {
+            return;
+        }
+        let Some(own) = self.usings.get(place).map(|shown| shown.using.clone()) else { return };
+        let [name, alias] = boxes.map(|control| self.usings_table.typed(control).map_or_else(|| self.using_text(control), str::to_owned));
+        match self.change_using(|using| *using == own, |before| checked_using(&name, &alias, before.is_static), context) {
+            Ok(_) => {
+                for control in boxes {
+                    self.usings_table.forget(control);
+                }
+            }
+            Err(reason) => self.tell(USINGS_ROW, reason, context),
+        }
+        context.notify();
     }
 
     /// Takes the entries of the row `name` out of the project file (PROJPROP-034): those for the configuration and the platform in `wanted` alone, or all.
@@ -305,7 +473,9 @@ impl PropertiesPage {
             RowSource::Framework(FrameworkPart::System | FrameworkPart::SystemVersion) => {
                 PropertyWork::Set { value: String::new(), pairs: None, present: ready.present_value(row) }
             }
-            RowSource::Framework(FrameworkPart::Version) | RowSource::Property(_) | RowSource::Event(_) => PropertyWork::Reset { pairs },
+            RowSource::Framework(FrameworkPart::Version) | RowSource::Property(_) | RowSource::Event(_) | RowSource::License | RowSource::Usings => {
+                PropertyWork::Reset { pairs }
+            }
         };
         self.typed.retain(|(typed_row, _), _| *typed_row != row.id);
         self.request(PageWork::Change(PropertyChange { row, work }), context)
@@ -358,8 +528,16 @@ impl PropertiesPage {
         if let PageFile::Ready(content) = &mut self.file {
             change(content);
             self.rows = content.rows().into();
+            let own_count = |usings: &[ShownUsing]| usings.iter().filter(|shown| shown.is_own()).count();
+            let count_before = own_count(&self.usings);
+            self.usings = content.usings().into();
+            // What is typed belongs to a place, which is another one's now.
+            if own_count(&self.usings) < count_before {
+                self.usings_table.forget_own();
+            }
         } else {
             self.rows = Rc::from([]);
+            self.usings = Rc::from([]);
         }
         context.notify();
     }
@@ -394,6 +572,9 @@ impl PropertiesPage {
         let rows: Vec<(&'static str, CellPlace)> = self.typed.iter().map(|((id, _), (place, _))| (*id, place.clone())).collect();
         for (id, place) in rows {
             self.accept(id, &place, context);
+        }
+        for place in self.usings_table.typed_places() {
+            self.accept_using(place, context);
         }
     }
 
@@ -485,6 +666,7 @@ impl PropertiesPage {
         while let Some(next) = self.changes.next() {
             let write = match next.work {
                 PageWork::Change(change) => Some(PageWrite::Change(change)),
+                PageWork::Using(change) => Some(PageWrite::Using(change)),
                 PageWork::Step(direction) => self.changes.steps(direction).last().cloned().map(|step| PageWrite::Step(direction, step)),
             };
             let Some(write) = write else {
@@ -653,9 +835,15 @@ impl PropertiesPage {
             Err(error) => ProjectPropertiesOutcome::Failed { message: error.to_string() },
         };
         match outcome {
-            ProjectPropertiesOutcome::Evaluated { configurations, startup_objects } => {
+            ProjectPropertiesOutcome::Evaluated { configurations, startup_objects, global_usings } => {
                 self.evaluation_problem = None;
-                self.change_content(|content| content.take_evaluation(configurations, startup_objects), context);
+                self.change_content(
+                    |content| {
+                        content.take_evaluation(configurations, startup_objects);
+                        content.take_usings(global_usings);
+                    },
+                    context,
+                );
             }
             ProjectPropertiesOutcome::Cancelled => {}
             ProjectPropertiesOutcome::Failed { message } => {
@@ -721,6 +909,7 @@ impl PropertiesPage {
             "section": self.section.map(|section| json!({ "category": section.category, "section": section.section })),
             "changes": self.changes.state(),
             "properties": self.shown_rows().map(|shown| self.row_state(shown)).collect::<Vec<Value>>(),
+            "globalUsings": self.usings_table.state(&self.usings),
         })
     }
 

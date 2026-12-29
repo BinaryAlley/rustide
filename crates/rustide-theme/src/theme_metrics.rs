@@ -687,6 +687,16 @@ pub struct ThemeMetrics {
     pub project_properties_line_gap: LogicalPixels,
     /// The width and the height of the gear and of the question mark of a row.
     pub project_properties_gear_size: LogicalPixels,
+    /// The width of the boxes for a new global using (PROJPROP-043).
+    pub project_properties_new_using_width: LogicalPixels,
+    /// The width of the box for the name of a global using in the table.
+    pub project_properties_using_width: LogicalPixels,
+    /// The width of the box for its alias.
+    pub project_properties_using_alias_width: LogicalPixels,
+    /// The gap between the columns of the table.
+    pub project_properties_using_gap: LogicalPixels,
+    /// The height of a line of the table.
+    pub project_properties_using_row_height: LogicalPixels,
     /// The width at which the dialog for references to projects opens (REFS-001).
     pub reference_dialog_width: LogicalPixels,
     /// The height at which that dialog opens.

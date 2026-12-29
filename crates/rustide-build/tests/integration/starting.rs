@@ -1,7 +1,7 @@
 //! Behavior tests for Start Without Debugging, with builds that the test plays and programs that a test double takes (specs/build/start-toolbar.md,
 //! STARTBAR-006, STARTBAR-020, STARTBAR-022, STARTBAR-023 and STARTBAR-043).
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use rustide_build::{BuildOptions, ProgramStart, StartedProgram};
 use rustide_commands::{CommandArguments, CommandOutcome};
@@ -146,6 +146,7 @@ fn start_without_debugging_when_the_build_succeeds_should_start_the_program_of_t
         command: "Zeta.exe".to_owned(),
         arguments: vec!["--verbose".to_owned(), "two words".to_owned()],
         working_directory: PathBuf::from("bin/Zeta"),
+        environment: BTreeMap::new(),
         is_console_program: true,
     };
     assert_eq!(starter.asked(), [expected]);

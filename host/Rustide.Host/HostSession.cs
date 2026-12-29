@@ -627,9 +627,10 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         }
         // The thread that reads the frontend's messages does not wait for MSBuild.
         await Task.Yield();
-        IReadOnlyList<EvaluatedConfiguration> configurations = ProjectPropertyReader.Read(request.ProjectPath, request.Pairs, request.Names, cancellationToken);
+        (IReadOnlyList<EvaluatedConfiguration> configurations, IReadOnlyList<EvaluatedUsing> globalUsings) =
+            ProjectPropertyReader.Read(request.ProjectPath, request.Pairs, request.Names, cancellationToken);
         IReadOnlyList<string> startupObjects = await _workspace.FindStartupObjectsAsync(request.ProjectPath, cancellationToken).ConfigureAwait(false);
-        return new ProjectPropertiesOutcome.Evaluated(configurations, startupObjects);
+        return new ProjectPropertiesOutcome.Evaluated(configurations, startupObjects, globalUsings);
     }
 
     private async Task<EvaluationCompletion> EvaluateAsync(EvaluateProjectsRequest request, CancellationToken cancellationToken)

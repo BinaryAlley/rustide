@@ -2,7 +2,8 @@
 //! STARTBAR-023, STARTBAR-043, DEBUGRUN-020, DEBUGRUN-077, DEBUGRUN-124, REFS-046, REFS-064).
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
+    env,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -15,11 +16,11 @@ use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::LaunchRequest;
 use rustide_host_protocol::StartTarget;
 use rustide_user_interface::{
-    CommandDispatcher, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggerStarter, DocumentEdits, DocumentEditsEvent, Evaluations, FileAccess,
-    FileSentences, PlaceStarter, RegistrationError, RunPlace, SettingsRegistry, SolutionBuilds, SolutionService, StateRegistry, StatusMessage,
-    refresh_main_window_overlays, register_place_starter,
+    AgentPermissions, CommandDispatcher, DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggerStarter, DocumentEdits, DocumentEditsEvent,
+    Evaluations, FileAccess, FileSentences, PlaceStarter, READ_PROGRAM_OUTPUT, RegistrationError, RunPlace, SettingsRegistry, SolutionBuilds, SolutionService,
+    StateRegistry, StatusMessage, refresh_main_window_overlays, register_place_starter,
 };
-use rustide_workspace::{EvaluationWork, LateEnvironment, LaunchAction, ProjectState};
+use rustide_workspace::{EvaluationWork, LateEnvironment, LaunchAction, LaunchSettings, LaunchSettingsError, ProjectState};
 use serde_json::{Value, json};
 
 use crate::{
@@ -404,7 +405,7 @@ impl StartService {
         if kind != StartKind::WithoutDebugger {
             self.run.debugged.push(self.last_number);
         }
-        self.starts.push_front(StartRecord { number: self.last_number, kind, item, place, build_number, origin, state });
+        self.starts.push_front(StartRecord { number: self.last_number, kind, item, place, build_number, origin, launch_settings: None, state });
         self.forget_old_starts();
         Self::tell(context);
         self.last_number
@@ -422,7 +423,7 @@ impl StartService {
 
     /// Moves the place that the program of a waiting start runs to with the text of its file, to which `event` happened (DEBUGRUN-120).
     fn follow_edits(&mut self, event: &DocumentEditsEvent<'_>) {
-        for start in self.starts.iter_mut().filter(|start| matches!(start.state, StartState::Building | StartState::Queued)) {
+        for start in self.starts.iter_mut().filter(|start| matches!(start.state, StartState::Building | StartState::Queued | StartState::Reading)) {
             if let Some(place) = &mut start.place {
                 place.follow(event);
             }
@@ -470,18 +471,18 @@ impl StartService {
         // Each start that is tried leaves the queue, whatever comes of it.
         loop {
             self.give_up_run(context);
-            if self.starts.iter().any(|start| start.state == StartState::Starting) {
+            if self.starts.iter().any(|start| matches!(start.state, StartState::Reading | StartState::Starting)) {
                 break;
             }
-            let Some(number) = self.queued().first().copied() else { break };
+            let Some(number) = self.starts.iter().rev().find(|start| start.state == StartState::Queued).map(|start| start.number) else { break };
             self.start_program(number, context);
         }
         self.tell_of_profile(context);
     }
 
-    /// Returns the numbers of the starts that wait for their turn, in their order.
-    fn queued(&self) -> Vec<u64> {
-        self.starts.iter().rev().filter(|start| start.state == StartState::Queued).map(|start| start.number).collect()
+    /// Returns the numbers of the starts that wait for their turn or for their launch settings, in their order.
+    fn not_begun(&self) -> Vec<u64> {
+        self.starts.iter().rev().filter(|start| matches!(start.state, StartState::Queued | StartState::Reading)).map(|start| start.number).collect()
     }
 
     /// Gives up the starts that still wait when debugging was stopped, or when one of several programs with the debugger could not be started. In that case the
@@ -499,7 +500,7 @@ impl StartService {
         self.run.debugged.clear();
         self.run.stop_count = None;
         self.run.failed = failed_number;
-        for number in self.queued() {
+        for number in self.not_begun() {
             self.refuse(number, &cause, context);
         }
         if failed_number.is_some() && self.starts.iter().any(StartRecord::is_followed_by_debugger) {
@@ -541,7 +542,7 @@ impl StartService {
             .starts
             .iter()
             .filter(|start| {
-                matches!(start.state, StartState::Saving | StartState::Building | StartState::Queued)
+                matches!(start.state, StartState::Saving | StartState::Building | StartState::Queued | StartState::Reading)
                     && open_path.as_deref() != Some(start.item.solution_path.as_path())
             })
             .map(|start| start.number)
@@ -573,27 +574,68 @@ impl StartService {
         Self::tell(context);
     }
 
-    /// Starts the program of the start `number` as its kind says, with the start target that is known now (STARTBAR-022).
+    /// Reads the launch settings of the project of the start `number` in the background, and then starts its program with them (DEBUGRUN-180).
     fn start_program(&mut self, number: u64, context: &mut Context<'_, Self>) {
+        let Some(start) = self.starts.iter_mut().find(|start| start.number == number) else { return };
+        start.state = StartState::Reading;
+        let (project, solution_path) = (start.item.project.clone(), start.item.solution_path.clone());
+        let reading = context.background_spawn(async move { LaunchSettings::read(&project, &solution_path, &|name| env::var(name).ok()) });
+        context
+            .spawn(async move |service, task_context| {
+                let settings = reading.await;
+                if service.update(task_context, |this, update_context| this.take_launch_settings(number, settings, update_context)).is_err() {
+                    tracing::debug!("launch settings were read after the starts were gone");
+                }
+            })
+            .detach();
+        Self::tell(context);
+    }
+
+    /// Goes on with the start `number` once the launch settings of its project were read, unless it was dropped meanwhile, and then with the next one.
+    fn take_launch_settings(&mut self, number: u64, settings: Result<Option<LaunchSettings>, LaunchSettingsError>, context: &mut Context<'_, Self>) {
+        // Debugging may have been stopped while they were read, and then the program does not begin a session of its own (DEBUGRUN-159).
+        self.give_up_run(context);
+        if let Some(start) = self.starts.iter_mut().find(|start| start.number == number && start.state == StartState::Reading) {
+            match settings {
+                Ok(settings) => {
+                    start.launch_settings = settings;
+                    self.start_with_settings(number, context);
+                }
+                Err(error) => self.refuse(number, &error.to_string(), context),
+            }
+        }
+        self.start_next(context);
+    }
+
+    /// Starts the program of the start `number` as its kind says, with the start target that is known now (STARTBAR-022) and its launch settings.
+    fn start_with_settings(&mut self, number: u64, context: &mut Context<'_, Self>) {
         let Some(start) = self.starts.iter().find(|start| start.number == number) else { return };
         let (kind, project, name, origin) = (start.kind, start.item.project.clone(), start.item.name.clone(), start.origin);
         let place = start.place.as_ref().map(WaitingPlace::now);
+        let settings = start.launch_settings.clone();
         // The build took a while, so whoever is behind it is looked at once more (MCPOPTIONS-066).
         if let Err(refusal) = Evaluations::clear_for(context, origin, EvaluationWork::Run) {
             return self.give_up(number, refusal, context);
         }
         let target = match self.start_target_of(&project, &name, context) {
-            Ok(target) => target,
+            Ok(target) => with_launch_settings(target, settings.as_ref()),
             Err(reason) => return self.give_up(number, reason, context),
         };
         match kind {
-            StartKind::WithoutDebugger => self.start_process(number, &name, target, context),
+            StartKind::WithoutDebugger => {
+                let environment = settings.map(|settings| settings.environment).unwrap_or_default();
+                self.start_process(number, &name, (target, environment), context);
+            }
             StartKind::WithDebugger { should_stop_at_entry } => {
+                let of_options = environment_of_start(context);
                 let launch = LaunchRequest {
                     program: target.command,
                     arguments: target.arguments,
                     working_directory: target.working_directory,
-                    environment: environment_of_start(context),
+                    environment: match &settings {
+                        Some(settings) => settings.environment_over(of_options),
+                        None => of_options,
+                    },
                     should_stop_at_entry,
                     is_limited_to_user_code: SettingsRegistry::get(context, &MY_CODE_ONLY),
                     should_step_over_properties: SettingsRegistry::get(context, &STEP_OVER_PROPERTIES),
@@ -695,12 +737,13 @@ impl StartService {
     }
 
     /// Starts the program of the start `number`, of the project called `name`, as a process of its own on a thread of its own (STARTBAR-022,
-    /// STARTBAR-023).
-    fn start_process(&mut self, number: u64, name: &str, target: StartTarget, context: &mut Context<'_, Self>) {
+    /// STARTBAR-023), with the variables of `environment` besides those of Rustide.
+    fn start_process(&mut self, number: u64, name: &str, (target, environment): (StartTarget, BTreeMap<String, String>), context: &mut Context<'_, Self>) {
         let program = ProgramStart {
             command: target.command,
             arguments: target.arguments,
             working_directory: PathBuf::from(target.working_directory),
+            environment,
             is_console_program: target.is_console_program,
         };
         let (events, received) = async_channel::unbounded();
@@ -752,11 +795,13 @@ impl StartService {
         Self::tell(context);
     }
 
-    /// Returns the state `debug.starts` for somebody with `access` (STARTBAR-043).
-    fn state(&self, access: &FileAccess) -> Value {
+    /// Returns the state `debug.starts` for whoever reads it now (STARTBAR-043). What launch settings gave a program is kept from an agent that may not read
+    /// the values of variables either (DEBUGRUN-185).
+    fn state(&self, app: &App) -> Value {
+        let (access, may_read_values) = (FileAccess::now(app), AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT));
         json!({
             "isStarting": self.is_starting(),
-            "starts": self.starts.iter().map(|start| start.to_json(access)).collect::<Vec<Value>>(),
+            "starts": self.starts.iter().map(|start| start.to_json(&access, &may_read_values)).collect::<Vec<Value>>(),
         })
     }
 }
@@ -770,6 +815,8 @@ enum StartState {
     Building,
     /// The build has succeeded, and the program is started when those before it in the launch profile were (REFS-064).
     Queued,
+    /// The build has succeeded, and the launch settings of the project are being read (DEBUGRUN-180).
+    Reading,
     /// The build has succeeded, and the program is being started.
     Starting,
     /// The program was started and has not ended, as far as it is known.
@@ -802,7 +849,7 @@ impl StartState {
         match self {
             Self::Saving => "saving",
             Self::Building => "building",
-            Self::Queued | Self::Starting => "starting",
+            Self::Queued | Self::Reading | Self::Starting => "starting",
             Self::Running { .. } => "running",
             Self::Ended { .. } => "ended",
             Self::Detached { .. } => "detached",
@@ -812,13 +859,20 @@ impl StartState {
 
     /// Returns whether the start still waits for the files, for its build or for its program to start.
     const fn is_waiting(&self) -> bool {
-        matches!(self, Self::Saving | Self::Building | Self::Queued | Self::Starting)
+        matches!(self, Self::Saving | Self::Building | Self::Queued | Self::Reading | Self::Starting)
     }
 
     /// Returns why the program was not started, if it was not.
     const fn refusal(&self) -> Option<&FileSentences> {
         match self {
-            Self::Saving | Self::Building | Self::Queued | Self::Starting | Self::Running { .. } | Self::Ended { .. } | Self::Detached { .. } => None,
+            Self::Saving
+            | Self::Building
+            | Self::Queued
+            | Self::Reading
+            | Self::Starting
+            | Self::Running { .. }
+            | Self::Ended { .. }
+            | Self::Detached { .. } => None,
             Self::NotStarted { reason } => Some(reason),
         }
     }
@@ -881,6 +935,8 @@ struct StartRecord {
     /// For whom it goes on: for whoever started it, or for the agent that answered a question about its build (BUILD-074). The session that follows the build
     /// is begun for the same one (DEBUGRUN-081).
     origin: CommandOrigin,
+    /// What the launch settings of its project say, once they were read and when there are any (DEBUGRUN-180).
+    launch_settings: Option<LaunchSettings>,
     /// How far it has come.
     state: StartState,
 }
@@ -911,10 +967,11 @@ impl StartRecord {
         Some(StartAgain { earlier: self.number, detached_process, kind, item: self.item.clone() })
     }
 
-    /// Returns the start as the state `debug.starts` lists it for somebody with `access`.
-    fn to_json(&self, access: &FileAccess) -> Value {
+    /// Returns the start as the state `debug.starts` lists it for somebody with `access`. `may_read_values` holds what stands in place of what launch settings
+    /// gave the program, for whoever may not read that.
+    fn to_json(&self, access: &FileAccess, may_read_values: &Result<(), String>) -> Value {
         let (reason, process_id, exit_code) = match &self.state {
-            StartState::Saving | StartState::Building | StartState::Queued | StartState::Starting => (None, None, None),
+            StartState::Saving | StartState::Building | StartState::Queued | StartState::Reading | StartState::Starting => (None, None, None),
             StartState::Running { process_id } | StartState::Detached { process_id } => (None, *process_id, None),
             StartState::Ended { process_id, exit_code } => (None, *process_id, *exit_code),
             StartState::NotStarted { reason } => (reason.message_for(access), None, None),
@@ -929,6 +986,7 @@ impl StartRecord {
         });
         if let Some(fields) = start.as_object_mut() {
             fields.extend(self.item.profile.as_ref().map(|profile| ("profile".to_owned(), json!(profile))));
+            fields.extend(self.launch_settings.as_ref().map(|settings| ("launchSettings".to_owned(), settings_to_json(settings, may_read_values))));
             fields.extend(reason.map(|reason| ("reason".to_owned(), json!(reason))));
             fields.extend(process_id.map(|process_id| ("processId".to_owned(), json!(process_id))));
             fields.extend(exit_code.map(|exit_code| ("exitCode".to_owned(), json!(exit_code))));
@@ -942,6 +1000,33 @@ fn pause_only_first(planned: &mut [PlannedStart]) {
     let debugged = planned.iter_mut().filter(|start| start.refusal.is_none() && start.kind != StartKind::WithoutDebugger);
     for later in debugged.skip(1) {
         later.kind = StartKind::WithDebugger { should_stop_at_entry: false };
+    }
+}
+
+/// Returns `target` with what `settings` say about the arguments and the folder of its program (DEBUGRUN-181, DEBUGRUN-183).
+fn with_launch_settings(target: StartTarget, settings: Option<&LaunchSettings>) -> StartTarget {
+    let mut target = target;
+    if let Some(settings) = settings {
+        target.arguments.extend(settings.arguments.iter().cloned());
+        if let Some(directory) = &settings.working_directory {
+            target.working_directory = directory.to_string_lossy().into_owned();
+        }
+    }
+    target
+}
+
+/// Returns `settings` as the state `debug.starts` has them, without the values when `may_read_values` holds what stands in their place (DEBUGRUN-185).
+fn settings_to_json(settings: &LaunchSettings, may_read_values: &Result<(), String>) -> Value {
+    let (profile, names) = (&settings.profile, settings.environment.keys().collect::<Vec<&String>>());
+    match may_read_values {
+        Ok(()) => json!({
+            "profile": profile,
+            "variableNames": names,
+            "arguments": settings.arguments,
+            "workingDirectory": settings.working_directory.as_ref().map(|directory| directory.to_string_lossy()),
+            "environment": settings.environment,
+        }),
+        Err(withheld) => json!({ "profile": profile, "variableNames": names, "withheld": withheld }),
     }
 }
 
@@ -1053,8 +1138,8 @@ pub(crate) fn register_starts(
     StateRegistry::register(
         app,
         "debug.starts",
-        "Whether a start still waits for its build or for its program to start; and the last 20 starts, the newest first, each with its number, the project's path and name, the launch profile that it was started with, if any, whether it runs with the debugger, the number of its build, which is null while there is none yet, its state (saving, building, starting, running, ended, detached when the debugger has let go of the program, or notStarted), the reason when it was not started, the process id of what was started, and the exit code when it has ended and the code is known.",
-        Rc::new(move |reader_app| service.read(reader_app).state(&FileAccess::now(reader_app))),
+        "Whether a start still waits for its build or for its program to start; and the last 20 starts, the newest first, each with its number, the project's path and name, the launch profile that it was started with, if any, whether it runs with the debugger, the number of its build, which is null while there is none yet, its state (saving, building, starting, running, ended, detached when the debugger has let go of the program, or notStarted), the reason when it was not started, the process id of what was started, and the exit code when it has ended and the code is known. A start that followed the launch settings of its project has launchSettings: the name of their profile, the names of their variables, and the arguments, the working directory and the environment that they gave the program. For an agent without the permission Read Program Output, withheld stands in place of the last three.",
+        Rc::new(move |reader_app| service.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })
 }

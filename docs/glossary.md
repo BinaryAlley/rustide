@@ -353,6 +353,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Launch profile**: a named list of projects of a solution that are started together, in order, each with the debugger or
   without (`LaunchProfile`, `LaunchAction`). It is kept beside the solution, in a file that is **shared** with others or
   in one that is the user's own (`LaunchProfiles`).
+- **Global using**: a namespace or type that every file of a project knows without naming it (`GlobalUsing`). The project
+  file names its **own** ones; the **imported** ones come from .NET or another file.
+- **Launch settings**: what `Properties/launchSettings.json` of a project says about starting it: arguments, environment
+  variables and the working folder (`LaunchSettings`). They are the project's own; a **launch profile** is the solution's.
 - **Start target**: how the program of a project is started once it is built (`StartTarget`): the command, its arguments,
   the working directory, and whether it is a **console program**, which wants a console window. A library has none.
 - **Start**: one time that Rustide builds the solution and then starts the startup project, with a number that no other

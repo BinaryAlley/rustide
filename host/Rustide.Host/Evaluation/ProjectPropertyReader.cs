@@ -20,10 +20,10 @@ internal static class ProjectPropertyReader
     /// <param name="pairs">The pairs.</param>
     /// <param name="names">The names of the properties.</param>
     /// <param name="cancellationToken">Stops between two pairs.</param>
-    /// <returns>The properties that have a value, for each pair.</returns>
+    /// <returns>The properties that have a value, for each pair, and the global usings of the first pair (PROJPROP-043).</returns>
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static IReadOnlyList<EvaluatedConfiguration> Read(
+    public static (IReadOnlyList<EvaluatedConfiguration> Configurations, IReadOnlyList<EvaluatedUsing> GlobalUsings) Read(
         string projectPath,
         IReadOnlyList<ConfigurationPair> pairs,
         IReadOnlyList<string> names,
@@ -31,6 +31,7 @@ internal static class ProjectPropertyReader
     {
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
         List<EvaluatedConfiguration> configurations = [];
+        IReadOnlyList<EvaluatedUsing>? globalUsings = null;
         foreach (ConfigurationPair pair in pairs)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -45,14 +46,21 @@ internal static class ProjectPropertyReader
                 };
                 Project project = Project.FromFile(projectPath, options);
                 configurations.Add(new EvaluatedConfiguration(pair, [.. names.Select(name => ReadProperty(project, name)).OfType<EvaluatedProperty>()]));
+                globalUsings ??= [.. project.GetItems("Using").Select(ReadUsing)];
             }
             finally
             {
                 collection.UnloadAllProjects();
             }
         }
-        return configurations;
+        return (configurations, globalUsings ?? []);
     }
+
+    private static EvaluatedUsing ReadUsing(Microsoft.Build.Evaluation.ProjectItem item) => new(
+        item.EvaluatedInclude,
+        item.GetMetadataValue("Alias") is { Length: > 0 } alias ? alias : null,
+        string.Equals(item.GetMetadataValue("Static"), "true", StringComparison.OrdinalIgnoreCase),
+        item.Xml.ContainingProject.FullPath);
 
     private static EvaluatedProperty? ReadProperty(Project project, string name) => project.GetProperty(name) is { } property
         ? new EvaluatedProperty(name, property.EvaluatedValue, property.UnevaluatedValue, property.Xml?.ContainingProject.FullPath)
