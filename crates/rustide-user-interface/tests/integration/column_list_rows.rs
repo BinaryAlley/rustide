@@ -238,6 +238,8 @@ fn text_box_when_rows_change_should_stay_in_its_row() {
     window.update(|_, app| list.update(app, |shown, list_context| shown.set_text_box(Some(('B', "name", field.clone())), list_context)));
     window.run_until_parked();
     let at_first = ["lines-row-1-text-box", "lines-row-1-name-text", "lines-row-0-name-text"].map(|name| window.debug_bounds(name).is_some());
+    let row = window.debug_bounds("lines-row-1").map(|bounds| bounds.size.height);
+    let size = window.debug_bounds("lines-row-1-text-box").map(|bounds| bounds.size);
     window.update(|_, app| list.update(app, |shown, list_context| shown.set_rows(Letters(vec!['A', 'C', 'B']), None, list_context)));
     window.run_until_parked();
     let after_change = window.debug_bounds("lines-row-2-text-box").is_some();
@@ -246,6 +248,9 @@ fn text_box_when_rows_change_should_stay_in_its_row() {
 
     // Assert
     assert_eq!((at_first, after_change), ([true, false, true], true));
+    let line_height = px(Theme::dark().metrics.search_box_caret_height.get());
+    assert!(size.is_some_and(|size| size.height >= line_height && size.width > px(200.0)), "the text can be seen: {size:?}");
+    assert!(size.map(|size| size.height) <= row, "it fits into its row: {size:?}");
     assert_eq!(window.debug_bounds("lines-row-2-text-box"), None);
 }
 

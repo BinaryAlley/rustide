@@ -1283,7 +1283,7 @@ impl<R: ListRows> ColumnList<R> {
             let text_box = self.text_box.as_ref().filter(|text_box| text_box.key == key && text_box.column == id);
             let content = match cell.shown_icon() {
                 _ if text_box.is_some() => {
-                    div().flex_1().h_full().children(text_box.map(|open| self.render_text_box(open, position, theme))).into_any_element()
+                    div().flex_1().min_w_0().children(text_box.map(|open| self.render_text_box(open, position, theme))).into_any_element()
                 }
                 // Without the insets a narrow column can have less room than the icon, which stays in the middle then.
                 Some(icon_name) => div().flex_1().min_w_0().flex().justify_center().child(icon(icon_name, window)).into_any_element(),
@@ -1335,8 +1335,10 @@ impl<R: ListRows> ColumnList<R> {
     /// Returns `text_box` in the row at `position`. The row around it does not hear of the clicks in it.
     fn render_text_box(&self, text_box: &CellTextBox<R::Key>, position: usize, theme: &Theme) -> Div {
         let name = self.name;
-        let place = div().debug_selector(move || format!("{name}-row-{position}-text-box")).flex_1().min_w_0().h_full();
-        let field = place.line_height(px(theme.metrics.search_box_caret_height.get())).child(text_box.field.clone());
+        let place = div().debug_selector(move || format!("{name}-row-{position}-text-box")).w_full();
+        // The field fills the element it is in, and the cell has no height of its own.
+        let height = px(theme.metrics.search_box_caret_height.get());
+        let field = place.h(height).line_height(height).child(text_box.field.clone());
         field.on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
     }
 
