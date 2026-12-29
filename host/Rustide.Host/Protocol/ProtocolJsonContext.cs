@@ -21,6 +21,8 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(ProjectEvaluatedNotification))]
 [JsonSerializable(typeof(EvaluateProjectsResponse))]
 [JsonSerializable(typeof(EvaluateProjectsRequest))]
+[JsonSerializable(typeof(ProjectPropertiesRequest))]
+[JsonSerializable(typeof(ProjectPropertiesResponse))]
 [JsonSerializable(typeof(CancelRequestNotification))]
 [JsonSerializable(typeof(OpenWorkspaceRequest))]
 [JsonSerializable(typeof(OpenWorkspaceResponse))]
@@ -176,4 +178,7 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(CreateProjectOutcome.Cancelled), TypeInfoPropertyName = "CreateProjectCancelled")]
 [JsonSerializable(typeof(CreationRefusal.NoSdk), TypeInfoPropertyName = "CreationRefusalNoSdk")]
 [JsonSerializable(typeof(CreationRefusal.SdkBroughtAlong), TypeInfoPropertyName = "CreationRefusalSdkBroughtAlong")]
+[JsonSerializable(typeof(ProjectPropertiesOutcome.Evaluated), TypeInfoPropertyName = "ProjectPropertiesEvaluated")]
+[JsonSerializable(typeof(ProjectPropertiesOutcome.Failed), TypeInfoPropertyName = "ProjectPropertiesFailed")]
+[JsonSerializable(typeof(ProjectPropertiesOutcome.Cancelled), TypeInfoPropertyName = "ProjectPropertiesCancelled")]
 internal sealed partial class ProtocolJsonContext : JsonSerializerContext;

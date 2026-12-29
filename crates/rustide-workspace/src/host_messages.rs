@@ -17,6 +17,7 @@ pub fn read_host_ready(reader: &mut dyn BufRead) -> Result<(), HostMessageError>
         MessageFromHost::HostReadyNotification(ready) => Err(HostMessageError::OtherVersion { version: ready.protocol_version }),
         MessageFromHost::ProjectEvaluatedNotification(_)
         | MessageFromHost::EvaluateProjectsResponse(_)
+        | MessageFromHost::ProjectPropertiesResponse(_)
         | MessageFromHost::OpenWorkspaceResponse(_)
         | MessageFromHost::LanguageKnowledgeChangedNotification(_)
         | MessageFromHost::ClassifyResponse(_)

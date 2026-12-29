@@ -151,6 +151,7 @@ mod project_kind;
 mod project_layout;
 mod project_model;
 mod project_patterns;
+mod project_properties;
 mod project_references;
 mod project_revision;
 mod project_tree_builder;
@@ -254,8 +255,8 @@ pub(crate) use error::ConfigurationFileError;
 pub use error::{
     AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError,
     LaunchProfilesError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, ProjectAdditionError, ProjectChoicesFileError,
-    ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError,
-    SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
+    ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError, SettingsFileError,
+    SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -336,6 +337,7 @@ pub use project_creation_record::{ProjectCreationProgress, ProjectCreationRecord
 pub use project_index::ProjectIndex;
 pub use project_kind::ProjectKind;
 pub use project_model::ProjectModel;
+pub use project_properties::{BuildEvent, BuildEventEntry, ProjectProperties, PropertyEntry, PropertyScope};
 pub use project_references::ProjectReferences;
 pub use project_revision::ProjectRevision;
 pub use recent_solution_change::RecentSolutionChange;

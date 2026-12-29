@@ -1230,6 +1230,23 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+    /// <summary>Finds the types that the program of the project at <paramref name="projectPath"/> can start with (PROJPROP-041).</summary>
+    /// <param name="projectPath">The absolute path of the project file.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    /// <returns>The full names, sorted; none when the project is not loaded.</returns>
+    /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
+    public async Task<IReadOnlyList<string>> FindStartupObjectsAsync(string projectPath, CancellationToken cancellationToken)
+    {
+        Project? project;
+        lock (_lock)
+        {
+            project = _solution?.Projects.FirstOrDefault(candidate => string.Equals(candidate.FilePath, projectPath, StringComparison.OrdinalIgnoreCase));
+        }
+        return project is null
+            ? []
+            : await _backgroundWork.RunAsync(stopToken => StartupObjects.FindAsync(project, stopToken), cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// Finds the edits that format code of the open document at <paramref name="path"/> (FORMAT-019 to FORMAT-022), in the text as it is
     /// when it is called.

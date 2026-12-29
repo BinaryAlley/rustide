@@ -917,6 +917,25 @@ impl FileOperationError {
     }
 }
 
+/// Why the properties in a project file could not be read or changed (PROJPROP-036). The texts are the ones the user sees.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProjectPropertiesError {
+    /// The text is not that of a project file.
+    #[error("{} cannot be read as a project file: {reason}.", name_of(path))]
+    NotAProject {
+        /// The project file.
+        path: PathBuf,
+        /// What is wrong with its text.
+        reason: String,
+    },
+    /// The file does something else at a build event than running commands.
+    #[error("{} does more at this event than running commands, so it has to be changed there by hand.", name_of(path))]
+    OtherEvent {
+        /// The project file.
+        path: PathBuf,
+    },
+}
+
 /// Why the references in a project file could not be read or changed (REFS-012, REFS-021). The texts are the ones the user sees.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProjectReferencesError {

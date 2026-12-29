@@ -37,6 +37,7 @@ pub(crate) fn run_host_session(
             other @ (MessageFromHost::HostReadyNotification(_)
             | MessageFromHost::ProjectEvaluatedNotification(_)
             | MessageFromHost::EvaluateProjectsResponse(_)
+            | MessageFromHost::ProjectPropertiesResponse(_)
             | MessageFromHost::OpenWorkspaceResponse(_)
             | MessageFromHost::LanguageKnowledgeChangedNotification(_)
             | MessageFromHost::ClassifyResponse(_)

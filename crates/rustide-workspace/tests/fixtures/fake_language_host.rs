@@ -266,6 +266,7 @@ impl FakeHostProcess {
                     documents.remove(closed.path.as_str());
                 }
                 MessageToHost::EvaluateProjectsRequest(_)
+                | MessageToHost::ProjectPropertiesRequest(_)
                 | MessageToHost::CancelRequestNotification(_)
                 | MessageToHost::OpenWorkspaceRequest(_)
                 | MessageToHost::WorkspaceClosedNotification(_)
