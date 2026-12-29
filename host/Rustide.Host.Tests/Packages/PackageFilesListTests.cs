@@ -42,7 +42,7 @@ public sealed class PackageFilesListTests
         Assert.DoesNotContain(files, file => file.StartsWith(places.Folder, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>Covers OPTNUGET-012 and OPTNUGET-018: a broken file is a failure in words, and no secret of it is told.</summary>
+    /// <summary>Covers OPTNUGET-012 and OPTNUGET-020: a broken file is a failure in words, and no secret of it is told.</summary>
     [Fact]
     public async Task List_WhenAFileIsBroken_ShouldFailWithAMessage()
     {

@@ -232,10 +232,8 @@ fn open_selected_file(app: &mut App) -> Result<(), String> {
     let draft = &app.global::<SourceSettings>().draft;
     let file = draft.file().and_then(|number| draft.files()?.files().get(number)).ok_or("No configuration file is selected.")?;
     let path = file.path.to_string_lossy().into_owned();
-    match CommandDispatcher::run(OPEN_FILE, &CommandArguments::default().with("path", path), app) {
-        CommandOutcome::Failed { message } => Err(message),
-        _ => Ok(()),
-    }
+    let outcome = CommandDispatcher::run(OPEN_FILE, &CommandArguments::default().with("path", path), app);
+    if let CommandOutcome::Failed { message } = outcome { Err(message) } else { Ok(()) }
 }
 
 /// Returns a text that is there only as long as something is so.

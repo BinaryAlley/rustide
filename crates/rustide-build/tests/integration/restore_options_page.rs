@@ -55,6 +55,17 @@ fn options_window_when_the_page_is_shown_should_have_the_rows_of_the_specificati
     }
 }
 
+/// Covers OPTNUGET-001 and AGENTS.md rule 30: the button that deletes what NuGet has stored is there, red and disabled.
+#[test]
+fn options_window_when_the_page_is_shown_should_mark_the_button_as_not_implemented() {
+    // Act
+    let restoring = shell_with_page().expect("the page can be shown");
+
+    // Assert
+    let button = groups(&restoring).last().cloned().unwrap_or_default();
+    assert_eq!([&button["label"], &button["isImplemented"], &button["isEnabled"]], [&json!("Clear All NuGet Storage"), &json!(false), &json!(false)]);
+}
+
 /// Covers RESTORE-031: the second setting does nothing while the first one is off, so it is disabled then.
 #[test]
 fn options_window_when_downloading_is_off_should_disable_restoring_before_a_build() {
