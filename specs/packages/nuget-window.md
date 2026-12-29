@@ -496,7 +496,68 @@ Sizes are screen pixels at 100%, measured on captures.
 ## Open questions
 
 1. How does the window look with central package versions?
+   **Observed 2026-12-29** (100% display scale, dark theme; a solution of our own with `Directory.Packages.props`, three
+   projects that follow it and one that does not; captures in `plan/inspiration/observer-2026-12-29/`): **like any
+   other, and everything can be changed in it.** Nothing in the window of a project or of the solution says that the
+   versions are central.
+   - **The window of a project** shows the central version as the installed one, offers all versions, and has Uninstall
+     and Update as usual (2026-12-29-22-59-41.png). In the window of the solution the columns Version and Installed both
+     show the central version (2026-12-29-23-06-40.png).
+   - **Update** in the window of one project wrote the new version into `Directory.Packages.props` and left the project
+     file alone. So the version changed for all projects that follow the file: three were restored
+     (2026-12-29-23-01-05.png), and the window of the solution showed the new version for another one too
+     (2026-12-29-23-06-40.png).
+   - **Install** of a package that the central file did not name added a `PackageVersion` with the version there, in the
+     order of the names, and a `PackageReference` without a version to the project.
+   - **Uninstall** took the reference out of the project and left the central version where it was.
+   - **How the files are written:** the central file was on the disk at once, the project file only after Save All
+     (compare NUGET-032). The first change also took the empty lines out of the central file.
+   - *Differs from NUGET-057 and NUGET-086,* which refuse a change here and have a line that says why.
+   - Not tried: `VersionOverride`, and installing a package that the central file names already.
 2. The dialogs for the license and for the preview: the look of both. Our package asked for neither.
+   **Observed 2026-12-29.** With both, the preview comes first and the license second. Both dialogs have a white title
+   bar with a close cross, a body of #1F1F1F, buttons of 86 × 24 px (#3D3D3D, 6 px apart), and are in the middle of the
+   main window. While one is open the window behind is dimmed. **Esc does nothing in either of them.**
+   - **The preview** ("Preview Changes", 484 × 491 px with its title bar of 30 px; 2026-12-29-23-00-09.png,
+     2026-12-29-23-01-53.png) came for an update and for an installation after "Show preview window" had been switched
+     on.
+     - A line says that the solution is about to be changed; at its right is Copy (not tried). Below is a box with a
+       scroll bar: the name of the project in large text, then a bold heading, "Updates:" or "Installing:", and a line
+       for each package, `Name.1.0.0 -> Name.1.1.0` or `Name.1.0.0`. Packages that come along are listed like the chosen
+       one, all in the order of their names.
+     - At the bottom are the check box "Don't show this again", Apply and Cancel. *Differs from NUGET-034,* which has
+       OK.
+     - The check box **was ticked each time** the dialog came, but the preview stayed switched on after Cancel and after
+       Apply. Unticking it was not tried.
+     - Apply has the keyboard at first: Enter applied the change. Tab goes to Cancel and, after two stops that show no
+       mark, to the check box. Cancel changes no file.
+     - The packages had been downloaded before the dialog came, as the output said.
+   - **The license dialog** ("License Acceptance", 436 × 443 px with its frame; 2026-12-29-23-02-40.png) says that these
+     packages want their license accepted. A box with a scroll bar lists each with its name in bold, "Author(s):" and
+     the authors, and below that the license as a link, by its short name such as MIT. It lists the packages that come
+     along too, but only those that ask for it. No version is shown: *differs from NUGET-090*. Below are a sentence on
+     what accepting means, and I Accept and I Decline.
+     - The keyboard is probably on I Accept at first: the first Tab went to I Decline and the next ones through the
+       links (2026-12-29-23-03-06.png, 2026-12-29-23-03-10.png). *Differs from NUGET-090,* where I Decline is chosen at
+       first. Enter was not tried.
+     - I Decline changed no file, and the details still showed the package, with Install (agrees with NUGET-033).
 3. What does the Version column show for a project that names a range of versions?
+   **Observed 2026-12-29,** with `[13.0.1,14.0.0)` and `3.*`: **the text of the project file.** The column Installed
+   shows the version in use, 13.0.1 and 3.1.1.
+   - **The column is 60 px wide** and cuts the range off without a mark, as `[13.0.1,14` (2026-12-29-23-06-40.png,
+     2026-12-29-23-06-46.png). "Versions:" counts the versions in use, not the ranges: `3.1.1` and `3.*` count as one.
+   - **In the window of the project** "Installed:" and the row in the list show the version in use, and "Version:" the
+     range, with Update disabled. The list of versions begins with the range, then come "Latest stable", a line and all
+     versions; the version in use is bold among them (2026-12-29-23-04-50.png, 2026-12-29-23-05-11.png). With one plain
+     version the list begins with that one in the same way (2026-12-29-22-59-52.png): *differs from NUGET-022,* which
+     begins with "Latest stable". Versions known to be vulnerable say so in parentheses.
+   - **The row has the blue arrow** when there is a newer version, inside the range (13.0.4) and outside it (4.4.2 for
+     `3.*`), and Updates counts both.
+   - **Update is possible** once another version is chosen. It wrote that one version, `13.0.3`, into the project file,
+     and the range was gone. *Differs from NUGET-057 and NUGET-086,* by which a package with a range can only be
+     removed.
+   - **Consolidate,** empty until now (NUGET-016), listed the package that had two versions in use. All projects that
+     name it themselves were ticked at first, the one that gets it through another package was not; "Installed:" says
+     that there are several versions (2026-12-29-23-06-56.png).
 4. Does an agent need a permission to ask a source? *Settled by NUGET-043.*
 5. Does uninstalling fail if another package needs the package? *Settled by NUGET-035.*
