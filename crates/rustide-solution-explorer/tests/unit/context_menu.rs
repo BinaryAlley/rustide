@@ -7,7 +7,7 @@ use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 
 use crate::{
     context_menu::context_menu,
-    explorer_commands::{COLLAPSE_ALL_DESCENDANTS, command_id, explorer_commands},
+    explorer_commands::{COLLAPSE_ALL_DESCENDANTS, CONFIGURE_STARTUP_PROJECTS, PROPERTIES, command_id, explorer_commands},
 };
 
 /// Every kind of node that has a menu.
@@ -58,6 +58,8 @@ fn context_menu_when_node_has_a_menu_should_only_use_registered_commands() {
     registered.insert(CommandId::new("packages.restore"));
     // The build feature's Configuration Manager command (BUILDCONFIG-030).
     registered.insert(CommandId::new("build.configuration-manager"));
+    // The commands for the properties of a project and for the projects that start, for which there are placeholders too (PROJPROP-001, REFS-040).
+    registered.extend([PROPERTIES, CONFIGURE_STARTUP_PROJECTS]);
     // The shell's command of File > New, which is the first row of the solution's Add submenu (FILEOP-200).
     registered.insert(CommandId::new("file.new-project"));
 

@@ -354,6 +354,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         REMOVE,
         ADD_NEW_PROJECT,
         ADD_EXISTING_PROJECT,
+        PROPERTIES,
     ]
     .into_iter()
     .chain(NOT_IMPLEMENTED.iter().map(|(id, ..)| CommandId::new(id)));
