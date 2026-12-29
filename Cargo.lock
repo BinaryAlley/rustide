@@ -5286,10 +5286,12 @@ dependencies = [
  "gpui",
  "rustide-commands",
  "rustide-host-protocol",
+ "rustide-text",
  "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 

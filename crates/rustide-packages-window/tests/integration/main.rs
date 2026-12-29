@@ -13,3 +13,4 @@ mod packages_shell;
 mod real_host;
 mod selected_package;
 mod shop_host;
+mod source_settings;

@@ -112,7 +112,11 @@ impl ChangingShell {
 
     /// Opens the project file in a tab with unsaved changes.
     pub(crate) fn edit_project_file(&self) {
-        let path = self.project_path();
+        self.open_unsaved(self.project_path());
+    }
+
+    /// Opens the file at `path` in a tab with unsaved changes.
+    pub(crate) fn open_unsaved(&self, path: PathBuf) {
         self.shell.context.update(|app| {
             let view = app.new(|context| UnsavedDocument { path, focus: context.focus_handle() });
             let entry = DocumentEntry::new(&view, app);

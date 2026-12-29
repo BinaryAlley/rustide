@@ -10,6 +10,7 @@ mod inline_markdown;
 mod installed_packages;
 mod license_question;
 mod markdown;
+mod nuget_file_writer;
 mod package_answers;
 mod package_change_run;
 mod package_change_work;
@@ -40,6 +41,10 @@ mod project_file_writer;
 mod row_places;
 mod shown_pictures;
 mod shown_row;
+mod source_commands;
+mod source_draft;
+mod source_pages;
+mod source_settings;
 mod view_parts;
 
 pub use packages_options::PackagesOptions;

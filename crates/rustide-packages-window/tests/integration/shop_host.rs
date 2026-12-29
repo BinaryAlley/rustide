@@ -2,11 +2,12 @@
 
 use rustide_host_protocol::{
     CheckPackagesOutcome, CheckPackagesRequest, CheckPackagesResponse, CheckedPackage, DescribePackageOutcome, DescribePackageRequest, DescribePackageResponse,
-    FoundPackage, InstalledPackage, InstalledPackageLevel, ListInstalledPackagesOutcome, ListInstalledPackagesResponse, ListPackageSourcesOutcome,
-    ListPackageSourcesResponse, ListPackageVersionsOutcome, ListPackageVersionsRequest, ListPackageVersionsResponse, MessageFromHost, MessageToHost,
-    PackageCheckResult, PackageDeprecation, PackageDetails, PackageFailure, PackageIconFormat, PackageIdentity, PackageObstacle, PackageSource,
-    PackageSourcePlace, PackageSourceTrouble, PackageVersion, PreparePackageChangeOutcome, PreparePackageChangeResponse, ReadPackageIconOutcome,
-    ReadPackageIconResponse, ReadPackageTextOutcome, ReadPackageTextResponse, SearchPackagesOutcome, SearchPackagesRequest, SearchPackagesResponse,
+    FoundPackage, InstalledPackage, InstalledPackageLevel, ListInstalledPackagesOutcome, ListInstalledPackagesResponse, ListPackageFilesOutcome,
+    ListPackageFilesResponse, ListPackageSourcesOutcome, ListPackageSourcesResponse, ListPackageVersionsOutcome, ListPackageVersionsRequest,
+    ListPackageVersionsResponse, MessageFromHost, MessageToHost, PackageCheckResult, PackageDeprecation, PackageDetails, PackageFailure, PackageFile,
+    PackageIconFormat, PackageIdentity, PackageObstacle, PackageSource, PackageSourcePlace, PackageSourceTrouble, PackageVersion, PreparePackageChangeOutcome,
+    PreparePackageChangeResponse, ReadPackageIconOutcome, ReadPackageIconResponse, ReadPackageTextOutcome, ReadPackageTextResponse, SearchPackagesOutcome,
+    SearchPackagesRequest, SearchPackagesResponse,
 };
 
 /// A host with the sources River and Lake, and Pond, which is switched off. The project has the top-level packages Alpha 1.0.0 and Sdk.Tools 5.0.0, which the
@@ -26,6 +27,8 @@ pub(crate) struct ShopHost {
     pub(crate) is_silent_about_changes: bool,
     /// What comes of trying a change out. Without it every change fits.
     pub(crate) change: Option<PreparePackageChangeOutcome>,
+    /// The NuGet configuration files that count, the most important one first.
+    pub(crate) files: Vec<PackageFile>,
 }
 
 impl ShopHost {
@@ -40,6 +43,10 @@ impl ShopHost {
                     ListPackageSourcesOutcome::Listed { sources: [("River", true), ("Lake", true), ("Pond", false)].map(source).into() }
                 };
                 MessageFromHost::ListPackageSourcesResponse(ListPackageSourcesResponse { request_id: request.request_id, outcome })
+            }
+            MessageToHost::ListPackageFilesRequest(request) => {
+                let outcome = ListPackageFilesOutcome::Listed { files: self.files.clone() };
+                MessageFromHost::ListPackageFilesResponse(ListPackageFilesResponse { request_id: request.request_id, outcome })
             }
             MessageToHost::ListInstalledPackagesRequest(request) => {
                 let outcome = if self.is_not_restored { ListInstalledPackagesOutcome::NotRestored } else { installed() };

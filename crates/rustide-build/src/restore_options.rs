@@ -2,9 +2,11 @@
 //! (OPTNUGET-001).
 
 use gpui::App;
+use rustide_commands::{AgentAccess, Command, CommandId};
 use rustide_host_protocol::RestoreChoice;
 use rustide_user_interface::{
-    GroupPlace, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, RegistrationError, Setting, SettingsRegistry, register_options_page,
+    CommandDispatcher, GroupPlace, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, RegistrationError, Setting, SettingsRegistry,
+    register_options_page,
 };
 
 /// Whether packages are restored at all (RESTORE-030).
@@ -20,6 +22,9 @@ pub(crate) const RESTORE_BEFORE_BUILD: Setting<bool> = Setting {
     default: true,
     description: "Whether a build restores missing packages first. Without this, it uses those that are there. It has no effect while downloading missing packages is off.",
 };
+
+/// Deletes the packages and other files that NuGet keeps on this computer. It is not built yet (OPTNUGET-001).
+const CLEAR_STORAGE: CommandId = CommandId::new("packages.clear-storage");
 
 /// The page.
 const GENERAL_PAGE: OptionsEntry = OptionsEntry {
@@ -64,6 +69,10 @@ pub(crate) fn register_restore_options(app: &mut App) -> Result<(), Registration
                 OptionsSetting::planned("Prompt for format selection on first package install"),
             ],
         ),
+        OptionsItem::Button { label: "Clear All NuGet Storage", command: CLEAR_STORAGE },
     ];
-    register_options_page(app, OptionsPage { entry: GENERAL_PAGE, contents })
+    register_options_page(app, OptionsPage { entry: GENERAL_PAGE, contents })?;
+    let clear = Command::new(CLEAR_STORAGE, "Clear All NuGet Storage")
+        .with_agent_access(AgentAccess::UserOnly { reason: "Only the user can delete what NuGet has stored." });
+    CommandDispatcher::register_placeholder(app, clear).map_err(RegistrationError::from)
 }
