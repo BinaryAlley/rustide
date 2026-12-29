@@ -1,0 +1,11 @@
+//! Integration tests for the NuGet windows (specs/packages/nuget-window.md), with a stand-in for the host for packages. Only `real_host` starts the real one.
+
+mod agent_access;
+mod browse_page;
+mod installed_page;
+mod opening;
+mod package_host_process;
+mod packages_shell;
+mod real_host;
+mod selected_package;
+mod shop_host;

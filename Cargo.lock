@@ -4772,6 +4772,7 @@ dependencies = [
  "rustide-memory-profiler-window",
  "rustide-new-project",
  "rustide-output-window",
+ "rustide-packages-window",
  "rustide-platform",
  "rustide-process-diagnostics",
  "rustide-quick-find",
@@ -5246,6 +5247,21 @@ dependencies = [
  "rustide-workspace",
  "serde_json",
  "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "rustide-packages-window"
+version = "0.0.0"
+dependencies = [
+ "async-channel",
+ "gpui",
+ "rustide-commands",
+ "rustide-host-protocol",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
  "tracing",
 ]
 

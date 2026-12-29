@@ -1,0 +1,312 @@
+//! The states of the NuGet windows (NUGET-042), and what of them is kept from an agent without Ask Package Sources (NUGET-072).
+
+use std::rc::Rc;
+
+use gpui::{App, Entity};
+use rustide_host_protocol::{InstalledPackageLevel, PackageIconFormat, PackageObstacle, PackageSource, PackageSourcePlace};
+use rustide_user_interface::{AgentPermissions, FileAccess, RegistrationError, StatePart, StateRegistry};
+use serde_json::{Value, json};
+
+use crate::{
+    installed_packages::{InstalledEntry, InstalledPackages},
+    package_news::PackageNews,
+    package_page::PackagePage,
+    package_pictures::Picture,
+    package_rows::PackageRow,
+    package_search::{MergedPackage, PackageSearch},
+    package_selection::PackageSelection,
+    package_trouble::PackageTrouble,
+    packages_permission::ASK_PACKAGE_SOURCES,
+    packages_service::PackagesService,
+    packages_window::PackagesWindow,
+};
+
+/// The state of the window that was in front last.
+const WINDOW_STATE: &str = "packages.window";
+/// The state with the rows of its page.
+const ROWS_STATE: &str = "packages.rows";
+/// The state with all packages of its project.
+const INSTALLED_STATE: &str = "packages.installed";
+/// The state with the versions of the selected package.
+const VERSIONS_STATE: &str = "packages.versions";
+/// The state with the lines of its README or its license.
+const TEXT_STATE: &str = "packages.text";
+
+/// Returns a part of a long state of a window for whoever reads it.
+type LongReader = fn(&PackagesWindow, StatePart, &App) -> Value;
+
+/// Registers the states, which show the window of `service` that was in front last.
+///
+/// # Errors
+///
+/// Returns that one of them is registered already.
+pub(crate) fn register_states(app: &mut App, service: &Entity<PackagesService>) -> Result<(), RegistrationError> {
+    let shown = service.clone();
+    StateRegistry::register(
+        app,
+        WINDOW_STATE,
+        "The NuGet window that was in front last, or null when none is open: its project; the page, which is browse, installed or updates; whether its list is still being loaded, and the message in place of the list; the package sources, the chosen one or null for all, and those that have failed with the reasons; whether versions before a release count; the search text and the earlier ones; how many installed packages and updates there are, how many updates are checked, and whether an installed package is deprecated or vulnerable; and the selected package with the installed and the chosen version, the latest ones, the details and which page of them is in view. Without Ask Package Sources, withheld says what is missing.",
+        Rc::new(move |reader_app| read_window(&shown, reader_app, window_state)),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })?;
+    let long: [(&'static str, &'static str, LongReader); 4] = [
+        (
+            ROWS_STATE,
+            "The rows of the page of the NuGet window that was in front last: groups that can be folded, and packages with their versions, descriptions and marks. updateVersion is there when a package can be updated.",
+            rows_state,
+        ),
+        (
+            INSTALLED_STATE,
+            "All packages of the project of the NuGet window that was in front last, whatever page and search it shows: first the top-level ones, which the project file names, then the transitive ones, which come with others.",
+            installed_state,
+        ),
+        (VERSIONS_STATE, "The versions of the package that is selected in the NuGet window that was in front last, the newest first.", versions_state),
+        (
+            TEXT_STATE,
+            "The lines of the README or of the license of the package that is selected in the NuGet window that was in front last, by the page of the details in view. The author of the package has written them.",
+            text_state,
+        ),
+    ];
+    for (id, description, read) in long {
+        let listed = service.clone();
+        StateRegistry::register_long(
+            app,
+            id,
+            description,
+            Rc::new(move |reader_app, part| read_window(&listed, reader_app, |window, window_app| read(window, part, window_app))),
+        )
+        .map_err(|duplicate| RegistrationError::DuplicateState { id: duplicate })?;
+    }
+    Ok(())
+}
+
+/// Returns what `read` says about the window of `service` that was in front last, or null without one. An agent learns nothing about a project outside its
+/// folders.
+fn read_window(service: &Entity<PackagesService>, app: &App, read: impl Fn(&PackagesWindow, &App) -> Value) -> Value {
+    let Some(window) = service.read(app).current() else { return Value::Null };
+    let window = window.read(app);
+    match FileAccess::now(app).check(window.project(), None) {
+        Ok(()) => read(window, app),
+        Err(withheld) => json!({ "withheld": withheld }),
+    }
+}
+
+/// Returns why whoever reads now may not read what comes from the sources or was searched for, if that is so.
+fn withheld(app: &App) -> Option<String> {
+    AgentPermissions::check_reading(app, &ASK_PACKAGE_SOURCES).err()
+}
+
+/// Returns the state of `window` without its lists.
+fn window_state(window: &PackagesWindow, app: &App) -> Value {
+    let withheld = withheld(app);
+    let is_open = withheld.is_none();
+    let installed = window.installed();
+    let list = installed.and_then(|known| known.as_ref().ok());
+    let known_sources = window.host().read(app).sources();
+    let sources = known_sources.and_then(|known| known.as_ref().ok()).map(|sources| {
+        let source_state = |source: &PackageSource| {
+            let (kind, place) = match &source.place {
+                PackageSourcePlace::Server { address } => ("server", address),
+                PackageSourcePlace::Folder { path } => ("folder", path),
+            };
+            json!({ "name": source.name, "kind": kind, "place": place, "isEnabled": source.is_enabled })
+        };
+        sources.iter().map(source_state).collect::<Vec<_>>()
+    });
+    let host_trouble = known_sources.and_then(|known| known.as_ref().err());
+    let list_trouble = installed.and_then(|known| known.as_ref().err());
+    // On Browse nothing of the project is shown, so its trouble does not matter there.
+    let message = host_trouble.or_else(|| list_trouble.filter(|_| window.page() != PackagePage::Browse)).map(ToString::to_string);
+    json!({
+        "document": window.path().to_string_lossy(),
+        "project": window.project_name(),
+        "projectPath": window.project().to_string_lossy(),
+        "page": window.page().name(),
+        "isLoading": window.is_loading_list(app),
+        "message": message,
+        "sources": sources,
+        "source": window.chosen_source(),
+        "includesPrerelease": window.includes_prerelease(),
+        "sourceTroubles": is_open.then(|| troubles_state(window)),
+        "search": is_open.then(|| window.search_text()),
+        "earlierSearches": is_open.then(|| window.earlier_searches()),
+        "mayHaveMore": is_open.then(|| window.page() == PackagePage::Browse && window.search_results().is_some_and(PackageSearch::may_have_more)),
+        "topLevelCount": list.map(|known| known.top_level_count()),
+        "transitiveCount": list.map(|known| known.transitive_count()),
+        "leftOutCount": list.map(|known| known.left_out_count()),
+        "isRestored": list.map(|known| known.is_restored()),
+        "isLoadingUpdates": window.is_loading_news(),
+        "updateCount": is_open.then(|| window.update_count()),
+        "checkedCount": is_open.then(|| window.checked().len()),
+        "hasWarnings": is_open.then(|| window.news().values().any(PackageNews::has_warning)),
+        "isOptionsOpen": window.is_options_open(),
+        "detailsPage": window.details_page().name(),
+        "selected": window.selection().map(|selection| selection_state(window, selection, is_open)),
+        "withheld": withheld,
+    })
+}
+
+/// Returns the sources that have failed with the reasons, for the page of `window`.
+fn troubles_state(window: &PackagesWindow) -> Vec<Value> {
+    let state = |(source, trouble): (&str, &PackageTrouble)| json!({ "source": source, "message": trouble.to_string() });
+    match window.page() {
+        PackagePage::Browse => window.search_results().map(|search| search.troubles().map(state).collect()).unwrap_or_default(),
+        PackagePage::Installed | PackagePage::Updates => window.news_troubles().map(state).collect(),
+    }
+}
+
+/// Returns what is known about the selected package. Unless `is_open`, only what this computer knows, and only when it was selected on Installed; otherwise
+/// a person may have found it.
+fn selection_state(window: &PackagesWindow, selection: &PackageSelection, is_open: bool) -> Value {
+    if !is_open && selection.page != PackagePage::Installed {
+        return Value::Null;
+    }
+    let is_told = is_open || (selection.place.is_none() && selection.chosen_version == selection.installed_version);
+    let words = selection.words(window.details_page());
+    let picture = selection.chosen_version.as_ref().and_then(|version| window.pictures().get(&selection.name, version));
+    json!({
+        "name": selection.name,
+        "installedVersion": selection.installed_version,
+        "chosenVersion": is_told.then_some(selection.chosen_version.as_ref()),
+        "isOtherVersionChosen": is_told.then(|| selection.is_other_version_chosen()),
+        "latestStableVersion": is_open.then(|| selection.latest_stable_version()),
+        "latestPrereleaseVersion": is_open.then(|| selection.latest_prerelease_version()),
+        "versionCount": is_open.then(|| selection.versions.len()),
+        "leftOutVersionCount": is_open.then_some(selection.left_out_version_count),
+        "versionsMessage": is_open.then(|| selection.versions_trouble.as_ref().map(ToString::to_string)),
+        "isLoading": selection.is_loading(),
+        "details": is_told.then(|| selection.details.known()),
+        "detailsMessage": selection.details.trouble().filter(|_| is_told).map(ToString::to_string),
+        "source": is_told.then_some(selection.place.as_ref()),
+        "hasText": is_told.then(|| words.and_then(|words| words.known()).map(Option::is_some)),
+        "textMessage": words.and_then(|words| words.trouble()).filter(|_| is_told).map(ToString::to_string),
+        "picture": picture.filter(|_| is_told).map(picture_state),
+    })
+}
+
+/// Returns the rows of the page. An agent that may not know what a person has searched for gets only those of Installed without a search.
+fn rows_state(window: &PackagesWindow, part: StatePart, app: &App) -> Value {
+    let withheld = withheld(app);
+    if withheld.is_some() && (window.page() != PackagePage::Installed || !window.search_text().is_empty()) {
+        return json!({ "withheld": withheld });
+    }
+    let is_open = withheld.is_none();
+    let rows = window.rows().iter().skip(part.start()).take(part.count());
+    let shown = part.read_items(rows.filter_map(|row| row_state(window, *row, is_open)));
+    json!({ "page": window.page().name(), "rows": shown, "firstRow": part.start(), "rowCount": window.rows().len(), "withheld": withheld })
+}
+
+/// Returns one row, with what the sources know if `is_open`.
+fn row_state(window: &PackagesWindow, row: PackageRow, is_open: bool) -> Option<Value> {
+    let list = window.installed().and_then(|known| known.as_ref().ok());
+    match row {
+        PackageRow::Group(group, count) => Some(json!({ "kind": "group", "group": group.name(), "count": count, "isOpen": window.is_open(group) })),
+        PackageRow::Installed(place) => list?.entries().get(place).map(|entry| installed_entry_state(window, entry, is_open)),
+        PackageRow::Found(place) => {
+            let found = window.search_results()?.found().get(place)?;
+            let installed = list.and_then(|known| known.find(&found.package.name));
+            Some(found_state(window, found, installed))
+        }
+    }
+}
+
+/// Returns a result of the search, with its version in the project if it is `installed`.
+fn found_state(window: &PackagesWindow, found: &MergedPackage, installed: Option<&InstalledEntry>) -> Value {
+    let package = &found.package;
+    let owners: Vec<&str> = package.owners.iter().map(|owner| owner.name.as_str()).collect();
+    json!({
+        "kind": "package",
+        "name": package.name,
+        "version": package.version,
+        "installedVersion": installed.and_then(|entry| entry.package.version.as_ref()),
+        "description": package.description,
+        "authors": package.authors,
+        "owners": owners,
+        "downloadCount": package.download_count,
+        "isNameReserved": package.is_name_reserved,
+        "source": found.source,
+        "picture": window.pictures().get(&package.name, &package.version).map(picture_state),
+    })
+}
+
+/// Returns an installed package, with what the sources know if `is_open`.
+fn installed_entry_state(window: &PackagesWindow, entry: &InstalledEntry, is_open: bool) -> Value {
+    let package = &entry.package;
+    let version_range = match &package.level {
+        InstalledPackageLevel::TopLevel { version_range, .. } => version_range.as_ref(),
+        InstalledPackageLevel::Transitive => None,
+    };
+    let news = window.news().get(&entry.key).filter(|_| is_open);
+    let update = InstalledPackages::update_of(entry, window.news(), window.includes_prerelease()).filter(|_| is_open);
+    let picture = package.version.as_ref().and_then(|version| window.pictures().get(&package.name, version));
+    json!({
+        "kind": "package",
+        "name": package.name,
+        "version": package.version,
+        "level": if entry.is_top_level() { "top-level" } else { "transitive" },
+        "versionRange": version_range,
+        "obstacle": entry.obstacle().map(obstacle_name),
+        "frameworks": package.frameworks,
+        "description": package.description,
+        "authors": package.authors,
+        "updateVersion": update,
+        "isChecked": is_open.then(|| window.checked().contains(&entry.key)),
+        "deprecation": news.and_then(|known| known.deprecation.as_ref()),
+        "vulnerabilities": news.map(|known| &known.vulnerabilities),
+        "picture": picture.map(picture_state),
+    })
+}
+
+/// Returns all packages of the project, which every agent may read (NUGET-043).
+fn installed_state(window: &PackagesWindow, part: StatePart, app: &App) -> Value {
+    let withheld = withheld(app);
+    let entries = window.installed().and_then(|known| known.as_ref().ok()).map(|known| known.entries()).unwrap_or_default();
+    let shown = entries.iter().skip(part.start()).take(part.count()).map(|entry| installed_entry_state(window, entry, withheld.is_none()));
+    json!({ "packages": part.read_items(shown), "firstPackage": part.start(), "packageCount": entries.len(), "withheld": withheld })
+}
+
+/// Returns the versions of the selected package.
+fn versions_state(window: &PackagesWindow, part: StatePart, app: &App) -> Value {
+    if let Some(withheld) = withheld(app) {
+        return json!({ "withheld": withheld });
+    }
+    let Some(selection) = window.selection() else { return Value::Null };
+    let versions = selection.versions.iter().skip(part.start()).take(part.count());
+    let shown = part.read_items(versions.map(|version| json!({ "version": version.version, "isPrerelease": version.is_prerelease })));
+    json!({ "package": selection.name, "versions": shown, "firstVersion": part.start(), "versionCount": selection.versions.len() })
+}
+
+/// Returns the lines of the README or the license in view.
+fn text_state(window: &PackagesWindow, part: StatePart, app: &App) -> Value {
+    let Some(selection) = window.selection() else { return Value::Null };
+    if let Some(withheld) = withheld(app)
+        && (selection.page != PackagePage::Installed || selection.place.is_some() || selection.chosen_version != selection.installed_version)
+    {
+        return json!({ "withheld": withheld });
+    }
+    let page = window.details_page();
+    let Some(Some(words)) = selection.words(page).and_then(|words| words.known()) else { return Value::Null };
+    let lines = words.text.lines().enumerate().skip(part.start()).take(part.count());
+    let shown = part.read_items(lines.map(|(place, line)| json!({ "line": place.saturating_add(1), "text": line })));
+    let line_count = words.text.lines().count();
+    json!({ "package": selection.name, "page": page.name(), "lines": shown, "firstLine": part.start(), "lineCount": line_count, "isCut": words.is_cut })
+}
+
+/// Returns what the state calls `obstacle`.
+const fn obstacle_name(obstacle: PackageObstacle) -> &'static str {
+    match obstacle {
+        PackageObstacle::FromSdk => "from-sdk",
+        PackageObstacle::CentralVersions => "central-versions",
+        PackageObstacle::VersionRange => "version-range",
+        PackageObstacle::SomeFrameworks => "some-frameworks",
+    }
+}
+
+/// Returns what the state says about `picture`.
+fn picture_state(picture: &Picture) -> Value {
+    let format = match picture.format {
+        PackageIconFormat::Png => "png",
+        PackageIconFormat::Jpeg => "jpeg",
+    };
+    json!({ "format": format, "size": picture.bytes.len() })
+}

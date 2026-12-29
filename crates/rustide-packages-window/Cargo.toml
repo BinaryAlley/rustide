@@ -1,0 +1,32 @@
+[package]
+name = "rustide-packages-window"
+description = "The NuGet window: a document that lists the packages of a project, finds new ones in the package sources and shows what is known about them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+async-channel.workspace = true
+gpui.workspace = true
+rustide-commands.workspace = true
+rustide-host-protocol.workspace = true
+rustide-theme.workspace = true
+rustide-user-interface.workspace = true
+rustide-workspace.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+rustide-user-interface = { workspace = true, features = ["fixtures"] }
+rustide-workspace = { workspace = true, features = ["fixtures"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true
