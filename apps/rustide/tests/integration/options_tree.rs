@@ -70,7 +70,8 @@ const EDITOR_SETTINGS: [&str; 47] = [
 const CLOSE_CONSOLE: &str = "debug.close-console-when-stopped";
 
 /// The settings of the debugger that work, in the order of their names (OPTDEBUG-001).
-const DEBUGGER_SETTINGS: [&str; 15] = [
+const DEBUGGER_SETTINGS: [&str; 16] = [
+    "debug.break-all-programs",
     "debug.bring-to-front-on-pause",
     CLOSE_CONSOLE,
     "debug.confirm-delete-all-breakpoints",

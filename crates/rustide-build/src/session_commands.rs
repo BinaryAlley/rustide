@@ -15,6 +15,7 @@ use crate::{
         BREAK_ALL, CONTINUE, RESTART, SHOW_NEXT_STATEMENT, SHOW_THREADS_IN_SOURCE, START, STEP_INTO, STEP_OUT, STEP_OVER, STOP_DEBUGGING, break_all_command,
         continue_command, restart_command, start_command, step_into_command, step_out_command, step_over_command, stop_debugging_command,
     },
+    program_commands::register_program_commands,
     start_service::{StartKind, StartService},
 };
 
@@ -112,7 +113,7 @@ fn ask_session(app: &mut App, id: CommandId, ask: SessionRequest) -> Result<(), 
 /// # Errors
 ///
 /// Returns a sentence that names the command and how far the session is (DEBUGRUN-075).
-fn check_has_work(app: &App, id: CommandId, has_work: bool) -> Result<(), String> {
+pub(crate) fn check_has_work(app: &App, id: CommandId, has_work: bool) -> Result<(), String> {
     if has_work {
         return Ok(());
     }
@@ -191,6 +192,10 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
         CommandDispatcher::set_run_check(app, id, Rc::new(check));
     }
     refuse_second_restart(app, starts);
+    // In a session of several, there is something to pause as long as one of them runs (DEBUGRUN-154).
+    CommandDispatcher::set_enablement(app, BREAK_ALL, Rc::new(DebugService::can_pause));
+    CommandDispatcher::set_run_check(app, BREAK_ALL, Rc::new(|checked_app| check_has_work(checked_app, BREAK_ALL, DebugService::can_pause(checked_app))));
+    register_program_commands(app)?;
     CommandDispatcher::set_enablement(app, STOP_DEBUGGING, Rc::new(DebugService::can_stop));
     CommandDispatcher::set_run_check(
         app,
@@ -206,10 +211,11 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
     register_named_toolbar(app, NamedToolbar { command: DEBUG_TOOLBAR, groups: DEBUG_TOOLBAR_GROUPS, presence: Some(Rc::new(check_toolbar)) })
 }
 
-/// Lets Restart run only while there is a program and no restart waits for the files to be saved, so that pressed twice it starts once (DEBUGRUN-124).
+/// Lets Restart run only while there is a program and no start waits, so that pressed twice it starts once, and that it does not come between the starts of a
+/// launch profile (DEBUGRUN-124, DEBUGRUN-160).
 fn refuse_second_restart(app: &mut App, starts: &Entity<StartService>) {
     let (of_enablement, of_check) = (starts.clone(), starts.clone());
-    let is_enabled = move |enabled_app: &App| has_program(DebugService::phase(enabled_app)) && !of_enablement.read(enabled_app).is_restarting();
+    let is_enabled = move |enabled_app: &App| has_program(DebugService::phase(enabled_app)) && !of_enablement.read(enabled_app).is_starting();
     CommandDispatcher::set_enablement(app, RESTART, Rc::new(is_enabled));
     CommandDispatcher::set_run_check(
         app,
@@ -218,6 +224,9 @@ fn refuse_second_restart(app: &mut App, starts: &Entity<StartService>) {
             check_has_work(checked_app, RESTART, has_program(DebugService::phase(checked_app)))?;
             if of_check.read(checked_app).is_restarting() {
                 return Err("Restart cannot run now: it is already saving the files before it starts the program again.".to_owned());
+            }
+            if of_check.read(checked_app).is_starting() {
+                return Err("Restart cannot run now: not every program has been started yet.".to_owned());
             }
             Ok(())
         }),

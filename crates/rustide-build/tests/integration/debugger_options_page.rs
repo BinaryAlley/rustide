@@ -16,7 +16,7 @@ const PAGE: &str = "debugging.general";
 /// The rows of the page from top to bottom, each with its label and whether it works while the features that bring two of them are not there.
 const ROWS: [(&str, bool); 34] = [
     ("Ask before deleting all breakpoints", false),
-    ("Break all processes when one process breaks", false),
+    ("Break all processes when one process breaks", true),
     ("Enable address-level debugging", false),
     ("Show disassembly if source is not available", false),
     ("Enable breakpoint filters", false),
@@ -217,6 +217,7 @@ fn options_settings_when_read_should_keep_what_protects_the_user_from_agents() {
         ("debug.suppress-optimization", false),
         ("debug.prevent-precompiled-code", false),
         ("debug.step-over-properties", false),
+        ("debug.break-all-programs", false),
         ("debug.require-matching-source", true),
         ("debug.bring-to-front-on-pause", false),
         ("debug.highlight-statements", false),

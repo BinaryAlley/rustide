@@ -829,6 +829,11 @@ impl DebugService {
         }
     }
 
+    /// Returns what tells the processor time of a process, and nothing of one that has ended. It asks the operating system, so it is called in the background.
+    pub fn processor_clock(&self) -> ProcessorClock {
+        Arc::clone(&self.processor_clock)
+    }
+
     /// Makes `clock` tell the processor time of the debugged programs from now on, in place of the operating system (DEBUGRUN-130).
     pub fn set_processor_clock(&mut self, clock: ProcessorClock) {
         self.processor_clock = clock;

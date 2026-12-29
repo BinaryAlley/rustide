@@ -34,10 +34,11 @@ const SET_LAUNCH_ACTION: &str = "debug.set-launch-action";
 /// Two programs that start without the debugger, the second of the solution first.
 const BESIDE: &str = r#"[{"Name":"Both","Projects":[{"Path":"Alpha\\Alpha.csproj","Action":"StartWithoutDebugging"},{"Path":"Zeta\\Zeta.csproj","Action":"StartWithoutDebugging"}]}]"#;
 /// One program with the debugger, and another beside it.
-const ONE_DEBUGGED: &str =
+pub(crate) const ONE_DEBUGGED: &str =
     r#"[{"Name":"Both","Projects":[{"Path":"Alpha\\Alpha.csproj","Action":"Start"},{"Path":"Zeta\\Zeta.csproj","Action":"StartWithoutDebugging"}]}]"#;
 /// Two programs with the debugger.
-const TWO_DEBUGGED: &str = r#"[{"Name":"Both","Projects":[{"Path":"Alpha\\Alpha.csproj","Action":"Start"},{"Path":"Zeta\\Zeta.csproj","Action":"Start"}]}]"#;
+pub(crate) const TWO_DEBUGGED: &str =
+    r#"[{"Name":"Both","Projects":[{"Path":"Alpha\\Alpha.csproj","Action":"Start"},{"Path":"Zeta\\Zeta.csproj","Action":"Start"}]}]"#;
 
 /// The arguments of a command, by name.
 type Arguments<'given> = &'given [(&'static str, &'given str)];
@@ -70,7 +71,7 @@ fn shell_with(text: &str, configure: impl FnOnce(BuildOptions) -> BuildOptions) 
 /// # Errors
 ///
 /// Returns that they were not read or that the profile cannot be chosen.
-fn choose_both(shell: &BuildShell, text: &str) -> Result<(), String> {
+pub(crate) fn choose_both(shell: &BuildShell, text: &str) -> Result<(), String> {
     if !text.contains("\"Both\"") {
         return Ok(());
     }
@@ -100,7 +101,7 @@ fn debugging_with(text: &str) -> Result<DebuggingShell, String> {
 }
 
 /// Runs the command `id` with `arguments`.
-fn run(shell: &BuildShell, id: &'static str, arguments: &[(&'static str, &str)]) -> CommandOutcome {
+pub(crate) fn run(shell: &BuildShell, id: &'static str, arguments: &[(&'static str, &str)]) -> CommandOutcome {
     shell.run_with(id, &arguments.iter().fold(CommandArguments::default(), |all, &(name, value)| all.with(name, value)))
 }
 
@@ -139,7 +140,7 @@ fn starts(shell: &BuildShell) -> Vec<Value> {
 }
 
 /// Returns the values of `name` of the starts, the oldest first.
-fn of_starts(shell: &BuildShell, name: &str) -> Vec<Value> {
+pub(crate) fn of_starts(shell: &BuildShell, name: &str) -> Vec<Value> {
     starts(shell).iter().map(|start| start.get(name).cloned().unwrap_or_default()).collect()
 }
 
@@ -162,7 +163,7 @@ fn finish_build(shell: &BuildShell, outcome: BuildOutcome) -> Result<(), String>
 }
 
 /// Returns why `outcome` is a failure, or nothing.
-fn failure(outcome: &CommandOutcome) -> &str {
+pub(crate) fn failure(outcome: &CommandOutcome) -> &str {
     if let CommandOutcome::Failed { message } = outcome { message } else { "" }
 }
 
@@ -416,23 +417,6 @@ fn start_when_one_project_has_the_debugger_should_start_the_other_beside_it() {
     assert_eq!(debugging.starter.asked().iter().map(|asked| asked.command.clone()).collect::<Vec<_>>(), ["Zeta.exe"]);
     assert!(has_stopped, "{}", debugging.session());
     assert_eq!(of_starts(&debugging.shell, "state")[1], json!("running"));
-}
-
-/// Covers REFS-064 and AGENTS.md rule 30: several programs cannot be debugged yet, and nothing pretends to.
-#[test]
-fn start_when_several_projects_have_the_debugger_should_start_and_build_nothing_and_say_so() {
-    // Arrange
-    let debugging = debugging_with(TWO_DEBUGGED).expect("the shell can be set up");
-    let before = debugging.look();
-
-    // Act
-    let outcome = debugging.shell.run(START);
-
-    // Assert
-    let message = failure(&outcome);
-    assert!(message.contains("Both") && message.contains("not possible yet"), "{outcome:?}");
-    assert_eq!(debugging.look(), before);
-    assert!(debugging.shell.host.try_next_start().is_none(), "a process was started to build");
 }
 
 /// Covers REFS-064: when no project has the debugger, Start starts them without it, and a step has nothing to step into.

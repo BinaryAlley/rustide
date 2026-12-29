@@ -41,8 +41,8 @@ struct LastStart {
     failure: Option<String>,
 }
 
-/// The console windows of the programs that are and were debugged: the one of the last start, and the one before it while it waits for a key and
-/// the next is not open yet.
+/// The console windows of the programs that are and were debugged: those of the last session, those before it while they wait for a key and the next one is not
+/// open yet, and those of programs that the debugger has let go of.
 ///
 /// A window is opened by what starts the debugger, on its thread and before the debugger, so Stop Debugging gives both up in the same way (DEBUGRUN-085).
 /// What becomes of the window follows from the debugging session, which the service observes.
@@ -51,8 +51,10 @@ pub(crate) struct ConsoleService {
     open: Option<ConsoleOpener>,
     /// The debugging session.
     debug: Entity<DebugService>,
-    /// The number of the start whose window is being opened, with what takes it.
-    opening: Option<(u64, Task<()>)>,
+    /// The numbers of the starts whose windows are being opened, each with what takes the window.
+    opening: Vec<(u64, Task<()>)>,
+    /// The numbers of the starts that belong to the last session (DEBUGRUN-152).
+    of_session: Vec<u64>,
     /// The open windows.
     consoles: Vec<FollowedConsole>,
     /// The last start.
@@ -66,14 +68,25 @@ impl ConsoleService {
     fn new(open: Option<ConsoleOpener>, context: &mut Context<'_, Self>) -> Self {
         let debug = DebugService::global(context);
         let following = context.observe(&debug, |this, _, observer_context| this.follow_session(observer_context));
-        Self { open, debug, opening: None, consoles: Vec::new(), last_start: None, _following: following }
+        Self { open, debug, opening: Vec::new(), of_session: Vec::new(), consoles: Vec::new(), last_start: None, _following: following }
     }
 
     /// Takes note of `start`, and returns it so that it opens a window before its debugger starts when `is_console_program` says that the program needs one
-    /// (DEBUGRUN-140). The variables that the program needs for that are in the second value once the debugger was started. A window of an earlier start
-    /// stays until that window is open.
-    pub(crate) fn prepare(&mut self, start: DebugStart, is_console_program: bool, context: &mut Context<'_, Self>) -> (DebugStart, LateEnvironment) {
+    /// (DEBUGRUN-140). The variables that the program needs for that are in the second value once the debugger was started. A window of an earlier session
+    /// stays until that window is open. `is_beside_others` says that the start belongs to the session of the one before it.
+    pub(crate) fn prepare(
+        &mut self,
+        start: DebugStart,
+        is_console_program: bool,
+        is_beside_others: bool,
+        context: &mut Context<'_, Self>,
+    ) -> (DebugStart, LateEnvironment) {
         let environment = LateEnvironment::default();
+        if !is_beside_others {
+            self.of_session.clear();
+            self.opening.clear();
+        }
+        self.of_session.push(start.number);
         self.last_start = Some(LastStart { number: start.number, failure: None });
         context.notify();
         let Some(open) = self.open.clone().filter(|_| is_console_program) else { return (start, environment) };
@@ -86,7 +99,7 @@ impl ConsoleService {
                 tracing::debug!("a console window was opened after Rustide had let go of its start");
             }
         });
-        self.opening = Some((number, taking));
+        self.opening.push((number, taking));
         let late_environment = LateEnvironment::clone(&environment);
         let connect_with_window = Box::new(move || if open_window(&open, &title, &late_environment, &opened) { connect() } else { Err(given_up()) });
         (DebugStart { number, project, name, launch, connect: connect_with_window }, environment)
@@ -94,25 +107,26 @@ impl ConsoleService {
 
     /// Lets go of the window of the start `number`, which closes at once, also when it comes only later.
     pub(crate) fn let_go(&mut self, number: u64, context: &mut Context<'_, Self>) {
-        self.opening.take_if(|(opening, _)| *opening == number);
+        self.opening.retain(|(opening, _)| *opening != number);
         self.consoles.retain(|console| console.number != number);
         context.notify();
     }
 
     /// Lets go of every window.
     fn let_go_of_all(&mut self, context: &mut Context<'_, Self>) {
-        self.opening = None;
+        self.opening.clear();
         self.consoles.clear();
         context.notify();
     }
 
     /// Takes the window of the start `number`, of the project called `name`, or why there is none.
     fn take_opened(&mut self, number: u64, name: String, opened: Result<ConsoleWindow, String>, context: &mut Context<'_, Self>) {
-        self.opening = None;
+        self.opening.retain(|(opening, _)| *opening != number);
         match opened {
             Ok(window) => {
-                // One that still waits for a key would be the second that the user has to close (DEBUGRUN-143).
-                self.consoles.clear();
+                // One of an earlier session that still waits for a key would be one more that the user has to close (DEBUGRUN-143).
+                let of_session = &self.of_session;
+                self.consoles.retain(|console| console.is_detached || of_session.contains(&console.number));
                 self.follow(number, name, window, context);
                 // The program can run by now, and even have ended.
                 self.follow_session(context);
@@ -144,6 +158,7 @@ impl ConsoleService {
             has_moved: false,
             hook_limit: None,
             has_program_ended: false,
+            is_detached: false,
         });
         context.notify();
     }
@@ -223,8 +238,8 @@ impl ConsoleService {
     fn follow_session(&mut self, context: &mut Context<'_, Self>) {
         let debug = self.debug.read(context);
         let is_given_up = |number| matches!(debug.progress_of(number), Some(DebugProgress::NotStarted { .. }) | None);
-        self.opening.take_if(|(number, _)| is_given_up(*number));
-        let running = self.consoles.iter().filter(|console| !console.has_program_ended);
+        self.opening.retain(|(number, _)| !is_given_up(*number));
+        let running = self.consoles.iter().filter(|console| !console.has_program_ended && !console.is_detached);
         let news: Vec<(u64, Option<DebugProgress>)> = running.map(|console| (console.number, debug.progress_of(console.number))).collect();
         for (number, progress) in news {
             match progress {
@@ -236,6 +251,13 @@ impl ConsoleService {
                 Some(DebugProgress::Ended { process_id, exit_code }) => {
                     self.tell_process(number, process_id);
                     self.end(number, exit_code, context);
+                }
+                Some(DebugProgress::Detached { process_id }) => {
+                    self.tell_process(number, process_id);
+                    if let Some(console) = self.consoles.iter_mut().find(|console| console.number == number) {
+                        console.is_detached = true;
+                        console.hook_limit = None;
+                    }
                 }
                 Some(DebugProgress::NotStarted { .. }) | None => self.let_go(number, context),
             }

@@ -33,6 +33,7 @@ use crate::{
     program_file::{check_command_exists, check_program_exists},
     program_start::{ProgramStart, ProgramStarter},
     session_commands::register_session_commands,
+    start_run::StartRun,
     startup_candidate::StartupCandidate,
     waiting_place::WaitingPlace,
 };
@@ -79,8 +80,8 @@ pub(crate) struct StartService {
     last_number: u64,
     /// The last starts, the newest first.
     starts: VecDeque<StartRecord>,
-    /// The numbers of the starts of a launch profile, until the status bar has said how they went; empty otherwise.
-    profile_run: Vec<u64>,
+    /// What the last command to start has asked for.
+    run: StartRun,
     /// The subscriptions to the builds, to the solution and to the debugging session.
     _subscriptions: Vec<Subscription>,
 }
@@ -108,7 +109,7 @@ impl StartService {
             debug,
             last_number: 0,
             starts: VecDeque::new(),
-            profile_run: Vec::new(),
+            run: StartRun::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -132,7 +133,7 @@ impl StartService {
     }
 
     /// Returns whether a start still waits for its build or for its program to start.
-    fn is_starting(&self) -> bool {
+    pub(crate) fn is_starting(&self) -> bool {
         self.starts.iter().any(|start| start.state.is_waiting())
     }
 
@@ -169,40 +170,70 @@ impl StartService {
     ///
     /// Returns what [`Self::start`] returns in the same cases.
     fn start_to(&mut self, place: RunPlace, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        self.start_item(StartKind::WithDebugger { should_stop_at_entry: false }, Some(WaitingPlace::new(place)), context)
+        self.start_item(StartKind::WithDebugger { should_stop_at_entry: false }, Some(place), context)
     }
 
-    /// Saves the changed files, and once all of them are saved ends the debugging session and starts the project whose program it has debugged again, as
-    /// [`Self::start`] does, whichever is the startup project by now (DEBUGRUN-124). Returns the number of the new start. The session goes on when a file is
-    /// not saved.
+    /// Saves the changed files, and once all of them are saved ends the debugging session and starts the projects whose programs it has debugged again, as
+    /// [`Self::start`] does, whichever is the startup item by now (DEBUGRUN-124). The others of their launch profile are started again too when their programs
+    /// have ended (DEBUGRUN-160). Returns the number of the first new start. The session goes on when a file is not saved.
     ///
     /// # Errors
     ///
-    /// Returns why the project cannot be started again. Nothing is saved then, and the session goes on.
+    /// Returns why the projects cannot be started again. Nothing is saved then, and the session goes on.
     pub(crate) fn restart(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let debugged = self.starts.iter().find(|start| start.is_followed_by_debugger());
-        // The others of its profile go on, so this is a start of this project alone (REFS-064).
-        let (debugged_number, item) = debugged
-            .map(|start| (start.number, StartItem { profile: None, ..start.item.clone() }))
-            .ok_or("The program that is debugged was not started by Start, so it cannot be started again.")?;
-        self.check_may_restart(&item, context)?;
-        let number = self.add_start(item, StartKind::WithDebugger { should_stop_at_entry: false }, None, None, context);
+        let again = self.starts_again();
+        let debugged: Vec<&StartItem> = again.iter().filter(|start| start.kind != StartKind::WithoutDebugger).map(|start| &start.item).collect();
+        if debugged.is_empty() {
+            return Err("The program that is debugged was not started by Start, so it cannot be started again.".to_owned());
+        }
+        self.check_may_restart(&debugged, context)?;
+        let first = self.last_number.saturating_add(1);
+        self.run = StartRun::default();
+        let mut restarted = Vec::new();
+        let mut detached = Vec::new();
+        for StartAgain { earlier, detached_process, kind, item } in again {
+            let number = self.add_start(item, kind, None, None, context);
+            restarted.push((number, earlier));
+            detached.extend(detached_process.map(|process_id| (number, process_id)));
+        }
         let origin = CommandDispatcher::origin(context);
         let saving = self.build.update(context, BuildService::save_files);
+        let clock = self.debug.read(context).processor_clock();
         context
             .spawn(async move |service, task_context| {
                 let saved = saving.await;
+                let still_running: Vec<u64> = if detached.is_empty() {
+                    Vec::new()
+                } else {
+                    let is_running = move |(number, process_id): (u64, u32)| clock(process_id).map(|_| number);
+                    task_context.background_spawn(async move { detached.into_iter().filter_map(is_running).collect() }).await
+                };
                 // An agent that has answered a question about the files is the one for whom the program is ended and started again (BUILD-074).
                 let responsible = saved.as_ref().map_or(origin, |answering| *answering);
                 let goes_on = CommandDispatcher::update_for(task_context, responsible, |app| {
-                    service.update(app, |this, update_context| this.restart_saved(number, debugged_number, saved.map(drop), update_context))
+                    service.update(app, |this, update_context| this.restart_saved(&restarted, &still_running, saved.map(drop), update_context))
                 });
                 if goes_on.is_err() {
                     tracing::debug!("the files were saved for a restart after the starts were gone");
                 }
             })
             .detach();
-        Ok(number)
+        Ok(first)
+    }
+
+    /// Returns what Restart starts now, in the order of the launch profile: every debugged program of the session, also one that has ended, and of the others
+    /// of the profile those that have ended, so that no program runs twice (DEBUGRUN-160). It is empty when the session was not begun by a start.
+    fn starts_again(&self) -> Vec<StartAgain> {
+        let Some(group) = self.starts.iter().find(|start| start.is_followed_by_debugger()).map(|start| start.item.group) else { return Vec::new() };
+        let mut last: Vec<&StartRecord> = Vec::new();
+        // The newest start of each project counts, but for one that came to nothing, which has left the program before it alone.
+        for start in self.starts.iter().filter(|start| start.item.group == group && start.state.refusal().is_none()) {
+            if last.iter().all(|newer| newer.item.position != start.item.position) {
+                last.push(start);
+            }
+        }
+        last.sort_by_key(|start| start.item.position);
+        last.into_iter().filter_map(StartRecord::again).collect()
     }
 
     /// Returns whether a restart waits until the files are saved. The program that it will end is still debugged then.
@@ -210,51 +241,72 @@ impl StartService {
         self.starts.iter().any(|start| start.state == StartState::Saving)
     }
 
-    /// Checks what is known of the project `item`, whose program is debugged, before that is ended to start it again.
+    /// Checks what is known of the projects `items`, whose programs are debugged, before those are ended to start them again.
     ///
     /// # Errors
     ///
-    /// Returns why it cannot be started again, or why nothing can be built.
-    fn check_may_restart(&self, item: &StartItem, app: &mut App) -> Result<(), String> {
-        self.start_target_of(&item.project, &item.name, app)?;
+    /// Returns why one cannot be started again, or why nothing can be built.
+    fn check_may_restart(&self, items: &[&StartItem], app: &mut App) -> Result<(), String> {
+        for item in items {
+            self.start_target_of(&item.project, &item.name, app)?;
+        }
         self.build.read(app).check_may_build_after_session(app)?;
         // The session goes on when whoever is behind this may not start anything.
         Evaluations::clear(app, EvaluationWork::Run).map(drop)
     }
 
-    /// Goes on with the start `number` of a restart after the files were saved, as `saved` says: ends the program of the start `debugged_number`, unless it has
-    /// ended by itself, and builds. When a file was not saved, the program is left as it is (DEBUGRUN-124).
-    fn restart_saved(&mut self, number: u64, debugged_number: u64, saved: Result<(), FileSentences>, context: &mut Context<'_, Self>) {
+    /// Goes on with a restart after the files were saved, as `saved` says: ends the debugged programs that have not ended by themselves, and builds. Each start
+    /// in `restarted` comes with the number of the one that it repeats. Those in `still_running` are not started, because the program that the debugger has let
+    /// go of still runs. When a file was not saved, the programs are left as they are (DEBUGRUN-124, DEBUGRUN-160).
+    fn restart_saved(&mut self, restarted: &[(u64, u64)], still_running: &[u64], saved: Result<(), FileSentences>, context: &mut Context<'_, Self>) {
         // The solution may have been closed meanwhile.
-        let Some(item) = self.starts.iter().find(|start| start.number == number && start.state == StartState::Saving).map(|start| start.item.clone()) else {
+        let is_saving = |number: u64| self.starts.iter().any(|start| start.number == number && start.state == StartState::Saving);
+        let waiting: Vec<(u64, u64)> = restarted.iter().copied().filter(|(number, _)| is_saving(*number)).collect();
+        if waiting.is_empty() {
             return;
-        };
+        }
+        for number in still_running {
+            self.run.debugged.retain(|debugged| debugged != number);
+        }
         let built = saved
             .map_err(|reason| reason.within("not every file was saved: ", "."))
-            .and_then(|()| self.end_and_build(&item, debugged_number, context).map_err(FileSentences::from));
+            .and_then(|()| self.end_and_build(&waiting, still_running, context).map_err(FileSentences::from));
         match built {
             Ok(build_number) => {
-                if let Some(start) = self.starts.iter_mut().find(|start| start.number == number) {
+                for start in self.starts.iter_mut().filter(|start| waiting.iter().any(|(number, _)| *number == start.number)) {
                     start.state = StartState::Building;
                     start.build_number = Some(build_number);
                 }
+                for number in still_running {
+                    self.refuse(*number, "its program, which the debugger has let go of, still runs", context);
+                }
                 Self::tell(context);
             }
-            Err(cause) => self.give_up(number, cause.within(&format!("{} was not started again: ", item.name), "."), context),
+            Err(cause) => {
+                for (number, _) in waiting {
+                    let name = self.starts.iter().find(|start| start.number == number).map(|start| start.item.name.clone()).unwrap_or_default();
+                    self.give_up(number, cause.clone().within(&format!("{name} was not started again: "), "."), context);
+                }
+                self.tell_of_profile(context);
+            }
         }
     }
 
-    /// Ends the program of the start `debugged_number`, if it has not ended yet, and builds the solution, whose files are saved. Returns the number of the
-    /// build.
+    /// Ends the debugged programs that are started again as `restarted` says, those that have not ended yet, and builds the solution, whose files are saved.
+    /// The programs of `still_running` keep their windows. Returns the number of the build.
     ///
     /// # Errors
     ///
-    /// Returns why the program was not ended or nothing is built.
-    fn end_and_build(&mut self, item: &StartItem, debugged_number: u64, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        self.check_may_restart(item, context)?;
-        // The new start opens a window of its own (DEBUGRUN-143).
-        self.runners.consoles.update(context, |consoles, consoles_context| consoles.let_go(debugged_number, consoles_context));
-        if self.starts.iter().any(|start| start.number == debugged_number && start.is_followed_by_debugger()) {
+    /// Returns why the programs were not ended or nothing is built.
+    fn end_and_build(&mut self, restarted: &[(u64, u64)], still_running: &[u64], context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let is_debugged = |start: &&StartRecord| self.run.debugged.contains(&start.number);
+        let items: Vec<&StartItem> = self.starts.iter().filter(is_debugged).map(|start| &start.item).collect();
+        self.check_may_restart(&items, context)?;
+        for (_, earlier) in restarted.iter().filter(|(number, _)| !still_running.contains(number)) {
+            // The new start opens a window of its own (DEBUGRUN-143).
+            self.runners.consoles.update(context, |consoles, consoles_context| consoles.let_go(*earlier, consoles_context));
+        }
+        if self.starts.iter().any(StartRecord::is_followed_by_debugger) {
             self.debug.update(context, DebugService::stop).map_err(|error| format!("The program could not be ended: {error}."))?;
             self.follow_debugger(context);
         }
@@ -266,8 +318,8 @@ impl StartService {
     ///
     /// # Errors
     ///
-    /// Returns why nothing can be started: there is no startup item, none of its projects builds a program, the debugger is wanted for none or for several of
-    /// them, or a start still waits.
+    /// Returns why nothing can be started: there is no startup item, none of its projects builds a program, the debugger is wanted for none of them, or a start
+    /// still waits.
     fn plan(&self, kind: StartKind, has_place: bool, app: &App) -> Result<Vec<PlannedStart>, String> {
         if let Some(waiting) = self.starts.iter().find(|start| start.state.is_waiting()) {
             return Err(format!("Start {} has not started its program yet.", waiting.number));
@@ -277,35 +329,32 @@ impl StartService {
         if let Some(problem) = configuration.startup_problem(app) {
             return Err(problem);
         }
-        let item_of = |candidate: &StartupCandidate, profile: Option<&str>| StartItem {
+        let item_of = |candidate: &StartupCandidate, profile: Option<&str>, position: usize| StartItem {
             project: candidate.path.clone(),
             name: candidate.name.clone(),
             solution_path: model.solution_path.clone(),
             profile: profile.map(str::to_owned),
+            group: self.last_number.saturating_add(1),
+            position,
         };
         let Some(profile) = configuration.chosen_profile(app) else {
             let Some(startup) = configuration.startup_project() else {
                 return Err("There is no startup item: no project of the solution can be started.".to_owned());
             };
             self.start_target_of(&startup.path, &startup.name, app)?;
-            return Ok(vec![PlannedStart { item: item_of(startup, None), kind, refusal: None }]);
+            return Ok(vec![PlannedStart { item: item_of(startup, None, 0), kind, refusal: None }]);
         };
         let name = profile.key.name.as_str();
         let projects = configuration.projects_of(profile);
         let needs_debugger = has_place || kind == StartKind::WithDebugger { should_stop_at_entry: true };
-        let debugged_count = projects.iter().filter(|(_, action)| *action == LaunchAction::Start).count();
-        if kind != StartKind::WithoutDebugger && debugged_count > 1 {
-            return Err(format!(
-                "Debugging several programs at once is not possible yet, and the launch profile \"{name}\" starts {debugged_count} of them with the debugger. Start Without Debugging starts them all."
-            ));
-        }
-        if needs_debugger && debugged_count == 0 {
+        if needs_debugger && projects.iter().all(|(_, action)| *action != LaunchAction::Start) {
             return Err(format!("The launch profile \"{name}\" starts no project with the debugger, so there is no program that can pause."));
         }
-        let planned: Vec<PlannedStart> = projects
+        let mut planned: Vec<PlannedStart> = projects
             .into_iter()
-            .map(|(candidate, action)| PlannedStart {
-                item: item_of(candidate, Some(name)),
+            .enumerate()
+            .map(|(position, (candidate, action))| PlannedStart {
+                item: item_of(candidate, Some(name), position),
                 kind: if action == LaunchAction::Start { kind } else { StartKind::WithoutDebugger },
                 refusal: self.start_target_of(&candidate.path, &candidate.name, app).err(),
             })
@@ -316,27 +365,28 @@ impl StartService {
             let refusal = planned.iter().filter(is_needed).find_map(|start| start.refusal.clone()).unwrap_or_default();
             return Err(format!("The launch profile \"{name}\" cannot be started. {refusal}"));
         }
+        pause_only_first(&mut planned);
         Ok(planned)
     }
 
-    /// Builds the solution and starts what is started as `kind` says when the build has succeeded. The debugged program runs to `place`, if there is one.
+    /// Builds the solution and starts what is started as `kind` says when the build has succeeded. The debugged programs run to `place`, if there is one.
     ///
     /// # Errors
     ///
     /// Returns why nothing is built and nothing starts.
-    fn start_item(&mut self, kind: StartKind, place: Option<WaitingPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
+    fn start_item(&mut self, kind: StartKind, place: Option<RunPlace>, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let planned = self.plan(kind, place.is_some(), context)?;
         let build_number = self.build.update(context, BuildService::build_solution)?;
         let first = self.last_number.saturating_add(1);
-        let mut waiting_place = place;
-        self.profile_run.clear();
+        self.run = StartRun::default();
         for start in planned {
-            let own_place = if start.kind == StartKind::WithoutDebugger { None } else { waiting_place.take() };
+            let own_place = if start.kind == StartKind::WithoutDebugger { None } else { place.clone().map(WaitingPlace::new) };
             let number = self.add_start(start.item, start.kind, own_place, Some(build_number), context);
             if let Some(reason) = start.refusal
                 && let Some(added) = self.starts.iter_mut().find(|added| added.number == number)
             {
                 added.state = StartState::NotStarted { reason: reason.into() };
+                self.run.debugged.retain(|debugged| *debugged != number);
             }
         }
         Ok(first)
@@ -349,7 +399,10 @@ impl StartService {
         let origin = CommandDispatcher::origin(context);
         let state = if build_number.is_some() { StartState::Building } else { StartState::Saving };
         if item.profile.is_some() {
-            self.profile_run.push(self.last_number);
+            self.run.of_profile.push(self.last_number);
+        }
+        if kind != StartKind::WithoutDebugger {
+            self.run.debugged.push(self.last_number);
         }
         self.starts.push_front(StartRecord { number: self.last_number, kind, item, place, build_number, origin, state });
         self.forget_old_starts();
@@ -359,11 +412,11 @@ impl StartService {
 
     /// Forgets all but the last starts, except for those that something still goes on with.
     fn forget_old_starts(&mut self) {
-        let profile_run = &self.profile_run;
+        let of_profile = &self.run.of_profile;
         let mut place = 0_usize;
         self.starts.retain(|start| {
             place = place.saturating_add(1);
-            place <= RECENT_START_COUNT || start.state.is_waiting() || start.is_followed_by_debugger() || profile_run.contains(&start.number)
+            place <= RECENT_START_COUNT || start.state.is_waiting() || start.is_followed_by_debugger() || of_profile.contains(&start.number)
         });
     }
 
@@ -402,6 +455,7 @@ impl StartService {
             start.state = StartState::Queued;
             numbers.push(start.number);
         }
+        self.run.stop_count = Some(self.debug.read(context).stop_count());
         if let Some(cause) = cause {
             for number in numbers {
                 self.refuse_because(number, cause.clone(), context);
@@ -414,25 +468,68 @@ impl StartService {
     /// the last one (REFS-064).
     fn start_next(&mut self, context: &mut Context<'_, Self>) {
         // Each start that is tried leaves the queue, whatever comes of it.
-        while !self.starts.iter().any(|start| start.state == StartState::Starting) {
-            let Some(number) = self.starts.iter().rev().find(|start| start.state == StartState::Queued).map(|start| start.number) else { break };
+        loop {
+            self.give_up_run(context);
+            if self.starts.iter().any(|start| start.state == StartState::Starting) {
+                break;
+            }
+            let Some(number) = self.queued().first().copied() else { break };
             self.start_program(number, context);
         }
         self.tell_of_profile(context);
     }
 
+    /// Returns the numbers of the starts that wait for their turn, in their order.
+    fn queued(&self) -> Vec<u64> {
+        self.starts.iter().rev().filter(|start| start.state == StartState::Queued).map(|start| start.number).collect()
+    }
+
+    /// Gives up the starts that still wait when debugging was stopped, or when one of several programs with the debugger could not be started. In that case the
+    /// ones that are debugged already are ended too (DEBUGRUN-159).
+    fn give_up_run(&mut self, context: &mut Context<'_, Self>) {
+        let Some(stop_count) = self.run.stop_count else { return };
+        let is_stopped = self.debug.read(context).stop_count() != stop_count;
+        let is_refused = |start: &&StartRecord| self.run.debugged.contains(&start.number) && start.state.refusal().is_some();
+        let failed = self.starts.iter().rev().find(is_refused).filter(|_| self.run.debugged.len() > 1);
+        let (cause, failed_number) = match failed {
+            _ if is_stopped => ("debugging was stopped before its turn came".to_owned(), None),
+            Some(start) => (format!("{} could not be started, and they are debugged together or not at all", start.item.name), Some(start.number)),
+            None => return,
+        };
+        self.run.debugged.clear();
+        self.run.stop_count = None;
+        self.run.failed = failed_number;
+        for number in self.queued() {
+            self.refuse(number, &cause, context);
+        }
+        if failed_number.is_some() && self.starts.iter().any(StartRecord::is_followed_by_debugger) {
+            self.run.has_ended_others = true;
+            if let Err(error) = self.debug.update(context, DebugService::stop) {
+                tracing::debug!(%error, "the other programs had ended already");
+            }
+            self.take_all_progress(context);
+        }
+    }
+
     /// Says in the status bar how many programs of a launch profile were started, and why the first of the others was not, once none of them waits (REFS-064).
+    /// When one has kept the others from being debugged, it is that one's reason (DEBUGRUN-159).
     fn tell_of_profile(&mut self, context: &mut Context<'_, Self>) {
-        let run: Vec<&StartRecord> = self.starts.iter().rev().filter(|start| self.profile_run.contains(&start.number)).collect();
+        let run: Vec<&StartRecord> = self.starts.iter().rev().filter(|start| self.run.of_profile.contains(&start.number)).collect();
         let Some(name) = run.first().and_then(|start| start.item.profile.as_deref()) else { return };
         if run.iter().any(|start| start.state.is_waiting()) {
             return;
         }
         let reasons: Vec<&FileSentences> = run.iter().filter_map(|start| start.state.refusal()).collect();
         let started_count = run.len().saturating_sub(reasons.len());
-        let summary = format!("{started_count} of {} programs of the launch profile \"{name}\" were started.", run.len());
-        let sentences = reasons.first().map_or_else(|| summary.clone().into(), |reason| (*reason).clone().within(&format!("{summary} "), "."));
-        self.profile_run.clear();
+        let summary = if self.run.has_ended_others {
+            format!("The programs of the launch profile \"{name}\" are not debugged any more, because not all of them could be started.")
+        } else {
+            format!("{started_count} of {} programs of the launch profile \"{name}\" were started.", run.len())
+        };
+        let failed = run.iter().find(|start| Some(start.number) == self.run.failed).and_then(|start| start.state.refusal());
+        let told = failed.or_else(|| reasons.first().copied());
+        let sentences = told.map_or_else(|| summary.clone().into(), |reason| reason.clone().within(&format!("{summary} "), "."));
+        self.run.of_profile.clear();
         self.forget_old_starts();
         StatusMessage::set_about_files(context, sentences);
     }
@@ -501,14 +598,20 @@ impl StartService {
                     is_limited_to_user_code: SettingsRegistry::get(context, &MY_CODE_ONLY),
                     should_step_over_properties: SettingsRegistry::get(context, &STEP_OVER_PROPERTIES),
                 };
+                let is_beside_others = self.is_beside_others(number);
                 let debug_start = DebugStart { number, project, name, launch, connect: self.debugger_starter() };
                 let (prepared, environment) = self
                     .runners
                     .consoles
-                    .update(context, |consoles, consoles_context| consoles.prepare(debug_start, target.is_console_program, consoles_context));
+                    .update(context, |consoles, consoles_context| consoles.prepare(debug_start, target.is_console_program, is_beside_others, consoles_context));
                 self.start_debugging((with_program_check(prepared), environment), place, origin, context);
             }
         }
+    }
+
+    /// Returns whether another program of the launch profile was debugged before the start `number`, which then joins its session (DEBUGRUN-152).
+    fn is_beside_others(&self, number: u64) -> bool {
+        self.run.debugged.iter().any(|other| *other < number)
     }
 
     /// Returns what starts the debugger of one start.
@@ -518,8 +621,8 @@ impl StartService {
     }
 
     /// Begins the debugging session of `start` for `origin`, which starts the debugger and hands it the program (DEBUGRUN-020), which runs to `place`, if there
-    /// is one, and gets the variables too that are in the environment once the debugger was started. What comes of it, the service of the session tells
-    /// ([`Self::follow_debugger`]).
+    /// is one, and gets the variables too that are in the environment once the debugger was started. The second program of a launch profile joins the session
+    /// of the first (DEBUGRUN-152). What comes of it, the service of the session tells ([`Self::follow_debugger`]).
     fn start_debugging(
         &mut self,
         (start, environment): (DebugStart, LateEnvironment),
@@ -528,10 +631,15 @@ impl StartService {
         context: &mut Context<'_, Self>,
     ) {
         let number = start.number;
+        let is_beside_others = self.is_beside_others(number);
         let debug = self.debug.clone();
         let begun = CommandDispatcher::run_for(context, origin, |app| {
             debug.update(app, |service, service_context| {
                 match place {
+                    joined if is_beside_others => {
+                        service.begin_beside(start, joined.as_ref(), service_context);
+                        Ok(())
+                    }
                     Some(place) => service.begin_to(start, &place, service_context),
                     None => service.begin(start, service_context),
                 }?;
@@ -553,12 +661,21 @@ impl StartService {
         }
     }
 
-    /// Takes what the service of the debugging session tells about the start that runs under the debugger (DEBUGRUN-077).
+    /// Takes what the service of the debugging session tells about the starts that run under the debugger (DEBUGRUN-077), and goes on with the next one of a
+    /// launch profile.
     fn follow_debugger(&mut self, context: &mut Context<'_, Self>) {
-        let Some(start) = self.starts.iter().find(|start| start.is_followed_by_debugger()) else { return };
-        let number = start.number;
-        self.take_progress(number, context);
-        self.start_next(context);
+        if self.take_all_progress(context) {
+            self.start_next(context);
+        }
+    }
+
+    /// Takes how far the debuggers are with all starts that they follow, and returns whether there is one.
+    fn take_all_progress(&mut self, context: &mut Context<'_, Self>) -> bool {
+        let followed: Vec<u64> = self.starts.iter().rev().filter(|start| start.is_followed_by_debugger()).map(|start| start.number).collect();
+        for number in &followed {
+            self.take_progress(*number, context);
+        }
+        !followed.is_empty()
     }
 
     /// Takes how far the debugger is with the start `number`.
@@ -567,6 +684,7 @@ impl StartService {
             Some(DebugProgress::Starting) => StartState::Starting,
             Some(DebugProgress::Running { process_id }) => StartState::Running { process_id },
             Some(DebugProgress::Ended { process_id, exit_code }) => StartState::Ended { process_id, exit_code },
+            Some(DebugProgress::Detached { process_id }) => StartState::Detached { process_id },
             Some(DebugProgress::NotStarted { cause }) => return self.refuse(number, &cause, context),
             None => return,
         };
@@ -666,6 +784,11 @@ enum StartState {
         /// Its exit code, when the system or the debugger told one.
         exit_code: Option<i64>,
     },
+    /// The debugger has let go of the program, which nothing follows any more (DEBUGRUN-161).
+    Detached {
+        /// The process, when it is known.
+        process_id: Option<u32>,
+    },
     /// The program was not started.
     NotStarted {
         /// Why, as a sentence.
@@ -682,6 +805,7 @@ impl StartState {
             Self::Queued | Self::Starting => "starting",
             Self::Running { .. } => "running",
             Self::Ended { .. } => "ended",
+            Self::Detached { .. } => "detached",
             Self::NotStarted { .. } => "notStarted",
         }
     }
@@ -694,7 +818,7 @@ impl StartState {
     /// Returns why the program was not started, if it was not.
     const fn refusal(&self) -> Option<&FileSentences> {
         match self {
-            Self::Saving | Self::Building | Self::Queued | Self::Starting | Self::Running { .. } | Self::Ended { .. } => None,
+            Self::Saving | Self::Building | Self::Queued | Self::Starting | Self::Running { .. } | Self::Ended { .. } | Self::Detached { .. } => None,
             Self::NotStarted { reason } => Some(reason),
         }
     }
@@ -711,6 +835,23 @@ struct StartItem {
     solution_path: PathBuf,
     /// The launch profile that it is started with, if it is.
     profile: Option<String>,
+    /// The number of the first start of those that were started together at first, by which Restart finds them again (DEBUGRUN-160).
+    group: u64,
+    /// Its place among them.
+    position: usize,
+}
+
+/// A program that Restart starts again.
+#[derive(Debug)]
+struct StartAgain {
+    /// The number of the start that it repeats.
+    earlier: u64,
+    /// The process that the debugger has let go of, which may still run.
+    detached_process: Option<u32>,
+    /// How it is run.
+    kind: StartKind,
+    /// Its project.
+    item: StartItem,
 }
 
 /// A program that is to be started once the solution is built.
@@ -755,11 +896,26 @@ impl StartRecord {
         is_with_debugger && matches!(self.state, StartState::Starting | StartState::Running { .. })
     }
 
+    /// Returns what repeats the start, without a pause at its beginning; `None` while its program is not to be started once more, because it runs without the
+    /// debugger or was not started (DEBUGRUN-160).
+    fn again(&self) -> Option<StartAgain> {
+        let is_over = matches!(self.state, StartState::Ended { .. } | StartState::Detached { .. });
+        if !is_over && !self.is_followed_by_debugger() {
+            return None;
+        }
+        let kind = match self.kind {
+            StartKind::WithoutDebugger => StartKind::WithoutDebugger,
+            StartKind::WithDebugger { .. } => StartKind::WithDebugger { should_stop_at_entry: false },
+        };
+        let detached_process = if let StartState::Detached { process_id } = self.state { process_id } else { None };
+        Some(StartAgain { earlier: self.number, detached_process, kind, item: self.item.clone() })
+    }
+
     /// Returns the start as the state `debug.starts` lists it for somebody with `access`.
     fn to_json(&self, access: &FileAccess) -> Value {
         let (reason, process_id, exit_code) = match &self.state {
             StartState::Saving | StartState::Building | StartState::Queued | StartState::Starting => (None, None, None),
-            StartState::Running { process_id } => (None, *process_id, None),
+            StartState::Running { process_id } | StartState::Detached { process_id } => (None, *process_id, None),
             StartState::Ended { process_id, exit_code } => (None, *process_id, *exit_code),
             StartState::NotStarted { reason } => (reason.message_for(access), None, None),
         };
@@ -778,6 +934,14 @@ impl StartRecord {
             fields.extend(exit_code.map(|exit_code| ("exitCode".to_owned(), json!(exit_code))));
         }
         start
+    }
+}
+
+/// Lets only the first of the debugged programs of `planned` pause at its first statement (REFS-064).
+fn pause_only_first(planned: &mut [PlannedStart]) {
+    let debugged = planned.iter_mut().filter(|start| start.refusal.is_none() && start.kind != StartKind::WithoutDebugger);
+    for later in debugged.skip(1) {
+        later.kind = StartKind::WithDebugger { should_stop_at_entry: false };
     }
 }
 
@@ -889,7 +1053,7 @@ pub(crate) fn register_starts(
     StateRegistry::register(
         app,
         "debug.starts",
-        "Whether a start still waits for its build or for its program to start; and the last 20 starts, the newest first, each with its number, the project's path and name, the launch profile that it was started with, if any, whether it runs with the debugger, the number of its build, which is null while there is none yet, its state (saving, building, starting, running, ended or notStarted), the reason when it was not started, the process id of what was started, and the exit code when it has ended and the code is known.",
+        "Whether a start still waits for its build or for its program to start; and the last 20 starts, the newest first, each with its number, the project's path and name, the launch profile that it was started with, if any, whether it runs with the debugger, the number of its build, which is null while there is none yet, its state (saving, building, starting, running, ended, detached when the debugger has let go of the program, or notStarted), the reason when it was not started, the process id of what was started, and the exit code when it has ended and the code is known.",
         Rc::new(move |reader_app| service.read(reader_app).state(&FileAccess::now(reader_app))),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })
