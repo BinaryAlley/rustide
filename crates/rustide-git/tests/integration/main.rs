@@ -75,6 +75,8 @@ mod index_part_run;
 mod index_versions;
 mod l2_sweep;
 mod l3_sweep;
+mod merge_editor;
+mod merge_editor_accepting;
 mod merge_rebase;
 mod named_commits;
 mod next_file_for_agents;

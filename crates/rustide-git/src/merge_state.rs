@@ -26,8 +26,7 @@ const DESCRIPTION: &str = "The merge editor in the active tab, or null. A file t
 ///
 /// Returns why it could not be registered.
 pub(crate) fn register_merge_state(app: &mut App) -> Result<(), &'static str> {
-    let reader =
-        |reader_app: &App, part: StatePart| active_merge_tab(reader_app).map_or(Value::Null, |tab| to_json(tab.read(reader_app), part, reader_app));
+    let reader = |reader_app: &App, part: StatePart| active_merge_tab(reader_app).map_or(Value::Null, |tab| to_json(tab.read(reader_app), part, reader_app));
     StateRegistry::register_long(app, MERGE_EDITOR, DESCRIPTION, Rc::new(reader))
 }
 

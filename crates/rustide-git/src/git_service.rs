@@ -24,10 +24,10 @@ use rustide_workspace::{AgentWriting, OutputEntry, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
-    ALLOW_FORCE_PUSH, AcceptedMerge, ASK_BEFORE_USING_UNSAVED_FILES, BranchReference, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitFile, CommitScope,
-    DOWNLOAD_AUTHOR_IMAGES, FailureReason, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome, OperationProgress, OperationReport,
-    OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, RunningRead, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
-    SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind,
+    ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, AcceptedMerge, BranchReference, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitFile,
+    CommitScope, DOWNLOAD_AUTHOR_IMAGES, FailureReason, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome, OperationProgress,
+    OperationReport, OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, RunningRead, SHOW_TOOLBAR_FETCH,
+    SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind,
     agent_operations::{AgentClaim, AgentLookUp},
     annotate_commands::{OpenAnnotations, register_annotate},
     author_image_downloader::AuthorImageDownloader,

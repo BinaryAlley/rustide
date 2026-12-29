@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use gpui::px;
-use rustide_git::{ChangeKind, ChangeSection, GitOperation, RepositoryPath};
+use rustide_git::{ChangeKind, ChangeSection, ConflictKind, GitOperation, RepositoryPath};
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
@@ -58,7 +58,7 @@ fn started(changes: &ChangesWindow) -> Option<(&'static str, Vec<String>)> {
         | GitOperation::ContinueOperation { .. }
         | GitOperation::SkipCommit { .. }
         | GitOperation::ResolveConflict { .. }
-            | GitOperation::AcceptMerge { .. }
+        | GitOperation::AcceptMerge { .. }
         | GitOperation::AddRemote { .. }
         | GitOperation::EditRemote { .. }
         | GitOperation::RemoveRemote { .. }
@@ -499,11 +499,12 @@ fn tooltip_when_the_pointer_rests_on_a_row_should_open_below_it() {
     assert!(tooltip.top() >= row_bounds.bottom(), "below the row: {tooltip:?}, {row_bounds:?}");
 }
 
-/// Covers GITCONFLICT-012: a double click on a file in conflict opens it in the editor.
+/// Covers GITCONFLICT-012: a double click on a file in conflict that a side has deleted opens what is left of it in the editor.
 #[test]
-fn double_click_when_a_file_is_in_conflict_should_open_it() {
+fn double_click_when_a_side_deleted_the_file_in_conflict_should_open_it() {
     // Arrange
-    let mut changes = ChangesWindow::with_files(vec![in_conflict("clash.txt")]).expect("the window opens");
+    let deleted = changed("clash.txt", ChangeSection::Unmerged, ChangeKind::InConflict(ConflictKind::DeletedByIncoming));
+    let mut changes = ChangesWindow::with_files(vec![deleted]).expect("the window opens");
     let row = changes.index_of("unmerged", "clash.txt").expect("the row is there");
 
     // Act
@@ -513,7 +514,7 @@ fn double_click_when_a_file_is_in_conflict_should_open_it() {
     assert_eq!(changes.git.shell.open_paths(), [work_path("clash.txt")]);
 }
 
-/// Covers GITCONFLICT-020, GITCONFLICT-021, GITBASE-070 and COMPARE-076: a file in conflict has its own context menu, whose row of a later stage is marked, and
+/// Covers GITCONFLICT-020, GITCONFLICT-021, GITBASE-070 and COMPARE-076: a file in conflict has its own context menu, and
 /// Stage stages the file as resolved.
 #[test]
 fn context_menu_when_a_file_in_conflict_is_right_clicked_should_offer_open_and_stage() {
@@ -529,7 +530,7 @@ fn context_menu_when_a_file_in_conflict_is_right_clicked_should_offer_open_and_s
     // Assert
     let expected = [
         "Open".to_owned(),
-        "Merge... (not implemented)".to_owned(),
+        "Merge...".to_owned(),
         "Compare Current and Incoming".to_owned(),
         "Compare Current (Local)".to_owned(),
         "Compare Incoming (Remote)".to_owned(),

@@ -104,6 +104,7 @@ const STATES: &[&str] = &[
     "git.commit-files",
     "git.history",
     "git.identity",
+    "git.merge-editor",
     "git.remotes",
     "git.repositories",
     "git.repository",

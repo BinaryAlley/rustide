@@ -7,8 +7,8 @@ use rustide_editor_view::DIFFERENCE_ARGUMENTS;
 use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH as PUSH_PERMISSION};
 
 use crate::{
-    AcceptedMerge, BranchList, BranchReference, COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, ConflictSide, GitOperation, IdentityScope, IndexPart,
-    OngoingOperationKind, RepositoryPath, RepositorySnapshot, ResetMode, Stash, StashApplyMode, StashKind,
+    AcceptedMerge, BranchList, BranchReference, COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, ConflictSide, GitOperation, IdentityScope,
+    IndexPart, OngoingOperationKind, RepositoryPath, RepositorySnapshot, ResetMode, Stash, StashApplyMode, StashKind,
     branch_name::name_rules_problem,
     changes_filter::ChangesFilter,
     changes_selection::{SelectedPath, SelectedRows},
@@ -882,7 +882,9 @@ impl OperationCommand {
                 Some(OngoingOperationKind::Merge) => Some(OperationProblem::other("A merge has no commit to skip.")),
                 Some(OngoingOperationKind::Rebase | OngoingOperationKind::CherryPick | OngoingOperationKind::Revert) => None,
             },
-            Self::KeepCurrent | Self::TakeIncoming | Self::AcceptMerge => (counts.unmerged == 0).then(|| OperationProblem::other("There are no files in conflict.")),
+            Self::KeepCurrent | Self::TakeIncoming | Self::AcceptMerge => {
+                (counts.unmerged == 0).then(|| OperationProblem::other("There are no files in conflict."))
+            }
             Self::Stage
             | Self::StageAll
             | Self::Unstage

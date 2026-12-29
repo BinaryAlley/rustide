@@ -16,7 +16,6 @@ use rustide_workspace::FileKind;
 use serde_json::{Value, json};
 
 use crate::{
-    merge_commands::MERGE_FILE,
     ChangeKind, ChangeSection, RepositoryPath, RepositorySnapshot,
     changes_commands::{
         COLLAPSE_ALL_CHANGES, COMPARE_WITH_UNMODIFIED, DELETE_CHANGED_FILE, EXPAND_ALL_CHANGES, IGNORE_AND_UNTRACK, IGNORE_EXTENSION, IGNORE_FILE,
@@ -25,6 +24,7 @@ use crate::{
     changes_model::{ChangeNode, ChangeTrees, VisibleNode, section_at, section_index, section_name, shown_on_one_line},
     changes_view::{ChangesView, SelectedRow},
     compare_conflict::{COMPARE_CONFLICT, ConflictSides},
+    merge_commands::MERGE_FILE,
 };
 
 /// The rows that the trees of the Git Changes window show, and what is collapsed, held apart from the window so that a tree can build its rows while the

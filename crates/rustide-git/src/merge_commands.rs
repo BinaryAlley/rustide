@@ -106,19 +106,15 @@ fn register_moving(app: &mut App) -> Result<(), CommandError> {
 
 /// Registers the commands that take a side of a block, or of every conflict (MERGEEDITOR-036, MERGEEDITOR-037).
 fn register_taking(app: &mut App) -> Result<(), CommandError> {
-    for (id, label, key, side) in [
-        ("git.merge-take-incoming", "Take Incoming", "F10", MergeSide::Incoming),
-        ("git.merge-take-current", "Take Current", "F11", MergeSide::Current),
-    ] {
+    for (id, label, key, side) in
+        [("git.merge-take-incoming", "Take Incoming", "F10", MergeSide::Incoming), ("git.merge-take-current", "Take Current", "F11", MergeSide::Current)]
+    {
         let command = in_merge_editor(id, label).with_shortcut(key).with_parameters(BLOCK);
-        register_in_tab(app, command, MergeEditorTab::is_loaded, move |tab, arguments, context| {
-            tab.toggle(block_argument(arguments)?, side, context)
-        })?;
+        register_in_tab(app, command, MergeEditorTab::is_loaded, move |tab, arguments, context| tab.toggle(block_argument(arguments)?, side, context))?;
     }
-    for (id, label, side) in [
-        ("git.merge-take-all-incoming", "Take All Incoming", MergeSide::Incoming),
-        ("git.merge-take-all-current", "Take All Current", MergeSide::Current),
-    ] {
+    for (id, label, side) in
+        [("git.merge-take-all-incoming", "Take All Incoming", MergeSide::Incoming), ("git.merge-take-all-current", "Take All Current", MergeSide::Current)]
+    {
         register_in_tab(app, in_merge_editor(id, label), MergeEditorTab::is_loaded, move |tab, _, context| tab.toggle_all(side, context))?;
     }
     Ok(())

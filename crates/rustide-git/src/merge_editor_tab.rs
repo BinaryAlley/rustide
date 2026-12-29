@@ -696,7 +696,9 @@ impl MergeEditorTab {
         // Later, because the Git feature reads every document, and this one is changing.
         context.spawn(async move |_, task_context: &mut AsyncApp| {
             let started = task_context.update(|app| {
-                CommandDispatcher::run_for(app, origin, |origin_app| service.update(origin_app, |git, git_context| git.accept_merge(merge, origin, git_context)))
+                CommandDispatcher::run_for(app, origin, |origin_app| {
+                    service.update(origin_app, |git, git_context| git.accept_merge(merge, origin, git_context))
+                })
             });
             started.unwrap_or_else(|error| Err(error.to_string()))?;
             ended.recv().await.unwrap_or_else(|_| Err(NOT_ACCEPTED.to_owned()))
@@ -931,12 +933,8 @@ impl DocumentView for MergeEditorTab {
         let Some(merge) = &self.loaded else { return Ok(Vec::new()) };
         let mut parts = vec![MergePart::Incoming, MergePart::Result, MergePart::Current];
         parts.sort_by_key(|part| *part != self.part);
-        let text_part = |part: MergePart| TextPart {
-            name: part.name(),
-            surface: TextSurfaceHandle::new(merge.editors.part(part)),
-            changes: None,
-            joined: None,
-        };
+        let text_part =
+            |part: MergePart| TextPart { name: part.name(), surface: TextSurfaceHandle::new(merge.editors.part(part)), changes: None, joined: None };
         Ok(parts.into_iter().map(text_part).collect())
     }
 
