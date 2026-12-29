@@ -4,8 +4,8 @@
 use std::{cell::Cell, collections::BTreeSet, fmt, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString, Stateful,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight, HighlightStyle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString, Stateful,
     StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText, UniformList, UniformListScrollHandle, Window, canvas, div, point,
     prelude::FluentBuilder as _, px, transparent_black, uniform_list,
 };
@@ -896,6 +896,7 @@ impl RowRenderer<'_> {
             .border_1()
             .border_color(transparent_black())
             .pl(px(ROW_LEFT + depth * indent.get() - 1.0))
+            .when(self.is_edited(index) && self.is_highlighted(index), |edited| edited.child(self.frame_below_the_field(index)))
             .child(self.chevron_slot(index, row))
             .when(self.marks.has_names_only, |names| names.child(div().w(px(metrics.options_tree_name_gap.get())).flex_none()))
             .when(!self.marks.has_names_only, |with_icon| {
@@ -1175,14 +1176,44 @@ impl RowRenderer<'_> {
     /// Returns `element` with the look of the selected or context row, or of the row under the pointer when the tree marks it.
     fn with_look(&self, mut element: Stateful<Div>, index: usize, is_hovered: bool) -> Stateful<Div> {
         let colors = &self.theme.colors;
-        if self.marks.context_row == Some(index) || (self.marks.context_row.is_none() && self.marks.selected == Some(index) && self.marks.is_focused) {
-            element = element.bg(to_color(colors.highlight_fill)).border_color(to_color(colors.highlight_border));
+        if self.is_highlighted(index) {
+            element = element.bg(to_color(colors.highlight_fill));
+            if !self.is_edited(index) {
+                element = element.border_color(to_color(colors.highlight_border));
+            }
         } else if self.marks.context_row.is_none() && self.marks.selected == Some(index) {
             element = element.bg(to_color(colors.unfocused_selection_fill));
         } else if self.marks.marks_row_under_pointer && is_hovered {
             element = element.bg(to_color(self.marks.colors.hover_fill));
         }
         element
+    }
+
+    /// Returns whether the name of the row at `index` is being edited in a field (FILEOP-070).
+    fn is_edited(&self, index: usize) -> bool {
+        self.marks.name_field.as_ref().is_some_and(|name_field| name_field.row == index)
+    }
+
+    /// Returns whether the row at `index` has the frame and the fill of the context row, or of the selected row of a tree with the keyboard, which it keeps
+    /// while the field with its name has the keyboard.
+    fn is_highlighted(&self, index: usize) -> bool {
+        if self.marks.context_row.is_some() {
+            return self.marks.context_row == Some(index);
+        }
+        let has_keyboard = || {
+            let name_field = self.marks.name_field.as_ref().filter(|name_field| name_field.row == index);
+            self.marks.is_focused || name_field.is_some_and(|name_field| name_field.field.focus_handle(self.app).is_focused(self.window))
+        };
+        self.marks.selected == Some(index) && has_keyboard()
+    }
+
+    /// Returns the frame of the row at `index`, whose name is being edited. It is an element of its own, because the border of the row would be drawn over the
+    /// field, which covers it (FILEOP-070).
+    fn frame_below_the_field(&self, index: usize) -> Div {
+        let selector = format!("{}-row-{index}-frame", self.name);
+        let edge = px(-1.0);
+        let frame = div().debug_selector(move || selector).absolute().top(edge).right(edge).bottom(edge).left(edge);
+        frame.border_1().border_color(to_color(self.theme.colors.highlight_border))
     }
 }
 
