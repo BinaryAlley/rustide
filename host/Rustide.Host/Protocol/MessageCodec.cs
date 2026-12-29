@@ -69,6 +69,15 @@ internal static class MessageCodec
             ListProjectKindsResponse => ("listProjectKindsResponse", ProtocolJsonContext.Default.ListProjectKindsResponse),
             ProjectCreationPlannedNotification => ("projectCreationPlannedNotification", ProtocolJsonContext.Default.ProjectCreationPlannedNotification),
             CreateProjectResponse => ("createProjectResponse", ProtocolJsonContext.Default.CreateProjectResponse),
+            ListPackageSourcesResponse => ("listPackageSourcesResponse", ProtocolJsonContext.Default.ListPackageSourcesResponse),
+            SearchPackagesResponse => ("searchPackagesResponse", ProtocolJsonContext.Default.SearchPackagesResponse),
+            ListInstalledPackagesResponse => ("listInstalledPackagesResponse", ProtocolJsonContext.Default.ListInstalledPackagesResponse),
+            CheckPackagesResponse => ("checkPackagesResponse", ProtocolJsonContext.Default.CheckPackagesResponse),
+            ListPackageVersionsResponse => ("listPackageVersionsResponse", ProtocolJsonContext.Default.ListPackageVersionsResponse),
+            DescribePackageResponse => ("describePackageResponse", ProtocolJsonContext.Default.DescribePackageResponse),
+            ReadPackageTextResponse => ("readPackageTextResponse", ProtocolJsonContext.Default.ReadPackageTextResponse),
+            ReadPackageIconResponse => ("readPackageIconResponse", ProtocolJsonContext.Default.ReadPackageIconResponse),
+            PreparePackageChangeResponse => ("preparePackageChangeResponse", ProtocolJsonContext.Default.PreparePackageChangeResponse),
             _ => throw new ArgumentException($"{message.GetType()} is not a message of the protocol.", nameof(message)),
         };
         ArrayBufferWriter<byte> buffer = new();
@@ -130,6 +139,15 @@ internal static class MessageCodec
                 "runTestsRequest" => body.Deserialize(ProtocolJsonContext.Default.RunTestsRequest),
                 "listProjectKindsRequest" => body.Deserialize(ProtocolJsonContext.Default.ListProjectKindsRequest),
                 "createProjectRequest" => body.Deserialize(ProtocolJsonContext.Default.CreateProjectRequest),
+                "listPackageSourcesRequest" => body.Deserialize(ProtocolJsonContext.Default.ListPackageSourcesRequest),
+                "searchPackagesRequest" => body.Deserialize(ProtocolJsonContext.Default.SearchPackagesRequest),
+                "listInstalledPackagesRequest" => body.Deserialize(ProtocolJsonContext.Default.ListInstalledPackagesRequest),
+                "checkPackagesRequest" => body.Deserialize(ProtocolJsonContext.Default.CheckPackagesRequest),
+                "listPackageVersionsRequest" => body.Deserialize(ProtocolJsonContext.Default.ListPackageVersionsRequest),
+                "describePackageRequest" => body.Deserialize(ProtocolJsonContext.Default.DescribePackageRequest),
+                "readPackageTextRequest" => body.Deserialize(ProtocolJsonContext.Default.ReadPackageTextRequest),
+                "readPackageIconRequest" => body.Deserialize(ProtocolJsonContext.Default.ReadPackageIconRequest),
+                "preparePackageChangeRequest" => body.Deserialize(ProtocolJsonContext.Default.PreparePackageChangeRequest),
                 _ => throw new InvalidMessageException($"unknown message type `{messageType}`"),
             };
             // The JSON reader checks that fields are not null, but not the elements of lists.
@@ -200,6 +218,7 @@ internal static class MessageCodec
                 }
             }
             ProjectRequestCheck.Check(message);
+            PackageRequestCheck.Check(message);
             return message ?? throw new InvalidMessageException("the field `body` is null");
         }
         catch (JsonException exception)

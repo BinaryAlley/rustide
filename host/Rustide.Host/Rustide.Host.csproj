@@ -23,6 +23,9 @@
     <!-- The template engine behind `dotnet new`, compiled against the oldest .NET SDK we support; at run time the located SDK's own engine is loaded, like its MSBuild. -->
     <PackageReference Include="Microsoft.TemplateEngine.Edge" Version="10.0.100" ExcludeAssets="runtime" PrivateAssets="all" />
     <PackageReference Include="Microsoft.TemplateEngine.Orchestrator.RunnableProjects" Version="10.0.100" ExcludeAssets="runtime" PrivateAssets="all" />
+    <!-- NuGet's library, for the sources of packages and for what a restore wrote. Compile-time only as well: at run time the located SDK's own is loaded (NUGET-049). -->
+    <PackageReference Include="NuGet.ProjectModel" Version="6.13.2" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="NuGet.Protocol" Version="6.13.2" ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

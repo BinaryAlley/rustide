@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace Rustide.Host.Protocol;
 
 /// <summary>
@@ -16,21 +14,21 @@ internal static class ProjectRequestCheck
         switch (message)
         {
             case ListProjectKindsRequest request:
-                CheckLength("folder", request.Folder, ProjectMessageLimits.PathLength);
-                CheckLength("cacheFolder", request.CacheFolder, ProjectMessageLimits.PathLength);
-                CheckLength("userSettingsFolder", request.UserSettingsFolder, ProjectMessageLimits.PathLength);
+                FieldCheck.CheckLength("folder", request.Folder, ProjectMessageLimits.PathLength);
+                FieldCheck.CheckLength("cacheFolder", request.CacheFolder, ProjectMessageLimits.PathLength);
+                FieldCheck.CheckLength("userSettingsFolder", request.UserSettingsFolder, ProjectMessageLimits.PathLength);
                 break;
             case CreateProjectRequest request:
-                CheckLength("cacheFolder", request.CacheFolder, ProjectMessageLimits.PathLength);
-                CheckLength("userSettingsFolder", request.UserSettingsFolder, ProjectMessageLimits.PathLength);
-                CheckLength("group", request.Group, ProjectMessageLimits.NameLength);
-                CheckLength("language", request.Language, ProjectMessageLimits.NameLength);
-                CheckLength("framework", request.Framework, ProjectMessageLimits.NameLength);
-                CheckLength("projectName", request.ProjectName, ProjectMessageLimits.NameLength);
-                CheckLength("projectFolder", request.ProjectFolder, ProjectMessageLimits.PathLength);
+                FieldCheck.CheckLength("cacheFolder", request.CacheFolder, ProjectMessageLimits.PathLength);
+                FieldCheck.CheckLength("userSettingsFolder", request.UserSettingsFolder, ProjectMessageLimits.PathLength);
+                FieldCheck.CheckLength("group", request.Group, ProjectMessageLimits.NameLength);
+                FieldCheck.CheckLength("language", request.Language, ProjectMessageLimits.NameLength);
+                FieldCheck.CheckLength("framework", request.Framework, ProjectMessageLimits.NameLength);
+                FieldCheck.CheckLength("projectName", request.ProjectName, ProjectMessageLimits.NameLength);
+                FieldCheck.CheckLength("projectFolder", request.ProjectFolder, ProjectMessageLimits.PathLength);
                 CheckOptions(request.Options);
-                CheckLength("name", request.Solution?.Name, ProjectMessageLimits.NameLength);
-                CheckLength("folder", request.Solution?.Folder, ProjectMessageLimits.PathLength);
+                FieldCheck.CheckLength("name", request.Solution?.Name, ProjectMessageLimits.NameLength);
+                FieldCheck.CheckLength("folder", request.Solution?.Folder, ProjectMessageLimits.PathLength);
                 break;
         }
     }
@@ -48,21 +46,12 @@ internal static class ProjectRequestCheck
             {
                 throw new InvalidMessageException("the field `options` holds a null");
             }
-            CheckLength("name", option.Name, ProjectMessageLimits.NameLength);
-            CheckLength("value", option.Value, ProjectMessageLimits.TextLength);
+            FieldCheck.CheckLength("name", option.Name, ProjectMessageLimits.NameLength);
+            FieldCheck.CheckLength("value", option.Value, ProjectMessageLimits.TextLength);
             if (!names.Add(option.Name))
             {
                 throw new InvalidMessageException($"the field `options` names the option `{option.Name}` twice");
             }
-        }
-    }
-
-    private static void CheckLength(string field, string? text, int limit)
-    {
-        // A text never has more characters than UTF-16 units, so most need no counting.
-        if (text is not null && text.Length > limit && ProjectText.Length(text) > limit)
-        {
-            throw new InvalidMessageException($"the field `{field}` is longer than {limit} characters");
         }
     }
 }
