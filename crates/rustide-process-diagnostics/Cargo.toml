@@ -28,5 +28,9 @@ tempfile.workspace = true
 name = "integration"
 path = "tests/integration/main.rs"
 
+[[example]]
+name = "listen_to_program"
+path = "../../perf/following/listen_to_program.rs"
+
 [lints]
 workspace = true

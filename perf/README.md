@@ -234,6 +234,31 @@ language service tells the places.
 - **`rename.typing_100k_p99_ms`.** 200 keys in the box, letters and Backspace, each to the end of the update that draws the new name at
   the places in view. The budget is 16 ms.
 
+## Following objects (MEMPROF-132)
+
+The setting `memory-profiler.follow-objects` is off until these two were measured. They are run by hand and have no budget yet.
+
+**The work in Rustide.** `perf/following/follow_objects.rs` follows 1,000,000 objects of 64 bytes through 1,000 collections and
+compares them one by one. Each collection looks at one of 16 parts of the heap, frees one of 200 objects there, and in every fourth
+round moves the others together. Only the work on what a collection tells and the comparison are timed, not making it up.
+
+```powershell
+cargo run --release -p rustide-heap-snapshot --example follow_objects
+```
+
+**The cost for the program.** `perf/following/AllocatingProgram.cs` allocates as fast as it can for 12 rounds of 10 seconds and
+prints after each how many objects a second it made and how long its collections have stopped it. After round 4 start
+`listen_to_program` in a second shell with the number that the program printed, for 40 seconds. It listens as the Memory
+Profiler does. Compare the rounds without a listener with those that had one from their beginning to their end.
+
+```powershell
+dotnet run -c Release perf/following/AllocatingProgram.cs
+cargo run --release -p rustide-process-diagnostics --example listen_to_program -- <process> 40
+```
+
+Build `listen_to_program` before starting the program, so that the build does not take time from it. When it says that it ended
+early, the runtime told too much or left something out; the rounds up to then still count.
+
 ## Not measured yet
 
 The budgets of MEMPROF-131 for 10 million objects, and those for snapshots in files, are in `budgets.toml` with the reason why they

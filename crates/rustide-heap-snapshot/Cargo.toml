@@ -25,5 +25,9 @@ rustide-testkit.workspace = true
 name = "integration"
 path = "tests/integration/main.rs"
 
+[[example]]
+name = "follow_objects"
+path = "../../perf/following/follow_objects.rs"
+
 [lints]
 workspace = true
