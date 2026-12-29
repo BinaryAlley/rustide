@@ -223,7 +223,7 @@ impl MemoryAnalysis {
         let Some((id, block)) = self.trail.present_id().zip(self.trail.present()) else { return };
         let view = block.view;
         let heap = block.subject.snapshot().and_then(|snapshot| self.open_heap(snapshot).ok());
-        let content = match view {
+        let table_content = match view {
             ProfilerView::Table(TableKind::Comparison) => self.comparison_content(),
             ProfilerView::Table(kind) => heap.clone().and_then(|known| content_of(&block.subject, kind, known)),
             ProfilerView::Overview | ProfilerView::WhatHoldsIt => None,
@@ -237,7 +237,7 @@ impl MemoryAnalysis {
                 self.work_out_overview(id, context);
             }
             ProfilerView::Table(kind) => {
-                if let (false, Some(found)) = (shown.tables.contains_key(&kind), content) {
+                if let (false, Some(found)) = (shown.tables.contains_key(&kind), table_content) {
                     shown.tables.insert(kind, ShownTable::new(found));
                 }
                 if shown.tables.get(&kind).is_some_and(ShownTable::needs_rows) {
@@ -441,7 +441,7 @@ impl MemoryAnalysis {
             return self.open_whole_type((snapshot, kind), total, text, context);
         }
         let opening = Opening { parent, snapshot, heap, kind: Some(kind), text };
-        self.begin_opening(opening, move |heap, progress| heap.choose(&WantedSet::OfType(set, kind), progress), context);
+        self.begin_opening(opening, move |known, progress| known.choose(&WantedSet::OfType(set, kind), progress), context);
         Ok(())
     }
 
@@ -589,12 +589,11 @@ impl MemoryAnalysis {
                 return;
             }
         };
-        let block = match (chosen.only, kind) {
-            (Some(object), None) => object_block(snapshot, heap, object),
-            _ => {
-                let view = ProfilerView::Table(if kind.is_some() { TableKind::Objects } else { TableKind::Types });
-                TrailBlock::new(Subject::Set { snapshot, set: chosen.set, kind }, text, Some(chosen.total), view)
-            }
+        let block = if let (Some(object), None) = (chosen.only, kind) {
+            object_block(snapshot, heap, object)
+        } else {
+            let view = ProfilerView::Table(if kind.is_some() { TableKind::Objects } else { TableKind::Types });
+            TrailBlock::new(Subject::Set { snapshot, set: chosen.set, kind }, text, Some(chosen.total), view)
         };
         self.trail.open(Some(parent), block);
         self.follow_trail(context);

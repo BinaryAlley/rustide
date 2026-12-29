@@ -1266,11 +1266,8 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         MANAGE_PROJECT_PACKAGES => Rc::new(move |arguments, app| manage_packages(&explorer, arguments, app)),
         SET_AS_STARTUP_PROJECT => Rc::new(move |arguments, app| set_as_startup_project(&explorer, arguments, app)),
         COMPARE_WITH => Rc::new(move |arguments, app| compare_with(&explorer, arguments, app)),
-        EXPAND_NODE => Rc::new(move |arguments, app| {
-            explorer.update(app, |this, context| this.set_node_expanded(arguments.get("node").unwrap_or_default(), true, context))
-        }),
-        COLLAPSE_NODE => Rc::new(move |arguments, app| {
-            explorer.update(app, |this, context| this.set_node_expanded(arguments.get("node").unwrap_or_default(), false, context))
+        EXPAND_NODE | COLLAPSE_NODE => Rc::new(move |arguments, app| {
+            explorer.update(app, |this, context| this.set_node_expanded(arguments.get("node").unwrap_or_default(), id == EXPAND_NODE, context))
         }),
         EXPAND_ALL_DESCENDANTS => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.expand_descendants(arguments.get("node"), context))),
         SEARCH => Rc::new(move |_, app| focus_search_box(&explorer, app)),

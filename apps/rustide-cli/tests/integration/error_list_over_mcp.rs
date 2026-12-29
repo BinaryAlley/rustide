@@ -31,6 +31,7 @@ fn entry(severity: Severity, description: &str, path: PathBuf) -> ErrorListEntry
 /// Covers ERRORLIST-018, ERRORLIST-025, ERRORLIST-026, ERRORLIST-029, ERRORLIST-060 to ERRORLIST-063 and BUILDBASE-003 and MENUBAR-030. None of it needs a
 /// permission but the help, which starts the browser.
 #[test]
+#[expect(clippy::too_many_lines, reason = "one agent looks at the list, arranges it, uses it and edits in it, in order")]
 fn serve_mcp_when_an_agent_works_with_the_error_list_should_do_what_a_person_can() {
     // Arrange
     let context = TestAppContext::single();

@@ -1,6 +1,6 @@
 //! The [`Trail`] type.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, mem};
 
 use crate::{profiler_view::ProfilerView, trail_block::TrailBlock};
 
@@ -169,7 +169,7 @@ impl Trail {
         if gone.is_empty() {
             return;
         }
-        let (places, shown) = (std::mem::take(&mut self.places), self.place);
+        let (places, shown) = (mem::take(&mut self.places), self.place);
         for (number, mut place) in places.into_iter().enumerate() {
             let end = place.order.iter().position(|id| gone.contains(id)).unwrap_or(place.order.len());
             place.order.truncate(end);

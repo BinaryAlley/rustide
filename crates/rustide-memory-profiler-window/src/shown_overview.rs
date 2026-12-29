@@ -6,7 +6,7 @@ use rustide_heap_snapshot::{AnalysisProgress, FillSlice, GenerationFill, HeapGen
 use rustide_workspace::{KeptHeap, MemoryQueryError, WantedSet};
 use serde_json::{Value, json};
 
-use crate::{background_work::BackgroundWork, profiled_session::sentence, table_rows::generation_name, type_text::TypeText};
+use crate::{background_work::BackgroundWork, profiled_session::sentence, row_order::numbered, table_rows::generation_name, type_text::TypeText};
 
 /// How many parts each ring names, and how many objects a finding (MEMPROF-066, MEMPROF-067).
 const PART_COUNT: usize = 5;
@@ -85,7 +85,7 @@ fn largest_parts(heap: &KeptHeap, totals: &[TypeTotal]) -> Vec<RingPart> {
     let mut sorted: Vec<(u64, u32)> = totals.iter().zip(0_u32..).filter(|(total, _)| total.bytes > 0).map(|(total, number)| (total.bytes, number)).collect();
     sorted.sort_unstable_by(|(left, left_number), (right, right_number)| right.cmp(left).then(left_number.cmp(right_number)));
     let part = |(bytes, number): (u64, u32)| {
-        let object_count = crate::row_order::numbered(totals, number).map_or(0, |total| total.object_count);
+        let object_count = numbered(totals, number).map_or(0, |total| total.object_count);
         RingPart { number: TypeNumber::new(number), name: TypeText::of(heap, TypeNumber::new(number)), object_count, bytes }
     };
     sorted.into_iter().take(PART_COUNT).map(part).collect()

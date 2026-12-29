@@ -12,7 +12,14 @@ fn tree() -> TreeOrder {
     let expansion = |key| match key {
         RowKey::Group(0) => RowExpansion::Expanded,
         RowKey::Group(_) => RowExpansion::Collapsed,
-        _ => RowExpansion::None,
+        RowKey::Program(_)
+        | RowKey::Total
+        | RowKey::Type(_)
+        | RowKey::Object(_)
+        | RowKey::Compared(_)
+        | RowKey::Generation(_)
+        | RowKey::Node(_)
+        | RowKey::Step(_) => RowExpansion::None,
     };
     let children = |key| if key == RowKey::Group(0) { vec![RowKey::Group(1), RowKey::Type(7)] } else { vec![RowKey::Type(9)] };
     TreeOrder::new(vec![RowKey::Group(0), RowKey::Type(8)], expansion, children)

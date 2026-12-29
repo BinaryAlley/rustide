@@ -157,11 +157,13 @@ impl TableKind {
 
     /// Returns what stands over `column`.
     pub(crate) fn heading(self, column: TableColumn) -> &'static str {
+        if column != TableColumn::Name {
+            return column.heading();
+        }
         match self {
             Self::Programs => column.heading(),
-            Self::Generations if column == TableColumn::Name => "Generation",
-            _ if column == TableColumn::Name => "Type",
-            _ => column.heading(),
+            Self::Generations => "Generation",
+            Self::Types | Self::Objects | Self::Comparison | Self::RefersTo | Self::ReferredToBy | Self::PathSteps | Self::MergedPaths => "Type",
         }
     }
 

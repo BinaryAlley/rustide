@@ -61,11 +61,10 @@ impl SearchFilter {
     pub(crate) const fn icon(self) -> &'static str {
         match self {
             Self::Files => "file",
-            Self::Types => "completion-class",
+            Self::Types | Self::Symbols => "completion-class",
             Self::Members => "completion-method",
             Self::Text => "text-line",
             Self::RecentFiles => "recent-file",
-            Self::Symbols => "completion-class",
         }
     }
 

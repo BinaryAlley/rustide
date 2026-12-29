@@ -1,6 +1,7 @@
 //! Integration tests for the commands of the Edit menu, for how bookmarks follow the text, and for the marks (specs/editor/bookmarks.md).
 
 use rustide_commands::CommandOutcome;
+use serde_json::Value;
 
 use crate::bookmarks_shell::{BookmarksShell, CART, draw};
 
@@ -50,7 +51,7 @@ fn toggle_when_the_place_makes_no_sense_should_refuse_it() {
         // Assert
         assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{arguments:?}: {outcome:?}");
     }
-    assert!(shell.lines().is_empty());
+    assert_eq!(shell.lines(), Vec::<u64>::new());
 }
 
 /// Covers BOOKMARK-003: the bookmark at the caret goes off and on, and the row says what it does.
@@ -275,7 +276,7 @@ fn clear_when_the_user_answers_should_do_what_the_answer_says() {
 
     // Assert
     assert_eq!((without, while_asked, after_no), (false, vec![1, 5], vec![1, 5]));
-    assert!(shell.lines().is_empty());
+    assert_eq!(shell.lines(), Vec::<u64>::new());
     assert_eq!(shell.state("editor.bookmarks").pointer("/folders/0").and_then(|name| name.as_str()), Some("Later"));
 }
 
@@ -318,5 +319,5 @@ fn go_to_when_the_file_has_become_shorter_should_go_to_its_end() {
     // Assert
     let documents = shell.state("shell.documents");
     assert_eq!((outcome, shell.caret()), (CommandOutcome::Completed, Some(("Cart.cs".to_owned(), 2))));
-    assert_eq!(documents.pointer("/documents/0/state/selection/head").and_then(|head| head.as_u64()), u64::try_from(shorter.len()).ok(), "{documents}");
+    assert_eq!(documents.pointer("/documents/0/state/selection/head").and_then(Value::as_u64), u64::try_from(shorter.len()).ok(), "{documents}");
 }

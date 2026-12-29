@@ -1,7 +1,7 @@
 //! Behavior tests for the launch settings of a project (specs/debugger/running-and-stepping.md, DEBUGRUN-180 to DEBUGRUN-185), with builds that the test plays
 //! and with a debugger and programs that test doubles take.
 
-use std::{collections::BTreeSet, fs, path::MAIN_SEPARATOR};
+use std::{collections::BTreeSet, fs, path::MAIN_SEPARATOR_STR};
 
 use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_host_protocol::BuildOutcome;
@@ -49,7 +49,7 @@ pub(crate) fn write_settings(shell: &BuildShell, project: &str, text: &str) -> R
 
 /// Returns the text of the folder `Properties` of the project in the folder `project` of the solution of `shell`.
 fn properties_folder(shell: &BuildShell, project: &str) -> String {
-    shell.path_of(&format!("{project}/Properties")).to_string_lossy().replace('/', &MAIN_SEPARATOR.to_string())
+    shell.path_of(&format!("{project}/Properties")).to_string_lossy().replace('/', MAIN_SEPARATOR_STR)
 }
 
 /// Lets the build that the last command started succeed.

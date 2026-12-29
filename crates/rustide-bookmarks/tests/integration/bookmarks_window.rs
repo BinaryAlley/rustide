@@ -16,6 +16,7 @@ fn rows(shell: &BookmarksShell) -> Vec<String> {
 }
 
 /// Returns a shell with bookmarks on the lines 1, 3 and 5 of `Shop/Cart.cs` and the folders "A" and "B", with the path of the file.
+#[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
 fn shell_with_rows() -> (BookmarksShell, String) {
     let shell = BookmarksShell::new().expect("the shell sets up");
     shell.set("Cart.cs", &[1, 3, 5]);
@@ -39,7 +40,7 @@ fn window_when_there_is_no_bookmark_should_say_so() {
 
     // Assert
     let state = shell.state("bookmarks.window");
-    let toolbar = state.get("toolbar").map(ToString::to_string).unwrap_or_default();
+    let toolbar = state.get("toolbar").map_or_default(ToString::to_string);
     let places =
         ["edit.toggle-bookmark", "bookmarks.new-folder", "edit.previous-bookmark", "edit.next-bookmark", "edit.enable-all-bookmarks", "bookmarks.delete"]
             .map(|command| toolbar.find(&format!("\"{command}\"")));
@@ -201,7 +202,7 @@ fn go_to_when_a_row_is_selected_should_open_its_file() {
     let outcome = shell.run("bookmarks.go-to", &[]);
 
     // Assert
-    let menu = shell.state("bookmarks.window").get("contextMenu").map(ToString::to_string).unwrap_or_default();
+    let menu = shell.state("bookmarks.window").get("contextMenu").map_or_default(ToString::to_string);
     assert_eq!((on_folder, outcome), (false, CommandOutcome::Completed));
     assert_eq!(shell.caret(), Some(("Cart.cs".to_owned(), 3)));
     assert!(["bookmarks.go-to", "bookmarks.rename", "bookmarks.switch-selected", "bookmarks.delete"].iter().all(|id| menu.contains(id)), "{menu}");

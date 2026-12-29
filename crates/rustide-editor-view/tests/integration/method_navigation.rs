@@ -30,6 +30,7 @@ fn is_csharp(path: &Path) -> bool {
 }
 
 /// Returns where the first `needle` begins in [`BASKET`].
+#[expect(clippy::expect_used, reason = "a name that the sample does not have must fail the test that looks for it")]
 fn place_of(needle: &str) -> usize {
     BASKET.find(needle).expect("the sample has the name")
 }
@@ -72,6 +73,7 @@ fn basket_outline(snapshot: &TextSnapshot) -> NavigationOutline {
 }
 
 /// Returns a fixture with [`BASKET`] open and its types and members known.
+#[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
 fn basket() -> EditorFixture {
     let fixture = EditorFixture::new().expect("the shell starts");
     fixture.register_structure_provider(is_csharp, Arc::new(FakeNavigationProvider::new(basket_outline)));
@@ -87,6 +89,7 @@ fn put_caret(fixture: &EditorFixture, offset: usize) {
 }
 
 /// Returns the selection of a caret at `offset`.
+#[expect(clippy::expect_used, reason = "the sample is far shorter than what fits")]
 fn caret_at(offset: usize) -> (u64, u64) {
     let offset = u64::try_from(offset).expect("the sample is short");
     (offset, offset)

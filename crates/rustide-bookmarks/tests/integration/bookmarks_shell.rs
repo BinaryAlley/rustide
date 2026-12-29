@@ -11,7 +11,7 @@ use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DockingService, DocumentWell, MainWindow, SolutionService, StateRegistry, StatusMessage, install_key_bindings,
     register_docking_commands, register_shell_commands, register_shell_states,
 };
-use rustide_workspace::{HostLaunchOptions, SolutionLoad, fixtures::SolutionOnDisk};
+use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::Value;
 
 /// The source file of the tests. The first character of line 5 that is not white space is in column 9, and line 6 is empty.
@@ -73,7 +73,7 @@ impl BookmarksShell {
 
     /// Opens the solution without waiting for what it kept.
     pub(crate) fn begin_opening(&self) {
-        let load: SolutionLoad = self.files.load();
+        let load = self.files.load();
         self.context.update(|app| self.solution.update(app, |service, service_context| service.open_load(load, service_context)));
     }
 

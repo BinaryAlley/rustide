@@ -35,9 +35,9 @@ fn bookmarks_when_a_solution_is_opened_and_closed_should_come_and_go() {
     shell.run("file.close-solution", &[]);
 
     // Assert
-    assert!(before.is_empty());
+    assert_eq!(before, Vec::<u64>::new());
     assert_eq!(opened, [("Kept 5".to_owned(), 5), ("Kept 7".to_owned(), 7)]);
-    assert!(shell.lines().is_empty());
+    assert_eq!(shell.lines(), Vec::<u64>::new());
     assert_eq!(kept_lines(&shell), [5, 7]);
 }
 
@@ -127,6 +127,6 @@ fn open_when_the_kept_file_is_nonsense_should_begin_without_bookmarks() {
     shell.set("Cart.cs", &[3]);
 
     // Assert
-    assert!(opened.is_empty());
+    assert_eq!(opened, Vec::<u64>::new());
     assert_eq!(kept_lines(&shell), [3]);
 }
