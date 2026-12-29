@@ -267,6 +267,25 @@ cargo run --release -p rustide-process-diagnostics --example listen_to_program -
 Build `listen_to_program` before starting the program, so that the build does not take time from it. When it says that it ended
 early, the runtime told too much or left something out; the rounds up to then still count.
 
+## Recording allocations (MEMPROF-132, MEMPROF-133)
+
+The setting `memory-profiler.record-allocations` is off until its cost was measured. Both are run by hand and have no budget yet.
+
+**The work in Rustide.** `perf/allocations/ask_about_allocations.rs` records 1,000,000 samples with 30 calls each and asks for the
+types, the methods, the namespaces, the calls and the callers. The target is 0.5 s for a question, the first one together with
+"putting them together".
+
+```powershell
+cargo run --release -p rustide-heap-snapshot --example ask_about_allocations
+```
+
+**The cost for the program.** Do the same with `AllocatingProgram.cs` as above, and with `listen_to_allocations` as the listener.
+When it tells of missing events, the program allocates faster than the runtime can tell.
+
+```powershell
+cargo run --release -p rustide-process-diagnostics --example listen_to_allocations -- <process> 40
+```
+
 ## Not measured yet
 
 The budgets of MEMPROF-131 for 10 million objects, and those for snapshots in files, are in `budgets.toml` with the reason why they
