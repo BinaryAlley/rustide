@@ -3,12 +3,18 @@
 use std::rc::Rc;
 
 use gpui::App;
-use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 
-use crate::{AgentPermissions, CommandDispatcher, CommandHandler, QuestionService, StateRegistry, comparison_commands::register_comparison_commands};
+use crate::{
+    AgentPermissions, CommandDispatcher, CommandHandler, QuestionService, RUN_PROGRAMS, StateRegistry, StatusMessage, WebPages,
+    comparison_commands::register_comparison_commands,
+};
 
 /// Answers the open question, as its buttons do.
 pub const ANSWER_QUESTION: CommandId = CommandId::new("window.answer-question");
+
+/// Opens the page that an item of the open question leads to, as a click on it does (QUESTION-071).
+pub const OPEN_QUESTION_LINK: CommandId = CommandId::new("window.open-question-link");
 
 /// The state that shows the open question.
 const QUESTION_STATE: &str = "shell.question";
@@ -24,6 +30,22 @@ const ANSWER_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "answer",
         description: "The id of one of the question's answers, as the state shell.question shows them.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+];
+
+/// The inputs of [`OPEN_QUESTION_LINK`].
+const LINK_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "question",
+        description: "The number of the question, the id that the state shell.question shows, in digits.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter {
+        name: "item",
+        description: "The place of the item with the link among the question's items, counted from 0.",
         kind: ParameterKind::Text,
         is_required: true,
     },
@@ -54,6 +76,11 @@ pub fn register_question_commands(app: &mut App) -> Result<(), CommandError> {
         .with_result_note(ANSWER_RESULT_NOTE);
     CommandDispatcher::register(app, command, Some(answer))?;
     CommandDispatcher::set_agent_needs(app, ANSWER_QUESTION, Rc::new(QuestionService::agent_needs));
+    // It starts the browser, which is another program.
+    let link_command = Command::new(OPEN_QUESTION_LINK, "Open Link of Question")
+        .with_parameters(LINK_PARAMETERS)
+        .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]));
+    CommandDispatcher::register(app, link_command, Some(Rc::new(open_link)))?;
     register_comparison_commands(app)?;
     StateRegistry::register_long(
         app,
@@ -62,4 +89,24 @@ pub fn register_question_commands(app: &mut App) -> Result<(), CommandError> {
         Rc::new(|reader_app, part| QuestionService::state(reader_app, part, &|permission| AgentPermissions::is_on(reader_app, permission))),
     )
     .map_err(|id| CommandError::DuplicateId { id: CommandId::new(id) })
+}
+
+/// Opens the page that the item of the open question named by `arguments` leads to.
+///
+/// # Errors
+///
+/// Returns that there is no such question, item or link, or why no page can be opened.
+fn open_link(arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
+    let question = QuestionService::open(app).filter(|open| arguments.get("question") == Some(open.id.get().to_string().as_str()));
+    let question = question.ok_or("This question is not open.")?;
+    let place = arguments.get("item").and_then(|item| item.parse::<usize>().ok()).ok_or("item must be a number, in digits.")?;
+    let link = question.items.get(place).and_then(|item| item.link.clone()).ok_or("The question has no such item with a link.")?;
+    let opening = WebPages::open(app, &link)?;
+    app.spawn(async move |task_app| {
+        if let Err(error) = opening.await {
+            task_app.update(|update_app| StatusMessage::set(update_app, format!("The page cannot be opened: {error}.")));
+        }
+    })
+    .detach();
+    Ok(())
 }

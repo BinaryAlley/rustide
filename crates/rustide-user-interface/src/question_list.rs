@@ -6,10 +6,11 @@ use gpui::{
     AnyElement, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, StatefulInteractiveElement as _,
     Styled as _, UniformListScrollHandle, Window, div, point, px, uniform_list,
 };
+use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
 
 use crate::{
-    QuestionItem, TooltipView,
+    CommandDispatcher, OPEN_QUESTION_LINK, QuestionId, QuestionItem, TooltipView,
     asked_question::AskedQuestion,
     list_scroll_bar::ListScrollBar,
     question_dialog::QuestionDialog,
@@ -91,7 +92,7 @@ impl QuestionList {
         let (question, row_theme) = (Rc::clone(&self.question), theme.clone());
         let rows = uniform_list("question-rows", self.question.items.len(), move |range, rows_window, _| {
             let visible = question.items.iter().enumerate().skip(range.start).take(range.len());
-            visible.map(|(index, item)| render_row(index, item, row_width, &row_theme, rows_window)).collect()
+            visible.map(|(index, item)| render_row((question.id, index), item, row_width, &row_theme, rows_window)).collect()
         })
         .track_scroll(&self.scroll)
         .size_full();
@@ -120,17 +121,28 @@ fn chrome_width(is_scrolling: bool, theme: &Theme) -> Pixels {
     px(2.0_f32.mul_add(BORDER + theme.metrics.dialog_list_text_inset.get(), scroll_bar))
 }
 
-/// Returns the row `index`, which shows `item` in a text that is at most `width` wide. A row that is cut has all of its text as the tooltip.
-fn render_row(index: usize, item: &QuestionItem, width: Pixels, theme: &Theme, window: &Window) -> AnyElement {
+/// Returns the row `index` of the question `question`, which shows `item` in a text that is at most `width` wide. A row that is cut has all of its text as the
+/// tooltip.
+fn render_row((question, index): (QuestionId, usize), item: &QuestionItem, width: Pixels, theme: &Theme, window: &Window) -> AnyElement {
     let metrics = &theme.metrics;
     let shown = QuestionRowText::new(item, width, theme, window);
     let detail = shown.detail.map(|detail| {
-        div()
+        let is_link = item.link.is_some();
+        let color = if is_link { theme.colors.link_text } else { theme.colors.text_secondary };
+        let shown_detail = div()
+            .id(ElementId::Name(format!("question-item-{index}-detail").into()))
             .debug_selector(move || format!("question-item-{index}-detail"))
-            .text_color(to_color(theme.colors.text_secondary))
+            .text_color(to_color(color))
             .whitespace_nowrap()
             .flex_none()
-            .child(detail)
+            .child(detail);
+        if !is_link {
+            return shown_detail;
+        }
+        shown_detail.cursor_pointer().on_click(move |_, _, click_app| {
+            let arguments = CommandArguments::default().with("question", question.get().to_string()).with("item", index.to_string());
+            CommandDispatcher::run(OPEN_QUESTION_LINK, &arguments, click_app);
+        })
     });
     let row = div()
         .id(ElementId::Name(format!("question-item-{index}").into()))

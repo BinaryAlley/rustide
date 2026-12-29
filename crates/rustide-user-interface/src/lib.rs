@@ -629,7 +629,7 @@ pub use program_window_options::{ProgramIcon, program_window_options};
 pub use project_used_last::ProjectUsedLast;
 pub use question::Question;
 pub use question_answer::QuestionAnswer;
-pub use question_commands::{ANSWER_QUESTION, register_question_commands};
+pub use question_commands::{ANSWER_QUESTION, OPEN_QUESTION_LINK, register_question_commands};
 pub use question_dialog::{dialog_text_block, dialog_text_height};
 pub use question_id::QuestionId;
 pub use question_item::QuestionItem;
