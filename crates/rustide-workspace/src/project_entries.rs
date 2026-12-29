@@ -12,13 +12,13 @@ use crate::{
 };
 
 /// The element whose children are entries.
-const ITEM_GROUP: &str = "ItemGroup";
+pub(crate) const ITEM_GROUP: &str = "ItemGroup";
 
 /// The attributes of an entry that name files.
-const NAMING_ATTRIBUTES: [&str; 4] = ["Include", "Exclude", "Update", "Remove"];
+pub(crate) const NAMING_ATTRIBUTES: [&str; 4] = ["Include", "Exclude", "Update", "Remove"];
 
 /// What ties the file of an entry to another file, as an attribute or an element in the entry (FILEOP-091).
-const TIE: &str = "DependentUpon";
+pub(crate) const TIE: &str = "DependentUpon";
 
 /// The entries of one project file, or of a file that projects import, that can be about a file with a certain name (FILEOP-091).
 ///

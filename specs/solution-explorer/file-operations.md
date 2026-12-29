@@ -368,6 +368,10 @@ operations must look and work the same.
   is added to it (decision, 2026-12-26). If the operation does not change the project file, nobody is asked.
 - **FILEOP-095** (stage 4) — **The project file changed on disk** since it was read: OUTSIDE-076. If it is
   write-protected, the operation does not run, and the status bar says why (decision).
+- **FILEOP-097** (stage 4) — **Names that only MSBuild can tell** (decision). When an entry seems to name the item, but a
+  property is in its path, such as `$(Shared)\Customer.cs`, nothing happens, and the status bar says "Sample.Library.csproj
+  names Customer.cs by a property, so it has to be changed there by hand first." The same holds for a project file that is
+  no valid XML, with the reason. Patterns do not count, as FILEOP-091 says.
 - **FILEOP-096** (stage 10) — **Exclude From Project** (capture, SECTX-018 and SECTX-020) takes a file or folder out of
   the project and leaves it on disk; **Include In Project** brings it back (public documentation). In an SDK-style
   project the first writes an entry that takes the file out of the pattern's result. Both come with Show All Files

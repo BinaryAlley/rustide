@@ -971,6 +971,27 @@ pub enum ProjectReferencesError {
     },
 }
 
+/// Why the entries of a project file cannot follow a file or folder that gets another name (FILEOP-097). The texts are the ones the user sees.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EntryRenameError {
+    /// The text is not that of a project file.
+    #[error("{} cannot be read as a project file: {reason}.", name_of(path))]
+    NotAProject {
+        /// The project file.
+        path: PathBuf,
+        /// What is wrong with its text.
+        reason: String,
+    },
+    /// The file may name the file or folder in a way that only MSBuild can tell.
+    #[error("{} names {item} by a property, so it has to be changed there by hand first.", name_of(path))]
+    Unclear {
+        /// The project file.
+        path: PathBuf,
+        /// The name of the file or folder.
+        item: String,
+    },
+}
+
 /// Why the references to packages in a project file could not be changed (NUGET-057). The texts are the ones the user sees.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PackageReferencesError {

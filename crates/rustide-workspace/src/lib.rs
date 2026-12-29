@@ -46,6 +46,7 @@ mod entries_by_file;
 mod entry_order;
 mod entry_place;
 mod entry_project;
+mod entry_rename;
 mod entry_sources;
 mod error;
 mod error_list;
@@ -255,10 +256,11 @@ pub use earlier_entries::EarlierEntries;
 pub use edit_log::EditLog;
 pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
+pub use entry_rename::EntryRename;
 pub use entry_sources::EntrySources;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
-    AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError,
+    AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, EntryRenameError, FileEditsError, FileOperationError, HostMessageError,
     LaunchProfilesError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, PackageReferencesError, ProjectAdditionError,
     ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError,
     SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
