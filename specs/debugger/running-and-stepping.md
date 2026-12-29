@@ -1370,3 +1370,14 @@ arrangement of windows during the session was the operator's. The captures named
       (2026-12-29-13-13-05.png, 2026-12-29-13-13-11.png).
     - **Continue** lets South end from its exception, and North goes on in the session (2026-12-29-13-13-20.png,
       2026-12-29-13-13-24.png).
+23. How is a profile built and started without the debugger, and what do code changes do in such a session (REFS-046)?
+    **Observed 2026-12-29:**
+    - **A failed build starts none of the programs**, with no question asked: with an error in the library, and also with an error
+      in South alone, while North and West could be built. The Error List comes into view (2026-12-29-13-16-39.png,
+      2026-12-29-13-17-31.png). This confirms the decision in REFS-046. Whether a question appears elsewhere may depend
+      on the operator's options.
+    - **Start Without Debugging** (Ctrl+F5) starts all programs of the profile in their order, all without the debugger.
+      There is no session: the toolbar and the status bar stay as they are (2026-12-29-13-18-38.png).
+    - **Apply Code Changes** (one button with a flame for all) sends a change in the library to all programs. The text "Hot Reload" of the
+      Output window has a line for the start of each program, with its project's name, also for the one without the
+      debugger, and one line for the success of all (2026-12-29-13-14-51.png, 2026-12-29-13-15-10.png).
