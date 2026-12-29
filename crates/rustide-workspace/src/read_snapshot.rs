@@ -203,7 +203,7 @@ impl<'file> PartReader<'file> {
         let address_width = address_width.ok_or_else(|| damaged(PartKind::ContentFigures))?;
         let (bytes, layouts) = (self.shared(PartKind::Contents)?, self.layouts()?);
         let contents = ObjectContents::new(&objects.objects.as_objects(), bytes, layouts, address_width, self.progress)?;
-        Ok(objects.with_contents((contents, *missing_bytes), links, None, self.progress)?)
+        Ok(objects.with_contents(None, (contents, *missing_bytes), links, self.progress)?)
     }
 
     /// Reads where the values of the objects of each type are. Whether there are as many as types is checked with the contents.

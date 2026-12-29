@@ -27,16 +27,16 @@ pub(crate) struct KeptContents {
 
 impl KeptObjects {
     /// Adds `contents`, of which the dump did not have `missing_bytes`, and leaves the objects out of all numbers that nothing holds by `links` (MEMPROF-105).
-    /// The bytes are in a file in `folder`, unless that stays anyway.
+    /// The bytes are in a file in `folder`, unless that stays anyway. After an error they are closed before the folder is deleted.
     ///
     /// # Errors
     ///
     /// Returns a [`HeapSnapshotError`] when there is too little memory or `progress` is canceled.
     pub(crate) fn with_contents(
         mut self,
+        folder: Option<SnapshotFolder>,
         (contents, missing_bytes): (ObjectContents, u64),
         links: &KeptLinks,
-        folder: Option<SnapshotFolder>,
         progress: &AnalysisProgress,
     ) -> Result<Self, HeapSnapshotError> {
         let told = self.objects.as_objects();

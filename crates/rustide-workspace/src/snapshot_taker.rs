@@ -1,6 +1,6 @@
 //! The [`SnapshotTaker`] type.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use async_channel::Sender;
 use rustide_heap_snapshot::{DominatorTreeBuffer, HeapSnapshotError};
@@ -9,7 +9,7 @@ use rustide_process_diagnostics::{HeapSnapshotEvent, SessionClock, ToldHeap};
 use crate::{
     KeptHeap, MemorySessionNews, MemorySnapshotError, MemorySnapshotStage, ProfiledProgram,
     arrived_links::ArrivedLinks,
-    arrived_objects::{ArrivedObjects, CountedObjects},
+    arrived_objects::{ArrivedObjects, CountedObjects, UnlinkedObjects},
     kept_heap::{KeptLinks, KeptObjects, KeptTree},
     memory_profiler::ProfilerCore,
     memory_session_news::{NewsKind, SnapshotEnd, SnapshotNews},
@@ -38,12 +38,12 @@ pub(crate) struct SnapshotTaker {
 
 /// What a runtime has told, with the folder in which its file is. The file goes before the folder.
 #[derive(Debug)]
-struct ToldFile {
+pub(crate) struct ToldFile {
     /// The file.
-    heap: ToldHeap,
-    /// The folder.
+    pub(crate) heap: ToldHeap,
+    /// The folder, if nothing else in it is needed any more.
     #[expect(dead_code, reason = "it is only held, and deleted when it is dropped")]
-    folder: SnapshotFolder,
+    pub(crate) folder: Option<SnapshotFolder>,
 }
 
 impl SnapshotTaker {
@@ -72,14 +72,31 @@ impl SnapshotTaker {
         let mut watch = MemoryWatch::new(&self.core.tools);
         let counted = self.count_objects(&told.heap, &mut watch)?;
         let standstill = told.heap.standstill();
-        let (objects, links) = self.link_objects(told, counted, &mut watch, |objects| {
-            self.tell(SnapshotNews::Opened { process_bytes, standstill, objects });
-        })?;
+        let (objects, unlinked) = counted.into_parts();
+        let objects = Arc::new(objects);
+        self.tell(SnapshotNews::Opened { process_bytes, standstill: Some(standstill), objects: Arc::clone(&objects) });
+        let links = Arc::new(self.link_objects(told, &objects, unlinked, &mut watch)?);
         self.tell(SnapshotNews::Linked(Arc::clone(&links)));
-        let end = self.find_holders(&objects, &links, &watch)?;
-        let standstill = u64::try_from(standstill.as_millis()).ok();
+        self.finish((&objects, &links), &watch, process_bytes, Some(standstill))
+    }
+
+    /// Works out the rest about a snapshot whose objects are linked, and keeps it. The process had `process_bytes`, and the program stood still as long as
+    /// `standstill`, if that is known.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemorySnapshotError`] when what has arrived contradicts itself, or somebody has canceled.
+    pub(crate) fn finish(
+        &self,
+        (objects, links): (&Arc<KeptObjects>, &Arc<KeptLinks>),
+        watch: &MemoryWatch<'_>,
+        process_bytes: Option<u64>,
+        standstill: Option<Duration>,
+    ) -> Result<SnapshotEnd, MemorySnapshotError> {
+        let end = self.find_holders(objects, links, watch)?;
+        let standstill = standstill.and_then(|standstill| u64::try_from(standstill.as_millis()).ok());
         let description = self.description.clone().map(|known| SnapshotDescription { process_bytes, standstill, ..known });
-        self.store((&objects, &links), end, description)
+        self.store((objects, links), end, description)
     }
 
     /// Writes a snapshot that has ended as `end` to a file that stays, with `description`, when everything about it is known (MEMPROF-100). One that cannot be
@@ -107,10 +124,18 @@ impl SnapshotTaker {
         }
     }
 
+    /// Creates a new folder among the temporary files.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemorySnapshotError::NoFolder`] when that is not possible.
+    pub(crate) fn create_folder(&self) -> Result<SnapshotFolder, MemorySnapshotError> {
+        SnapshotFolder::create_in(self.core.clean_temporary_folder()).map_err(|error| MemorySnapshotError::NoFolder { reason: error.to_string() })
+    }
+
     /// Has the runtime of `program` tell its objects into a new file.
     fn ask_runtime(&self, program: &ProfiledProgram, clock: &SessionClock) -> Result<ToldFile, MemorySnapshotError> {
-        let folder = SnapshotFolder::create_in(self.core.clean_temporary_folder());
-        let folder = folder.map_err(|error| MemorySnapshotError::NoFolder { reason: error.to_string() })?;
+        let folder = self.create_folder()?;
         let (capture, mut events) = (self.core.tools.start_capture)(program.process_id, clock, folder.heap_file());
         self.work.hold(capture);
         let mut outcome = None;
@@ -127,7 +152,7 @@ impl SnapshotTaker {
         match outcome {
             // Between the first look at the program and the request the process could have ended and its number gone to another one.
             Some(Ok(_)) if self.core.tools.is_replaced(program) => Err(MemorySnapshotError::ProgramEnded),
-            Some(Ok(heap)) => Ok(ToldFile { heap, folder }),
+            Some(Ok(heap)) => Ok(ToldFile { heap, folder: Some(folder) }),
             Some(Err(_)) if self.core.tools.memory_of(program) == ProcessMemory::Ended => Err(MemorySnapshotError::ProgramEnded),
             Some(Err(error)) => Err(error.into()),
             None => Err(HeapSnapshotError::Canceled.into()),
@@ -135,7 +160,11 @@ impl SnapshotTaker {
     }
 
     /// Reads the objects and counts those of each type.
-    fn count_objects(&self, told: &ToldHeap, watch: &mut MemoryWatch<'_>) -> Result<CountedObjects, MemorySnapshotError> {
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemorySnapshotError`] when they cannot be read, are too many or need too much memory, or somebody has canceled.
+    pub(crate) fn count_objects(&self, told: &ToldHeap, watch: &mut MemoryWatch<'_>) -> Result<CountedObjects, MemorySnapshotError> {
         let (objects, references) = (told.object_count(), told.reference_count());
         self.work.begin_reading(MemorySnapshotStage::ReadingObjects, objects);
         let reservation = self.core.budget.reserve(objects, references)?;
@@ -147,24 +176,25 @@ impl SnapshotTaker {
         Ok(arrived.count(reservation, self.work.analysis())?)
     }
 
-    /// Links the objects by their references. What stays of the objects is told to `open` before that.
-    fn link_objects(
+    /// Links `objects` by their references with what is known of them as `unlinked`. After that nobody needs the file of `told`, which is deleted.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemorySnapshotError`] when the references cannot be read or need too much memory, or somebody has canceled.
+    pub(crate) fn link_objects(
         &self,
         told: ToldFile,
-        counted: CountedObjects,
+        objects: &KeptObjects,
+        unlinked: UnlinkedObjects,
         watch: &mut MemoryWatch<'_>,
-        open: impl FnOnce(Arc<KeptObjects>),
-    ) -> Result<(Arc<KeptObjects>, Arc<KeptLinks>), MemorySnapshotError> {
+    ) -> Result<KeptLinks, MemorySnapshotError> {
         self.work.begin_reading(MemorySnapshotStage::LinkingObjects, told.heap.reference_count());
-        let CountedObjects { objects, numbering, reference_counts, type_numbers } = counted;
-        let objects = Arc::new(objects);
-        open(Arc::clone(&objects));
+        let UnlinkedObjects { numbering, reference_counts, type_numbers } = unlinked;
         watch.check(memory_for_links(&told.heap))?;
-        let arrived = ArrivedLinks::read(&told.heap, &objects, &numbering, &type_numbers, watch, &self.work)?;
+        let arrived = ArrivedLinks::read(&told.heap, objects, &numbering, &type_numbers, watch, &self.work)?;
         drop(told);
         self.work.end_reading();
-        let links = arrived.link(numbering, reference_counts, self.work.analysis())?;
-        Ok((objects, Arc::new(links)))
+        Ok(arrived.link(numbering, reference_counts, self.work.analysis())?)
     }
 
     /// Works out what holds the objects, if enough memory is free for that.
@@ -179,7 +209,7 @@ impl SnapshotTaker {
     }
 
     /// Ends the work and then tells the session about `end`, so that it can take the next snapshot when it knows.
-    fn end(self, end: Result<SnapshotEnd, MemorySnapshotError>) {
+    pub(crate) fn end(self, end: Result<SnapshotEnd, MemorySnapshotError>) {
         let Self { core, work, news, slot, .. } = self;
         let number = work.number();
         drop((slot, work, core));
@@ -191,7 +221,7 @@ impl SnapshotTaker {
     }
 
     /// Tells the session `news`.
-    fn tell(&self, news: SnapshotNews) {
+    pub(crate) fn tell(&self, news: SnapshotNews) {
         send(&self.news, NewsKind::Snapshot(self.work.number(), news));
     }
 }

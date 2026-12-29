@@ -14,15 +14,23 @@ use crate::left_copies::remove_if_there;
 const NAME_START: &str = "rustide-heap-snapshot-";
 /// The file with what the runtime tells.
 const HEAP_FILE_NAME: &str = "told.heap";
+/// The dump of the program.
+const DUMP_FILE_NAME: &str = "program.dmp";
+/// The file with the bytes of the objects that are in the dump.
+const CONTENTS_FILE_NAME: &str = "objects.contents";
+/// The file with the places of the fields that are in the dump.
+const LAYOUTS_FILE_NAME: &str = "types.layouts";
+/// All files that Rustide puts into such a folder.
+const FILE_NAMES: [&str; 4] = [HEAP_FILE_NAME, DUMP_FILE_NAME, CONTENTS_FILE_NAME, LAYOUTS_FILE_NAME];
 /// How many names are tried. Others are taken only by what a crash has left or somebody has put there.
 const ATTEMPT_COUNT: u32 = 1_000;
 
-/// A new folder that only the user can look into, for the file with what a runtime tells of its heap (MEMPROF-100). It is deleted when this is dropped. All of
-/// this waits for the drive, so it is not for the UI thread.
+/// A new folder that only the user can look into, for the file with what a runtime tells of its heap, and for a dump and what is read from it (MEMPROF-100,
+/// MEMPROF-106). It is deleted when this is dropped. All of this waits for the drive, so it is not for the UI thread.
 #[derive(Debug)]
 pub(crate) struct SnapshotFolder {
-    /// Where the file goes.
-    heap_file: PathBuf,
+    /// Where it is.
+    path: PathBuf,
     /// The folder, which shows to other Rustides that it is in use. It is `None` only while the folder is deleted.
     held: Option<HeldFolder>,
 }
@@ -36,7 +44,7 @@ impl SnapshotFolder {
     pub(crate) fn create_in(parent: &Path) -> io::Result<Self> {
         for number in 0..ATTEMPT_COUNT {
             match HeldFolder::create_at(&parent.join(format!("{NAME_START}{}-{number}", process::id()))) {
-                Ok(Some(held)) => return Ok(Self { heap_file: held.path().join(HEAP_FILE_NAME), held: Some(held) }),
+                Ok(Some(held)) => return Ok(Self { path: held.path().to_owned(), held: Some(held) }),
                 // Another Rustide that starts now can take the folder for a leftover until it is held, and delete it.
                 Ok(None) => {}
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -48,7 +56,31 @@ impl SnapshotFolder {
 
     /// Returns where the file with what the runtime tells goes. It is not there yet.
     pub(crate) fn heap_file(&self) -> PathBuf {
-        self.heap_file.clone()
+        self.path.join(HEAP_FILE_NAME)
+    }
+
+    /// Returns where the dump of the program goes.
+    pub(crate) fn dump_file(&self) -> PathBuf {
+        self.path.join(DUMP_FILE_NAME)
+    }
+
+    /// Returns where the bytes of the objects in the dump go.
+    pub(crate) fn contents_file(&self) -> PathBuf {
+        self.path.join(CONTENTS_FILE_NAME)
+    }
+
+    /// Returns where the places of the fields go.
+    pub(crate) fn layouts_file(&self) -> PathBuf {
+        self.path.join(LAYOUTS_FILE_NAME)
+    }
+
+    /// Deletes the dump, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the operating system when it stays.
+    pub(crate) fn delete_dump(&self) -> io::Result<()> {
+        remove_if_there(&self.dump_file())
     }
 }
 
@@ -88,13 +120,15 @@ fn is_folder_name(name: &str) -> bool {
     name.strip_prefix(NAME_START).and_then(|numbers| numbers.split_once('-')).is_some_and(|(process, number)| is_number(process) && is_number(number))
 }
 
-/// Deletes the folder `held` with the file in it that is Rustide's. When there is anything else, that and the folder stay.
+/// Deletes the folder `held` with the files in it that are Rustide's. When there is anything else, that and the folder stay.
 ///
 /// # Errors
 ///
 /// Returns the error of the operating system when the folder stays.
 fn delete(held: HeldFolder) -> io::Result<()> {
-    remove_if_there(&held.path().join(HEAP_FILE_NAME))?;
+    // One that stays, such as a dump that is still written, does not keep the others.
+    let results = FILE_NAMES.map(|name| remove_if_there(&held.path().join(name)));
+    results.into_iter().collect::<io::Result<()>>()?;
     held.remove()
 }
 

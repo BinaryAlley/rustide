@@ -2,6 +2,7 @@
 
 mod copied_document;
 mod error_list_entry;
+mod fake_dump;
 mod fake_host_program;
 mod fake_language_host;
 mod fake_memory_profiler;
@@ -20,6 +21,7 @@ mod solution_on_disk;
 
 pub use copied_document::{CopiedDocumentFixture, CopiedDocumentOverrides};
 pub use error_list_entry::{ErrorListEntryFixture, ErrorListEntryOverrides};
+pub use fake_dump::FakeDump;
 pub use fake_host_program::FakeHostProgram;
 #[cfg(test)]
 pub(crate) use fake_host_program::project_of;

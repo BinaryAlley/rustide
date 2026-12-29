@@ -11,6 +11,10 @@ pub enum MemorySnapshotStage {
     Collecting,
     /// The runtime tells what is on the heap. The program stands still.
     Telling,
+    /// The runtime writes a dump of the program, for a snapshot with contents. The program stands still (MEMPROF-106).
+    WritingDump,
+    /// A process of its own reads the dump (MEMPROF-113). The program runs on.
+    ReadingDump,
     /// The objects are read from the file with what the runtime has told. From here on the program runs on.
     ReadingObjects,
     /// The objects of each type are counted.
@@ -28,7 +32,7 @@ pub enum MemorySnapshotStage {
 pub struct MemorySnapshotProgress {
     /// What is being done.
     pub stage: MemorySnapshotStage,
-    /// How many objects the program has told so far.
+    /// How many objects the program has told so far, or were read from its dump.
     pub object_count: u64,
     /// How much of the present step is done, in the unit of [`Self::total`]. A stage can have several steps, each of which begins at 0 again.
     pub done: u64,

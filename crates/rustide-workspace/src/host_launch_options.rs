@@ -31,6 +31,9 @@ const PROJECTS_MODE: &str = "projects";
 /// The argument that makes the host ask about packages instead of running the language services.
 const PACKAGES_MODE: &str = "packages";
 
+/// The argument that makes the host read a dump instead of running the language services.
+const DUMP_MODE: &str = "dump";
+
 /// How to start the language host: which `dotnet` runs it, where its assembly is, and what it is started for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostLaunchOptions {
@@ -82,6 +85,13 @@ impl HostLaunchOptions {
     #[must_use]
     pub fn for_packages(self) -> Self {
         Self { mode: Some(PACKAGES_MODE), ..self }
+    }
+
+    /// Returns the options that start the same program to read a dump, in a process of its own (MEMPROF-113). Such a host takes one
+    /// [`rustide_host_protocol::ReadDumpRequest`] and nothing else.
+    #[must_use]
+    pub fn for_dumps(self) -> Self {
+        Self { mode: Some(DUMP_MODE), ..self }
     }
 
     /// Returns the `dotnet` program that runs the host.

@@ -13,10 +13,11 @@ use rustide_platform::{CheckedSave, ExpectedFile, write_whole_file_if_allowed};
 use rustide_process_diagnostics::SessionClock;
 
 use crate::{
-    MemorySession, MemorySnapshotError, OpenedSnapshot, ProfiledProgram, ProgramListing, SnapshotCopy, SnapshotFileError, SnapshotStorageLimits,
-    StoredSnapshot,
+    HostLaunchOptions, MemorySession, MemorySessionError, MemorySnapshotError, OpenedSnapshot, ProfiledProgram, ProgramListing, SnapshotCopy,
+    SnapshotFileError, SnapshotStorageLimits, StoredSnapshot,
     memory_tools::{MemoryTools, ProcessMemory},
     read_snapshot::read_snapshot,
+    shown_program_name,
     snapshot_budget::SnapshotBudget,
     snapshot_file::SnapshotFile,
     snapshot_folder::delete_leftovers,
@@ -53,6 +54,13 @@ impl MemoryProfiler {
     /// left there is deleted in the background (MEMPROF-100).
     pub fn start(temporary_folder: PathBuf) -> Self {
         Self::start_with(MemoryTools::default(), temporary_folder)
+    }
+
+    /// Starts the profiler as [`Self::start`] does, with the processes that read dumps started as `host` says and not as the environment of this process does
+    /// (MEMPROF-113).
+    pub fn start_with_host(temporary_folder: PathBuf, host: HostLaunchOptions) -> Self {
+        let host = host.for_dumps();
+        Self::start_with(MemoryTools { spawn_dump_reader: Box::new(move || host.spawn()), ..MemoryTools::default() }, temporary_folder)
     }
 
     /// Starts the profiler with `tools`.
@@ -145,6 +153,21 @@ impl MemoryProfiler {
         session.leave_program();
         session.add_opened(opened);
         session
+    }
+
+    /// Begins a session without a program that could be asked, and starts to read the dump of a process at `path` as its first snapshot (MEMPROF-104). The dump
+    /// stays as it is. What is wrong with it is told as the failure of that snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemorySessionError::Busy`] while another snapshot is being worked on, or [`MemorySessionError::NoThread`].
+    pub fn begin_session_with_dump(&self, path: PathBuf) -> Result<MemorySession, MemorySessionError> {
+        let name = path.file_name().map(|name| shown_program_name(&name.to_string_lossy())).unwrap_or_default();
+        let program = ProfiledProgram { process_id: 0, name, start: None };
+        let mut session = MemorySession::new(Arc::clone(&self.core), program, SessionClock::start());
+        session.leave_program();
+        session.read_dump(path)?;
+        Ok(session)
     }
 
     /// Returns whether `program` has ended, also when another program has got its number since. This asks the operating system, so it belongs on a background

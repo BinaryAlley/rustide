@@ -1,6 +1,6 @@
 //! The [`MemorySession`] type.
 
-use std::{iter, mem, sync::Arc, thread, time::SystemTime};
+use std::{iter, mem, path::PathBuf, sync::Arc, thread, time::SystemTime};
 
 use async_channel::{Receiver, Sender};
 use rustide_heap_snapshot::{AnalysisProgress, DominatorTreeBuffer};
@@ -16,6 +16,7 @@ use crate::{
     memory_session_news::{NewsKind, SnapshotEnd, SnapshotNews},
     snapshot_budget::WorkSlot,
     snapshot_description::{SnapshotDescription, seconds_of},
+    snapshot_dump_taker::DumpSource,
     snapshot_taker::{SnapshotTaker, send},
     snapshot_work::SnapshotWork,
 };
@@ -138,12 +139,40 @@ impl MemorySession {
     /// Returns the errors of [`Self::check_can_take`], or [`MemorySessionError::NoThread`].
     pub fn take_snapshot(&mut self) -> Result<MemorySnapshotId, MemorySessionError> {
         self.check_can_take()?;
+        let (program, clock) = (self.program.clone(), self.clock.clone());
+        self.begin_snapshot(false, move |taker| taker.take(&program, &clock))
+    }
+
+    /// Starts to take a snapshot with the texts and values of the program, which is the last of [`Self::snapshots`] from now on (MEMPROF-084). The runtime
+    /// writes a dump for it, which has everything that the program knows; it is deleted as soon as it was read (MEMPROF-106).
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::check_can_take`], or [`MemorySessionError::NoThread`].
+    pub fn take_snapshot_with_contents(&mut self) -> Result<MemorySnapshotId, MemorySessionError> {
+        self.check_can_take()?;
+        let source = DumpSource::Program(self.program.clone(), self.clock.clone());
+        self.begin_snapshot(false, move |taker| taker.take_with_contents(&source))
+    }
+
+    /// Starts to read the dump at `path`, which stays, into a snapshot of this session (MEMPROF-104).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemorySessionError::Busy`] or [`MemorySessionError::NoThread`].
+    pub(crate) fn read_dump(&mut self, path: PathBuf) -> Result<MemorySnapshotId, MemorySessionError> {
+        let source = DumpSource::File(path);
+        self.begin_snapshot(true, move |taker| taker.take_with_contents(&source))
+    }
+
+    /// Starts `take` on a thread and adds the snapshot that it works on. When it `is_opened` from a file, its types have other numbers than those of the
+    /// session.
+    fn begin_snapshot(&mut self, is_opened: bool, take: impl FnOnce(SnapshotTaker) + Send + 'static) -> Result<MemorySnapshotId, MemorySessionError> {
         let id = MemorySnapshotId::new(self.next_id);
         let (work, mut taker) = self.begin_work(MemorySnapshotStage::Starting)?;
-        let (program, clock) = (self.program.clone(), self.clock.clone());
         let (name, taken_at) = (format!("Snapshot {}", self.next_name), SystemTime::now());
         taker.description = Some(self.description(name.clone(), taken_at));
-        spawn("memory snapshot", move || taker.take(&program, &clock))?;
+        spawn("memory snapshot", move || take(taker))?;
         self.snapshots.push(MemorySnapshot {
             id,
             name,
@@ -156,7 +185,7 @@ impl MemorySession {
             attempt_error: None,
             taken_at,
             file: None,
-            is_opened: false,
+            is_opened,
         });
         self.next_id = self.next_id.saturating_add(1);
         self.next_name = self.next_name.saturating_add(1);
@@ -431,7 +460,7 @@ impl Drop for MemorySession {
 fn take_snapshot_news(snapshot: &mut MemorySnapshot, news: SnapshotNews) {
     match news {
         SnapshotNews::Opened { process_bytes, standstill, objects } => {
-            (snapshot.process_bytes, snapshot.standstill) = (process_bytes, Some(standstill));
+            (snapshot.process_bytes, snapshot.standstill) = (process_bytes, standstill);
             snapshot.heap = Some(KeptHeap::new(objects));
         }
         SnapshotNews::Linked(links) => {
@@ -452,7 +481,9 @@ fn take_snapshot_news(snapshot: &mut MemorySnapshot, news: SnapshotNews) {
                 (SnapshotEnd::Stored { heap, file }, _) => {
                     // The user can have changed the name since the work has begun.
                     file.note_name(&snapshot.name);
-                    (snapshot.heap, snapshot.file) = (Some(heap), Some(file));
+                    // The one before can have a file among the temporary ones, which is deleted with it.
+                    drop_in_background(snapshot.heap.replace(heap));
+                    snapshot.file = Some(file);
                     MemorySnapshotState::Complete
                 }
                 (SnapshotEnd::WithoutRetainedSizes(missing), _) => MemorySnapshotState::WithoutRetainedSizes { missing },

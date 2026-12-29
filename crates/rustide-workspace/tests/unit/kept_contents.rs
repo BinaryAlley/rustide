@@ -113,7 +113,7 @@ fn with_contents_when_canceled_should_end() {
     progress.cancel();
 
     // Act
-    let result = objects.with_contents((told_contents().contents(), 0), &links, None, &progress);
+    let result = objects.with_contents(None, (told_contents().contents(), 0), &links, &progress);
 
     // Assert
     assert_eq!(result.err(), Some(HeapSnapshotError::Canceled));

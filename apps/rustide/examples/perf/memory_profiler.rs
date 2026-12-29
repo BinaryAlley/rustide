@@ -145,8 +145,9 @@ pub(crate) fn measure_snapshot(shape: HeapShape) -> anyhow::Result<SnapshotFigur
 /// Returns whether the runtime has told everything when the work is at `stage`.
 const fn is_told(stage: MemorySnapshotStage) -> bool {
     match stage {
-        MemorySnapshotStage::Starting | MemorySnapshotStage::Collecting | MemorySnapshotStage::Telling => false,
-        MemorySnapshotStage::ReadingObjects
+        MemorySnapshotStage::Starting | MemorySnapshotStage::Collecting | MemorySnapshotStage::Telling | MemorySnapshotStage::WritingDump => false,
+        MemorySnapshotStage::ReadingDump
+        | MemorySnapshotStage::ReadingObjects
         | MemorySnapshotStage::CountingTypes
         | MemorySnapshotStage::LinkingObjects
         | MemorySnapshotStage::FindingHolders

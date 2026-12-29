@@ -49,6 +49,25 @@ pub(crate) struct CountedObjects {
     pub(crate) type_numbers: TypeNumbers,
 }
 
+/// What is needed to link objects by their references.
+#[derive(Debug)]
+pub(crate) struct UnlinkedObjects {
+    /// Finds the objects by their addresses.
+    pub(crate) numbering: ObjectNumbering,
+    /// How many references each object has, in the order of their arrival.
+    pub(crate) reference_counts: Vec<u32>,
+    /// Finds the types by the numbers that the runtime gives them.
+    pub(crate) type_numbers: TypeNumbers,
+}
+
+impl CountedObjects {
+    /// Returns what stays, and what is needed to link it.
+    pub(crate) fn into_parts(self) -> (KeptObjects, UnlinkedObjects) {
+        let Self { objects, numbering, reference_counts, type_numbers } = self;
+        (objects, UnlinkedObjects { numbering, reference_counts, type_numbers })
+    }
+}
+
 impl ArrivedObjects {
     /// How many bytes [`Self::read`] and [`Self::count`] need at most for each object.
     pub(crate) const BYTES_FOR_EACH_OBJECT: u64 = 56;

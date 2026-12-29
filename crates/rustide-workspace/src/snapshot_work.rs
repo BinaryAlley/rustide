@@ -103,6 +103,12 @@ impl SnapshotWork {
         state.object_count = progress.object_count;
     }
 
+    /// Takes note that `count` objects were read from a dump. A number that goes back counts for nothing.
+    pub(crate) fn tell_read_objects(&self, count: u64) {
+        let mut state = self.state.lock();
+        state.object_count = state.object_count.max(count);
+    }
+
     /// Goes on to `stage`.
     pub(crate) fn begin_stage(&self, stage: MemorySnapshotStage) {
         let mut now = self.state.lock();

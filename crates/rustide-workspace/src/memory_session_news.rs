@@ -34,8 +34,8 @@ pub(crate) enum SnapshotNews {
     Opened {
         /// How many bytes the process had before, if the operating system tells it.
         process_bytes: Option<u64>,
-        /// How long the program stood still.
-        standstill: Duration,
+        /// How long the program stood still, if anybody knows.
+        standstill: Option<Duration>,
         /// The objects.
         objects: Arc<KeptObjects>,
     },

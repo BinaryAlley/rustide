@@ -60,7 +60,7 @@ pub(crate) fn objects_and_links() -> (KeptObjects, KeptLinks) {
 pub(crate) fn heap_with_contents() -> KeptHeap {
     let progress = AnalysisProgress::default();
     let (objects, links) = objects_and_links();
-    let objects = objects.with_contents((told_contents().contents(), 3), &links, None, &progress).expect("nobody cancels");
+    let objects = objects.with_contents(None, (told_contents().contents(), 3), &links, &progress).expect("nobody cancels");
     let tree = KeptTree::work_out(&objects, &links, &progress).expect("nobody cancels");
     KeptHeap { objects: Arc::new(objects), links: Some(Arc::new(links)), tree: Some(Arc::new(tree)) }
 }

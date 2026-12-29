@@ -1,20 +1,39 @@
 //! The [`MemoryTools`] and [`ProcessMemory`] types.
 
-use std::{fmt, io, path::PathBuf};
+use std::{
+    fmt, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use rustide_heap_snapshot::{MAXIMUM_OBJECT_COUNT, MAXIMUM_REFERENCE_COUNT};
-use rustide_platform::{ProcessMeter, RuntimeProgram, free_memory, runtime_programs};
-use rustide_process_diagnostics::{HeapSnapshotCapture, HeapSnapshotEvents, SessionClock, entry_assembly_file};
+use rustide_platform::{ProcessMeter, RuntimeProgram, free_memory, free_space, runtime_programs};
+use rustide_process_diagnostics::{HeapSnapshotCapture, HeapSnapshotError, HeapSnapshotEvents, SessionClock, entry_assembly_file, write_heap_dump};
 
-use crate::ProfiledProgram;
+use crate::{HostConnection, HostLaunchOptions, ProfiledProgram, WorkspaceError};
 
 /// Starts to take a heap snapshot of the process with a number, by a clock, into a new file.
 type StartCapture = Box<dyn Fn(u32, &SessionClock, PathBuf) -> (HeapSnapshotCapture, HeapSnapshotEvents) + Send + Sync>;
+
+/// Has the runtime of the process with a number write a dump to a path, by a clock, until it is written or somebody has canceled, and returns how long that has
+/// taken.
+type WriteDump = Box<dyn Fn(u32, &SessionClock, &Path, &dyn Fn() -> bool) -> Result<Option<Duration>, HeapSnapshotError> + Send + Sync>;
+
+/// How long the reader of a dump may say nothing. It tells its progress four times in a second.
+const DUMP_SILENCE_LIMIT: Duration = Duration::from_secs(60);
 
 /// What the Memory Profiler asks the operating system and the runtimes of other programs, and how much it may keep. All of these calls block.
 pub(crate) struct MemoryTools {
     /// Starts to take a heap snapshot.
     pub(crate) start_capture: StartCapture,
+    /// Has a program write a dump with its heap (MEMPROF-106).
+    pub(crate) write_dump: WriteDump,
+    /// Starts a process that reads one dump (MEMPROF-113).
+    pub(crate) spawn_dump_reader: Box<dyn Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync>,
+    /// How long that process may say nothing.
+    pub(crate) dump_silence_limit: Duration,
+    /// Returns how many bytes are free on the drive of a folder.
+    pub(crate) free_space: Box<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>,
     /// Lists the running .NET programs of the user.
     pub(crate) running_programs: Box<dyn Fn() -> io::Result<Vec<RuntimeProgram>> + Send + Sync>,
     /// Returns the file with which the program with a number began.
@@ -63,6 +82,10 @@ impl Default for MemoryTools {
     fn default() -> Self {
         Self {
             start_capture: Box::new(HeapSnapshotCapture::start),
+            write_dump: Box::new(write_heap_dump),
+            spawn_dump_reader: Box::new(|| HostLaunchOptions::from_environment().for_dumps().spawn()),
+            dump_silence_limit: DUMP_SILENCE_LIMIT,
+            free_space: Box::new(free_space),
             running_programs: Box::new(runtime_programs),
             entry_assembly: Box::new(entry_assembly_file),
             process_memory: Box::new(memory_of_process),
