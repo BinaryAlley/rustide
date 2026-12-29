@@ -35,7 +35,7 @@ Each requirement names its source: **documented** or **decision**.
   while the text is copied, and the sign for "not allowed" where nothing can be dropped (decision).
 - **TEXTDRAG-012** — The text goes to the character boundary nearest to the pointer, as a click there would put the caret:
   past the end of a line to its end, below the last line to the last line. The margins count as the beginning of the
-  row (decision). Outside the text of the editor nothing is dropped.
+  row (decision). Outside the text of the editor nothing is dropped, but for TEXTDRAG-033.
 - **TEXTDRAG-013** — While the pointer moves within half a row of the upper or lower edge of the text area, or beyond
   it, the text scrolls by one row with each move, as while selecting (EDITOR-059); within one column of the left or right
   edge by one column, to the right no further than the widest line reaches (decision).
@@ -74,6 +74,8 @@ Each requirement names its source: **documented** or **decision**.
 - **TEXTDRAG-031** — Between two documents that can both be seen. In Rustide these are a document and the peek view in it
   (PEEK-004). The text in the peek view is read-only (PEEK-007), so text dragged out of it is always copied, with or
   without Ctrl, and none can be dropped into it (decision).
+- **TEXTDRAG-033** — Onto the list of a Watch window (VARIABLES-114, VARIABLES-135): the text is always copied, with or without Ctrl, and the document keeps its text, its selection and the focus. The editor does not
+  scroll while the pointer is there. The state of the drag has the field `dropArea` then, with the name of the window, and `place` is null.
 - **TEXTDRAG-032** — Files dragged onto the editor, from the system or from the Solution Explorer, do what they did before
   this feature.
 

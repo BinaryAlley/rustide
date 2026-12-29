@@ -82,7 +82,7 @@ Observed 2026-12-25 with a console program of our own; the captures named are ke
   Quick Watch. It adds the selected text exactly as it is selected, brings Watch 1 into view, gives it the focus and
   selects the new row. Without a selection the product adds only the word at the pointer: on `Label` in `basket.Label` it
   added `Label`, which could not be evaluated (2026-12-25-03-16-16.png). Rustide adds the expression that ends with that
-  word, here `basket.Label`, as the box of VARIABLES-041 has to find it too (decision).
+  word, here `basket.Label`, as the box of VARIABLES-041 has to find it too (decision). VARIABLES-134 has the details.
 - **VARIABLES-082** — **Add Watch in Locals, Autos and Watch** (observed for Locals) does the same with the selected row. For
   a member below an open row it adds the whole expression, such as `basket.Label` (2026-12-25-03-16-32.png).
 - **VARIABLES-083** — **Changing an expression** (observed). A double click on the name of a watch opens a text box with the
@@ -146,7 +146,7 @@ Observed 2026-12-25 with a console program of our own; the captures named are ke
 - **VARIABLES-094** — **Context menu of Watch** (observed, 2026-12-25-03-15-44.png). It is the one of VARIABLES-032 with
   three rows more: Paste (Ctrl+V) after Copy, which adds the text of the clipboard as a watch (inferred); and, around
   Select All, Delete Watch before it and Clear All after it. Clear All removes all watches without asking (inferred).
-  Copy, Edit Value and Add Watch act on the selected row. The toolbar is the same in both windows (observed).
+  Copy, Edit Value and Add Watch act on the selected row. Edit Value shows no shortcut (observed), since F2 on a watch changes its name (VARIABLES-112). The toolbar is the same in both windows (observed).
 - **VARIABLES-095** — **State and commands** (decision). The state lists the watches with their expression, value, type,
   whether the value is an error and whether it is out of date (dimmed). Commands add, change, move and remove a watch and
   evaluate one again, also headless and through MCP, with the permission of VARIABLES-052, because a watch can run code of
@@ -168,7 +168,7 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   (observed for two lines). Of a text with more than 100 such lines nothing is added, and the status bar says so (decision). The same holds when the window has no room for all of them
   or one of them is too long (VARIABLES-119).
 - **VARIABLES-114** — **Dropping** (observed): selected text of an editor, dropped on the list, is added at the end as VARIABLES-113 says, and the editor keeps
-  the text, the selection and the focus. A row of Locals, Autos or another Watch adds its whole expression.
+  the text, the selection and the focus. A row of Locals, Autos or another Watch adds its whole expression. VARIABLES-135 has the details.
 - **VARIABLES-115** — **Expressions with effects.** Those with a call, an assignment, `++`, `--`, `await` or the creation of an object count as such; the
   language service tells it (EXPREAD-012); without that the frontend finds it out from the syntax, and an expression that it cannot read counts too (decision). They are evaluated once when they are added or changed, and after that only by
   the button (observed for calls and assignments). A call without a result shows a sentence in our own words that it ran and has no value, with the type `void`.
@@ -200,6 +200,7 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   | `watch.evaluate` | `row`, `window` | evaluates the watch again, as its button does | Run Programs |
   | `watch.move` | `row`, `before`, `window` | moves the watch before the row `before`, or to the end | Read Program Output |
   | `watch.remove` | `row`, `window` | removes the watch, or without `row` all that are selected (VARIABLES-084); Del | Read Program Output |
+  | `watch.add-text` | `text`, `window` | adds the lines of `text` as watches, with the rules of `watch.paste`; what dropping does (VARIABLES-114) | Run Programs |
   | `watch.paste` | `window` | adds the lines of the clipboard as watches (VARIABLES-113); Ctrl+V | Run Programs, Read the Clipboard |
   | `watch.edit` | `row`, `text`, `window` | opens the text box of the watch `row`, or of the selected one, with `text` in it, or with its whole expression selected; F2 | Run Programs, Read Program Output |
   | `watch.apply-edit` | `window` | does what Enter does in the open text box (VARIABLES-131, VARIABLES-133). `window` can be any of the six windows, and is the one used last without it | Run Programs |
@@ -247,7 +248,22 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   - That nothing was set (VARIABLES-092) is told when the value that is read again is the old one, although what was typed has another. It is not told when that cannot be found out without running code of the program again.
   - The state `textBox` has the field `column` with `value` for such a box, and Locals and Autos have `textBox` too.
 - **VARIABLES-132** — **Dragging a watch** (decision). It goes with what is open below it. A line between two watches shows where it lands; Esc gives the drag up, and so does the removal of the
-  dragged watch. Members and the empty row cannot be dragged.
+  dragged watch. Members and the empty row cannot be moved; a member can be dropped on another Watch (VARIABLES-114). While the pointer moves within half a row of the upper or lower edge of the
+  rows, or beyond it, the list scrolls by one row with each move, as the text of an editor does (TEXTDRAG-013).
+- **VARIABLES-134** — **Add Watch in the editor, in detail** (decision, 2026-12-29). The command is `editor.add-watch`, without arguments and without a shortcut. It acts on the main selection or the main caret of the text that has
+  the keyboard; the right click has put the caret at the pointer (EDCTX-003). An agent needs Run Programs, and it can take text only from a file that it may use.
+  - Its row and that of Quick Watch stand between Breakpoint and Run To Cursor, with a separator below them, and are there only during a session. While the program runs, Add Watch is dimmed (VARIABLES-089).
+  - A selection becomes one watch, also when it goes over several lines (VARIABLES-119).
+  - Without a selection the syntax of the text decides what stands before the word, in the whole file and not only in the method of the current frame: of `basket.Get(1).Label` all of it on `Label`, and of
+    `basket?.Label` too. The word is the one that the caret is in or right behind. Where the syntax knows no expression, such as on the name of a type or in a text without a language, it is the word alone, as in the product.
+  - Where there is no word nothing is added, and the status bar says so.
+- **VARIABLES-135** — **Dropping, in detail** (decision, 2026-12-29).
+  - A Watch takes what is dropped on its rows or on the room below them, also when it is undocked. Where the desktop does not tell the places of windows (DOCK-070), a Watch that has a window of its own takes nothing from
+    another window.
+  - Everything goes to the end, wherever in the list it is dropped, and nothing leaves the place that it comes from. The small box with a plus beside the pointer says so (TEXTDRAG-011). No window comes to the front, and the
+    focus stays.
+  - While the program runs a Watch takes nothing, and the pointer shows that. When more is dropped than VARIABLES-113 and VARIABLES-119 allow, nothing is added, and the status bar says why.
+  - A row that names no expression, such as a note, cannot be dragged. When the dragged row goes, the drag is over.
 
 ### Quick look
 
