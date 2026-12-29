@@ -10,7 +10,11 @@ https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in
 for the Edit menu's submenus, https://learn.microsoft.com/en-us/visualstudio/ide/outlining,
 https://learn.microsoft.com/en-us/visualstudio/ide/using-intellisense,
 https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text and
-https://learn.microsoft.com/en-us/visualstudio/ide/writing-code-in-the-code-and-text-editor
+https://learn.microsoft.com/en-us/visualstudio/ide/writing-code-in-the-code-and-text-editor;
+for the clipboard history, which no capture shows open (MENUBAR-057 to MENUBAR-064, written by the implementing session,
+2026-12-29), the page of keyboard shortcuts above,
+https://learn.microsoft.com/en-us/visualstudio/releases/2019/release-notes-v16.0 and
+https://devblogs.microsoft.com/visualstudio/tips-and-tricks-clipboard-ring-and-toolbox-snippets/
 
 ## Summary
 
@@ -299,13 +303,13 @@ The File menu names the active document in some items; this spec writes it as Cu
   | 8 | Cut | Ctrl+X | scissors, light gray | `edit.cut` |
   | 9 | Copy | Ctrl+C | two overlapping pages, light gray | `edit.copy` |
   | 10 | Paste (disabled) | Ctrl+V | clipboard with a page in front of it | `edit.paste` |
-  | 11 | Show Clipboard History | Ctrl+Shift+V | as Paste, light gray | none yet |
+  | 11 | Show Clipboard History | Ctrl+Shift+V | as Paste, light gray | `edit.show-clipboard-history` |
   | 12 | Duplicate | Ctrl+E, V | as Copy | `edit.duplicate` |
   | 13 | Delete | Del | diagonal cross, red | `edit.delete` |
   | — | | | | |
   | 14 | Select All | Ctrl+A | blue mouse pointer under an arc of light gray dots | `edit.select-all` |
   | — | | | | |
-  | 15 | Insert File As Text... | | none | none yet |
+  | 15 | Insert File As Text... | | none | `edit.insert-file-as-text` |
   | 16 | Advanced ▸ | | none | submenu, MENUBAR-031 |
   | 17 | Bookmarks ▸ | | none | submenu, MENUBAR-031 |
   | 18 | Outlining ▸ | | none | submenu, MENUBAR-031 |
@@ -398,6 +402,66 @@ The File menu names the active document in some items; this spec writes it as Cu
     calls it "Completion List", the name recorded in `docs/feature-names.md`;
   - row 22, the submenu of a feature that notices an edit the user repeats and offers it at the other places. It has no
     recorded name. Until the operator chooses one, the row reads "Repeated Edit Suggestions" (inferred).
+
+### Clipboard history
+
+Row 11 of the Edit menu. "Documented" means one of the pages named at the top; the rest is a decision (2026-12-29).
+
+- **MENUBAR-057** — **What is in it.** The history holds the texts that were copied or cut in Rustide, the newest first:
+  in the editor, in text fields and in every tool window (documented for the editor; that the rest counts too is a
+  decision). What another program put on the clipboard is not in it (decision). A text that is copied again is there once,
+  as the newest (decision). An empty text is not recorded (decision). Every copy in Rustide goes through one function, which
+  writes the clipboard and records, so none is forgotten.
+- **MENUBAR-058** — **It is small and does not last** (decision). It holds at most 20 texts and at most 8 MiB together;
+  the oldest go first. A text of more than 1 MiB is copied as ever and is not recorded. The history is only in memory: it
+  is written to no file, and it is empty when Rustide starts.
+- **MENUBAR-059** — **Secrets** (decision). What is copied from a field whose text agents may not read, such as one for a
+  password, goes to the clipboard and is never recorded. No log and no message shows a text of the history.
+- **MENUBAR-060** — **The list.** Show Clipboard History opens a list at the caret (documented), below its line, or above
+  it where only that has room. The newest text is selected. A row shows the text as one line, its white space drawn
+  together, and cut after 60 characters with an ellipsis; a text of white space only shows as "(white space)" (decision).
+  With an empty history nothing opens, and the status bar says that nothing was copied in Rustide yet (decision).
+- **MENUBAR-061** — **Going through it.** Pressing Ctrl+Shift+V again selects the next older text, and after the oldest the
+  newest again (documented that it goes through the texts; that nothing is pasted until one is chosen is a decision, since
+  the documentation of the list and that of the older way without a list differ). The arrow keys select as in every menu.
+- **MENUBAR-062** — **Choosing.** Enter or a click pastes the text and closes the list. It is pasted as Paste does it: in
+  place of the selection, at several carets, a whole line above the line of the caret and a box as a box (EDITOR-071,
+  EDITOR-101, EDITOR-144), as one step of Undo with the name "Paste", and formatted as pasted code is. It changes neither
+  the clipboard nor the order of the history (decision). Esc closes the list and changes nothing; a character typed closes
+  it and goes into the text; a click in the text closes it and puts the caret there (decision). Edits, another document or
+  the other pane coming to the front close it too.
+- **MENUBAR-063** — **When it is enabled.** While a document that the text editor shows is in use, also with an empty
+  history (captured: enabled while Paste is disabled). In a text field and in a tool window it is disabled, as is Duplicate
+  (decision). In a text that cannot be changed it says so and opens nothing.
+- **MENUBAR-064** — **Agents and headless.** `edit.show-clipboard-history` opens the list and goes through it,
+  `edit.paste-from-clipboard-history` pastes the text with the number `entry`, open list or not, and
+  `edit.close-clipboard-history` closes the list. All three need Read the Clipboard, because the history can hold secrets
+  (MCPOPTIONS-060). The state `edit.clipboard-history` lists the texts with their numbers, each cut after 2,000 characters
+  and saying so, and which one is selected in the open list. Without the permission an agent gets nothing of it, not even
+  how many there are.
+
+### Insert File As Text
+
+Row 15 of the Edit menu. No capture shows more than the row, and no public page describes it, so all of this is a decision
+(2026-12-29).
+
+- **MENUBAR-065** — **Choosing the file.** Insert File As Text... opens the system's box for opening a file. Canceling it
+  changes nothing. Where there is no such box, as headless, the command fails and says that the argument `file` is needed;
+  with that argument no box opens. It is enabled as MENUBAR-063 says.
+- **MENUBAR-066** — **What is inserted.** The text of the file goes in at the caret, or in place of the selection; with
+  several carets, only at the primary one. The encoding is found as when the file is opened (file-encodings.md), and a byte
+  order mark is no part of the text. Its line endings become those of the document. It is one step of Undo with the name
+  "Insert File As Text", and the caret stands behind it. An empty file replaces the selection with nothing.
+- **MENUBAR-067** — **While it is read** the user can go on working. The place is the one that was selected when reading
+  began, and it stays with the text around it when the document is edited meanwhile. When the user has moved the caret, the
+  caret stays where it is. When the document has closed, or can no longer be changed, nothing is inserted and the status bar
+  says why.
+- **MENUBAR-068** — **What is refused.** A file that is not text, that has more than 10 MiB, that cannot be read, or that is
+  no file but a folder or a device: nothing changes, and the status bar names the file and the reason.
+- **MENUBAR-069** — **Agents** must give `file`, a full path, since the box is for the user. The file must be in a folder
+  that the agent may use, by its name and by where links lead (AGENTS.md rule 63). The command is harmless otherwise: it
+  changes a document as typing does and can be undone. Its result is the number of an operation, whose end
+  `editor.agent-commands` tells.
 
 ### Tools menu
 
