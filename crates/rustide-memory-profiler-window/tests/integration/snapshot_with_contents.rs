@@ -174,6 +174,25 @@ fn simulate_click_when_the_size_of_a_finding_is_clicked_should_open_its_row() {
     assert_eq!(shell.state("/subject/address"), "0x5000");
 }
 
+/// Covers MEMPROF-067: in a wide window the list of a finding stands beside its sentence, and below it where there is no room for both.
+#[test]
+fn render_when_the_window_is_narrow_should_put_the_list_of_a_finding_below_its_sentence() {
+    // Arrange
+    let shell = shell_with_findings();
+    let mut window = open_window(&shell);
+    let mut places = |width: f32| {
+        resize(&mut window, width, 900.0);
+        ["memory-profiler-equal-strings-text", "memory-profiler-equal-strings-list"].map(|name| window.debug_bounds(name).unwrap_or_default())
+    };
+
+    // Act
+    let ([wide_text, wide_list], [text, list]) = (places(1_600.0), places(640.0));
+
+    // Assert
+    assert!(wide_list.left() >= wide_text.right() && wide_list.top() == wide_text.top(), "{wide_text:?} {wide_list:?}");
+    assert!(list.top() >= text.bottom() && list.left() == text.left(), "{text:?} {list:?}");
+}
+
 /// Covers MEMPROF-009 and MEMPROF-067: on a low page the findings keep their heights and scroll with everything else of the overview, up to its end.
 #[test]
 fn simulate_event_when_the_overview_with_findings_is_too_low_should_scroll_them_with_the_page() {

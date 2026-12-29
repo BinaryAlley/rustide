@@ -164,6 +164,17 @@ pub(crate) fn heading(text: &str) -> Div {
     div().font_weight(FontWeight::BOLD).child(text.to_owned())
 }
 
+/// Returns the `text` of the finding called `selector` and its `list` beside each other, or below each other where there is no room for two rings either
+/// (MEMPROF-067).
+pub(crate) fn finding_parts(selector: &'static str, text: Div, list: Div, theme: &Theme) -> Div {
+    let gap = to_pixels(theme.metrics.list_cell_inset);
+    let part = |content: Div, name: &'static str| {
+        let sized = content.debug_selector(move || format!("{selector}-{name}")).flex_grow(1.0).flex_shrink(1.0).flex_basis(ring_width(theme));
+        sized.min_w_0().flex().flex_col()
+    };
+    div().flex().flex_wrap().gap(gap + gap).child(part(text, "text")).child(part(list, "list"))
+}
+
 /// Returns the row of `object` in a finding, which a double-click opens.
 fn render_object(overview: &ShownOverview, object: ObjectNumber) -> AnyElement {
     let heap = overview.heap();
@@ -193,12 +204,12 @@ fn render_waiting(overview: &ShownOverview, waiting: Option<&WaitingObjects>, th
     let noun = if found.total.object_count == 1 { "object" } else { "objects" };
     let count = format!("{} {noun}", group_digits(&found.total.object_count.to_string()));
     let link = command_link(OPEN_WAITING_FOR_FINALIZER, "found", &count, CommandArguments::default(), theme, app);
-    let text = div().flex_1().min_w_0().flex().flex_col().child(heading("Waiting for a finalizer"));
-    let text = text
+    let text = div()
+        .child(heading("Waiting for a finalizer"))
         .child("These objects are in memory only because their finalizers have not run yet. Disposing of them in time frees them earlier.")
         .child(div().flex().gap(gap).child(link).child(size_label("memory-profiler-waiting-size", found.total.bytes)));
     let largest = found.largest.iter().map(|object| render_object(overview, *object));
-    page.child(div().flex().gap(gap + gap).child(text).child(div().flex_1().min_w_0().flex().flex_col().children(largest))).into_any_element()
+    page.child(finding_parts("memory-profiler-finalizers", text, div().children(largest), theme)).into_any_element()
 }
 
 /// Returns the color of a piece of the bar of a part of the heap.

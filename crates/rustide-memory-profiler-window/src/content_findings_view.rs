@@ -11,7 +11,7 @@ use crate::{
     command_link::command_link,
     content_findings::{ContentFinding, ContentFindings, NAMED_COUNT, quoted_text, unnamed},
     numbers::to_count,
-    overview_view::{WAITING, heading},
+    overview_view::{WAITING, finding_parts, heading},
     profiler_commands::run_later,
     shown_overview::ShownOverview,
     size_label::{size_label, sizes_label},
@@ -184,13 +184,13 @@ fn render(drawn: DrawnFinding, theme: &Theme, app: &App) -> AnyElement {
     let count = format!("{} {noun}", group_digits(&drawn.object_count.to_string()));
     let link = command_link(drawn.command, "found", &count, CommandArguments::default(), theme, app);
     let sum = div().flex().gap(gap).child(sizes_label(format!("{}-size", drawn.selector), |write| drawn.sum_text(write))).child(link);
-    let text = div().flex_1().min_w_0().flex().flex_col().child(heading(title)).child(drawn.explanation).child(sum);
+    let text = div().child(heading(title)).child(drawn.explanation).child(sum);
     let count_heading = if drawn.finding == ContentFinding::EmptyArrays { "Elements" } else { "Count" };
     let head = columns(String::new(), drawn.size_heading, count_heading.to_owned(), theme).text_color(dim);
     let rows = drawn.rows.into_iter().enumerate().map(|(place, row)| render_row(drawn.selector, place, row, theme));
     let more = (drawn.more > 0).then(|| div().text_color(dim).child(format!("{} more", group_digits(&drawn.more.to_string()))));
-    let list = div().flex_1().min_w_0().flex().flex_col().child(head).children(rows).children(more);
-    page.child(div().flex().gap(gap + gap).child(text).child(list)).into_any_element()
+    let list = div().child(head).children(rows).children(more);
+    page.child(finding_parts(drawn.selector, text, list, theme)).into_any_element()
 }
 
 /// Returns the row at `place` of the finding whose element is called `selector`, which a double-click opens.
@@ -210,7 +210,7 @@ fn render_row(selector: &'static str, place: usize, row: DrawnRow, theme: &Theme
 
 /// Returns a line with `text` and two columns at its right.
 fn columns(text: String, size: impl IntoElement, count: String, theme: &Theme) -> Div {
-    let width = to_pixels(theme.metrics.memory_profiler_finding_column_width);
+    let width = to_pixels(theme.metrics.memory_profiler_size_column_width);
     let column = || div().flex_none().w(width).truncate().text_right();
     let name = div().flex_1().min_w_0().truncate().child(text);
     div().flex().gap(to_pixels(theme.metrics.list_cell_inset)).child(name).child(column().child(size)).child(column().child(count))

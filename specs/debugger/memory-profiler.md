@@ -497,8 +497,9 @@ Each stage is useful by itself.
 
   Details (decisions, 2026-12-29): the first three need a snapshot with contents (MEMPROF-106); one without says in one line how
   to get such a snapshot. They are looked for after the figures of the rings, in the background and with a percentage. The list
-  beside each has the columns Wasted, or Retained, and Count, or Elements; what it does not name is a line with how many more
-  there are. A text is shown in quotation marks with its first 100 characters. An array counts elements, not bytes, as zero,
+  beside each has the columns Wasted, or Retained, and Count, or Elements, as wide as those of the rings; what it does not name
+  is a line with how many more there are. Where there is no room for two rings side by side, the list stands below the sentence
+  (decision, 2026-12-30). A text is shown in quotation marks with its first 100 characters. An array counts elements, not bytes, as zero,
   because small numbers have zeros in them too. A handler is a delegate, and what it points to is the object in its field
   `_target`; an object counts when no root holds it and everything else that refers to it is there only because of it, and a
   delegate itself never counts. Memory that the dump did not have reads as zeros. The commands are
