@@ -380,6 +380,8 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-31-19.png, 2
 
 1. Should Stop Debugging also end the programs that were started beside the debugged one (REFS-064)? Default: no, until
    several programs can be debugged at once.
+   **Observed 2026-12-29:** in the product it does not: the program with "Start without debugging" goes on running after Stop
+   Debugging, and Restart starts one more copy of it (`../debugger/running-and-stepping.md`, question 21).
 2. The public documentation does not show in which field of a profile "Debug Target" (REFS-043) is kept. Rustide keeps
    such a field like everything that it does not know, and neither reads nor writes it, until an allowed source shows it.
    **Observed 2026-12-29:** a profile holds the field `DebugTarget` in the entry of a project, beside `Path` and `Action`,

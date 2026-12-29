@@ -1348,3 +1348,17 @@ arrangement of windows during the session was the operator's. The captures named
       program at that line (2026-12-29-13-08-19.png, 2026-12-29-13-08-26.png).
     - **Break All** pauses all programs. The current one is then the program that was started first, also when the other one was
       chosen in the box Process while they ran (tried twice; 2026-12-29-13-08-11.png, 2026-12-29-13-08-16.png).
+21. What ends, and what goes on, when one of several programs ends or the session is stopped?
+    **Observed 2026-12-29:**
+    - **One program ends by itself:** the session goes on with the other. Output has the line about the end with the
+      program's number, file name and exit code, and the row in the window Processes goes away (2026-12-29-13-09-02.png,
+      2026-12-29-13-09-11.png). The box Process still showed the ended program at first and the remaining one some seconds
+      later.
+    - **Stop Debugging** ends the debugged programs. The program that was started without the debugger **goes on running**.
+    - **Restart**, also after one of the two had ended, starts the whole profile anew: both debugged programs, and one more
+      copy of the program without the debugger, while the copy of the first start went on running.
+    - **Detach or terminate one program:** in the window Processes, by the first two buttons of its toolbar ("Detach Process",
+      "Terminate Process") for the selected row, or in the menu of the row: Copy, Select All — Detach Process, Terminate
+      Process — Detach when debugging stopped — Attach to Process... (2026-12-29-13-00-12.png, 2026-12-29-13-10-58.png,
+      2026-12-29-13-11-00.png). South, detached, went on running, the session stayed with North, and Stop then ended North
+      only (2026-12-29-13-11-08.png).
