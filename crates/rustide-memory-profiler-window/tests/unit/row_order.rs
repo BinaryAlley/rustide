@@ -19,7 +19,8 @@ fn tree() -> TreeOrder {
         | RowKey::Compared(_)
         | RowKey::Generation(_)
         | RowKey::Node(_)
-        | RowKey::Step(_) => RowExpansion::None,
+        | RowKey::Step(_)
+        | RowKey::Similar(_) => RowExpansion::None,
     };
     let children = |key| if key == RowKey::Group(0) { vec![RowKey::Group(1), RowKey::Type(7)] } else { vec![RowKey::Type(9)] };
     TreeOrder::new(vec![RowKey::Group(0), RowKey::Type(8)], expansion, children)

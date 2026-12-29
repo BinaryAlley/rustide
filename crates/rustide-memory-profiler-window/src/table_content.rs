@@ -393,7 +393,8 @@ impl TableContent {
             | RowKey::Compared(_)
             | RowKey::Generation(_)
             | RowKey::Node(_)
-            | RowKey::Step(_) => RowExpansion::None,
+            | RowKey::Step(_)
+            | RowKey::Similar(_) => RowExpansion::None,
         };
         let children = |key| {
             let RowKey::Group(number) = key else { return Vec::new() };

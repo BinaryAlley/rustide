@@ -204,7 +204,16 @@ impl TableKind {
         match self {
             Self::Programs => column.heading(),
             Self::Generations => "Generation",
-            Self::Types | Self::Objects | Self::Comparison | Self::RefersTo | Self::ReferredToBy | Self::PathSteps | Self::MergedPaths => "Type",
+            Self::Types
+            | Self::Objects
+            | Self::Comparison
+            | Self::ComparedObjects
+            | Self::RefersTo
+            | Self::ReferredToBy
+            | Self::PathSteps
+            | Self::MergedPaths
+            | Self::Dominators
+            | Self::Similar => "Type",
         }
     }
 
