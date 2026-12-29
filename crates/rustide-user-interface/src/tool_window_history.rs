@@ -74,6 +74,11 @@ impl ToolWindowHistory {
         app.default_global::<RegisteredHistories>().0.insert(id, history);
     }
 
+    /// Returns the id of the entity that has the history.
+    pub(crate) const fn owner(&self) -> EntityId {
+        self.owner
+    }
+
     /// Returns the steps.
     pub(crate) fn read<'a>(&self, app: &'a App) -> &'a TextHistory {
         (self.reader)(app)

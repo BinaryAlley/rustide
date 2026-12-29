@@ -108,6 +108,23 @@ fn open_list_when_the_steps_change_or_the_other_list_opens_should_close_the_list
     assert_eq!(open_lists(), [false, false]);
 }
 
+/// Covers UNDOREDO-010 and UNDOREDO-013: a text field that is gone, such as that of the box for a new name, is not in use any more, and the toolbar is drawn
+/// again without its steps.
+#[test]
+fn observe_when_the_field_in_use_is_gone_should_leave_nothing_to_undo_in_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_service, field, notifications) = service_with_steps(1, &context);
+
+    // Act
+    context.update(|_| drop(field));
+
+    // Assert
+    let is_in_use = context.read(|app| TextFieldInUse::current(app).is_some());
+    let can_undo = context.read(|app| UndoService::can_take(UndoDirection::Undo, app));
+    assert_eq!((is_in_use, can_undo, notifications.get()), (false, false, 1));
+}
+
 /// Covers UNDOREDO-062.
 #[test]
 fn take_steps_when_there_are_fewer_should_say_how_many_there_are() {
