@@ -35,7 +35,9 @@ A **convention** is what these files say in the end about one document. A **conv
 
 - **CONVENTION-010** — Convention files are looked for in the folder of the document and in every folder above it, up to the
   first one that says `root = true`, or to the root of the drive (specified). The solution makes no difference: the
-  search goes on above its folder, and a document outside of a solution has conventions too (decision).
+  search goes on above its folder, and a document outside of a solution has conventions too (decision). A new document has
+  none until it is saved to a file. An earlier version of a file, as a comparison shows it, has those that the file has now, so
+  that both sides show tabs equally wide (decision).
 - **CONVENTION-011** — What a nearer file says goes before what one farther up says, and in one file a later section goes
   before an earlier one, pair by pair (specified).
 - **CONVENTION-012** — A file has pairs `name = value` below sections `[pattern]`. White space around lines, names and values
@@ -69,7 +71,8 @@ A **convention** is what these files say in the end about one document. A **conv
 ### Typing
 
 - **CONVENTION-030** — `indent_style` is `space` or `tab`. It decides what Tab, Enter and the other commands that indent write
-  (EDITOR-066, EDITOR-067, EDITOR-131), also in a file that is indented the other way (specified; documented).
+  (EDITOR-066, EDITOR-067, EDITOR-131), also in a file that is indented the other way (specified; documented). Without it
+  the setting for adaptive formatting decides (EDITOR-143).
 - **CONVENTION-031** — `indent_size` says how many columns one level is, and `tab_width` how many a tab spans (EDITOR-030).
   A level that is not as wide as a tab is written with tabs and then spaces (decision).
   Without `tab_width`, a tab spans `indent_size`. `indent_size = tab` means as many as a tab spans (specified), and so
@@ -91,7 +94,8 @@ A **convention** is what these files say in the end about one document. A **conv
   pair nothing happens.
 - **CONVENTION-042** — **Nothing goes that stands before a caret** or an end of a selection in its line, and no line in which one
   stands: whoever saves while typing goes on where they were. The next save takes it, once the caret is elsewhere
-  (decision). In a split editor these are the carets of the pane with the focus.
+  (decision). In a split editor these are the carets of the pane with the focus. The carets of a comparison that is on the
+  screen and in which the document is changed too (COMPARE-049) count as well.
 - **CONVENTION-043** — What saving changes is one step for Undo, called "Apply Coding Conventions". Carets, selections and the
   lines in view stay where they are. When there is nothing to change there is no step (decision). Undoing it
   leaves the document edited, and the next save makes it again.
@@ -99,6 +103,12 @@ A **convention** is what these files say in the end about one document. A **conv
   saved too (decision; AGENTS.md rules 24 and 25). A document without edits is not written, so nothing happens to it
   (FILECMD-024). Only saving a document does this: features that write files that
   are not open, such as Replace in Files, write what they were asked to (decision).
+- **CONVENTION-045** — **Save As** does the same with the edits of the document, by the conventions that it has until then, and
+  only the new file gets the result (FILECMD-048). From then on the document has the conventions of its new place, and the
+  text stays. When the new file cannot be written, the step stays in the document, where Undo takes it back
+  (decision).
+- **CONVENTION-046** — While a new name is being typed for a symbol, saving leaves the text as it is where that name is drawn,
+  because any other change of the text would give the rename up (RENAME-018; decision). The save after the next edit does it.
 
 ### The encoding
 
@@ -108,7 +118,8 @@ A **convention** is what these files say in the end about one document. A **conv
   asked (decision; ENCODING-010).
 - **CONVENTION-051** — It counts only when opening the file again finds that encoding: those with a signature always; `utf-8`
   unless the option of ENCODING-002 is off on a system with a code page; `latin1` only on a system with the code page
-  windows-1252, which stands for it here and has all its letters. Otherwise the file gets the encoding that it would
+  windows-1252, which stands for it here and has all its letters, and not for a file whose format says its encoding
+  (ENCODING-021). Otherwise the file gets the encoding that it would
   have had, so that no text is damaged later (decision). A character that the encoding does not have is refused as
   ENCODING-011 says.
 
@@ -118,7 +129,7 @@ A **convention** is what these files say in the end about one document. A **conv
   without a question: when it is saved in Rustide, and when the watch on the repository's folder reports it. Without
   a repository, or above its folder, what other programs change counts when a window of Rustide becomes active, and when
   the document is shown (decision; OUTSIDE-001, OUTSIDE-002). A convention file that is open with edits counts as it is
-  on the disk.
+  on the disk. A document whose own file gets another name has the conventions for that one at once.
 - **CONVENTION-061** — Reading and matching happen in the background, with the document's file when that is opened. Typing,
   scrolling and saving never wait for it, and go on with the conventions known last (AGENTS.md rule 24).
 

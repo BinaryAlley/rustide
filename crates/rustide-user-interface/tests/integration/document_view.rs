@@ -53,6 +53,36 @@ fn save_when_the_document_prepares_itself_should_save_after_that_for_the_same_on
     }
 }
 
+/// Covers CONVENTION-044 and MCPOPTIONS-043: an agent whose save has waited is refused when MCP is off by then.
+#[test]
+fn save_when_mcp_is_off_once_the_document_is_ready_should_refuse_an_agent() {
+    // Arrange
+    let context = TestAppContext::single();
+    let connection = AgentConnectionId::new(4);
+    let folder = env::temp_dir().join("work");
+    let (gate, opened) = oneshot::channel();
+    let entry = context.update(|app| {
+        AgentFolders::give(app, connection, vec![FolderPlace::new(folder.clone())]);
+        let view = app.new(|view_context| {
+            let mut fake = FakeDocumentView::new(&folder.join("notes.txt"), view_context);
+            fake.preparation = Some((opened, Ok(())));
+            fake
+        });
+        DocumentEntry::new(&view, app)
+    });
+    let agent = CommandOrigin::Agent(Some(connection));
+    let saving = context.update(|app| CommandDispatcher::run_for(app, agent, |origin_app| entry.save(origin_app)));
+    drop(gate);
+
+    // Act
+    let outcome = context.foreground_executor().block_test(saving);
+
+    // Assert
+    let refusal = outcome.expect_err("nothing is saved for an agent while MCP is off");
+    assert!(refusal.contains("MCP"), "{refusal}");
+    assert_eq!(context.update(|app| entry.state(app)), json!({ "saves": 0 }));
+}
+
 /// Covers UNDOREDO-010: a document without a history has nothing to undo, and says so when it is asked to.
 #[test]
 fn take_steps_when_the_document_has_no_history_should_refuse_them() {

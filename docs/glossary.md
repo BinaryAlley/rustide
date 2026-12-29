@@ -101,6 +101,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Typing mode**: whether a typed character is inserted or takes the place of the one behind the caret (`TypingMode`).
 - **Step**: one thing Undo takes back and Redo makes again, with a name such as "Typing" (`UndoEntry`). Characters typed
   in one go are one step.
+- **Coding conventions**: what a project says in its **convention files**, called `.editorconfig`, about how a document is
+  indented, ended and written (`CodingConventions`, `ConventionFile`). **Tidying** is what they make of its text when it is
+  saved (`TextTidying`).
 - **Undo history**: the steps of one document or text field, those that can be undone and those that can be redone
   (`UndoHistory`); it has no size limit.
 - **Net edits**: the edits that change a text as several steps after each other do, all at once (`compose_edits`).

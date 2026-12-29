@@ -6,14 +6,19 @@ use std::{
     slice,
 };
 
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_text::TextEncoding;
-use rustide_user_interface::{CommandDispatcher, ConventionFileChanges, DETECT_UTF8, StateRegistry, SystemEncoding, follow_changed_files};
+use rustide_user_interface::{
+    CommandDispatcher, ConventionFileChanges, DETECT_UTF8, FileRename, GlobalActions, StateRegistry, SystemEncoding, follow_changed_files,
+};
 use serde_json::{Value, json};
 
 use crate::{
+    comparison_document::compare,
     editor_fixture::EditorFixture,
     peek_definition::{peek, peeking_fixture_on, run_peek},
+    rename::CART,
+    rename_box::RenameShell,
 };
 
 /// The name of the option.
@@ -266,6 +271,139 @@ fn save_when_the_text_is_long_should_keep_and_save_what_is_typed_meanwhile() {
     let expected = format!("ztyped {}", "line\n".repeat(40_000));
     assert!(fixture.text() == expected && on_disk(&path) == expected);
     assert_eq!(field(&fixture, "isModified"), json!(false));
+}
+
+/// Covers CONVENTION-044: a document without edits stays as it is, however its file looks.
+#[test]
+fn save_when_the_document_has_no_edits_should_leave_the_text_and_the_file() {
+    // Arrange
+    let fixture = fixture_with("trim_trailing_whitespace = true\ninsert_final_newline = true").expect("the shell can be set up");
+    let path = fixture.open(NAME, "a  \nb").expect("the file opens");
+
+    // Act
+    fixture.run("file.save", &[]);
+
+    // Assert
+    assert_eq!((fixture.text().as_str(), on_disk(&path).as_str()), ("a  \nb", "a  \nb"));
+    assert_eq!((steps(&fixture), field(&fixture, "isModified")), (Vec::new(), json!(false)));
+}
+
+/// Covers CONVENTION-045: the new file gets the tidied text, the old one stays as it is, and the conventions of the new place count from then on.
+#[test]
+fn save_as_when_the_new_place_has_other_conventions_should_tidy_by_the_old_ones_and_follow_the_new_ones() {
+    // Arrange
+    let fixture = fixture_with("trim_trailing_whitespace = true\nindent_size = 2").expect("the shell can be set up");
+    let old = fixture.open(NAME, "a  \nb").expect("the file opens");
+    let folder = old.with_file_name("inner");
+    fs::create_dir(&folder).expect("the folder can be made");
+    fs::write(folder.join(".editorconfig"), "[*]\nindent_size = 6\n").expect("the file can be written");
+    let new = folder.join(NAME);
+    fixture.run("editor.insert-text", &[("text", "z")]);
+
+    // Act
+    fixture.run("file.save-as", &[]);
+    fixture.context.simulate_new_path_selection(|_| Some(new.clone()));
+    fixture.settle();
+
+    // Assert
+    assert_eq!((on_disk(&old).as_str(), on_disk(&new).as_str()), ("a  \nb", "za\nb"));
+    assert_eq!((fixture.text().as_str(), field(&fixture, "isModified"), field(&fixture, "indentSize")), ("za\nb", json!(false), json!(6)));
+}
+
+/// Covers CONVENTION-060: a document whose file gets another name has the conventions for that one.
+#[test]
+fn change_files_and_rename_when_the_conventions_differ_by_name_should_follow_those_of_the_new_name() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.file(".editorconfig", "root = true\n[*.txt]\nindent_size = 2\n[*.md]\nindent_size = 5\n").expect("the file can be written");
+    let old = fixture.open(NAME, "a\n").expect("the file opens");
+    let before = field(&fixture, "indentSize");
+    let rename = FileRename::new(old.clone(), old.with_file_name("notes.md"));
+
+    // Act
+    let renaming = fixture.context.update(|app| GlobalActions::change_files_and_rename(app, "Rename".into(), Vec::new(), rename));
+    let outcome = fixture.context.foreground_executor().block_test(renaming);
+    fixture.settle();
+
+    // Assert
+    assert_eq!((outcome, before, field(&fixture, "indentSize")), (Ok(()), json!(2), json!(5)));
+}
+
+/// Covers CONVENTION-042 for a comparison: what stands before the caret in it stays, and the document has the text without the rest.
+#[test]
+fn save_when_the_caret_is_in_a_comparison_should_leave_what_stands_before_it() {
+    // Arrange
+    let fixture = fixture_with("trim_trailing_whitespace = true").expect("the shell can be set up");
+    let (path, _comparison) = compare(&fixture, "x\n", "a \nb  \n").expect("the comparison opens");
+    fixture.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+    fixture.run("editor.insert-text", &[("text", "z")]);
+    fixture.run("editor.set-selection", &[("anchor", "6"), ("head", "6")]);
+
+    // Act
+    let outcome = fixture.run("file.save", &[]);
+
+    // Assert
+    assert_eq!((outcome, on_disk(&path).as_str()), (CommandOutcome::Completed, "za\nb \n"));
+}
+
+/// Covers CONVENTION-046: saving goes on without tidying while a new name is being typed, which stays open.
+#[test]
+fn save_when_a_rename_is_open_should_leave_the_text_and_the_rename() {
+    // Arrange
+    let mut shell = RenameShell::new().expect("the window can be set up");
+    let end = CART.len().to_string();
+    shell.run_for(CommandOrigin::User, "editor.set-selection", &[("anchor", &end), ("head", &end)]);
+    shell.run_for(CommandOrigin::User, "editor.insert-text", &[("text", "// a note  ")]);
+    shell.run_for(CommandOrigin::User, "editor.set-selection", &[("anchor", "6"), ("head", "6")]);
+    write_conventions(&shell.renaming.fixture, "trim_trailing_whitespace = true\ninsert_final_newline = true").expect("the file can be written");
+    shell.renaming.fixture.context.update(ConventionFileChanges::report);
+    shell.press("f2");
+    shell.renaming.answer_all_places(0);
+    shell.draw();
+    let before = shell.state();
+
+    // Act
+    shell.run_for(CommandOrigin::User, "file.save", &[]);
+
+    // Assert
+    assert!(!before.is_null(), "no rename is open");
+    assert_eq!(shell.state(), before);
+    assert_eq!(on_disk(&shell.renaming.cart), format!("{CART}// a note  "));
+}
+
+/// Covers CONVENTION-030 and EDITOR-143: a convention goes before adaptive formatting, whether that is on or off, and without one the setting counts.
+#[test]
+fn choose_setting_when_adaptive_formatting_is_switched_should_leave_what_a_convention_says() {
+    let cases =
+        [("indent_style = tab", "    a\n", ["TAB", "TAB"]), ("indent_style = space", "\ta\n", ["SPC", "SPC"]), ("tab_width = 4", "\ta\n", ["TAB", "SPC"])];
+    for (pairs, text, expected) in cases {
+        // Arrange
+        let fixture = fixture_with(pairs).expect("the shell can be set up");
+        fixture.open(NAME, text).expect("the file opens");
+        let adaptive = field(&fixture, "indentation");
+
+        // Act
+        fixture.choose_setting("editor.adaptive-formatting", json!(false));
+
+        // Assert
+        assert_eq!([adaptive, field(&fixture, "indentation")], expected.map(|name| json!(name)), "{pairs}");
+    }
+}
+
+/// Covers CONVENTION-051 and ENCODING-021: a file whose format is always UTF-8 gets no code page, which opening it again would not look for.
+#[test]
+fn save_when_the_format_says_its_encoding_should_not_use_the_code_page_of_a_convention() {
+    // Arrange
+    let fixture = fixture_with("charset = latin1").expect("the shell can be set up");
+    fixture.context.update(|app| SystemEncoding::set(app, TextEncoding::of_code_page(1252)));
+    let path = fixture.open("data.json", "").expect("the file opens");
+    fixture.run("editor.insert-text", &[("text", "\u{e9}")]);
+
+    // Act
+    fixture.run("file.save", &[]);
+
+    // Assert
+    assert_eq!(fs::read(&path).ok().as_deref(), Some(b"\xC3\xA9".as_slice()));
 }
 
 /// Covers CONVENTION-050 and CONVENTION-051: only an empty file gets the encoding, and only one that is found again.

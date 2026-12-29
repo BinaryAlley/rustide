@@ -324,7 +324,7 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   - Nobody has asked for this reading, so it is Rustide's own (MCPOPTIONS-065). While the solution loads it waits.
   - Not yet so: changes by other programs, and saving such a file in an editor of Rustide, cause no reading
     (OUTSIDE-001). An `.editorconfig` file, `global.json` and `NuGet.config` count only when the solution is loaded again,
-    unless a project names them itself.
+    unless a project names them itself. What such a file says about typing and saving counts at once (CONVENTION-060).
 - **OUTSIDE-071** (stage 3) — **The old contents stay until the new ones are there.** The project's rows are then
   changed as OUTSIDE-062 says, and the language services get the new files and references. Open documents stay open,
   also when they no longer belong to the project (decision).

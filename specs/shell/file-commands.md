@@ -306,6 +306,7 @@ Everything here is decision, 2026-12-25, where nothing else is said.
 - **FILECMD-050** — **What cannot be done** changes nothing, neither the document nor a file, and the status bar names the file
   and the reason: a file that is write-protected, a folder that is not there or may not be written to, and **a file that is open
   in another tab**, since two documents would be about one file then. The document stays that of its old file, with its changes.
+  Only what the coding conventions had done to its text by then stays, as one step for Undo (CONVENTION-045).
 - **FILECMD-051** — **A new document without a file** is saved through the same dialog (FILECMD-036) by Save, by Save All, and by
   "Save" in the questions before a document, the solution or Rustide closes. Several come one dialog after the other, after the
   documents that have a file. Canceling the dialog cancels the closing: everything that is still open stays open, and what

@@ -707,8 +707,8 @@ All keys below are the documented defaults of the General profile (public docume
   (capture; documentation). While it is off, the options for tabs count instead (documentation); as long as Rustide has
   no pages for them, that is spaces, four for each level, for every file (decision). A file in which no line is indented
   gets the same. Open documents follow a change of the setting at once, with their peek views and comparisons; no text
-  changes (decision). Only the kind of indentation is taken from the file, not its width (decision). Agents may change
-  the setting. The options page is Text Editor > Advanced (OPTEDITOR-002).
+  changes (decision). Only the kind of indentation is taken from the file, not its width (decision). What the
+  conventions of a project say goes before both (CONVENTION-030). Agents may change the setting. The options page is Text Editor > Advanced (OPTEDITOR-002).
 - **EDITOR-068** — Shift+Tab removes one level of indentation from the caret's line, or from every selected line
   (public documentation for the key; the multi-line behavior is inferred).
 - **EDITOR-069** — Ctrl+Z undoes the last edit; Alt+Backspace does the same. Ctrl+Y redoes; Ctrl+Shift+Z and
