@@ -660,7 +660,7 @@ impl Render for EditorView {
         self.follow_navigation_focus(self.focus_handle.is_focused(window));
         self.take_wanted_navigation_focus(window, context);
         let mut theme = ActiveTheme::of(context);
-        if self.embedding.is_peeked() {
+        if self.embedding.is_in_editor() {
             // An embedded editor is the same editor on another background (PEEK-005).
             theme.colors.editor_surface = theme.colors.embedded_editor_surface;
         }

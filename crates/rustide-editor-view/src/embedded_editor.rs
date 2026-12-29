@@ -256,6 +256,11 @@ impl Embedding {
         self.inside.is_some()
     }
 
+    /// Returns whether this is an editor embedded in another editor, and not a preview, which stands in a view of its own (GOTOALL-013).
+    pub(crate) fn is_in_editor(&self) -> bool {
+        self.inside.as_ref().is_some_and(|inside| inside.host.is_some())
+    }
+
     /// Returns whether this is an editor embedded in another editor, or a preview.
     pub(crate) fn is_peeked(&self) -> bool {
         self.inside.as_ref().is_some_and(|inside| inside.compared.is_none())

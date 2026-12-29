@@ -1,7 +1,8 @@
 //! Integration tests for the window of the box: its keys, its field and where it goes (GOTOALL-002, GOTOALL-006, GOTOALL-012 to GOTOALL-017).
 
 use gpui::{AppContext as _, VisualTestContext, px, size};
-use rustide_user_interface::{DockingService, MainWindow, install_key_bindings, register_docking_commands};
+use rustide_theme::{Theme, ThemeColor};
+use rustide_user_interface::{DockingService, MainWindow, install_key_bindings, register_docking_commands, to_color};
 use serde_json::json;
 
 use crate::go_shell::{GO_TO_ALL, GO_TO_FILE, GoShell, shop};
@@ -65,6 +66,29 @@ fn run_when_a_person_types_and_walks_in_the_box_should_search_and_select() {
     // Assert
     assert_eq!((typed, after_down, after_up), (json!("f:cart"), Some(1), Some(0)), "typing replaces the text but not the prefix");
     assert_eq!(shell.go_to_all()["text"], "f:cartv", "the field still has the keyboard");
+}
+
+/// Covers GOTOALL-013: the preview has the background of the editor, and not that of a peek view.
+#[test]
+fn run_when_a_row_has_a_preview_should_draw_it_on_the_background_of_the_editor() {
+    // Arrange
+    let files = shop();
+    let mut shell = GoShell::new(&files).expect("the shell can be set up");
+    let mut main = open_main_window(&mut shell);
+    shell.run(GO_TO_FILE, &[("text", "cart")]);
+    let mut window = box_window(&shell, &mut main).expect("the box is a window of its own");
+
+    // Act
+    shell.settle();
+    window.update(|drawn, _| drawn.refresh());
+    window.run_until_parked();
+    let quads = window.update(|drawn, _| drawn.painted_quads());
+
+    // Assert
+    let count = |color: ThemeColor| quads.iter().filter(|quad| quad.background.as_solid() == Some(to_color(color))).count();
+    let colors = Theme::dark().colors;
+    assert!(count(colors.editor_surface) > 0, "the preview is drawn");
+    assert_eq!(count(colors.embedded_editor_surface), 0, "nothing in the box looks like a peek view");
 }
 
 /// Covers GOTOALL-006: Ctrl+A leaves the prefix, and Backspace removes it like other characters.
