@@ -294,6 +294,16 @@ fn dark_when_called_should_size_the_call_stack_as_measured() {
     assert!(metrics.call_stack_mark_width < metrics.call_stack_language_width, "the marks need the least room");
 }
 
+/// Covers THEMEDARK-725: the box for a call is wider than those for a process and a thread.
+#[test]
+fn dark_when_called_should_give_the_box_of_the_call_the_most_room() {
+    // Act
+    let metrics = Theme::dark().metrics;
+
+    // Assert
+    assert!(metrics.stack_frame_box_width > metrics.session_box_width, "{:?}", metrics.session_box_width);
+}
+
 /// Covers THEMEDARK-724: the mark of the window Processes needs the least room, and a name gets more than the short texts.
 #[test]
 fn dark_when_called_should_size_the_window_processes_by_its_texts() {

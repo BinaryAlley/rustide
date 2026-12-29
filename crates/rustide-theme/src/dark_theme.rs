@@ -975,6 +975,8 @@ const fn dark_metrics() -> ThemeMetrics {
         call_stack_mark_width: LogicalPixels::new(17.0),
         call_stack_language_width: LogicalPixels::new(120.0),
         call_stack_search_box_width: LogicalPixels::new(222.0),
+        session_box_width: LogicalPixels::new(200.0),
+        stack_frame_box_width: LogicalPixels::new(240.0),
         processes_mark_width: LogicalPixels::new(20.0),
         processes_name_width: LogicalPixels::new(160.0),
         processes_id_width: LogicalPixels::new(56.0),

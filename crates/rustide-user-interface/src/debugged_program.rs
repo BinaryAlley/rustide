@@ -33,6 +33,12 @@ pub struct DebuggedProgram {
 }
 
 impl DebuggedProgram {
+    /// Returns the number of the process in brackets and its file name, or the name alone until the debugger has told the number (DEBUGRUN-011).
+    pub fn process_label(&self) -> String {
+        let name = self.process_file_name();
+        self.process_id.map_or_else(|| name.clone(), |process_id| format!("[{process_id}] {name}"))
+    }
+
     /// Returns the file name of the process, or that of the file that was started until the debugger has told the process, in one line (PROCESSES-003).
     pub fn process_file_name(&self) -> String {
         let told = self.process_name.as_deref().filter(|name| !name.is_empty()).unwrap_or(&self.path);

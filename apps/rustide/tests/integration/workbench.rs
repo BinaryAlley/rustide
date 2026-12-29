@@ -133,6 +133,7 @@ const STATES: &[&str] = &[
     "shell.question",
     "shell.recentSolutions",
     "shell.redo-steps",
+    "shell.second-toolbar",
     "shell.status-bar",
     "shell.taskbar-button",
     "shell.toolbar",

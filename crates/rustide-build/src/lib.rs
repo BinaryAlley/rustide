@@ -61,6 +61,7 @@ mod restore_options;
 mod restore_service;
 mod restored_packages;
 mod session_arrangement;
+mod session_boxes;
 mod session_commands;
 mod shown_build;
 mod source_comparison;

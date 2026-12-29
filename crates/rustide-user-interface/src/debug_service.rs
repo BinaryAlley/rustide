@@ -292,6 +292,11 @@ impl DebugService {
         runs.into_iter().flatten().filter(|run| run.session.has_begun()).map(|run| run.name.clone()).collect()
     }
 
+    /// Returns the service of `app`, or `None` when nothing has needed it yet, for what is only drawn or read.
+    pub fn main(app: &App) -> Option<Entity<Self>> {
+        app.try_global::<MainDebug>().map(|main| main.0.clone())
+    }
+
     /// Returns the programs of the session in the order of their start; none without a session (DEBUGRUN-164).
     pub fn programs(&self) -> Vec<DebuggedProgram> {
         let begun = self.runs.iter().filter(|run| run.session.has_begun());

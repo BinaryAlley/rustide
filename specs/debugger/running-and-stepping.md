@@ -106,7 +106,7 @@ The stages are shared by the three specs of this folder.
 
 - **DEBUGRUN-011** (stage 3) — **A second row** holds Process, Thread and Stack Frame, each a label and a list that
   shows and changes the current one, and buttons that flag threads (observed). An entry reads "[16116] Shop.App.exe" or
-  "[32004] Main Thread" (observed).
+  "[32004] Main Thread" (observed). DEBUGRUN-168 says how they work.
 - **DEBUGRUN-012** (stage 1) — **The Continue button's list** has (observed): Continue; then the launch profiles,
   dimmed; then the project's debug properties and Configure Startup Projects.... The configuration and platform boxes
   are dimmed during a session (observed), and so are the startup item and Start Without Debugging (STARTBAR-006).
@@ -1051,6 +1051,20 @@ questions 17 to 23, question 6 of [breakpoints.md](breakpoints.md) and question 
   lower right (THEMEDARK-723). The tip of the arrow says that it is another program or thread. The first pause of a
   session, and the next pause in the same program and thread, have the ordinary look. While statements are not highlighted
   (OPTDEBUG-026) only the arrow differs. `debug.next-statement` has `isElsewhere`, true, for it.
+
+- **DEBUGRUN-168** (stage 3) — **The boxes Process, Thread and Stack Frame** stand on the second row of the toolbar (MAINWIN-052)
+  during a session, in this order (observed). They belong to the toolbar Debug (MENUBAR-054).
+  - **Process** has the current program, the number of its process in brackets before the file name. Its list has the debugged
+    programs in the order of their start (observed), with a check mark at the current one (decision). A choice does what
+    DEBUGRUN-153 says.
+  - **Stack Frame** has the method of the current call. Its list has the calls of the paused thread, the newest first, and a
+    choice does what DEBUGRUN-112 says (decision).
+  - **Thread** has the number of the paused thread, in brackets. Its list and the name of the thread come with the window
+    Threads; until then the box is in the not-implemented red (decision).
+  - While the current program runs, Thread and Stack Frame are empty and dimmed (observed). A list that is open then closes.
+  - `debug.process-list` and `debug.stack-frame-list` open the lists and close them again. The row is the state
+    `shell.second-toolbar`. An agent that may not be told of the current call (DEBUGRUN-117) gets no text for it.
+  - The buttons that flag threads, and the box for lifecycle events, are left out until there are threads to flag (decision).
 
 ### Settings and automation
 

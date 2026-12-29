@@ -12,7 +12,7 @@ use crate::{
     CommandDispatcher, DebugService, ErrorListService, OutputService, RecentSolutions, SolutionService, StateRegistry, TaskbarButton,
     menu_group::{menus_with_groups, visible_rows},
     status_bar::status_bar_state,
-    toolbar_group::toolbar_with_groups,
+    toolbar_group::{second_row_with_groups, toolbar_with_groups},
     toolbar_state,
 };
 
@@ -53,6 +53,12 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
         "shell.toolbar",
         "The main window's toolbar row: its buttons and separators in order, each button with its command, its tooltip and whether its command is implemented and enabled; a button whose drop-down part opens a menu also with that part's command, whether the menu is open and its rows.",
         Rc::new(|reader_app| toolbar_state(&toolbar_with_groups(reader_app), reader_app)),
+    )?;
+    StateRegistry::register(
+        app,
+        "shell.second-toolbar",
+        "The second row of the main window's toolbar, in the form of shell.toolbar; empty while there is no such row. During a debugging session it has the boxes with the current program, its thread and its call. The call is left out for an AI agent that may not use its file.",
+        Rc::new(|reader_app| toolbar_state(&second_row_with_groups(reader_app), reader_app)),
     )?;
     TaskbarButton::register_state(app)?;
     RecentSolutions::register_state(app)?;

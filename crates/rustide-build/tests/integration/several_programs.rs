@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use gpui::Modifiers;
 use rustide_build::BuildOptions;
 use rustide_commands::{CommandId, CommandOutcome};
 use rustide_debug_adapter::{
@@ -609,4 +610,125 @@ fn next_statement_when_another_program_is_shown_should_have_the_other_look() {
     assert!(are_paused && is_chosen && has_stepped, "{}", several.debugging.shell.state(NEXT_STATEMENT));
     assert_eq!((first, chosen), ((None, [1, 0]), (Some(json!(true)), [0, 1])));
     assert_eq!(stepped, None);
+}
+
+/// The second row of the toolbar.
+const SECOND_ROW: &str = "shell.second-toolbar";
+
+/// Returns the field `field` of the boxes Process, Thread and Stack Frame, or nothing while they are not there.
+fn boxes(shell: &BuildShell, field: &str) -> Vec<Value> {
+    shell.state(SECOND_ROW).as_array().into_iter().flatten().map(|item| item.get(field).cloned().unwrap_or_default()).collect()
+}
+
+/// Covers DEBUGRUN-011, DEBUGRUN-168 and MAINWIN-052: the second row is there during a session alone. While the programs run it names the current one, and
+/// Thread and Stack Frame are empty and disabled.
+#[test]
+fn second_toolbar_row_when_the_programs_run_should_name_the_current_one_alone() {
+    // Arrange
+    let without_a_session = SeveralPrograms::new().expect("the shell can be set up");
+
+    // Act
+    let (several, _alpha, _zeta) = SeveralPrograms::running().expect("both programs run");
+
+    // Assert
+    let shell = &several.debugging.shell;
+    assert_eq!(without_a_session.debugging.shell.state(SECOND_ROW), json!([]));
+    assert_eq!(boxes(shell, "label"), ["Process", "Thread", "Stack Frame"]);
+    let texts = boxes(shell, "text");
+    assert!(texts[0].as_str().is_some_and(|text| text.starts_with("[100] ")), "{texts:?}");
+    assert_eq!(texts[1..], [json!(""), json!("")]);
+    assert_eq!((boxes(shell, "isEnabled")[0].clone(), boxes(shell, "isEnabled")[2].clone()), (json!(true), json!(false)));
+    assert!(!failure(&shell.run("debug.stack-frame-list")).is_empty(), "there is no call to list");
+}
+
+/// Covers DEBUGRUN-168: with the programs paused, Stack Frame has the current call. Choosing Zeta changes all boxes to it.
+#[test]
+fn session_boxes_when_another_program_is_chosen_should_follow_it() {
+    // Arrange
+    let several = SeveralPrograms::new().expect("the shell can be set up");
+    for (adapter, name) in [(&several.debugging.fake_adapter, "Alpha.Main()"), (&several.zeta_adapter, "Zeta.Main()")] {
+        adapter.set_frames(vec![json!({"id": 1, "name": name, "line": 0, "column": 0})]);
+    }
+    several.begin(START).expect("the build succeeds");
+    let (alpha, _zeta) = several.next_programs().expect("both are debugged");
+    assert!(several.wait_for(["running", "running"]), "{}", several.debugging.look());
+    let shell = &several.debugging.shell;
+    let has_call = |name: &str| shell.wait_until(|waiting| boxes(waiting, "text").last() == Some(&json!(name)));
+
+    // Act
+    alpha.pause("breakpoint");
+    let shows_alpha = has_call("Alpha.Main()");
+    let outcome = run(shell, CHOOSE_PROGRAM, &[("processId", "200")]);
+    let shows_zeta = has_call("Zeta.Main()");
+
+    // Assert
+    assert_eq!((shows_alpha, outcome, shows_zeta), (true, CommandOutcome::Completed, true), "{}", shell.state(SECOND_ROW));
+    let texts = boxes(shell, "text");
+    assert!(texts[0].as_str().is_some_and(|text| text.starts_with("[200] ")), "{texts:?}");
+    assert_eq!(boxes(shell, "isEnabled")[2], json!(true));
+}
+
+/// Covers DEBUGRUN-168: the list of the box Process opens and closes with its command and lists the programs; a click on the second makes it the current one.
+#[test]
+fn process_list_when_its_second_row_is_clicked_should_make_that_program_the_current_one() {
+    // Arrange
+    let (mut several, _alpha, _zeta) = SeveralPrograms::running().expect("both programs run");
+    let mut window = several.debugging.shell.open_window();
+    let is_open = |several: &SeveralPrograms| boxes(&several.debugging.shell, "isOpen")[0].clone();
+
+    // Act
+    several.debugging.shell.run("debug.process-list");
+    let opened = is_open(&several);
+    several.debugging.shell.run("debug.process-list");
+    let closed = is_open(&several);
+    several.debugging.shell.run("debug.process-list");
+    window.run_until_parked();
+    let row = window.debug_bounds("menu-choice-1").expect("the row of Zeta is drawn");
+    window.simulate_click(row.center(), Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!((opened, closed, is_open(&several)), (json!(true), json!(false), json!(false)));
+    assert_eq!(several.current(), json!(200));
+    assert!(window.debug_bounds("second-toolbar-row").is_some(), "the second row is not drawn");
+}
+
+/// Covers DEBUGRUN-168: an open list of calls closes when the program runs on, and does not open by itself at the next pause.
+#[test]
+fn stack_frame_list_when_the_program_runs_on_should_close_for_good() {
+    // Arrange
+    let (several, alpha, _zeta) = SeveralPrograms::running().expect("both programs run");
+    several.debugging.fake_adapter.set_frames(vec![json!({"id": 1, "name": "Alpha.Main()", "line": 0, "column": 0})]);
+    let shell = &several.debugging.shell;
+    let has_call = || shell.wait_until(|waiting| boxes(waiting, "text").last() == Some(&json!("Alpha.Main()")));
+    alpha.pause("breakpoint");
+    assert!(has_call(), "{}", shell.state(SECOND_ROW));
+
+    // Act
+    shell.run("debug.stack-frame-list");
+    let opened = boxes(shell, "isOpen")[2].clone();
+    shell.run(CONTINUE);
+    let runs = several.wait_for(["running", "running"]);
+    alpha.pause("breakpoint");
+    let is_paused_again = has_call();
+
+    // Assert
+    assert_eq!((opened, runs, is_paused_again), (json!(true), true, true));
+    assert_eq!(boxes(shell, "isOpen")[2], json!(false));
+}
+
+/// Covers MENUBAR-054 with DEBUGRUN-168: the boxes belong to the toolbar Debug and are hidden with it.
+#[test]
+fn second_toolbar_row_when_the_toolbar_debug_is_hidden_should_be_gone() {
+    // Arrange
+    let (several, _alpha, _zeta) = SeveralPrograms::running().expect("both programs run");
+    let shell = &several.debugging.shell;
+
+    // Act
+    shell.run("view.toolbar-debug");
+    let hidden = shell.state(SECOND_ROW);
+    shell.run("view.toolbar-debug");
+
+    // Assert
+    assert_eq!((hidden, boxes(shell, "label").len()), (json!([]), 3));
 }

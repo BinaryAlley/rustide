@@ -722,7 +722,7 @@ pub use tool_window_tabs::{ToolWindowTab, tool_window_tabs, tool_window_tabs_sta
 pub use tool_window_text::ToolWindowText;
 pub use toolbar::{DISABLED_ARROW_OPACITY, ToolbarButton, ToolbarButtonBounds, ToolbarItem, tool_window_toolbar, toolbar_separator, toolbar_state};
 pub use toolbar_drop_down_box::ToolbarDropDownBox;
-pub use toolbar_group::{ToolbarGroup, ToolbarItemsReader, register_toolbar_group};
+pub use toolbar_group::{ToolbarGroup, ToolbarItemsReader, register_second_row_group, register_toolbar_group};
 pub use toolbar_search_box::ToolbarSearchBox;
 pub use tooltip_memory::TooltipMemory;
 pub use tooltip_view::{TooltipShape, TooltipView};

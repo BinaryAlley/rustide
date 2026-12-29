@@ -16,6 +16,7 @@ use crate::{
         continue_command, restart_command, start_command, step_into_command, step_out_command, step_over_command, stop_debugging_command,
     },
     program_commands::{register_commands_for_all, register_program_commands},
+    session_boxes::BOXES_GROUP,
     start_service::{StartKind, StartService},
 };
 
@@ -70,8 +71,8 @@ const TOOLBAR_GROUPS: [(&str, u32, &[SessionControl]); 3] = [
 /// Shows and hides the toolbar with the controls of a session (MENUBAR-054).
 const DEBUG_TOOLBAR: Command = Command::new(CommandId::new("view.toolbar-debug"), "Debug");
 
-/// The groups of [`TOOLBAR_GROUPS`].
-const DEBUG_TOOLBAR_GROUPS: &[&str] = &["build.session", "build.session-steps", "build.session-threads"];
+/// The groups of [`TOOLBAR_GROUPS`], and the boxes on the second row.
+const DEBUG_TOOLBAR_GROUPS: &[&str] = &["build.session", "build.session-steps", "build.session-threads", BOXES_GROUP];
 
 /// Returns whether the program is paused in `phase`.
 const fn is_paused(phase: DebugPhase) -> bool {
