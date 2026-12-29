@@ -64,6 +64,8 @@ project, 2026-12-19).
 - **SOLSTATE-011** (stage 2) — **The expressions of the Watch windows are in `watches.json`** (decision, 2026-12-29), each with its window, as
   [../debugger/variables.md](../debugger/variables.md) says (VARIABLES-090, VARIABLES-119, VARIABLES-129). They are written after each change. An entry that makes no sense and what is
   beyond the limits is left out, and the rest comes back.
+- **SOLSTATE-012** (stage 1) — **What was chosen in the NuGet windows is in `packages.json`** (decision, 2026-12-29): the source, and whether versions
+  before a release count, as [../packages/nuget-window.md](../packages/nuget-window.md) says (NUGET-007). All NuGet windows of a solution share it.
 
 ### Open documents
 

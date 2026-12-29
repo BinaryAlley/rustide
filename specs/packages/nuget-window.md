@@ -147,6 +147,41 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   agent without Ask Package Sources. An agent cannot accept a license.
 - **NUGET-044** (stage 1) — Account names, passwords and addresses with them in a source never appear in state, output
   or logs (AGENTS.md rule 56).
+- **NUGET-070** (stage 1) — **What the window lists, in detail** (decision, 2026-12-29):
+  - **Asking after typing.** Installed and Updates follow the search text at once, by the names of the packages. On Browse the sources are asked when
+    the text has not changed for 300 milliseconds. The last 20 texts that were asked for are the earlier searches of the window.
+  - **Several sources.** The results stand in the order of the sources, and within a source in its order; a package stands where it was found first. What the
+    source with the highest version does not say, such as the downloads, comes from the others.
+  - **Updates** has the top-level packages with a newer version, except those that the SDK brings (NUGET-036). A version before a release counts only
+    with Include prerelease.
+  - **The first version chosen** is the installed one on Installed, and the latest one on Browse and Updates. A version can be chosen that is not
+    in the list, as long as it is one plain version.
+  - **Nothing is selected** after another page was chosen. A package that is selected stays so when the list of its page changes.
+  - **What nobody needs any more is cancelled**: a search when its text, the source or Include prerelease changes; the details when another package or version is
+    selected; pictures that are out of view; everything when the tab closes.
+  - **A host that says nothing** for 60 seconds, although it was asked, counts as hanging: it is ended, and NUGET-046 holds as when it stops by itself.
+  - **The project**: when it is read again, as after a restore, the installed packages are listed again and their news is asked for again. The tab closes when
+    the solution closes or no longer has the project, also under its old name.
+- **NUGET-071** (stage 1) — **Commands** (decision, 2026-12-29). They act on the NuGet window that was in front last, except for the first, which takes the
+  path of a project. *Sources* means that an agent needs Ask Package Sources, *Changes* that it needs Run Programs as well.
+
+  | Command | Does | Needs |
+  |---|---|---|
+  | `packages.manage` | opens the window of a project | none |
+  | `packages.show-page` | shows Browse, Installed or Updates | Sources for Browse |
+  | `packages.search`, `packages.include-prerelease`, `packages.choose-source`, `packages.refresh`, `packages.load-more` | as they say | Sources |
+  | `packages.show-rows` | says which rows are in view, whose pictures are then loaded | none |
+  | `packages.toggle-group`, `packages.toggle-options` | folds and unfolds | none |
+  | `packages.select-package` | selects a package | Sources, unless the package is installed |
+  | `packages.choose-version` | chooses a version of the selected package | Sources |
+  | `packages.show-details` | shows the README, the details or the text of the license | none |
+  | `packages.check-update`, `packages.check-all-updates` | check boxes of Updates | Sources |
+  | `packages.install`, `packages.update`, `packages.uninstall`, `packages.update-checked` | change packages (NUGET-030) | Changes |
+
+- **NUGET-072** (stage 1) — **What an agent without Ask Package Sources gets** (decision, 2026-12-29): the project, the page, the sources and all installed
+  packages, whatever a person has searched for. Of the selected package it gets the name and what this computer knows, if it is installed and was selected on
+  Installed. Everything else is replaced by the sentence that names the permission. Its commands ask only this computer. When a person goes on in the
+  window, the sources are asked for them.
 
 ### How it works
 
