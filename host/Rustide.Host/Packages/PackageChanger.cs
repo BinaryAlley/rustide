@@ -48,6 +48,7 @@ internal static class PackageChanger
             KeepCentralVersions(request.Changes, wanted, project);
             Apply(request.Changes, wanted, project);
             ApplyToOthers(request, wanted, plan, project);
+            ApplyOtherChanges(request.OtherProjects ?? [], plan, project);
             // The restore afterwards looks for configuration files from the project on, so this does too.
             output.Configuration = PackageConfiguration.Load(Path.GetDirectoryName(request.ProjectPath)!);
             sources = RestoreSources.Follow(output.Configuration, project.RestoreMetadata, File.GetLastWriteTimeUtc(planPath), cancellationToken);
@@ -204,6 +205,20 @@ internal static class PackageChanger
                 {
                     PackageSpecOperations.AddOrUpdateDependency(other, package);
                 }
+            }
+        }
+    }
+
+    // What the same change does to the projects that this one builds on (NUGET-069). The notes of this project hold all of those, and any other has no part in it.
+    private static void ApplyOtherChanges(IReadOnlyList<OtherProjectChange> others, DependencyGraphSpec plan, PackageSpec project)
+    {
+        foreach (OtherProjectChange change in others)
+        {
+            foreach (PackageSpec other in plan.Projects.Where(other => other != project && ProjectNotes.IsAbout(other, change.ProjectPath)))
+            {
+                Dictionary<string, NuGetVersion> wanted = VersionsOf(change.Changes);
+                KeepCentralVersions(change.Changes, wanted, other);
+                Apply(change.Changes, wanted, other);
             }
         }
     }

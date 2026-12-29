@@ -107,6 +107,7 @@ impl PlannedChange {
             restore_folder: self.restore_folder,
             changes: self.changes,
             central_project_paths,
+            other_projects: Vec::new(),
             maximum_pending_batch_count: MOST_PENDING_BATCHES,
         })
     }

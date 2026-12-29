@@ -15,6 +15,10 @@ namespace Rustide.Host.Protocol;
 /// The absolute paths of the other projects whose versions are in the same central file, so that an update reaches them too (NUGET-069), at most
 /// <see cref="PackageMessageLimits.CentralProjectCount"/>, or <see langword="null"/>, which is not written, when there are none.
 /// </param>
+/// <param name="OtherProjects">
+/// The changes that the same change of the solution makes to other projects, which count as made when this one builds on them (NUGET-069), at most
+/// <see cref="PackageMessageLimits.CentralProjectCount"/> projects, or <see langword="null"/>, which is not written, when there are none.
+/// </param>
 internal sealed record PreparePackageChangeRequest(
     ulong RequestId,
     string Folder,
@@ -22,4 +26,5 @@ internal sealed record PreparePackageChangeRequest(
     string RestoreFolder,
     IReadOnlyList<PackageChange> Changes,
     uint MaximumPendingBatchCount,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? CentralProjectPaths = null) : IMessageToHost;
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? CentralProjectPaths = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OtherProjectChange>? OtherProjects = null) : IMessageToHost;

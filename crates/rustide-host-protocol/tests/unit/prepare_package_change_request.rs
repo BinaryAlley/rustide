@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use proptest::{collection, prelude::*};
 use serde_json::{Map, Value};
 
-use crate::{PackageChange, PackageIdentity, PreparePackageChangeRequest, RequestId};
+use crate::{OtherProjectChange, PackageChange, PackageIdentity, PreparePackageChangeRequest, RequestId};
 
 /// The fields that must be there and hold a value.
 const REQUIRED_FIELDS: &[&str] = &["requestId", "folder", "projectPath", "restoreFolder", "changes", "maximumPendingBatchCount"];
@@ -20,6 +20,7 @@ fn examples() -> Vec<(PreparePackageChangeRequest, &'static str)> {
         changes: vec![PackageChange::Uninstall { package_name: "Pond".to_owned() }],
         maximum_pending_batch_count: NonZeroU32::MIN,
         central_project_paths: vec!["C:/Lake/Lake.csproj".to_owned()],
+        other_projects: Vec::new(),
     };
     let central_json = concat!(
         r#"{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","#,
@@ -38,6 +39,7 @@ fn examples() -> Vec<(PreparePackageChangeRequest, &'static str)> {
             ],
             maximum_pending_batch_count: NonZeroU32::MIN,
             central_project_paths: Vec::new(),
+            other_projects: Vec::new(),
         },
         concat!(
             r#"{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","changes":["#,
@@ -45,7 +47,20 @@ fn examples() -> Vec<(PreparePackageChangeRequest, &'static str)> {
             r#"{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1}"#,
         ),
     );
-    vec![several, (central, central_json)]
+    let of_solution = PreparePackageChangeRequest {
+        central_project_paths: Vec::new(),
+        other_projects: vec![OtherProjectChange {
+            project_path: "C:/Lake/Lake.csproj".to_owned(),
+            changes: vec![PackageChange::Uninstall { package_name: "Pond".to_owned() }],
+        }],
+        ..central.clone()
+    };
+    let of_solution_json = concat!(
+        r#"{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","#,
+        r#""changes":[{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1,"#,
+        r#""otherProjects":[{"projectPath":"C:/Lake/Lake.csproj","changes":[{"kind":"uninstall","packageName":"Pond"}]}]}"#,
+    );
+    vec![several, (central, central_json), (of_solution, of_solution_json)]
 }
 
 /// Returns a strategy for values with any texts and numbers.
@@ -55,8 +70,11 @@ fn any_value() -> impl Strategy<Value = PreparePackageChangeRequest> {
         ("\\PC{0,32}", "\\PC{0,16}").prop_map(|(name, version)| PackageChange::Update { package: PackageIdentity { name, version } }),
         "\\PC{0,32}".prop_map(|package_name| PackageChange::Uninstall { package_name }),
     ];
-    (0..=u64::MAX, "\\PC{0,32}", "\\PC{0,32}", "\\PC{0,32}", collection::vec(change, 0..=4), any::<NonZeroU32>(), collection::vec("\\PC{0,32}", 0..=2))
-        .prop_map(|(request_id, folder, project_path, restore_folder, changes, maximum_pending_batch_count, central_project_paths)| {
+    let changes = collection::vec(change, 0..=4);
+    let other = ("\\PC{0,32}", changes.clone()).prop_map(|(project_path, changes)| OtherProjectChange { project_path, changes });
+    let others = (collection::vec("\\PC{0,32}", 0..=2), collection::vec(other, 0..=2));
+    (0..=u64::MAX, "\\PC{0,32}", "\\PC{0,32}", "\\PC{0,32}", changes, any::<NonZeroU32>(), others).prop_map(
+        |(request_id, folder, project_path, restore_folder, changes, maximum_pending_batch_count, (central_project_paths, other_projects))| {
             PreparePackageChangeRequest {
                 request_id: RequestId::new(request_id),
                 folder,
@@ -65,8 +83,10 @@ fn any_value() -> impl Strategy<Value = PreparePackageChangeRequest> {
                 changes,
                 maximum_pending_batch_count,
                 central_project_paths,
+                other_projects,
             }
-        })
+        },
+    )
 }
 
 /// Covers NUGET-053 and NUGET-063: the fields in their order, and a field that may be `null` is always there.

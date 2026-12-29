@@ -28,8 +28,21 @@ pub struct PreparePackageChangeRequest {
     /// [`crate::PackageMessageLimits::CENTRAL_PROJECT_COUNT`]. It is not written when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub central_project_paths: Vec<String>,
+    /// The changes that the same change of the solution makes to other projects, which count as made when this one builds on them (NUGET-069), at most
+    /// [`crate::PackageMessageLimits::CENTRAL_PROJECT_COUNT`] projects. It is not written when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_projects: Vec<OtherProjectChange>,
 }
 
+/// What the same change of the solution does to another project.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OtherProjectChange {
+    /// The absolute path of its project file.
+    pub project_path: String,
+    /// What changes there, with the rules of [`PreparePackageChangeRequest::changes`].
+    pub changes: Vec<PackageChange>,
+}
 /// What happens to one package of a project.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]

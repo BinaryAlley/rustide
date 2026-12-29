@@ -72,6 +72,12 @@ internal static class PackageRequestCheck
                 {
                     CheckPath("centralProjectPaths", path ?? throw new InvalidMessageException("the field `centralProjectPaths` holds a null"));
                 }
+                CheckCount("otherProjects", request.OtherProjects?.Count ?? 0, PackageMessageLimits.CentralProjectCount);
+                foreach (OtherProjectChange? other in request.OtherProjects ?? [])
+                {
+                    CheckPath("otherProjects", other?.ProjectPath ?? throw new InvalidMessageException("the field `otherProjects` holds a null"));
+                    CheckChanges(other.Changes);
+                }
                 break;
         }
     }

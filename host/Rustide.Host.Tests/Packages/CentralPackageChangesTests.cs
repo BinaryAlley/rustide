@@ -52,6 +52,19 @@ public sealed class CentralPackageChangesTests(CentralPackageChangesTests.Centra
         Assert.Equal("failed", report.Answer.Failure);
     }
 
+    /// <summary>Covers NUGET-069 and NUGET-098: what the same change does to a project below counts as made, and a project that is not below changes nothing.</summary>
+    [Fact]
+    public async Task Update_WhenAProjectBelowChangesToo_ShouldBeTriedOutWithBothChanges()
+    {
+        // Act
+        PackageChangeReport together = await projects.ChangeWithAsync("AboveOwn", "Own", "River", "1.0.0");
+        PackageChangeReport unrelated = await projects.ChangeWithAsync("AboveOwn", "Bare", "River", "1.0.0");
+
+        // Assert
+        Assert.Equal(["River 1.2.0>1.0.0 net11.0"], together.Effects);
+        Assert.Equal("failed", unrelated.Answer.Failure);
+    }
+
     /// <summary>Projects under one central file, which has River 1.2.0 and Pond 1.0.0, restored once for all tests.</summary>
     public sealed class CentralProjects : IAsyncLifetime
     {
@@ -104,6 +117,20 @@ public sealed class CentralPackageChangesTests(CentralPackageChangesTests.Centra
             {
                 request.Fields["centralProjectPaths"] = JsonSerializer.SerializeToNode(others.Select(PathOf)) as JsonArray;
             }
+            return await AskAsync(request);
+        }
+
+        /// <summary>Tries an update of a package out on a project, which another project gets in the same change.</summary>
+        internal async Task<PackageChangeReport> ChangeWithAsync(string project, string other, string package, string version)
+        {
+            PackageRequest request = PackageRequest.Change(PathOf(project), _places.Solution.PathOf($"{project}/obj"), [$"update {package}/{version}"]);
+            JsonObject change = new() { ["kind"] = "update", ["package"] = new JsonObject { ["name"] = package, ["version"] = version } };
+            request.Fields["otherProjects"] = new JsonArray(new JsonObject { ["projectPath"] = PathOf(other), ["changes"] = new JsonArray(change) });
+            return await AskAsync(request);
+        }
+
+        private async Task<PackageChangeReport> AskAsync(PackageRequest request)
+        {
             IReadOnlyList<string> before = FolderContents.Describe(_places.Folder);
             using PackagesProgram program = await PackagesProgram.StartAsync(_places);
             PackageChangeReport report = await program.ChangeAsync(request);

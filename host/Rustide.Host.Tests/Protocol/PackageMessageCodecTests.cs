@@ -40,6 +40,9 @@ public sealed class PackageMessageCodecTests
     private const string PrepareCentral =
         """{"type":"preparePackageChangeRequest","body":{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","changes":[{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1,"centralProjectPaths":["C:/Lake/Lake.csproj"]}}""";
 
+    private const string PrepareWithOthers =
+        """{"type":"preparePackageChangeRequest","body":{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","changes":[{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1,"otherProjects":[{"projectPath":"C:/Lake/Lake.csproj","changes":[{"kind":"uninstall","packageName":"Pond"}]}]}}""";
+
     private static readonly PackageIdentity RiverPackage = new("River", "1.2.0");
 
     private static IEnumerable<(string Line, IMessageToHost Message)> Requests =>
@@ -56,6 +59,8 @@ public sealed class PackageMessageCodecTests
         (Prepare, new PreparePackageChangeRequest(
             3, "C:/Water", "C:/Water/Water.csproj", "C:/Water/obj", [new PackageChange.Install(RiverPackage), new PackageChange.Update(new("Lake", "2.0.0")), new PackageChange.Uninstall("Pond")], 1)),
         (PrepareCentral, new PreparePackageChangeRequest(3, "C:/Water", "C:/Water/Water.csproj", "C:/Water/obj", [new PackageChange.Uninstall("Pond")], 1, ["C:/Lake/Lake.csproj"])),
+        (PrepareWithOthers, new PreparePackageChangeRequest(
+            3, "C:/Water", "C:/Water/Water.csproj", "C:/Water/obj", [new PackageChange.Uninstall("Pond")], 1, null, [new("C:/Lake/Lake.csproj", [new PackageChange.Uninstall("Pond")])])),
     ];
 
     private static IEnumerable<(IMessageFromHost Message, string Type, string Outcome)> Responses =>
