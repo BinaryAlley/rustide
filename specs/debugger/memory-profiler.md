@@ -108,9 +108,9 @@ Each stage is useful by itself.
 - **MEMPROF-003** (stage 1) — **Its areas** (picture P22): at the left, over the whole height, the trail (MEMPROF-060); right of it, from top
   to bottom, a row of buttons with the views of the present subject, of which the chosen one is highlighted; one line of
   text that says what the view shows; a row with a filter box and Clear; and the view. The trail is about a quarter of the
-  width (picture P22) and a splitter changes that (decision). The left area lists the snapshots (MEMPROF-030), which stand
-  for the session at the top of the trail; below them is the trail, which has at most half of the height and scrolls
-  (decision).
+  width (picture P22) and a splitter changes that (decision). From stage 3 on the first block of the trail stands for the
+  session and leads to its page (MEMPROF-017), which has the snapshots; they are no longer a list at the side (decision,
+  2026-12-29).
 - **MEMPROF-004** (stage 1) — **Three ways to open it** (decision): Debug > Memory Profiler (`debug.memory-profiler`); Take Snapshot
   and the numbers of a snapshot in Diagnostic Tools, which open this document on that snapshot; from stage 2 on, opening
   a snapshot file as any other file. Without a session it says so and offers the programs of MEMPROF-011. The command
@@ -166,6 +166,35 @@ Each stage is useful by itself.
 - **MEMPROF-016** (stage 3) — **An executable file that is not a project** can be started in the same way, by its path, arguments, working
   folder and environment (documented P17).
 
+### The page of the session
+
+- **MEMPROF-017** (stage 3) — **The page of the session** (decision of the operator, 2026-12-29) is what a session begins with. It has the
+  whole room right of the trail, from top to bottom: the findings (MEMPROF-027) in one line; the graph (MEMPROF-021) over the
+  whole width with its legend at the right; the strip with the whole time (MEMPROF-018); the heading "Memory Snapshots" with
+  the box Show Unmanaged Memory; the snapshots as tiles (MEMPROF-019); and "Snapshot Comparison" (MEMPROF-046). The first
+  block of the trail, with the name and number of the program, is always there and leads to the page from every view
+  (`memory-profiler.show-session`). The blocks below it stay while the page is shown. Back and Forward go through the page
+  like through any view once a snapshot was opened. When what is shown goes away, because its snapshot is deleted, the page
+  is shown if there is no earlier view that is left. A session with a snapshot from a file and without a program has no
+  graph, and says so in its place (decisions).
+- **MEMPROF-018** (stage 3) — **The part of the time in view** (decision). Below the graph stand its ruler and a strip with the memory
+  of the whole time in small. A frame in the strip shows which part the graph has. Dragging the frame moves it, pulling at one
+  of its two ends makes the part longer or shorter, and a click beside it brings that time into the middle. In the graph
+  itself the wheel makes the part shorter or longer around the time below the pointer, and dragging moves it to earlier or
+  later. While the program runs the graph follows it, as DIAGTOOLS-026 describes; whoever moves away from the end stops
+  that, and Follow (`memory-profiler.follow-graph`), or bringing the end into view again, goes on with it. Show Whole Time
+  (`memory-profiler.show-whole-time`) shows everything. After the end of the program all of this still works.
+- **MEMPROF-019** (stage 3) — **The tiles** (decision) of MEMPROF-030 stand side by side in the order of time and go on in a new line
+  when the width is used up. Each snapshot has a color of its own, one of eight in turn, that its tile, its line in the graph
+  and its row in the comparison share. The mark of each of the three sizes has the color of its piece in the upright bar,
+  which stands at the right of the tile, as high as the snapshot is in proportion to the largest. Left and Right go to the tile
+  before and behind, Up and Down to the one above and below, or where there is none to the one before and behind.
+- **MEMPROF-029** (stage 3) — **Hours of data** (AGENTS.md rules 24 and 46). The graph keeps a fixed number of points at most, and older
+  ones closer together become one with their smallest and largest value. It draws at most as many points as it has columns of
+  pixels. What a frame costs does not depend on how long the program has run (decision). Numbers of the program are checked as
+  MEMPROF-124 says: a size above 2^50 bytes, a time before the last one and an end of a collection that never began are left
+  out, and a stretch without numbers is a gap and no line.
+
 ### While the program runs
 
 - **MEMPROF-020** (stage 1) — **The bar of the session** (picture P1) holds the name and number of the program at the left and the buttons at
@@ -173,18 +202,23 @@ Each stage is useful by itself.
   shows only for a program that Rustide attached to (documented P16), and the program runs on. End Program asks first, as it can lose
   data (documented P16 for the warning, decision for the question).
 - **MEMPROF-021** (stage 3) — **The graph** (pictures P1, P16, P23) draws the memory over the time as areas on top of each other, from below:
-  large objects, pinned objects, generation 2, generation 1, generation 0, and what is not managed, with a line over the
-  sum. It uses the time line, ruler, scale and following of Diagnostic Tools (DIAGTOOLS-020 to DIAGTOOLS-028; decision, AGENTS.md rule 58).
+  large and pinned objects as one, generation 2, generation 1, generation 0, what was allocated since the last collection
+  (MEMPROF-023), and what is not managed, with a line over the sum. A small upright mark below the areas stands for each
+  collection and is as wide as it took, but at least one pixel. An upright line with the label "Now" is at the end while the
+  program runs (decision, 2026-12-29). It uses the time line, ruler, scale and following of Diagnostic Tools (DIAGTOOLS-020 to
+  DIAGTOOLS-028; decision, AGENTS.md rule 58).
 - **MEMPROF-022** (stage 3) — **The legend** at the right of it (picture P1) names each area with its mark and its present size. With the
   pointer over the graph it shows the sizes at that moment (documented P16: by a click). Unmanaged memory has a box that takes it out of the graph
   (documented P16).
 - **MEMPROF-023** (stage 3) — **What the numbers are** (decision). The runtime tells the sizes of the parts of the heap only at the end of a
   collection (N2). Between two collections the areas therefore stay level, and what was allocated since is a lighter
-  area of its own on top, worked out from the runtime's counters. Unmanaged memory is the private bytes
+  area of its own on top, worked out from the runtime's counters, which it sends once a second. Until the first collection
+  after Rustide has connected, the sizes of the parts are those that the counters tell too. Unmanaged memory is the private bytes
   (DIAGTOOLS-112) less the heap; it is an estimate, and its description says so. Frozen objects are not in these numbers (N2) and show in
   snapshots only.
 - **MEMPROF-024** (stage 3) — **Collect Garbage** makes the program run a full collection of all generations, during which it stands still
-  (documented P16, N4). The graph marks it like any other collection.
+  (documented P16, N4). The graph marks it like any other collection. The button (`memory-profiler.collect-garbage`) is dimmed when
+  Take Snapshot is, and until the collection has ended. When the runtime does not answer within 30 seconds, the page says so (decision).
 - **MEMPROF-025** (stage 3) — **A snapshot in the graph** is an upright line over its whole height with a small label with its name at the
   top (picture P16). A click on the label selects the snapshot in the list, a double-click opens it (decision).
 - **MEMPROF-026** (stage 3) — **Snapshot on Condition** opens a small dialog (picture P23, documented P16) with a check box and a number for
@@ -248,8 +282,13 @@ Each stage is useful by itself.
 
 ### Comparing two snapshots
 
-- **MEMPROF-040** (stage 1) — **Choosing them**: with two boxes checked, a row below the list names both, with bars for their sizes, and has Compare and
-  Clear (picture P2). The older one is always what the newer one is compared with, whichever was checked first (documented P15). A
+- **MEMPROF-046** (stage 3) — **"Snapshot Comparison" on the page of the session** (decision, 2026-12-29) has a row for each chosen
+  snapshot (MEMPROF-040) with its color, its name and a long bar: for the older one what survived and what is dead in the
+  newer one, for the newer one what survived and what is new, each with its size in bytes. All bars have the same scale.
+  While it is not known which objects survived, the bar shows only the size of the snapshot, and a line says why. With none
+  chosen the part says how to choose, and with one that another is needed.
+- **MEMPROF-040** (stage 1) — **Choosing them**: with two boxes checked, a part below the tiles names both, with bars for their sizes, and has Compare and
+  Clear (picture P2; from stage 3 on as MEMPROF-046 says). The older one is always what the newer one is compared with, whichever was checked first (documented P15). A
   third checked box takes the place of the one that was checked first (decision).
 - **MEMPROF-041** (stage 1) — **Comparing by type** (documented P15 for snapshots of different sessions): a table with Type, Objects before, Objects after, Objects difference,
   Bytes before, Bytes after, Bytes difference, and a first row for all together. Sorted by the difference in bytes, the largest growth on
@@ -677,7 +716,8 @@ Each stage is useful by itself.
   | objects of a type, sorted | 0.1 s | 0.5 s | 2 s |
 
 - **MEMPROF-132** (stage 3) — **What following costs the program** is measured before MEMPROF-044 or the samples are on at
-  first (decision). Without them, and while no snapshot is taken, the program sends only the few events of its collections.
+  first (decision). Without them, and while no snapshot is taken, the program sends only the few events of its collections
+  and once a second its counters, about 25 small events.
 
 ### Automation
 
@@ -691,11 +731,21 @@ Each stage is useful by itself.
   `memory-profiler.take-snapshot` takes the argument `program`: with `debugged` it is about the program that is debugged,
   whose document it opens and brings to the front, and that is how Diagnostic Tools runs it. Without the argument it is
   about the document that was in front last. When there can be no snapshot, no document opens (decision).
+  From stage 3 on there are for the page of the session (decision, 2026-12-29): `memory-profiler.show-session`,
+  `memory-profiler.zoom-in-graph` and `memory-profiler.zoom-out-graph`, with a time around which they do it,
+  `memory-profiler.show-stretch` with `start` and `end`, `memory-profiler.follow-graph`,
+  `memory-profiler.show-whole-time`, `memory-profiler.point-in-graph` with a time, for which the legend then has the sizes,
+  `memory-profiler.toggle-unmanaged-memory`, `memory-profiler.collect-garbage`, `memory-profiler.end-program`,
+  `memory-profiler.snapshot-on-condition`, `memory-profiler.start-condition` and `memory-profiler.stop-condition`. Times
+  are milliseconds since the session began.
 - **MEMPROF-141** (stage 1) — **State** (decision): the session, the snapshots with their progress and why one failed, the
   comparison, the subject and its view, and the rows of the present table in parts
   ([../shell/reading-long-state.md](../shell/reading-long-state.md)). Paths are told as lists of type, field and address
   with the root at the end, so that an agent can find a leak without a picture. They are the rows while What Holds It is
   shown, those of the shared stretch first, each with the name by which the commands call it (decision).
+  The page of the session has a state of its own in parts, `memory-profiler.graph` (decision, 2026-12-29): the stretch in
+  view, the present sizes and those at the pointer, the findings, the condition, and the sizes over the time, one row for a point
+  of the graph as it is drawn, so that an agent gets as many as the picture has and not all that were measured.
 - **MEMPROF-142** (stage 1) — **What an agent does with a program** (DIAGTOOLS-147, DEBUGRUN-073; decision, 2026-12-25) needs
   **Run Programs**: to attach, start, detach, collect, take or cancel a snapshot, set a condition and end a program.
   Deleting a snapshot, closing a document whose snapshots go with it, and replacing a file need **Delete Files**. The
@@ -731,7 +781,7 @@ Each stage is useful by itself.
   | Commands | For an agent |
   |---|---|
   | `debug.memory-profiler`, `memory-profiler.refresh-programs`, `memory-profiler.move-splitter`, the commands for columns (MEMPROF-007) | harmless: they give away nothing |
-  | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot` | Run Programs |
+  | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot`, `memory-profiler.collect-garbage`, `memory-profiler.start-condition`, `memory-profiler.stop-condition`, `memory-profiler.end-program` and the answer "End Program" to its question | Run Programs |
   | `memory-profiler.delete-snapshot`; the answer "Delete" to its question; the answer that closes a document with its snapshots | Delete Files; before exiting also Exit Rustide |
   | `memory-profiler.work-out-retained-sizes` | not possible, user only |
   | every other command of the feature: what shows, searches, filters, sorts, selects, chooses, compares or renames | Read Program Output, because what comes of it tells what there is |
@@ -773,6 +823,8 @@ tables and tool windows. Taken from pictures, as proportions only:
 
 ## Edge cases
 
+- **The runtime does not answer the graph**, or the program is no longer heard from: the graph shows what the operating system tells,
+  which is the private bytes as one area, and a line says that the parts of the heap are not known (decision).
 - **The program ends while it tells its objects**: the snapshot is incomplete (MEMPROF-036), and the session ends as in
   MEMPROF-028.
 - **The program gets no memory for the events**: some are lost even when it waits (N1); the same.
