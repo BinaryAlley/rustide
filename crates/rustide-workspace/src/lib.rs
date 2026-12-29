@@ -267,7 +267,7 @@ pub use copy_condition::CopyCondition;
 pub use copy_disk_state::CopyDiskState;
 pub use copy_id::CopyId;
 pub use created_item::CreatedItem;
-pub use debug_session::{DebugSession, HELD_OUTPUT_PATIENCE, KNOWN_MODULE_LIMIT, LISTED_FRAME_LIMIT, STANDSTILL_LOOK_INTERVAL};
+pub use debug_session::{DebugSession, HELD_OUTPUT_PATIENCE, KNOWN_MODULE_LIMIT, LISTED_FRAME_LIMIT, LISTED_THREAD_LIMIT, STANDSTILL_LOOK_INTERVAL};
 pub use debug_session_end::DebugSessionEnd;
 pub use debug_session_event::{BreakpointPart, DebugSessionEvent};
 pub use debug_session_state::DebugSessionState;

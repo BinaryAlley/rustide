@@ -18,7 +18,7 @@ use rustide_user_interface::{
 use crate::{
     configuration_service::{ActiveToolbarList, ConfigurationService, ToolbarListKind, ToolbarListRow},
     debug_commands::{CLOSE_CONFIGURATION_LIST, CLOSE_LINKED_BROWSERS_LIST, CLOSE_PLATFORM_LIST, CLOSE_START_LIST, CLOSE_STARTUP_ITEM_LIST},
-    session_boxes::{CLOSE_FRAME_LIST, CLOSE_PROCESS_LIST},
+    session_boxes::{CLOSE_FRAME_LIST, CLOSE_PROCESS_LIST, CLOSE_THREAD_LIST},
 };
 
 /// The overlay's identifier among the main window's overlays.
@@ -113,6 +113,7 @@ impl DebugToolbarOverlay {
             ToolbarListKind::Start => CLOSE_START_LIST,
             ToolbarListKind::LinkedBrowsers => CLOSE_LINKED_BROWSERS_LIST,
             ToolbarListKind::Process => CLOSE_PROCESS_LIST,
+            ToolbarListKind::Thread => CLOSE_THREAD_LIST,
             ToolbarListKind::Frame => CLOSE_FRAME_LIST,
         }
     }
@@ -265,7 +266,7 @@ impl DebugToolbarOverlay {
     /// Returns the rendered list at the list's place, with its backdrop.
     fn render_list(&mut self, list: &ActiveToolbarList, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> AnyElement {
         let place = list.anchor.map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left() + px(1.0), bounds.bottom() - px(1.0)));
-        let is_plain = matches!(list.kind, ToolbarListKind::Configuration | ToolbarListKind::Platform);
+        let is_plain = matches!(list.kind, ToolbarListKind::Configuration | ToolbarListKind::Platform | ToolbarListKind::Thread);
         let panel = if is_plain { self.render_plain(list, theme, window, context) } else { self.render_menu(list, theme, window, context) };
         let kind = list.kind;
         let backdrop = popup_backdrop(window, move |_, _, app| {
@@ -280,7 +281,8 @@ impl DebugToolbarOverlay {
         root.into_any_element()
     }
 
-    /// Renders a plain configuration or platform list (BUILDCONFIG-004).
+    /// Renders a plain list: that of the configurations or the platforms, which is as wide as its longest row (BUILDCONFIG-004), or that of the threads, which
+    /// is as wide as its box (DEBUGRUN-168).
     fn render_plain(&mut self, list: &ActiveToolbarList, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let metrics = &theme.metrics;
         let row_height = metrics.toolbar_list_row_height.get();
@@ -288,7 +290,7 @@ impl DebugToolbarOverlay {
         let trailing = metrics.toolbar_list_trailing_space.get();
         let longest = list.rows.iter().map(|row| f32::from(text_width(window, theme, &row.label))).fold(0.0_f32, f32::max);
         let chrome = 2.0;
-        let width = (longest + inset + trailing).max(60.0 - chrome);
+        let width_by_rows = (longest + inset + trailing).max(60.0 - chrome);
         let room = (f32::from(window.viewport_size().height - list.anchor.map_or(px(0.0), |bounds| bounds.bottom())) - metrics.menu_shadow.get())
             .max(row_height + chrome);
         let height = ((row_height * f32::from(u16::try_from(list.rows.len()).unwrap_or(u16::MAX))) + chrome).min(room);
@@ -297,7 +299,10 @@ impl DebugToolbarOverlay {
         let list_kind = list.kind;
         let base = self.scroll.0.borrow().base_handle.clone();
         let has_scroll_bar = self.scroll_bar.is_needed(&base);
-        let panel_width = width + chrome + if has_scroll_bar { ListScrollBar::WIDTH } else { 0.0 };
+        let bar_width = if has_scroll_bar { ListScrollBar::WIDTH } else { 0.0 };
+        let box_width = list.anchor.filter(|_| list.kind == ToolbarListKind::Thread).map(|bounds| f32::from(bounds.size.width));
+        let width = box_width.map_or(width_by_rows, |width| width - chrome - bar_width);
+        let panel_width = width + chrome + bar_width;
         let items = uniform_list(
             "debug-toolbar-plain-rows",
             rows.len(),

@@ -18,6 +18,7 @@ use crate::{
     program_commands::{register_commands_for_all, register_program_commands},
     session_boxes::BOXES_GROUP,
     start_service::{StartKind, StartService},
+    thread_commands::register_thread_commands,
 };
 
 /// What a command asks of the debugging session.
@@ -206,6 +207,7 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
     CommandDispatcher::set_run_check(app, BREAK_ALL, Rc::new(|checked_app| check_has_work(checked_app, BREAK_ALL, DebugService::can_pause(checked_app))));
     register_program_commands(app)?;
     register_commands_for_all(app)?;
+    register_thread_commands(app)?;
     CommandDispatcher::set_enablement(app, STOP_DEBUGGING, Rc::new(DebugService::can_stop));
     CommandDispatcher::set_run_check(
         app,

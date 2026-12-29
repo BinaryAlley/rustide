@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use crate::{
     BreakpointAction, BreakpointBinding, BreakpointId, BreakpointMessage, BreakpointSettings, DebugSession, DebugSessionEnd, DebugSessionError,
     DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, EVALUATED_MEMBER_LIMIT, ExpressionAnswer, ExpressionFailure, FinishedPlan,
-    KNOWN_MODULE_LIMIT, LISTED_FRAME_LIMIT, LineBreakpoint, PausedFrames, PendingDebugAnswer, PlanAnswer, RunDestination, SessionBreakpoint,
-    fixtures::plain_breakpoints,
+    KNOWN_MODULE_LIMIT, LISTED_FRAME_LIMIT, LISTED_THREAD_LIMIT, LineBreakpoint, PausedFrames, PendingDebugAnswer, PlanAnswer, RunDestination,
+    SessionBreakpoint, fixtures::plain_breakpoints,
 };
 
 /// A command of the session that lets the paused program run.
@@ -3347,4 +3347,123 @@ fn resume_when_the_calls_at_a_breakpoint_look_like_those_of_a_text_should_wait_f
     assert_eq!(next, Some(AdapterRequest::Resume { thread_id: MAIN_THREAD }));
     assert_eq!(played.session.hit_count(BreakpointId::new(1)), 1);
     assert_eq!(played.session.state(), &DebugSessionState::Running);
+}
+
+/// Starts a session whose program is paused on [`MAIN_THREAD`] and has [`OTHER_THREAD`] besides, both listed.
+fn start_paused_with_two_threads() -> Option<PlayedSession> {
+    let mut played = PlayedSession::start_paused()?;
+    played.run(DebugSession::list_threads).ok()?;
+    let (sequence, request) = played.receive()?;
+    let threads = json!({"threads": [{"id": MAIN_THREAD, "name": "Main Thread"}, {"id": OTHER_THREAD, "name": "Left\nWing"}]});
+    played.answer(sequence, &request, &threads)?;
+    Some(played)
+}
+
+/// Covers DEBUGRUN-168: the threads of a paused program are asked for once in a pause and kept in the debugger's order, each name in one line, until the
+/// program runs on.
+#[test]
+fn list_threads_when_the_program_is_paused_should_keep_them_until_it_runs_on() {
+    // Arrange
+    let mut running = PlayedSession::start_running().expect("the program runs");
+    let refused = running.run(DebugSession::list_threads);
+
+    // Act
+    let mut played = start_paused_with_two_threads().expect("the threads are listed");
+    let listed: Vec<(DebuggedThreadId, String)> = played.session.listed_threads().iter().map(|thread| (thread.id, thread.name.clone())).collect();
+    let (is_asked_again, is_told) = (played.session.should_list_threads(), played.events.contains(&DebugSessionEvent::ThreadsChanged));
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+
+    // Assert
+    assert_eq!(refused, Err(DebugSessionError::NotPaused { state: DebugSessionState::Running }));
+    assert_eq!(listed, [(MAIN_THREAD, "Main Thread".to_owned()), (OTHER_THREAD, "Left Wing".to_owned())]);
+    assert_eq!((is_asked_again, is_told), (false, true));
+    assert_eq!((played.session.listed_threads().len(), played.session.current_thread()), (0, None));
+}
+
+/// Covers DEBUGRUN-168: a debugger that lists more threads than the limit has the first ones kept, and one that refuses leaves none.
+#[test]
+fn list_threads_when_the_debugger_lists_too_many_or_refuses_should_keep_what_is_allowed() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    let mut refusing = PlayedSession::start_paused().expect("the program is paused");
+    let many: Vec<Value> = (0..=LISTED_THREAD_LIMIT).map(|number| json!({"id": number, "name": ""})).collect();
+
+    // Act
+    played.run(DebugSession::list_threads).expect("the program is paused");
+    let (sequence, request) = played.receive().expect("the threads are asked for");
+    played.answer(sequence, &request, &json!({ "threads": many })).expect("the answer comes");
+    refusing.run(DebugSession::list_threads).expect("the program is paused");
+    let refused = refusing.refuse_next("no");
+
+    // Assert
+    assert_eq!(played.session.listed_threads().len(), LISTED_THREAD_LIMIT);
+    assert_eq!((refused, refusing.session.listed_threads().len()), (Some(AdapterRequest::Threads), 0));
+    assert_eq!(refusing.session.current_thread(), Some(MAIN_THREAD));
+}
+
+/// Covers DEBUGRUN-168: the choice of a thread has its calls listed in the same pause, and the next step is one of it.
+#[test]
+fn choose_thread_when_another_one_is_listed_should_list_its_calls_and_step_by_it() {
+    // Arrange
+    let mut played = start_paused_with_two_threads().expect("the threads are listed");
+    let pause_count = played.session.pause_count();
+
+    // Act
+    let chosen = played.run(|session| session.choose_thread(OTHER_THREAD));
+    let while_listing = (played.session.frames().clone(), played.run(|session| session.choose_thread(MAIN_THREAD)));
+    let asked = played.list_frames(&json!([{"id": 7, "name": "Wing.Fly()", "line": 0, "column": 0}]));
+    let is_listed = matches!(played.session.frames(), PausedFrames::Listed { frames, .. } if frames.len() == 1);
+    let threads = (played.session.current_thread(), played.session.stopped_thread(), played.session.has_chosen_thread());
+    let stepped = played.run(|session| session.step(DebugStepKind::Over));
+    let step = played.receive().map(|(_, request)| request);
+
+    // Assert
+    assert_eq!((chosen, stepped), (Ok(()), Ok(())));
+    assert_eq!(while_listing, (PausedFrames::Unknown, Err(DebugSessionError::StillListingCalls)));
+    assert_eq!(asked, Some(AdapterRequest::StackTrace { thread_id: OTHER_THREAD, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT }));
+    assert!(is_listed, "{:?}", played.session.frames());
+    assert_eq!(threads, (Some(OTHER_THREAD), Some(MAIN_THREAD), true));
+    assert_eq!(played.session.pause_count(), pause_count);
+    assert_eq!(step, Some(AdapterRequest::StepOver { thread_id: OTHER_THREAD }));
+}
+
+/// Covers DEBUGRUN-168: a thread that the debugger has not listed cannot be chosen, the current one changes nothing, and nothing can be chosen while the
+/// program runs.
+#[test]
+fn choose_thread_when_there_is_nothing_to_choose_should_ask_the_debugger_nothing() {
+    // Arrange
+    let mut running = PlayedSession::start_running().expect("the program runs");
+    let mut played = start_paused_with_two_threads().expect("the threads are listed");
+    let unknown = DebuggedThreadId::new(5);
+    let event_count = played.events.len();
+
+    // Act
+    let while_running = running.run(|session| session.choose_thread(MAIN_THREAD));
+    let of_unknown = played.run(|session| session.choose_thread(unknown));
+    let of_current = played.run(|session| session.choose_thread(MAIN_THREAD));
+
+    // Assert
+    assert_eq!(while_running, Err(DebugSessionError::NotPaused { state: DebugSessionState::Running }));
+    assert_eq!((of_unknown, of_current), (Err(DebugSessionError::NoSuchThread { thread_id: unknown }), Ok(())));
+    assert_eq!((played.pending.len(), played.events.len(), played.session.has_chosen_thread()), (0, event_count, false));
+}
+
+/// Covers DEBUGRUN-168 with DEBUGRUN-076: when the debugger says that the program runs and then refuses the step, the program is in the pause of before with
+/// the thread that was chosen.
+#[test]
+fn step_when_the_debugger_refuses_it_after_all_should_keep_the_chosen_thread() {
+    // Arrange
+    let mut played = start_paused_with_two_threads().expect("the threads are listed");
+    played.run(|session| session.choose_thread(OTHER_THREAD)).expect("the thread is listed");
+    played.list_frames(&json!([])).expect("the calls are asked for");
+
+    // Act
+    played.run(|session| session.step(DebugStepKind::Over)).expect("the program is paused");
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(OTHER_THREAD) });
+    played.refuse_next("no");
+    let asked = played.list_frames(&json!([]));
+
+    // Assert
+    assert_eq!(played.session.current_thread(), Some(OTHER_THREAD));
+    assert_eq!(asked, Some(AdapterRequest::StackTrace { thread_id: OTHER_THREAD, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT }));
 }

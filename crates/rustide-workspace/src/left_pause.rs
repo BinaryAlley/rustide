@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rustide_debug_adapter::ThrownException;
+use rustide_debug_adapter::{DebuggedThreadId, ThrownException};
 
 use crate::open_decision::DebuggerStop;
 
@@ -16,4 +16,6 @@ pub(crate) struct LeftPause {
     pub(crate) elapsed_time: Option<Duration>,
     /// The exception that the program was paused at, or why the debugger did not tell it, when it had answered.
     pub(crate) exception: Option<Result<Box<ThrownException>, String>>,
+    /// The thread that was chosen in it in place of the one that paused.
+    pub(crate) chosen_thread: Option<DebuggedThreadId>,
 }

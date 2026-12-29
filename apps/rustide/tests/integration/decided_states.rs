@@ -40,6 +40,7 @@ const READABLE: &[&str] = &[
     "debug.session",
     "debug.starts",
     "debug.startup-items",
+    "debug.threads",
     "debug.startup-page",
     "diagnostic-tools.window",
     "editor.agent-commands",

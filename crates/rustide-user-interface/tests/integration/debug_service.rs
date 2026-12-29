@@ -1370,3 +1370,40 @@ fn frame_destination_when_it_was_found_out_should_be_told_to_the_observers_and_k
     assert_eq!((heard.borrow().as_ref(), while_running), (Some(&expected), [Some(expected.clone()), None]));
     assert_eq!(known(&file), None);
 }
+
+/// Covers DEBUGRUN-168: the threads are listed once somebody asks for them. The choice of one has its calls take the place of the others under a new number, as
+/// those of another pause, while the state goes on telling the same pause.
+#[test]
+fn choose_thread_when_another_one_is_listed_should_tell_its_calls_as_those_of_another_pause() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    debugged.fake_adapter.set_threads(vec![json!({"id": 1, "name": "Main Thread"}), json!({"id": 2, "name": "Left Wing"})]);
+    debugged.fake_adapter.set_frames(vec![frame_in(22)]);
+    debugged.fake_adapter.set_frames_of_thread(2, vec![frame_in(23)]);
+    let told = || {
+        debugged.command(|service, _| match service.paused_frames() {
+            Some((pause, PausedFrames::Listed { frames, .. })) => Some((pause, frames.first().map(|frame| frame.line))),
+            Some((_, PausedFrames::Unknown | PausedFrames::Refused { .. })) | None => None,
+        })
+    };
+    let other = DebuggedThreadId::new(2);
+    let without_session = debugged.command(|service, context| service.choose_thread(other, context));
+
+    // Act
+    let program = debugged.begin_paused(1);
+    let is_listed = debugged.wait_until(|_| told() == Some((1, Some(22))));
+    debugged.command(DebugService::list_threads);
+    let are_threads_listed = debugged.wait_until(|_| debugged.command(|service, _| service.threads().len()) == 2);
+    let session = debugged.session();
+    let chosen = debugged.command(|service, context| service.choose_thread(other, context));
+    let is_shown = debugged.wait_until(|_| told() == Some((2, Some(23))));
+    let chosen_again = debugged.command(|service, context| service.choose_thread(other, context));
+
+    // Assert
+    assert_eq!(without_session, Err(DebugServiceError::NoSession));
+    assert!(program.is_some() && is_listed && are_threads_listed, "{session}");
+    assert_eq!((chosen, is_shown, chosen_again), (Ok(()), true, Ok(())), "{:?}", told());
+    assert_eq!((told(), debugged.session()), (Some((2, Some(23))), session));
+    assert!(debugged.command(|service, _| service.is_thread_chosen()));
+    assert_eq!(debugged.command(|service, _| service.paused_thread().and_then(|(_, thread)| thread)), Some(other));
+}

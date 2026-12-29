@@ -51,7 +51,7 @@ use crate::{
     launch_profile_commands::{PROFILE_ARGUMENT, SELECT_LAUNCH_PROFILE, SHARED_ARGUMENT, register_launch_profiles},
     launch_profile_service::{LaunchProfileEvent, LaunchProfileService},
     name_change::{NameAction, NameChange, NameCreation},
-    session_boxes::{frame_rows, process_rows, register_session_boxes},
+    session_boxes::{current_thread_row, frame_rows, process_rows, register_session_boxes, thread_rows},
     startup_candidate::{StartupCandidate, startup_items, startup_project},
     startup_page::StartupPage,
     startup_page_commands::register_startup_page,
@@ -239,6 +239,8 @@ pub(crate) enum ToolbarListKind {
     LinkedBrowsers,
     /// The list of the box Process (DEBUGRUN-011).
     Process,
+    /// The list of the box Thread (DEBUGRUN-168).
+    Thread,
     /// The list of the box Stack Frame (DEBUGRUN-011).
     Frame,
 }
@@ -317,6 +319,8 @@ pub(crate) struct DebugToolbarBounds {
     pub linked_browsers: ToolbarButtonBounds,
     /// The box Process.
     pub process: ToolbarButtonBounds,
+    /// The box Thread.
+    pub thread: ToolbarButtonBounds,
     /// The box Stack Frame.
     pub frame: ToolbarButtonBounds,
 }
@@ -1493,6 +1497,9 @@ impl ConfigurationService {
                 Some(ActiveToolbarList { kind, rows: linked_browsers_rows(self, app), anchor: self.bounds.linked_browsers.get(), initial_row: None })
             }
             ToolbarListKind::Process => Some(ActiveToolbarList { kind, rows: process_rows(app), anchor: self.bounds.process.get(), initial_row: None }),
+            ToolbarListKind::Thread => {
+                Some(ActiveToolbarList { kind, rows: thread_rows(app), anchor: self.bounds.thread.get(), initial_row: current_thread_row(app) })
+            }
             ToolbarListKind::Frame => Some(ActiveToolbarList { kind, rows: frame_rows(app), anchor: self.bounds.frame.get(), initial_row: None }),
         }
     }

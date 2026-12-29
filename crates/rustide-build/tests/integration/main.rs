@@ -76,6 +76,7 @@ mod restoring_later;
 mod restoring_later_for_agents;
 mod restoring_shell;
 mod saved_configurations;
+mod session_threads;
 mod several_programs;
 mod showing_next_statement;
 mod stand_in_windows;
