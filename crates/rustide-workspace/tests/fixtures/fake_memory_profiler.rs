@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    io,
+    fmt, io,
     path::Path,
     sync::Arc,
     time::{Duration, SystemTime},
@@ -10,12 +10,12 @@ use std::{
 
 use parking_lot::{Condvar, Mutex};
 use rustide_platform::RuntimeProgram;
-use rustide_process_diagnostics::fixtures::FakeHeapRuntime;
+use rustide_process_diagnostics::{SurvivalEvent, fixtures::FakeHeapRuntime};
 use tempfile::TempDir;
 
 use crate::{
     MemoryComparisonState, MemoryProfiler, MemorySession, MemorySnapshotState, ProfiledProgram,
-    memory_tools::{MemoryTools, ProcessMemory},
+    memory_tools::{MemoryTools, ProcessMemory, TellSurvival},
 };
 
 /// How many bytes each process has, unless a test says otherwise.
@@ -42,6 +42,15 @@ struct FakeComputer {
     changed: Condvar,
 }
 
+/// Where a watch of the survivors tells them.
+struct SurvivalListener(TellSurvival);
+
+impl fmt::Debug for SurvivalListener {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SurvivalListener")
+    }
+}
+
 /// What a [`FakeComputer`] has.
 #[derive(Debug, Default)]
 struct ComputerContent {
@@ -63,6 +72,14 @@ struct ComputerContent {
     is_holding: bool,
     /// Why the programs cannot be listed, if they cannot.
     listing_failure: Option<io::ErrorKind>,
+    /// What each next snapshot lets the runtime tell of the collections before and for it.
+    survival: VecDeque<Vec<SurvivalEvent>>,
+    /// Where the present watch of the survivors tells them, if there is one.
+    survival_listener: Option<SurvivalListener>,
+    /// How often somebody has begun to listen to the survivors.
+    survival_watch_count: usize,
+    /// How long the runtime has to tell the collection of a snapshot, unless it has as long as a real one.
+    survival_limit: Option<Duration>,
     /// How many objects and references all snapshots have at most.
     maximum: Option<(u64, u64)>,
 }
@@ -139,6 +156,21 @@ impl FakeMemoryProfiler {
         self.computer.changed.notify_all();
     }
 
+    /// Lets the runtime tell `events` about its collections while the next snapshot for which none were given yet is taken, if somebody listens then.
+    pub fn tell_survival_at_next_snapshot(&self, events: Vec<SurvivalEvent>) {
+        self.computer.content.lock().survival.push_back(events);
+    }
+
+    /// Returns how often somebody has begun to listen to what survives collections.
+    pub fn survival_watch_count(&self) -> usize {
+        self.computer.content.lock().survival_watch_count
+    }
+
+    /// Gives the runtime only `limit` to tell the collection of a snapshot, in a profiler that is started after this.
+    pub fn set_survival_limit(&self, limit: Duration) {
+        self.computer.content.lock().survival_limit = Some(limit);
+    }
+
     /// Returns the folder for temporary files.
     pub fn temporary_folder(&self) -> &Path {
         self.folder.path()
@@ -147,9 +179,19 @@ impl FakeMemoryProfiler {
     /// Starts a profiler on this computer.
     pub fn start(&self) -> MemoryProfiler {
         let of = || Arc::clone(&self.computer);
-        let (runtimes, programs, files, processes, memory) = (of(), of(), of(), of(), of());
+        let (runtimes, listeners, programs, files, processes, memory) = (of(), of(), of(), of(), of(), of());
         let mut tools = MemoryTools {
-            start_capture: Box::new(move |process_id, clock, path| runtimes.runtime_of(process_id).start(clock, path)),
+            start_capture: Box::new(move |process_id, clock, path| {
+                runtimes.tell_survival();
+                runtimes.runtime_of(process_id).start(clock, path)
+            }),
+            start_survival_watch: Box::new(move |_, _, tell| {
+                let mut content = listeners.content.lock();
+                content.survival_watch_count += 1;
+                let listener = content.survival_listener.insert(SurvivalListener(tell));
+                (listener.0)(SurvivalEvent::Listening);
+                Box::new(())
+            }),
             running_programs: Box::new(move || programs.running_programs()),
             entry_assembly: Box::new(move |process_id| files.content.lock().entry_assemblies.get(&process_id).cloned()),
             process_memory: Box::new(move |process_id| {
@@ -160,6 +202,9 @@ impl FakeMemoryProfiler {
         };
         if let Some((objects, references)) = self.computer.content.lock().maximum {
             (tools.maximum_objects, tools.maximum_references) = (objects, references);
+        }
+        if let Some(limit) = self.computer.content.lock().survival_limit {
+            tools.survival_limit = limit;
         }
         MemoryProfiler::start_with(tools, self.folder.path().to_owned())
     }
@@ -193,6 +238,16 @@ impl FakeComputer {
     /// Returns the runtime of the program `process_id`, or one that refuses everything.
     fn runtime_of(&self, process_id: u32) -> FakeHeapRuntime {
         self.content.lock().runtimes.get(&process_id).cloned().unwrap_or_else(|| FakeHeapRuntime::refusing(1))
+    }
+
+    /// Tells whoever listens what was meant for the next snapshot.
+    fn tell_survival(&self) {
+        let mut content = self.content.lock();
+        for event in content.survival.pop_front().unwrap_or_default() {
+            if let Some(listener) = &content.survival_listener {
+                (listener.0)(event);
+            }
+        }
     }
 
     /// Returns the running programs.

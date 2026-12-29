@@ -2,7 +2,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -42,6 +45,8 @@ pub(crate) struct ProfilerCore {
     pub(crate) budget: Arc<SnapshotBudget>,
     /// Where snapshots are kept.
     pub(crate) storage: SnapshotStorage,
+    /// Whether the objects of the next snapshots are followed through the collections (MEMPROF-044).
+    follows_objects: AtomicBool,
     /// The folder for temporary files.
     temporary_folder: PathBuf,
     /// The thread that deletes what a crash has left, until somebody has waited for it.
@@ -61,7 +66,8 @@ impl MemoryProfiler {
         let folder = temporary_folder.clone();
         let cleaning = thread::Builder::new().name("snapshot leftovers".to_owned()).spawn(move || delete_leftovers(&folder));
         let cleaning = cleaning.inspect_err(|error| tracing::warn!(%error, "leftovers of heap snapshots stay")).ok();
-        Self { core: Arc::new(ProfilerCore { tools, budget, storage: SnapshotStorage::default(), temporary_folder, cleaning: Mutex::new(cleaning) }) }
+        let (storage, follows_objects, cleaning) = (SnapshotStorage::default(), AtomicBool::new(false), Mutex::new(cleaning));
+        Self { core: Arc::new(ProfilerCore { tools, budget, storage, follows_objects, temporary_folder, cleaning }) }
     }
 
     /// Starts to list the running .NET programs of the user. This Rustide is not among them, and neither are the processes for whose numbers `is_left_out`
@@ -112,6 +118,12 @@ impl MemoryProfiler {
     /// Keeps snapshots as `limits` say from now on (MEMPROF-101). Nothing is deleted before [`Self::clean_storage`] or the next snapshot.
     pub fn set_storage(&self, limits: SnapshotStorageLimits) {
         self.core.storage.set_limits(limits);
+    }
+
+    /// Follows the objects of every snapshot that is taken from now on through the later collections, or no longer (MEMPROF-044). It is off at first. That
+    /// costs the program time at each collection.
+    pub fn set_follows_objects(&self, follows_objects: bool) {
+        self.core.follows_objects.store(follows_objects, Ordering::Relaxed);
     }
 
     /// Deletes the kept snapshots that the limits do not allow. This belongs on a background thread.
@@ -166,6 +178,11 @@ impl MemoryProfiler {
 }
 
 impl ProfilerCore {
+    /// Returns whether the objects of a snapshot that is taken now are followed.
+    pub(crate) fn follows_objects(&self) -> bool {
+        self.follows_objects.load(Ordering::Relaxed)
+    }
+
     /// Returns the folder for temporary files, after what a crash has left there is gone. This waits for that.
     pub(crate) fn clean_temporary_folder(&self) -> &Path {
         let cleaning = self.cleaning.lock().take();

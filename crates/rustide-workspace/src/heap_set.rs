@@ -1,10 +1,10 @@
-//! The [`HeapSet`], [`WantedSet`], [`ChosenSet`] and [`SetFigures`] types, and what a [`KeptHeap`] knows of its sets, references and paths.
+//! The [`HeapSet`], [`WantedSet`], [`ChangedObjects`], [`ChosenSet`] and [`SetFigures`] types, and what a [`KeptHeap`] knows of its sets, references and paths.
 
 use std::{mem, sync::Arc};
 
 use rustide_heap_snapshot::{
-    AnalysisProgress, DirectDominator, DominatorBranch, GenerationFill, HeapGeneration, HeapSnapshotError, NumberGroupsBuffer, ObjectBits, ObjectColumn,
-    ObjectNumber, ObjectSet, RootKind, RootPaths, SortDirection, TypeNumber, TypeTotal,
+    AnalysisProgress, DirectDominator, DominatorBranch, GenerationFill, HeapGeneration, HeapSnapshotError, NumberGroupsBuffer, ObjectBits, ObjectChange,
+    ObjectColumn, ObjectComparison, ObjectNumber, ObjectSet, RootKind, RootPaths, SortDirection, TypeNumber, TypeTotal,
 };
 
 use crate::{
@@ -54,6 +54,21 @@ pub enum WantedSet {
     InBranch(DominatorGroups, Arc<DominatorBranch>),
     /// The objects of the group at this place of the similar ones (MEMPROF-075).
     HeldAlike(SimilarRetention, usize),
+    /// The objects that have survived, are new or are dead between this snapshot and another one (MEMPROF-043).
+    Changed(ChangedObjects),
+}
+
+/// Some of the objects of a snapshot by what has become of them until a later one, or since an earlier one (MEMPROF-043).
+#[derive(Debug, Clone)]
+pub struct ChangedObjects {
+    /// Which objects are in both snapshots.
+    pub comparison: Arc<ObjectComparison>,
+    /// What has become of them.
+    pub change: ObjectChange,
+    /// Whether this snapshot is the newer one of the two. New objects are only in the newer one, and dead ones only in the older one.
+    pub is_newer: bool,
+    /// The type of the objects in this snapshot, or `None` for all.
+    pub kind: Option<TypeNumber>,
 }
 
 /// A set that was worked out, with how large it is.
@@ -101,6 +116,19 @@ impl HeapSet {
     /// Returns whether it is the set of all objects.
     pub const fn is_all(&self) -> bool {
         matches!(self.0, Members::All)
+    }
+}
+
+impl ChangedObjects {
+    /// Returns whether `object` of this snapshot has changed as wanted.
+    fn has(&self, object: ObjectNumber) -> bool {
+        let survivors = if self.is_newer { self.comparison.surviving_after() } else { self.comparison.surviving_before() };
+        let has_survived = survivors.contains(object.get());
+        match self.change {
+            ObjectChange::Surviving => has_survived,
+            ObjectChange::New => self.is_newer && !has_survived,
+            ObjectChange::Dead => !self.is_newer && !has_survived,
+        }
     }
 }
 
@@ -200,6 +228,10 @@ impl KeptHeap {
             WantedSet::HeldAlike(similar, place) => {
                 let members = similar.members_of(*place).iter().map(|object| Ok(ObjectNumber::new(*object)));
                 HeapSet::listed(ObjectSet::of_chosen(self.objects.objects.types().len(), members)?)
+            }
+            WantedSet::Changed(changed) => {
+                let set = changed.kind.map_or_else(HeapSet::all, HeapSet::of_type);
+                self.filtered(&set, |object| changed.has(object), progress)?
             }
         };
         let members = self.members(&set)?;

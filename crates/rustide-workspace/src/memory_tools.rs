@@ -1,20 +1,34 @@
 //! The [`MemoryTools`] and [`ProcessMemory`] types.
 
-use std::{fmt, io, path::PathBuf};
+use std::{fmt, io, path::PathBuf, time::Duration};
 
 use rustide_heap_snapshot::{MAXIMUM_OBJECT_COUNT, MAXIMUM_REFERENCE_COUNT};
 use rustide_platform::{ProcessMeter, RuntimeProgram, free_memory, runtime_programs};
-use rustide_process_diagnostics::{HeapSnapshotCapture, HeapSnapshotEvents, SessionClock, entry_assembly_file};
+use rustide_process_diagnostics::{HeapSnapshotCapture, HeapSnapshotEvents, SessionClock, SurvivalEvent, SurvivalWatch, entry_assembly_file};
 
 use crate::ProfiledProgram;
 
 /// Starts to take a heap snapshot of the process with a number, by a clock, into a new file.
 type StartCapture = Box<dyn Fn(u32, &SessionClock, PathBuf) -> (HeapSnapshotCapture, HeapSnapshotEvents) + Send + Sync>;
 
+/// Where a watch tells what survives the collections of a program. It is called on another thread.
+pub(crate) type TellSurvival = Box<dyn Fn(SurvivalEvent) + Send + Sync>;
+/// What listens to the collections of a program until it is dropped.
+pub(crate) type RunningWatch = Box<dyn fmt::Debug + Send>;
+/// Starts to listen to what survives the collections of the process with a number, by a clock.
+type StartSurvivalWatch = Box<dyn Fn(u32, &SessionClock, TellSurvival) -> RunningWatch + Send + Sync>;
+
+/// How long the runtime has to tell the collection of a snapshot after that was taken (MEMPROF-124).
+const SURVIVAL_LIMIT: Duration = Duration::from_secs(30);
+
 /// What the Memory Profiler asks the operating system and the runtimes of other programs, and how much it may keep. All of these calls block.
 pub(crate) struct MemoryTools {
     /// Starts to take a heap snapshot.
     pub(crate) start_capture: StartCapture,
+    /// Starts to listen to what survives collections (MEMPROF-044).
+    pub(crate) start_survival_watch: StartSurvivalWatch,
+    /// How long the runtime has to tell the collection of a snapshot after that was taken.
+    pub(crate) survival_limit: Duration,
     /// Lists the running .NET programs of the user.
     pub(crate) running_programs: Box<dyn Fn() -> io::Result<Vec<RuntimeProgram>> + Send + Sync>,
     /// Returns the file with which the program with a number began.
@@ -63,6 +77,8 @@ impl Default for MemoryTools {
     fn default() -> Self {
         Self {
             start_capture: Box::new(HeapSnapshotCapture::start),
+            start_survival_watch: Box::new(|process_id, clock, tell| Box::new(SurvivalWatch::start(process_id, clock, tell))),
+            survival_limit: SURVIVAL_LIMIT,
             running_programs: Box::new(runtime_programs),
             entry_assembly: Box::new(entry_assembly_file),
             process_memory: Box::new(memory_of_process),

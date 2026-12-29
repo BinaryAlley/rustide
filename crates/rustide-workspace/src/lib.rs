@@ -117,6 +117,7 @@ mod new_item;
 mod node_id;
 mod node_key;
 mod node_kind;
+mod object_follower;
 mod open_decision;
 mod open_expression;
 mod opened_snapshot;
@@ -270,8 +271,8 @@ pub use error::{
     AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError,
     LaunchProfilesError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, PackageReferencesError, ProjectAdditionError,
     ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError,
-    SettingsFileError, SharedBreakpointsFileError, SnapshotFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError,
-    WorkspaceError,
+    SettingsFileError, SharedBreakpointsFileError, SnapshotFileError, SolutionFileEditError, SolutionStateError, TextFileError, UnfollowedError,
+    WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -290,7 +291,7 @@ pub use file_kind::FileKind;
 pub use file_place::FilePlace;
 pub use file_presence::FilePresence;
 pub use file_to_change::{ExpectedText, FileToChange};
-pub use heap_set::{ChosenSet, HeapSet, SetFigures, WantedSet};
+pub use heap_set::{ChangedObjects, ChosenSet, HeapSet, SetFigures, WantedSet};
 pub use heap_type::{HeapStaticField, HeapType};
 pub use heap_type_name::HeapTypeName;
 pub use hit_condition::{HitComparison, HitCondition};
@@ -311,7 +312,7 @@ pub use left_copy::{LeftCopy, LeftCopyId};
 pub use line_breakpoint::LineBreakpoint;
 pub use live_report::LiveReport;
 pub use loaded_project::LoadedProject;
-pub use memory_comparison::{MemoryComparison, MemoryComparisonState};
+pub use memory_comparison::{MemoryComparison, MemoryComparisonState, ObjectSums};
 pub use memory_profiler::MemoryProfiler;
 pub use memory_session::MemorySession;
 pub use memory_session_news::MemorySessionNews;

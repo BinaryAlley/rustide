@@ -2,11 +2,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use rustide_heap_snapshot::TypeComparison;
-
 use crate::{
     KeptHeap, MemorySnapshotError,
     kept_heap::{KeptLinks, KeptObjects, KeptTree},
+    memory_comparison::ComparedSnapshots,
     snapshot_file::SnapshotFile,
 };
 
@@ -24,7 +23,7 @@ pub(crate) enum NewsKind {
     /// Something about the snapshot that the work with this number is for.
     Snapshot(u64, SnapshotNews),
     /// The comparison with this number is finished.
-    Compared(u64, Result<Arc<[TypeComparison]>, MemorySnapshotError>),
+    Compared(u64, Result<ComparedSnapshots, MemorySnapshotError>),
 }
 
 /// What is new about a snapshot.

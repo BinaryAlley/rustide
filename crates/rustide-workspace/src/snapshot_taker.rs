@@ -15,6 +15,7 @@ use crate::{
     memory_session_news::{NewsKind, SnapshotEnd, SnapshotNews},
     memory_tools::ProcessMemory,
     memory_watch::MemoryWatch,
+    object_follower::FollowedSnapshot,
     snapshot_budget::WorkSlot,
     snapshot_description::SnapshotDescription,
     snapshot_folder::SnapshotFolder,
@@ -47,9 +48,9 @@ struct ToldFile {
 }
 
 impl SnapshotTaker {
-    /// Takes a snapshot of `program`, whose session has `clock`, and works out everything about it.
-    pub(crate) fn take(self, program: &ProfiledProgram, clock: &SessionClock) {
-        let end = self.try_take(program, clock);
+    /// Takes a snapshot of `program`, whose session has `clock`, and works out everything about it. Its objects are followed from then on by `followed`.
+    pub(crate) fn take(self, program: &ProfiledProgram, clock: &SessionClock, followed: Option<FollowedSnapshot>) {
+        let end = self.try_take(program, clock, followed);
         self.end(end);
     }
 
@@ -62,7 +63,7 @@ impl SnapshotTaker {
     }
 
     /// Takes the snapshot, and returns how that has ended.
-    fn try_take(&self, program: &ProfiledProgram, clock: &SessionClock) -> Result<SnapshotEnd, MemorySnapshotError> {
+    fn try_take(&self, program: &ProfiledProgram, clock: &SessionClock, followed: Option<FollowedSnapshot>) -> Result<SnapshotEnd, MemorySnapshotError> {
         let process_bytes = match self.core.tools.memory_of(program) {
             ProcessMemory::Known(bytes) => Some(bytes),
             ProcessMemory::Unknown => None,
@@ -71,6 +72,9 @@ impl SnapshotTaker {
         let told = self.ask_runtime(program, clock)?;
         let mut watch = MemoryWatch::new(&self.core.tools);
         let counted = self.count_objects(&told.heap, &mut watch)?;
+        if let Some(followed) = followed {
+            followed.settle(told.heap.collection_number(), counted.objects.stretches.clone());
+        }
         let standstill = told.heap.standstill();
         let (objects, links) = self.link_objects(told, counted, &mut watch, |objects| {
             self.tell(SnapshotNews::Opened { process_bytes, standstill, objects });
