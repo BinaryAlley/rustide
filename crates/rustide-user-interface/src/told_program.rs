@@ -65,6 +65,13 @@ impl ToldProgram {
         news
     }
 
+    /// Takes that the program is not told of any more, because another one is the current one now (DEBUGRUN-153), and returns whether the subscribers have to
+    /// be told that its session is over for them. When it is told of again, everything about it is news.
+    pub(crate) fn leave(&mut self) -> bool {
+        let left = mem::take(self);
+        left.has_begun && !left.has_ended
+    }
+
     /// Returns that the program runs, unless that is known.
     fn run(&mut self) -> Option<DebuggedProgramEvent> {
         (!mem::replace(&mut self.is_running, true)).then(|| DebuggedProgramEvent::Ran { step: self.asked_step.take() })

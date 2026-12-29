@@ -14,8 +14,8 @@ use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscrip
 use rustide_debug_adapter::SourceFile;
 use rustide_platform::PathDestination;
 use rustide_workspace::{
-    Breakpoint, BreakpointBinding, BreakpointGroups, BreakpointId, BreakpointSettings, BreakpointSettingsError, DebugSession, DocumentEdit, EditLog,
-    KeptBreakpoints, LineBreakpoint, SourcePosition, add_label, has_label, would_wait_for_itself,
+    Breakpoint, BreakpointBinding, BreakpointGroups, BreakpointId, BreakpointSettings, BreakpointSettingsError, DocumentEdit, EditLog, KeptBreakpoints,
+    LineBreakpoint, SourcePosition, add_label, has_label, would_wait_for_itself,
 };
 
 use crate::{
@@ -138,8 +138,8 @@ struct SessionPlaces {
     told: BTreeMap<PathBuf, Vec<LineBreakpoint>>,
     /// How often each breakpoint was hit that was hit at all.
     hit_counts: HashMap<BreakpointId, u64>,
-    /// What the debugger had said last of each file when the observers were told, as [`rustide_workspace::DebugSession::breakpoint_changes`] numbers it.
-    changes: BTreeMap<String, u64>,
+    /// What the debuggers had said last of each file when the observers were told, as [`DebugService::breakpoint_changes`] numbers it.
+    changes: BTreeMap<String, Vec<(u64, u64)>>,
 }
 
 impl BreakpointService {
@@ -375,6 +375,13 @@ impl BreakpointService {
             this.session = Some(SessionPlaces { first_edit: this.edits.next_number(), ..SessionPlaces::default() });
             this.changed_lines()
         })
+    }
+
+    /// Returns the breakpoints of each source file as the session was told them, for one more program that joins it (DEBUGRUN-157).
+    pub(crate) fn told_breakpoints(app: &App) -> Vec<(SourceFile, Vec<LineBreakpoint>)> {
+        let service = Self::main(app).map(|service| service.read(app));
+        let told = service.and_then(|this| this.session.as_ref()).map(|session| &session.told);
+        told.into_iter().flatten().filter(|(_, breakpoints)| !breakpoints.is_empty()).map(|(path, lines)| (source_file(path), lines.clone())).collect()
     }
 
     /// Returns the source file at `path` and the line that `place` in its text has in the program of the session, which can be older than the text
@@ -736,13 +743,12 @@ impl BreakpointService {
             return;
         }
         let debug = DebugService::global(context);
-        // There is none for a moment while the program is started again. Nothing is known of the breakpoints then.
-        let session = debug.read(context).session_with_breakpoints();
-        let hit_counts: HashMap<BreakpointId, u64> = session.into_iter().flat_map(DebugSession::hit_counts).collect();
-        let numbers: BTreeMap<String, u64> =
-            session.into_iter().flat_map(DebugSession::breakpoint_changes).map(|(path, number)| (path.to_owned(), number)).collect();
+        // There is no program for a moment while it is started again. Nothing is known of the breakpoints then.
+        let session = debug.read(context);
+        let hit_counts = session.breakpoint_hits();
+        let numbers = session.breakpoint_changes();
         let is_on = |id: &BreakpointId| self.breakpoints.get(*id).is_some_and(|listed| listed.breakpoint.is_enabled);
-        let spent: Vec<BreakpointId> = session.into_iter().flat_map(DebugSession::spent_breakpoints).filter(is_on).collect();
+        let spent: Vec<BreakpointId> = session.spent_breakpoints().into_iter().filter(is_on).collect();
         let is_changed = |path: &&String| known.changes.get(*path) != numbers.get(*path);
         let changed: BTreeSet<PathBuf> = known.changes.keys().chain(numbers.keys()).filter(is_changed).map(PathBuf::from).collect();
         let has_news = known.hit_counts != hit_counts || !changed.is_empty();

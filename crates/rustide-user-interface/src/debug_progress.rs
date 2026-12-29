@@ -17,6 +17,11 @@ pub enum DebugProgress {
         /// The exit code, when the program ended by itself and the debugger told it.
         exit_code: Option<i64>,
     },
+    /// The debugger has let go of the program, which runs on without it (DEBUGRUN-161).
+    Detached {
+        /// The process of the program, when the debugger told it.
+        process_id: Option<u32>,
+    },
     /// The debugger could not be started, or the session ended before the program ran.
     NotStarted {
         /// Why, as words that can follow "because": they begin with a small letter and end without a full stop.

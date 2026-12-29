@@ -56,7 +56,7 @@ impl BreakpointShell {
     }
 
     /// Sets a breakpoint on `line` of the file at `path`.
-    fn set(&self, path: &Path, line: u32) -> BreakpointId {
+    pub(crate) fn set(&self, path: &Path, line: u32) -> BreakpointId {
         self.change(|service, context| service.set(path, statement(line), context))
     }
 

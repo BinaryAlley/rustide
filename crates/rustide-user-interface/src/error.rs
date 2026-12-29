@@ -29,6 +29,12 @@ pub enum DebugServiceError {
     /// The debugger of a debugging session is being started, and there is one session at a time.
     #[error("the debugger of a debugging session is being started")]
     DebuggerStarting,
+    /// No debugged program has the process that was named (DEBUGRUN-163).
+    #[error("no debugged program has the process number {process_id}")]
+    NoSuchProgram {
+        /// The number of the process.
+        process_id: u32,
+    },
     /// The program is not paused, or the paused thread has no such call among those that the debugger listed.
     #[error("there is no such call: only a paused program has calls to choose from")]
     NoSuchFrame,
