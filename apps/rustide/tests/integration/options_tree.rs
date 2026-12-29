@@ -16,7 +16,7 @@ const EXTERNAL_ITEMS: &str = "solution-explorer.search-within-external-items";
 const ASK_BEFORE_GLOBAL_UNDO: &str = "edit.ask-before-global-undo-in-edited-files";
 
 /// The settings of the editor that have a page, in the order of their names.
-const EDITOR_SETTINGS: [&str; 47] = [
+const EDITOR_SETTINGS: [&str; 48] = [
     "editor.adaptive-formatting",
     "editor.auto-detect-utf8-encoding",
     "editor.automatic-delimiter-highlighting",
@@ -28,6 +28,7 @@ const EDITOR_SETTINGS: [&str; 47] = [
     "editor.cut-or-copy-line-without-selection",
     "editor.drag-and-drop-text-editing",
     "editor.enable-go-to-definition-on-click",
+    "editor.follow-project-coding-conventions",
     "editor.go-to-definition-click-modifier",
     "editor.highlight-current-line",
     "editor.highlight-symbol-references",

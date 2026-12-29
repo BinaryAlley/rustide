@@ -721,7 +721,7 @@ impl EditorView {
             "definitionLines": self.marked_block_lines().map(|(first, last)| json!([number(first), number(last)])),
             "visibleText": visible.join("\n"),
         });
-        self.with_invisible_characters(with_selection_count(state, Some(model)))
+        self.with_coding_conventions(self.with_invisible_characters(with_selection_count(state, Some(model))))
     }
 }
 

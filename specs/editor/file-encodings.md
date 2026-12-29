@@ -42,7 +42,7 @@ UTF-8.
 ### Writing
 
 - **ENCODING-010** — Saving writes the encoding that the file had, with its signature if it had one, and without one if not
-  (decision; FILECMD-038).
+  (decision; FILECMD-038). Only a file that was empty can get the encoding that its project asks for (CONVENTION-050).
 - **ENCODING-011** — **A character that the encoding does not have is never replaced.** The document is not saved, the file stays as
   it was, and the document keeps its edits and its "*". The status bar names the file, the character, its line and the
   encoding (decision; FILECMD-035). A command that saves first, such as a build or closing, then goes on as after any

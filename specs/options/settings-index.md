@@ -42,7 +42,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Track changes | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | on | on | setting exists | `editor.track-changes` |
 | Editor | Tracking mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007, EDITOR-133 to EDITOR-135 | Git changes | Git changes | setting exists | `editor.change-tracking-mode` |
 | Editor | Auto-detect UTF-8 encoding without signature | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | ENCODING-002 | on | on | setting exists | `editor.auto-detect-utf8-encoding` |
-| Editor | Follow project coding conventions | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | the project's `.editorconfig` |
+| Editor | Follow project coding conventions | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | CONVENTION-001 | on | on | setting exists | `editor.follow-project-coding-conventions` |
 | Editor | Sticky scroll | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-030 | off | off | setting exists | `editor.sticky-scroll` |
 | Editor | Maximum sticky lines | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-031 | 5 | 5 | setting exists | `editor.maximum-sticky-lines` |
 | Editor | When number of scopes exceeds the maximum | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-032 | Prefer inner scopes | Prefer inner scopes | setting exists | `editor.sticky-lines-to-prefer` |
@@ -196,7 +196,6 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Language services | Source generator execution | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | Balanced | behavior missing | decides when code of the solution's generators runs |
 | Language services | Show Quick Info on hover | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | SYMINFO-030 | on | on | setting exists | `editor.show-symbol-information-on-hover`; one for all languages |
 | Language services | Show remarks in Quick Info | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYMINFO-031 | on | on | setting exists | `editor.show-remarks-in-symbol-information` |
-| Language services | Enable mouse click to perform Go to Definition | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on, with Ctrl | behavior missing | — |
 | Language services | Highlight references to symbol under cursor | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYMHIGH-021 | on | on | setting exists | `editor.highlight-symbol-references` |
 | Language services | Highlight related keywords under cursor | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |
 | Language services | Enable reference hints | [Text Editor > Reference Hints](pages/text-editor.md), OPTEDITOR-006 | REFHINT-040 | on | on | fixed in the spec | `editor.show-reference-hints` |

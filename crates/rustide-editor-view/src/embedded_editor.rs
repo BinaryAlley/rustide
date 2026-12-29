@@ -12,13 +12,14 @@ use gpui::{
 };
 use rustide_editor::{DisplayRow, EditorModel, EditorSettings, Indentation, PreparedChange, RegionIndex, Selection};
 use rustide_platform::{PathDestination, is_same_path};
-use rustide_text::{Bias, ByteOffset, ComparedSide, EncodingDetection, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, ComparedSide, EncodingDetection, LineIndex, TextSnapshot, TextVersion};
 use rustide_theme::{Theme, ThemeMetrics};
 use rustide_user_interface::{ActiveTheme, DocumentVisibility, FileAccess, SettingsRegistry, TextSurfaceFocus, drop_in_background, open_document, to_color};
 use rustide_workspace::SourcePosition;
 
 use crate::{
     EditorView, TextInTabEditing,
+    coding_conventions::FollowedConventions,
     compared_editor::{ComparedRole, LoneText},
     editor_geometry::{EditorGeometry, RowSize, rows_to_hold, to_float},
     editor_view::{PlaceToShow, STRUCTURE_DELAY, TextSource},
@@ -182,8 +183,8 @@ pub(crate) struct FollowedText {
     is_document: bool,
     /// The document's text.
     snapshot: TextSnapshot,
-    /// What the file is written like.
-    written_as: (TextEncoding, LineEnding),
+    /// The conventions that the document follows, with what its file is written like.
+    conventions: FollowedConventions,
     /// How the encoding of the file was found.
     detection: Option<EncodingDetection>,
     /// The document's settings.
@@ -381,6 +382,16 @@ impl EditorView {
         app.default_global::<EmbeddedEditors>().editors.push(editor.downgrade());
     }
 
+    /// Returns the editors on the screen in which the text of the document's editor `document` is changed too, as a comparison has one.
+    pub(crate) fn shown_second_views_of(document: EntityId, app: &App) -> Vec<Entity<Self>> {
+        let Some(embedded) = app.try_global::<EmbeddedEditors>() else { return Vec::new() };
+        let is_one = |view: &Self| {
+            let is_shown = view.visibility() == DocumentVisibility::Shown && view.changes_document();
+            is_shown && view.embedding.followed_editor().is_some_and(|followed| followed.entity_id() == document)
+        };
+        embedded.editors.iter().filter_map(WeakEntity::upgrade).filter(|editor| is_one(editor.read(app))).collect()
+    }
+
     /// Shows `embedded` below its line, in place of the editor that was embedded before, gives it the keyboard, and scrolls no further than it takes to show
     /// the line and the editor. In a split editor it shows in the pane that has the focus (PEEK-020).
     ///
@@ -557,13 +568,12 @@ impl EditorView {
     /// Returns what an embedded editor needs to show this document's text, or `None` while the text is not open.
     pub(crate) fn text_to_follow(&mut self, source: WeakEntity<Self>) -> Option<FollowedText> {
         let language_document = self.language_document_to_follow();
-        let written_as = self.written_as()?;
         let model = self.model()?;
         Some(FollowedText {
             source,
             is_document: !self.embedding.is_inside(),
             snapshot: model.snapshot(),
-            written_as,
+            conventions: self.conventions,
             detection: self.detection,
             settings: *model.settings(),
             own_indentation: self.own_indentation,
@@ -619,7 +629,8 @@ impl EditorView {
             return;
         };
         let kept = self.place_to_keep(context);
-        let mut model = EditorModel::of_snapshot(text.snapshot.clone(), text.written_as.1, text.settings);
+        let mut model = EditorModel::of_snapshot(text.snapshot.clone(), text.conventions.own().1, text.settings);
+        self.conventions = text.conventions;
         if self.compared_side().is_some() {
             model.set_zoom(SettingsRegistry::get(context, &LAST_ZOOM));
         }
@@ -635,7 +646,7 @@ impl EditorView {
         self.set_path_destination(text.destination, false);
         let can_edit = self.changes_document();
         let language_document = text.language_document.map(|document| if can_edit { document.for_editing() } else { document });
-        self.show_opened_text(Ok((model, text.written_as.0)), language_document, context);
+        self.show_opened_text(Ok((model, text.conventions.own().0)), language_document, context);
         // The document may be the one that opens this editor right now, and can be read when that is done.
         let view = context.weak_entity();
         context.defer(move |app| {

@@ -12,6 +12,7 @@ mod changes_put_in_place;
 mod closed_documents;
 mod closed_texts;
 mod code_formatting;
+mod coding_conventions;
 mod coming_back;
 mod compared_editor;
 mod compared_file_on_disk;

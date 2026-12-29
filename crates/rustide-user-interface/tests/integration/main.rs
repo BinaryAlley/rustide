@@ -28,6 +28,7 @@ mod column_list_rows;
 mod column_list_sorting;
 mod command_dispatcher;
 mod comparison_keys;
+mod convention_file_changes;
 mod debug_service;
 mod debugged_exception;
 mod debugged_programs;

@@ -156,11 +156,10 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   commits, a new file, also once it is staged, an ignored file, and a file Git cannot read (decision). It fits the
   captures, where a yellow outline stood beside lines just typed although "Git changes" was chosen (inferred). When the
   file gets a committed version, or loses it, the marks change by themselves.
-- **EDITOR-135** — **Until Rustide reads committed files from Git** (GITLINK-030), every file is treated as in
-  EDITOR-134, and this is shown: in the options window the choice "Git changes" has its label in the not-implemented red
-  with the note "Compares with the saved file for now.", and the editor's state says both `changeTrackingMode`, the
-  setting, and `changesComparedWith`, `lastCommit` or `file`, what the marks really show (AGENTS.md rules 30 and 61;
-  decision). The default stays `git` all the time, so that nothing has to be changed later.
+- **EDITOR-135** — **What the marks really compare with is said.** The Git feature gives the marks of "Git changes"
+  (GITLINK-030). While it has not answered yet, and in a Rustide without it, every file is treated as in EDITOR-134. The
+  editor's state says both `changeTrackingMode`, the setting, and `changesComparedWith`, `lastCommit` or `file`, what
+  the marks really show (AGENTS.md rules 30 and 61; decision). The default is `git`.
 - **EDITOR-009** — Clicking in the selection margin (between the line numbers and the text) selects that whole line;
   dragging there selects consecutive lines (public documentation: options page, "Selection margin"). The setting
   `editor.selection-margin`, on by default, says whether the margin is there (OPTEDITOR-001). Without it the outlining
@@ -381,7 +380,8 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   line at the top of the view, with only empty editor below it, and no further. With collapsed regions, the last
   line means the last visible row (inferred).
 - **EDITOR-030** — Tabs are shown at the tab size, 4 columns by default; indentation is 4 columns by default (public
-  documentation). The captured file is indented with four spaces per level (capture).
+  documentation). The conventions of a project go before both, and before the kind of indentation and of line breaks
+  that the file shows ([coding-conventions.md](coding-conventions.md)). The captured file is indented with four spaces per level (capture).
 
 ### Caret and current line
 
@@ -707,8 +707,8 @@ All keys below are the documented defaults of the General profile (public docume
   (capture; documentation). While it is off, the options for tabs count instead (documentation); as long as Rustide has
   no pages for them, that is spaces, four for each level, for every file (decision). A file in which no line is indented
   gets the same. Open documents follow a change of the setting at once, with their peek views and comparisons; no text
-  changes (decision). Only the kind of indentation is taken from the file, not its width (decision). Agents may change
-  the setting. The options page is Text Editor > Advanced (OPTEDITOR-002).
+  changes (decision). Only the kind of indentation is taken from the file, not its width (decision). What the
+  conventions of a project say goes before both (CONVENTION-030). Agents may change the setting. The options page is Text Editor > Advanced (OPTEDITOR-002).
 - **EDITOR-068** — Shift+Tab removes one level of indentation from the caret's line, or from every selected line
   (public documentation for the key; the multi-line behavior is inferred).
 - **EDITOR-069** — Ctrl+Z undoes the last edit; Alt+Backspace does the same. Ctrl+Y redoes; Ctrl+Shift+Z and

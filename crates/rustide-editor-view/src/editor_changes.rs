@@ -21,7 +21,7 @@ const LOADING_STEP: &str = "Load from Disk";
 const RECOVERING_STEP: &str = "Recover Unsaved Work";
 
 /// What the model calls every step that a feature makes. What the feature calls it is kept beside the model.
-const FEATURE_STEP: &str = "Change";
+pub(crate) const FEATURE_STEP: &str = "Change";
 
 /// The line at the top of the view: where it starts in the text at a version, and how many rows it is below the top, which is none or less.
 pub(crate) type TopLine = (TextVersion, ByteOffset, f32);
@@ -224,7 +224,7 @@ impl EditorView {
 
     /// Keeps that the step `made` is called `name`, if there is one, and brings everything up to date after it. `before` is the version of the text before it,
     /// and what was at the top of the view.
-    fn follow_step(&mut self, made: Option<StepId>, name: SharedString, before: (TextVersion, Option<TopLine>), context: &mut Context<'_, Self>) {
+    pub(crate) fn follow_step(&mut self, made: Option<StepId>, name: SharedString, before: (TextVersion, Option<TopLine>), context: &mut Context<'_, Self>) {
         let Some(id) = made else { return };
         self.step_names.insert(id, name);
         self.follow_change(before.0, before.1, context);

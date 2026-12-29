@@ -11,9 +11,9 @@ use crate::{
     change_tracking::CHANGE_TRACKING_MODE,
     file_health::SHOW_FILE_HEALTH_INDICATOR,
     followed_settings::{
-        AUTOMATIC_DELIMITER_HIGHLIGHTING, BRACE_PAIR_COLORIZATION, CUT_OR_COPY_LINE_WITHOUT_SELECTION, DRAG_AND_DROP_TEXT_EDITING, HIGHLIGHT_CURRENT_LINE,
-        INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION, SHOW_EDITING_CONTEXT, SHOW_ERROR_SQUIGGLES, SHOW_INDENTATION,
-        SHOW_LINE_ENDINGS, SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
+        AUTOMATIC_DELIMITER_HIGHLIGHTING, BRACE_PAIR_COLORIZATION, CUT_OR_COPY_LINE_WITHOUT_SELECTION, DRAG_AND_DROP_TEXT_EDITING,
+        FOLLOW_PROJECT_CODING_CONVENTIONS, HIGHLIGHT_CURRENT_LINE, INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION,
+        SHOW_EDITING_CONTEXT, SHOW_ERROR_SQUIGGLES, SHOW_INDENTATION, SHOW_LINE_ENDINGS, SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
     },
     invisible_characters::{VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS, VIEW_WHITE_SPACE, VIEW_ZERO_WIDTH_CHARACTERS},
     line_spacing::{LINE_SPACING, LINE_SPACING_NAMES},
@@ -61,6 +61,7 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
         "direction",
         "error",
         "warning",
+        "editorconfig",
     ],
 };
 
@@ -101,7 +102,7 @@ fn settings_rows() -> Vec<OptionsItem> {
             items: change_tracking_rows(),
         },
         OptionsItem::Setting(OptionsSetting::check_box(&DETECT_UTF8, "Auto-detect UTF-8 encoding without signature").harmless_for_agents()),
-        OptionsItem::Setting(OptionsSetting::planned("Follow project coding conventions")),
+        OptionsItem::Setting(OptionsSetting::check_box(&FOLLOW_PROJECT_CODING_CONVENTIONS, "Follow project coding conventions").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Enable audio cues")),
         OptionsItem::Group {
             heading: Some(OptionsHeading::CheckBox(

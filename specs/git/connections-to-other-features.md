@@ -144,8 +144,7 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 - **GITLINK-030** (L3) — **Marks for lines that differ from the last commit.** For files Git knows, the editor shows in
   its margin and scroll bar which lines were added, changed or deleted since the last commit, and tells saved from
   unsaved changes (public documentation). It is the default way of change tracking, "Git changes" (EDITOR-007); the
-  looks are in EDITOR-133 and EDITOR-008. Until this stage the editor compares with the saved file and says so
-  (EDITOR-135).
+  looks are in EDITOR-133 and EDITOR-008. The editor's state says what a file is really compared with (EDITOR-135).
 - **GITLINK-031** (L3) — One column, one kind of marks: each file has either these or those of "File changes", never
   both (EDITOR-134). The Git feature gives the editor, for each open file, the ranges of added, changed and deleted
   lines, each result with the version of the text it was computed for (AGENTS.md rule 25), or says that the file has no

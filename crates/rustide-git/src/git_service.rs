@@ -15,9 +15,9 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
-    DocumentEntry, DocumentWell, Evaluations, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, LanguageHost, MaybeStartingCommandHandler, OutputService, Question,
-    QuestionId, QuestionService, RUN_PROGRAMS, RecentSolutions, RenamedFiles, SaveProblem, SavePurpose, SavedDocuments, Setting, SettingsRegistry,
-    SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds, agent_refusal, drop_in_background, follow_changed_files,
+    ConventionFileChanges, DocumentEntry, DocumentWell, Evaluations, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, LanguageHost, MaybeStartingCommandHandler,
+    OutputService, Question, QuestionId, QuestionService, RUN_PROGRAMS, RecentSolutions, RenamedFiles, SaveProblem, SavePurpose, SavedDocuments, Setting,
+    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds, agent_refusal, drop_in_background, follow_changed_files,
     refresh_main_window_overlays, register_exit_work, save_documents,
 };
 use rustide_workspace::{AgentWriting, OutputEntry, OutputText};
@@ -4781,6 +4781,7 @@ async fn follow_changes(
     };
     let _watching = context.background_spawn(watch_folders(watch, wanted_folders));
     while let Some(event) = events.next().await {
+        context.update(|app| ConventionFileChanges::report_event(app, &event));
         let Ok(state) = service.read_with(context, |this, _| Arc::clone(&this.state)) else { return };
         let is_change = context.background_spawn(async move { state.is_changed_by(&event) }).await;
         if is_change && service.update(context, GitService::note_change).is_err() {

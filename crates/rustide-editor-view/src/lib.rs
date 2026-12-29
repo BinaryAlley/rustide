@@ -18,6 +18,7 @@ mod classified_ranges;
 mod code_around;
 mod code_around_box;
 mod code_formatting;
+mod coding_conventions;
 mod coming_back;
 mod committed_edits;
 mod compared_editor;

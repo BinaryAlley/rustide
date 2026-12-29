@@ -81,6 +81,18 @@ const LARGE_SCROLL_STEPS: usize = 120;
 /// How many scroll steps each typical reference file is scrolled.
 const TYPICAL_SCROLL_STEPS: usize = 20;
 
+/// The least length of the line that is scrolled to the right, in bytes.
+const LONG_LINE_LENGTH: usize = 1_000_000;
+
+/// The name of the file with that line, which the harness writes beside the large reference file.
+const LONG_LINE_FILE: &str = "long_line.cs";
+
+/// How many scroll steps to the right the long line is scrolled.
+const LONG_LINE_SCROLL_STEPS: usize = 120;
+
+/// How many columns one scroll step to the right moves.
+const SCROLL_COLUMNS_PER_STEP: f32 = -10.0;
+
 /// How many lines one scroll step moves, as a wheel notch does.
 const SCROLL_LINES_PER_STEP: f32 = -10.0;
 
@@ -107,6 +119,9 @@ const EDITOR_POINT: (f32, f32) = (800.0, 500.0);
 
 /// The setting with the tokens of the Task List.
 const TASK_TOKENS: Setting<Value> = Setting { name: "task-list.tokens", default: Value::Null, description: "" };
+
+/// The setting that colors brackets by how deep they are nested.
+const BRACE_PAIR_COLORIZATION: Setting<bool> = Setting { name: "editor.brace-pair-colorization", default: false, description: "" };
 
 /// The word that the comment above each member of the large reference file begins with.
 const MEMBER_TOKEN: &str = "Member";
@@ -437,9 +452,11 @@ fn measure_editor(options: &Options) -> anyhow::Result<MeasurementOutput> {
     let p99 = percentile_99(&samples)?;
     let mut scroll_shell = EditorShell::new(None, false)?;
     let dropped = measure_scrolling(&mut scroll_shell, &options.large_file, &typical_files(&options.typical_folder)?)?;
+    let long_line_p99 = percentile_99(&measure_long_line(&options.large_file.with_file_name(LONG_LINE_FILE))?)?;
     let mut output = MeasurementOutput::default();
     output.set("editor.typing.p99_ms", p99);
     output.set("editor.scrolling.dropped_frames", count_to_f64(dropped));
+    output.set("editor.long_line.frame_p99_ms", long_line_p99);
     Ok(output)
 }
 
@@ -517,6 +534,33 @@ fn wait_until_colors_are_asked(shell: &EditorShell, language_service: &FakeLangu
         waited += VIRTUAL_CLOCK_STEP;
     }
     bail!("the unresponsive language service received no classify request before typing")
+}
+
+/// Writes a C# file with one very long line full of brackets to `path`, and scrolls it to the right from its middle on, with brackets colored by their level
+/// (BRACKET-031). Returns one sample per frame.
+fn measure_long_line(path: &Path) -> anyhow::Result<Vec<Duration>> {
+    const ELEMENT: &str = "f(a[0], (b)), ";
+    let text = format!("class Long {{ int[] Values = {{ {}}}; }}\n", ELEMENT.repeat(LONG_LINE_LENGTH.div_ceil(ELEMENT.len())));
+    fs::write(path, &text).with_context(|| format!("writing {}", path.display()))?;
+    let mut shell = EditorShell::new(None, false)?;
+    shell.context.update(|app| SettingsRegistry::set(app, &BRACE_PAIR_COLORIZATION, true));
+    shell.open_file(path)?;
+    shell.settle();
+    let middle = (text.len() / 2).to_string();
+    shell.run_command("editor.set-selection", &[("anchor", &middle), ("head", &middle)])?;
+    shell.settle();
+    let event = ScrollEvent {
+        position: point(px(EDITOR_POINT.0), px(EDITOR_POINT.1)),
+        delta: ScrollDelta::Lines(point(SCROLL_COLUMNS_PER_STEP, 0.0)),
+        ..ScrollEvent::default()
+    };
+    let mut samples = Vec::with_capacity(LONG_LINE_SCROLL_STEPS);
+    for _ in 0..LONG_LINE_SCROLL_STEPS {
+        let started = Instant::now();
+        shell.window.simulate_event(event.clone());
+        samples.push(started.elapsed());
+    }
+    Ok(samples)
 }
 
 /// Measures how soon the large reference file is asked about once it is open, and typing in it while a language service never answers its classification

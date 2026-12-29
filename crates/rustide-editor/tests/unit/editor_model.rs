@@ -17,6 +17,9 @@ use crate::{
 /// the anchor and head of the kept selection before and after.
 type KeptCaretsCase = (&'static str, usize, usize, &'static str, (usize, usize), (usize, usize));
 
+/// A case of indenting: what it is about, the text, the anchors and heads of the selections, and the text after indenting and after outdenting again.
+type IndentedText = (&'static str, &'static str, &'static [(usize, usize)], &'static str, &'static str);
+
 /// Returns a model of `text` with line feeds and default settings.
 fn model(text: &str) -> EditorModel {
     EditorModel::new(text, LineEnding::LineFeed, EditorSettings::default())
@@ -61,6 +64,138 @@ fn carets_of(model: &EditorModel) -> Vec<(usize, usize)> {
 /// Returns the selections of `carets` in the text of `model` as it is now, each as its anchor and head.
 fn carets_of_pane(model: &EditorModel, carets: &PaneCarets) -> Vec<(usize, usize)> {
     model.selections_of(carets).all().map(|selection| (selection.anchor.get(), selection.head.get())).collect()
+}
+
+/// Covers CONVENTION-030 and CONVENTION-031: what is typed from then on follows, the text does not, and lines are measured with the new tabs.
+#[test]
+fn set_indentation_when_it_differs_should_count_for_what_is_typed_and_measured_from_then_on() {
+    // Arrange
+    let mut editor = model("\tab\n");
+    let measured = editor.widest_columns();
+
+    // Act
+    editor.set_indentation(8, 2, Indentation::Tabs);
+
+    // Assert
+    assert_eq!((text_of(&editor).as_str(), editor.is_modified(), editor.can_undo()), ("\tab\n", false, false));
+    assert_eq!((measured, editor.widest_columns()), (6, 10));
+    let settings = editor.settings();
+    assert_eq!((settings.tab_size, settings.indent_size, settings.indentation), (8, 2, Indentation::Tabs));
+}
+
+/// Covers CONVENTION-031: a level of 3 columns with tabs of 6, for a caret, several carets, an empty line and selected lines.
+#[test]
+fn indent_and_outdent_when_a_level_is_not_as_wide_as_a_tab_should_write_tabs_and_spaces() {
+    let cases: [IndentedText; 6] = [
+        ("at the start of a line", "a", &[(0, 0)], "   a", "a"),
+        ("after a level", "   a", &[(3, 3)], "\ta", "   a"),
+        ("after text", "ab", &[(1, 1)], "a  b", "a  b"),
+        ("two carets in the same white space", "    a", &[(1, 1), (2, 2)], "       a", "    a"),
+        ("on an empty line below a level", "   a\n", &[(5, 5)], "   a\n\t", "   a\n   "),
+        ("selected lines", "a\n\n   b\n\tc", &[(0, 9)], "   a\n\n\tb\n\t   c", "a\n\n   b\n\tc"),
+    ];
+    for (case, text, carets, indented, outdented) in cases {
+        // Arrange
+        let mut editor = model(text);
+        editor.set_indentation(6, 3, Indentation::Tabs);
+        match with_carets(text, carets).selections() {
+            // Only a single caret is placed at the indentation that an empty line needs (EDITOR-130).
+            single if single.is_single() => editor.set_selection(single.primary()),
+            several => editor.set_selections(several),
+        }
+
+        // Act
+        editor.indent().expect("the edit applies");
+        let after_indent = text_of(&editor);
+        editor.outdent().expect("the edit applies");
+
+        // Assert
+        assert_eq!((after_indent.as_str(), text_of(&editor).as_str()), (indented, outdented), "{case}");
+    }
+}
+
+/// Covers CONVENTION-030: a caret that stands at the indentation of an empty line goes to the new one.
+#[test]
+fn set_indentation_when_a_caret_stands_past_the_end_of_an_empty_line_should_place_it_anew() {
+    // Arrange
+    let mut editor = model("\ta\n\n");
+    editor.set_selection(caret(3));
+    let before = virtual_heads_of(&editor);
+
+    // Act
+    editor.set_indentation(8, 8, Indentation::Tabs);
+
+    // Assert
+    assert_eq!((before, virtual_heads_of(&editor)), (vec![4], vec![8]));
+    editor.insert_text("x").expect("the edit applies");
+    assert_eq!(text_of(&editor), "\ta\n\tx\n");
+}
+
+/// Covers CONVENTION-031: a large step brings back what was worked out before it, which was measured with other tabs.
+#[test]
+fn undo_when_the_tabs_changed_since_a_large_step_should_measure_the_lines_again() {
+    // Arrange
+    let mut editor = model(&"\ta\n".repeat(2_000));
+    let edits = (0..2_000).map(|line| TextEdit::insert(ByteOffset::new(3 * line + 2), "b")).collect();
+    editor.change_text(edits, "Replace All").expect("the edits are valid");
+
+    // Act
+    editor.set_indentation(8, 8, Indentation::Tabs);
+    let changed = editor.widest_columns();
+    let undone = editor.undo();
+
+    // Assert
+    assert_eq!((changed, undone, editor.widest_columns()), (10, Ok(true), 9));
+}
+
+/// Covers CONVENTION-042 and CONVENTION-043: the step keeps carets that stand past the end of their line.
+#[test]
+fn put_tidying_when_carets_stand_past_the_end_of_lines_should_leave_them_there() {
+    // Arrange
+    let mut editor = model("  a  \n\n  b");
+    editor.set_selection(caret(6));
+    let before = (carets_of(&editor), virtual_heads_of(&editor));
+    let edits = vec![TextEdit::delete(ByteOffset::new(3)..ByteOffset::new(5)), TextEdit::insert(ByteOffset::new(10), "\n")];
+    let change = editor.text_to_change().change(edits).expect("the edits are valid");
+
+    // Act
+    let step = editor.put_tidying(change, "Tidy");
+
+    // Assert
+    assert!(step.is_ok_and(|made| made.is_some()));
+    assert_eq!(before, (vec![(6, 6)], vec![2]));
+    assert_eq!((text_of(&editor).as_str(), carets_of(&editor), virtual_heads_of(&editor)), ("  a\n\n  b\n", vec![(4, 4)], vec![2]));
+    assert_eq!((editor.undo(), text_of(&editor).as_str()), (Ok(true), "  a  \n\n  b"));
+}
+
+/// Covers CONVENTION-042: a caret at the end of the text stays before the line break that is added there.
+#[test]
+fn put_tidying_when_the_caret_is_at_the_end_should_leave_it_before_the_new_line_break() {
+    // Arrange
+    let mut editor = with_carets("a", &[(0, 1)]);
+    let change = editor.text_to_change().change(vec![TextEdit::insert(ByteOffset::new(1), "\n")]).expect("the edit is valid");
+
+    // Act
+    let step = editor.put_tidying(change, "Tidy");
+
+    // Assert
+    assert!(step.is_ok_and(|made| made.is_some()));
+    assert_eq!((text_of(&editor).as_str(), carets_of(&editor)), ("a\n", vec![(0, 1)]));
+}
+
+/// Covers CONVENTION-044: a change that was worked out for another text is refused.
+#[test]
+fn put_tidying_when_the_text_changed_meanwhile_should_refuse() {
+    // Arrange
+    let mut editor = model("a ");
+    let change = editor.text_to_change().change(vec![TextEdit::delete(ByteOffset::new(1)..ByteOffset::new(2))]).expect("the edit is valid");
+    editor.insert_text("x").expect("the edit applies");
+
+    // Act
+    let step = editor.put_tidying(change, "Tidy");
+
+    // Assert
+    assert_eq!((step, text_of(&editor).as_str()), (Err(crate::EditorError::ChangeOutdated), "xa "));
 }
 
 #[test]
@@ -252,7 +387,7 @@ fn set_indentation_when_the_text_has_the_other_kind_should_change_only_what_is_w
     editor.set_selection(caret(0));
 
     // Act
-    editor.set_indentation(Indentation::Tabs);
+    editor.set_indentation(4, 4, Indentation::Tabs);
     let unchanged = text_of(&editor);
     editor.indent().expect("the edit applies");
 
