@@ -10,12 +10,14 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, Comman
 use rustide_user_interface::{
     CommandDispatcher, FileAccess, GroupPlace, MenuGroup, OPEN_FILE, PathDialog, RUN_PROGRAMS, RegistrationError, StatusMessage, WebPages, register_menu_group,
 };
+use rustide_workspace::GlobalUsing;
 
 use crate::{
     properties_page::PropertiesPage,
     properties_service::ProjectPropertiesService,
     property_row::{BrowsedKind, RowControl, RowSource},
     property_table::find_row,
+    using_change::checked_using,
 };
 
 /// Opens the page of a project (PROJPROP-001).
@@ -34,6 +36,14 @@ pub(crate) const UNIFY: CommandId = CommandId::new("project-properties.unify");
 pub(crate) const SEARCH: CommandId = CommandId::new("project-properties.search");
 /// Scrolls to a section.
 pub(crate) const SHOW_SECTION: CommandId = CommandId::new("project-properties.show-section");
+/// Adds a global using.
+const ADD_USING: CommandId = CommandId::new("project-properties.add-using");
+/// Changes a global using of the project file.
+pub(crate) const CHANGE_USING: CommandId = CommandId::new("project-properties.change-using");
+/// Takes a global using out of the project file.
+pub(crate) const DELETE_USING: CommandId = CommandId::new("project-properties.delete-using");
+/// Shows the global usings that the project file does not name, or hides them.
+pub(crate) const SHOW_IMPORTED_USINGS: CommandId = CommandId::new("project-properties.show-imported-usings");
 /// Asks for the file or folder of a property.
 pub(crate) const BROWSE: CommandId = CommandId::new("project-properties.browse");
 /// Opens the documentation of a property.
@@ -74,11 +84,20 @@ const CONFIGURATION: CommandParameter = CommandParameter {
 const PLATFORM: CommandParameter =
     CommandParameter { name: "platform", description: "The platform for which it holds, such as AnyCPU; left out for all.", ..CONFIGURATION };
 
+/// The input that says which global using is meant.
+const USING: CommandParameter = CommandParameter { name: "using", description: "The namespace or type of the global using.", ..PROPERTY };
+/// The input with its alias.
+const ALIAS: CommandParameter =
+    CommandParameter { name: "alias", description: "The alias of the using; empty for one without. It can be left out.", is_required: false, ..PROPERTY };
+/// The input that says whether it is static.
+const STATIC: CommandParameter =
+    CommandParameter { name: "static", description: "Whether the using is static: true or false. It can be left out.", is_required: false, ..PROPERTY };
+
 /// What a command does to a page. It returns the number of the change that it began, if it began one.
 type PageCommandWork = fn(&mut PropertiesPage, &CommandArguments, &mut Context<'_, PropertiesPage>) -> Result<Option<u64>, String>;
 
 /// Every command that acts on an open page, with its label and its inputs.
-const PAGE_COMMANDS: [(CommandId, &str, &[CommandParameter], PageCommandWork); 6] = [
+const PAGE_COMMANDS: [(CommandId, &str, &[CommandParameter], PageCommandWork); 10] = [
     (
         SET,
         "Set Project Property",
@@ -131,7 +150,62 @@ const PAGE_COMMANDS: [(CommandId, &str, &[CommandParameter], PageCommandWork); 6
         ],
         |page, arguments, context| page.show_section(arguments.get("category").unwrap_or_default(), arguments.get("section"), context).map(|()| None),
     ),
+    (ADD_USING, "Add Global Using", &[USING, ALIAS, STATIC, PROJECT], |page, arguments, context| {
+        let is_static = truth(arguments, "static")?.unwrap_or(false);
+        page.add_using(arguments.get("using").unwrap_or_default(), arguments.get("alias").unwrap_or_default(), is_static, context).map(Some)
+    }),
+    (
+        CHANGE_USING,
+        "Change Global Using",
+        &[
+            USING,
+            ALIAS,
+            STATIC,
+            CommandParameter { name: "new-using", description: "What the namespace or type becomes; left out to keep it.", ..ALIAS },
+            CommandParameter { name: "new-alias", description: "What the alias becomes, empty for none; left out to keep it.", ..ALIAS },
+            CommandParameter { name: "new-static", description: "Whether it becomes static: true or false; left out to keep it.", ..ALIAS },
+            PROJECT,
+        ],
+        |page, arguments, context| {
+            let (is_static, is_new_static) = (truth(arguments, "static")?, truth(arguments, "new-static")?);
+            let change = |before: &GlobalUsing| {
+                let name = arguments.get("new-using").unwrap_or(&before.name);
+                let alias = arguments.get("new-alias").or(before.alias.as_deref()).unwrap_or_default();
+                checked_using(name, alias, is_new_static.unwrap_or(before.is_static))
+            };
+            page.change_using(|using| is_meant(using, arguments, is_static), change, context)
+        },
+    ),
+    (DELETE_USING, "Delete Global Using", &[USING, ALIAS, STATIC, PROJECT], |page, arguments, context| {
+        let is_static = truth(arguments, "static")?;
+        page.delete_using(|using| is_meant(using, arguments, is_static), context).map(Some)
+    }),
+    (
+        SHOW_IMPORTED_USINGS,
+        "Show Imported Global Usings",
+        &[CommandParameter { name: "shown", description: "Whether they show: true or false; left out to show them.", ..STATIC }, PROJECT],
+        |page, arguments, context| {
+            page.show_imported_usings(truth(arguments, "shown")?.unwrap_or(true), context);
+            Ok(None)
+        },
+    ),
 ];
+
+/// Returns what the input `name` of `arguments` says, or `None` when it is left out.
+fn truth(arguments: &CommandArguments, name: &str) -> Result<Option<bool>, String> {
+    match arguments.get(name).map(str::to_ascii_lowercase).as_deref() {
+        None => Ok(None),
+        Some("true") => Ok(Some(true)),
+        Some("false") => Ok(Some(false)),
+        Some(_) => Err(format!("The input \"{name}\" can only be true or false.")),
+    }
+}
+
+/// Returns whether `arguments` name `using`, and whether it is as static as `is_static` says, if that says anything.
+fn is_meant(using: &GlobalUsing, arguments: &CommandArguments, is_static: Option<bool>) -> bool {
+    let has_alias = arguments.get("alias").is_none_or(|alias| using.alias.as_deref().unwrap_or_default() == alias);
+    arguments.get("using") == Some(using.name.as_str()) && has_alias && is_static.is_none_or(|wanted| using.is_static == wanted)
+}
 
 /// Adds the commands of the pages of `service` to `app`, with the last row of the Project menu.
 ///
@@ -263,7 +337,7 @@ fn browse(page: &Entity<PropertiesPage>, arguments: &CommandArguments, app: &mut
     let RowControl::Browse(kind) = shown.row.control else { return Err(format!("\"{}\" is no file or folder.", shown.row.name)) };
     let (id, wanted) = (shown.row.id, (arguments.get("configuration").map(str::to_owned), arguments.get("platform").map(str::to_owned)));
     let dialog = match kind {
-        BrowsedKind::File => PathDialog::File("Select"),
+        BrowsedKind::File | BrowsedKind::Packed(_) => PathDialog::File("Select"),
         BrowsedKind::Folder => PathDialog::Folder("Select Folder"),
     };
     let browsed = page.clone();
@@ -281,7 +355,7 @@ fn browse(page: &Entity<PropertiesPage>, arguments: &CommandArguments, app: &mut
 fn relative_path(folder: &Path, path: &Path, kind: BrowsedKind) -> String {
     let shown = path.strip_prefix(folder).unwrap_or(path).to_string_lossy().into_owned();
     match kind {
-        BrowsedKind::File => shown,
+        BrowsedKind::File | BrowsedKind::Packed(_) => shown,
         BrowsedKind::Folder if shown.is_empty() || shown.ends_with(['/', '\\']) => shown,
         BrowsedKind::Folder => format!("{shown}{MAIN_SEPARATOR}"),
     }

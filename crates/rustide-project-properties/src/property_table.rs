@@ -1,16 +1,18 @@
-//! [`CATEGORIES`]: the rows of the page, in their order (PROJPROP-040, PROJPROP-041). A new row is one more entry here.
+//! [`CATEGORIES`]: the rows of the page, in their order (PROJPROP-040 to PROJPROP-042). A new row is one more entry here.
 
 use rustide_workspace::BuildEvent;
 
-use crate::property_row::{
-    BrowsedKind, FrameworkPart, PropertyCategory, PropertyRow, PropertySection, RowChoice, RowCondition, RowControl, RowSource, RowVariation,
+use crate::{
+    package_rows::{LICENSE_ROWS, PACKAGE_ROWS, SYMBOL_ROWS},
+    property_row::{BrowsedKind, FrameworkPart, PropertyCategory, PropertyRow, PropertySection, RowChoice, RowCondition, RowControl, RowSource, RowVariation},
+    using_change::USINGS_ROW,
 };
 
 /// A check box that writes `true` or `false` (PROJPROP-032).
-const TRUE_OR_FALSE: RowControl = RowControl::Check { on: "true", off: "false" };
+pub(crate) const TRUE_OR_FALSE: RowControl = RowControl::Check { on: "true", off: "false" };
 
 /// Every row of the page with its place.
-pub(crate) const CATEGORIES: [PropertyCategory; 3] = [
+pub(crate) const CATEGORIES: [PropertyCategory; 4] = [
     PropertyCategory {
         name: "Application",
         sections: &[PropertySection { name: "General", rows: &APPLICATION_ROWS }, PropertySection { name: "Win32 Resources", rows: &RESOURCE_ROWS }],
@@ -23,6 +25,14 @@ pub(crate) const CATEGORIES: [PropertyCategory; 3] = [
             PropertySection { name: "Errors and warnings", rows: &WARNING_ROWS },
             PropertySection { name: "Output", rows: &OUTPUT_ROWS },
             PropertySection { name: "Events", rows: &EVENT_ROWS },
+        ],
+    },
+    PropertyCategory {
+        name: "Package",
+        sections: &[
+            PropertySection { name: "General", rows: &PACKAGE_ROWS },
+            PropertySection { name: "License", rows: &LICENSE_ROWS },
+            PropertySection { name: "Symbols", rows: &SYMBOL_ROWS },
         ],
     },
 ];
@@ -125,14 +135,25 @@ const RESOURCE_ROWS: [PropertyRow; 1] = [PropertyRow::of_property(
 )];
 
 /// Which namespaces every file knows (Global Usings).
-const USING_ROWS: [PropertyRow; 1] = [PropertyRow::of_property(
-    "implicit-usings",
-    "Implicit global usings",
-    "ImplicitUsings",
-    RowControl::Check { on: "enable", off: "disable" },
-    "Let every file use the namespaces that this kind of project needs most, without naming them.",
-)
-.varying(RowVariation::Never)];
+const USING_ROWS: [PropertyRow; 2] = [
+    PropertyRow::of_property(
+        "implicit-usings",
+        "Implicit global usings",
+        "ImplicitUsings",
+        RowControl::Check { on: "enable", off: "disable" },
+        "Let every file use the namespaces that this kind of project needs most, without naming them.",
+    )
+    .varying(RowVariation::Never),
+    PropertyRow::of_property(
+        USINGS_ROW,
+        "Global usings",
+        "Using",
+        RowControl::Usings,
+        "The namespaces and types that every file of the project knows without naming them.",
+    )
+    .with_source(RowSource::Usings)
+    .varying(RowVariation::Never),
+];
 
 /// How the code is compiled (Build, General).
 const BUILD_ROWS: [PropertyRow; 7] = [

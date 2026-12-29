@@ -22,6 +22,8 @@ pub enum ProjectPropertiesOutcome {
         configurations: Vec<EvaluatedConfiguration>,
         /// The full names of the types with a `Main` that a program can start with, sorted; empty while the language services do not know the project.
         startup_objects: Vec<String>,
+        /// The global usings in the first pair, those of the project file and those that others bring, in the order in which MSBuild has them.
+        global_usings: Vec<EvaluatedUsing>,
     },
     /// The frontend cancelled the request.
     Cancelled,
@@ -54,6 +56,20 @@ pub struct EvaluatedProperty {
     pub written: String,
     /// The absolute path of that file, or `None` when no file sets the property, as with one of MSBuild's own.
     pub source_path: Option<String>,
+}
+
+/// A global using that a project has.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EvaluatedUsing {
+    /// The namespace or type.
+    pub name: String,
+    /// The name that stands for it in the code, if it has one of its own.
+    pub alias: Option<String>,
+    /// Whether it brings the static members of a type.
+    pub is_static: bool,
+    /// The absolute path of the file that names it.
+    pub source_path: String,
 }
 
 #[cfg(test)]

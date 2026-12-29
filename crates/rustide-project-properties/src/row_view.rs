@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, ElementId, Focusable as _, HighlightStyle, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, StyledText, Window, canvas, div, prelude::FluentBuilder as _,
+    ParentElement as _, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, StyledText, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
@@ -223,6 +223,7 @@ impl RowRenderer<'_> {
                     .into_any_element()
             }
             RowControl::Symbols => self.render_symbols(shown, cell, key),
+            RowControl::Usings => self.document.usings().clone().into_any_element(),
         }
     }
 
@@ -353,24 +354,27 @@ impl RowRenderer<'_> {
         key: &ControlKey,
         work: impl Fn(&mut PropertiesDocument, &mut Context<'_, PropertiesDocument>) + 'static,
     ) -> AnyElement {
-        let (colors, metrics) = (&self.theme.colors, &self.theme.metrics);
-        let name = selector(kind, key);
-        div()
-            .id(ElementId::Name(name.clone().into()))
-            .debug_selector(move || name)
-            .flex_none()
-            .h(to_pixels(metrics.project_properties_text_box_height))
-            .px(to_pixels(self.theme.metrics.project_properties_gap))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .bg(to_color(colors.dialog_button_fill))
-            .border_1()
-            .border_color(to_color(colors.project_properties_box_border))
-            .child(label)
+        page_button(self.theme, selector(kind, key), label)
             .on_click(self.context.listener(move |this: &mut PropertiesDocument, _, _, context| work(this, context)))
             .into_any_element()
     }
+}
+
+/// Returns a button of the page with `label`. Tests find it as `name`.
+pub(crate) fn page_button(theme: &Theme, name: String, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(name.clone().into()))
+        .debug_selector(move || name)
+        .flex_none()
+        .h(to_pixels(theme.metrics.project_properties_text_box_height))
+        .px(to_pixels(theme.metrics.project_properties_gap))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .bg(to_color(theme.colors.dialog_button_fill))
+        .border_1()
+        .border_color(to_color(theme.colors.project_properties_box_border))
+        .child(label)
 }
 
 /// Returns what tests find a part of the value `key` as, such as `project-property-list-nullable` or `project-property-check-optimize-code-Debug`.

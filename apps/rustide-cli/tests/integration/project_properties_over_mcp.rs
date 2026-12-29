@@ -25,7 +25,7 @@ use crate::{
 /// How long the test waits for something to happen.
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 
-/// Covers PROJPROP-001, PROJPROP-032 and PROJPROP-050.
+/// Covers PROJPROP-001, PROJPROP-032, PROJPROP-043 and PROJPROP-050.
 #[test]
 fn serve_mcp_when_an_agent_changes_properties_should_do_what_a_person_can() {
     // Arrange
@@ -64,7 +64,8 @@ fn serve_mcp_when_an_agent_changes_properties_should_do_what_a_person_can() {
     let opened = call("command_solution-explorer_properties", json!({}));
     // The file is read in the background after the page opened.
     let is_set = wait_until(&|| !call("command_project-properties_set", json!({ "property": "nullable", "value": "disable" })).1);
-    let is_written = wait_until(&|| holds("<Nullable>disable</Nullable>"));
+    let added = call("command_project-properties_add-using", json!({ "using": "River.Water", "alias": "Water" }));
+    let is_written = wait_until(&|| holds("<Nullable>disable</Nullable>") && holds("<Using Include=\"River.Water\" Alias=\"Water\" />"));
     let state = call("state_project-properties_pages", json!({})).0;
     let event = json!({ "property": "pre-build-event", "value": "echo before" });
     let refused = call("command_project-properties_set", event.clone());
@@ -74,6 +75,7 @@ fn serve_mcp_when_an_agent_changes_properties_should_do_what_a_person_can() {
     // Assert
     assert!(is_selected && !opened.1 && is_set && is_written, "{opened:?}");
     assert_eq!(state["pages"][0]["title"], "River.Gate", "{state}");
+    assert!(!added.1 && state["pages"][0]["globalUsings"]["showsImported"] == true, "{added:?} {state}");
     assert!(refused.1 && refused.0.to_string().contains(RUN_PROGRAMS.name), "{refused:?}");
     assert!(!allowed.1 && wait_until(&|| holds("echo before")), "{allowed:?}");
 }
@@ -109,6 +111,28 @@ fn serve_mcp_when_nullable_is_switched_off_with_the_real_host_should_take_its_wa
     // Assert
     assert!(opened == CommandOutcome::Completed && matches!(changed, CommandOutcome::Started { .. }), "{opened:?}, {changed:?}");
     shell.wait_until("the warning has gone", || has_warning(false));
+}
+
+/// Covers PROJPROP-043: the table has the usings that the real language host finds, with those of .NET as ones that cannot be changed.
+#[test]
+fn set_when_the_implicit_usings_are_switched_on_with_the_real_host_should_show_those_of_the_sdk() {
+    // Arrange
+    let shell = RealHostShell::new("namespace Shop;\n\npublic class Shelf\n{\n}\n").expect("the solution opens");
+    shell.person_runs("project-properties.open", &[("project", "Shop")]);
+    shell.wait_until("the page shows what the host says", || property(&shell, "assembly-name").pointer("/values/0/result") == Some(&json!("Shop")));
+    let of_sdk = || {
+        let state = shell.agent_call("state_project-properties_pages", &json!({})).0;
+        let usings = state.pointer("/pages/0/globalUsings/usings").and_then(Value::as_array).cloned().unwrap_or_default();
+        usings.into_iter().find(|using| using.get("using") == Some(&json!("System.Linq")))
+    };
+
+    // Act
+    let outcome = shell.person_runs("project-properties.set", &[("property", "implicit-usings"), ("value", "true")]);
+
+    // Assert
+    assert!(!matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
+    shell.wait_until("the usings of the SDK show", || of_sdk().is_some());
+    assert_eq!(of_sdk().and_then(|using| using.get("canChange").cloned()), Some(json!(false)));
 }
 
 /// Covers PROJPROP-041: after a change of the framework the packages are restored for the new one.

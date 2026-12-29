@@ -181,3 +181,53 @@ fn simulate_input_when_the_search_box_is_used_should_search_at_once() {
     // Assert
     assert_eq!((found, shell.properties().len()), (vec!["nullable".to_owned()], all));
 }
+
+/// Covers PROJPROP-043: a using is typed and added, its box changes it, and its button deletes it.
+#[test]
+fn simulate_click_when_the_table_of_usings_is_used_should_write_each_change() {
+    // Arrange
+    let shell = PropertiesShell::with_page(GATE).expect("the page opens");
+    let mut window = open_window(&shell);
+
+    // Act
+    click(&mut window, "project-using-new-name", MouseButton::Left);
+    window.simulate_input("River");
+    draw(&mut window);
+    let typed = (shell.page("/globalUsings/new/using"), shell.gate());
+    click(&mut window, "project-using-add", MouseButton::Left);
+    shell.wait_until(|waiting| waiting.gate().contains("<Using Include=\"River\" />"));
+    shell.wait_until_written();
+    draw(&mut window);
+    let emptied = shell.page("/globalUsings/new/using");
+    click(&mut window, "project-using-alias-0", MouseButton::Left);
+    window.simulate_input("Water");
+    window.simulate_keystrokes("tab");
+    shell.wait_until(|waiting| waiting.gate().contains("<Using Include=\"River\" Alias=\"Water\" />"));
+    shell.wait_until_written();
+    draw(&mut window);
+    click(&mut window, "project-using-delete-0", MouseButton::Left);
+    shell.wait_until(|waiting| !waiting.gate().contains("<Using "));
+
+    // Assert
+    assert_eq!(typed, ("River".into(), GATE.to_owned()));
+    assert_eq!((emptied, shell.gate()), (Value::Null, GATE.to_owned()));
+}
+
+/// Covers PROJPROP-043: Space changes the check box that has the focus, and the heading stands above the lines.
+#[test]
+fn simulate_keystrokes_when_a_check_box_of_the_table_has_the_focus_should_change_it() {
+    // Arrange
+    let text = GATE.replace("\r\n</Project>", "\r\n  <ItemGroup>\r\n    <Using Include=\"System.Math\" />\r\n  </ItemGroup>\r\n</Project>");
+    let shell = PropertiesShell::with_page(&text).expect("the page opens");
+    let mut window = open_window(&shell);
+
+    // Act
+    let (heading, line) = (window.debug_bounds("project-using-heading"), window.debug_bounds("project-using-0"));
+    click(&mut window, "project-using-alias-0", MouseButton::Left);
+    window.simulate_keystrokes("tab");
+    window.simulate_keystrokes("space");
+    shell.wait_until(|waiting| waiting.gate().contains("Static=\"true\""));
+
+    // Assert
+    assert!(heading.zip(line).is_some_and(|(above, below)| above.bottom() <= below.top()), "{heading:?} {line:?}");
+}

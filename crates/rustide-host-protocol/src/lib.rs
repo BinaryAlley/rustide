@@ -235,7 +235,7 @@ pub use project_kind_option::{ProjectKindOption, ProjectKindOptionChoice, Projec
 pub use project_message_limits::ProjectMessageLimits;
 pub use project_number::ProjectNumber;
 pub use project_properties_request::{ConfigurationPair, ProjectPropertiesRequest};
-pub use project_properties_response::{EvaluatedConfiguration, EvaluatedProperty, ProjectPropertiesOutcome, ProjectPropertiesResponse};
+pub use project_properties_response::{EvaluatedConfiguration, EvaluatedProperty, EvaluatedUsing, ProjectPropertiesOutcome, ProjectPropertiesResponse};
 pub use protocol_version::PROTOCOL_VERSION;
 pub use quick_action_changes_request::QuickActionChangesRequest;
 pub use quick_action_changes_response::{NewNamePlace, QuickActionChangesOutcome, QuickActionChangesResponse, QuickActionObstacle};

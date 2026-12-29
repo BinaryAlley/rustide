@@ -4,8 +4,10 @@ use rustide_host_protocol::ConfigurationPair;
 use rustide_workspace::ProjectProperties;
 
 use crate::{
+    package_license::{LICENSE_EXPRESSION, LICENSE_PROPERTIES, excluded_properties},
+    packed_file::follow_packed_files,
     project_file::ProjectFile,
-    property_row::{PropertyRow, RowControl, RowSource},
+    property_row::{BrowsedKind, PropertyRow, RowControl, RowSource},
     target_framework::TargetFramework,
 };
 
@@ -14,6 +16,9 @@ const OTHER_SYMBOLS: &str = "$(DefineConstants)";
 
 /// The most characters that a value may have. An entry of a project file is never longer, and it has to be read again at every load.
 const MAXIMUM_LENGTH: usize = 32_768;
+
+/// Why the row with the global usings has no value.
+const USINGS_REFUSAL: &str = "The global usings are added, changed and deleted one by one.";
 
 /// One change of the project file.
 #[derive(Debug, Clone)]
@@ -56,20 +61,31 @@ impl PropertyChange {
         match (&self.work, self.row.source) {
             (PropertyWork::Set { value, .. }, RowSource::Event(event)) => properties.with_event(event, value).map_err(|error| error.to_string()),
             (PropertyWork::Reset { .. } | PropertyWork::Unify, RowSource::Event(event)) => properties.with_event(event, "").map_err(|error| error.to_string()),
-            (PropertyWork::Set { value, pairs, .. }, RowSource::Property(name)) => Ok(self.with_value(file, name, (value, pairs.as_deref()))),
+            (PropertyWork::Set { value, pairs, .. }, RowSource::Property(name)) => {
+                let changed = self.with_value(file, name, (value, pairs.as_deref()));
+                let is_named = !value.is_empty();
+                let alone = excluded_properties(name).filter(|_| is_named).fold(changed, |rest, other| rest.without(other));
+                Ok(follow_packed_files(properties, alone))
+            }
             (PropertyWork::Set { value, present, .. }, RowSource::Framework(part)) => {
                 // What stands in the file counts more than what the page knew, because something else may have changed it since.
                 let written = file.pairs().first().and_then(|pair| file.value("TargetFramework", pair)).filter(|own| !own.contains("$("));
                 let changed = TargetFramework::parse(written.unwrap_or(present)).with_part(part, value);
                 Ok(properties.with_value("TargetFramework", &changed.value()))
             }
-            (PropertyWork::Reset { pairs }, RowSource::Property(name)) => Ok(without(properties, name, pairs.as_deref())),
+            (PropertyWork::Reset { pairs }, RowSource::Property(name)) => Ok(follow_packed_files(properties, without(properties, name, pairs.as_deref()))),
             (PropertyWork::Reset { .. }, RowSource::Framework(_)) => Ok(properties.without("TargetFramework")),
             (PropertyWork::Unify, RowSource::Property(name)) => {
                 let first = file.pairs().first().and_then(|pair| file.value(name, pair)).map(str::to_owned);
                 Ok(first.map_or_else(|| properties.without(name), |value| properties.with_value(name, &value)))
             }
-            (PropertyWork::Unify, RowSource::Framework(_)) => Ok(properties.clone()),
+            // The other ways to name a license wait for the row below the list, so only its end comes here.
+            (PropertyWork::Set { .. } | PropertyWork::Reset { .. }, RowSource::License) => {
+                let without_license = LICENSE_PROPERTIES.iter().fold(properties.clone(), |rest, name| rest.without(name));
+                Ok(follow_packed_files(properties, without_license))
+            }
+            (PropertyWork::Unify, RowSource::Framework(_) | RowSource::License) => Ok(properties.clone()),
+            (PropertyWork::Set { .. } | PropertyWork::Reset { .. } | PropertyWork::Unify, RowSource::Usings) => Err(USINGS_REFUSAL.to_owned()),
         }
     }
 
@@ -77,8 +93,14 @@ impl PropertyChange {
     fn with_value(&self, file: &ProjectFile, name: &str, (value, pairs): (&str, Option<&[ConfigurationPair]>)) -> ProjectProperties {
         let properties = file.properties();
         let takes_out = match self.row.control {
-            RowControl::List(_) | RowControl::StartupObjects | RowControl::Symbols => value.is_empty(),
-            RowControl::Text | RowControl::SeveralLines | RowControl::Check { .. } | RowControl::Browse(_) => false,
+            RowControl::List(_) | RowControl::StartupObjects | RowControl::Symbols | RowControl::Browse(BrowsedKind::Packed(_)) => value.is_empty(),
+            // An empty license is none, and NuGet refuses it.
+            RowControl::Text if name == LICENSE_EXPRESSION => value.is_empty(),
+            RowControl::Text
+            | RowControl::SeveralLines
+            | RowControl::Check { .. }
+            | RowControl::Browse(BrowsedKind::File | BrowsedKind::Folder)
+            | RowControl::Usings => false,
         };
         if takes_out {
             return without(properties, name, pairs);
@@ -123,6 +145,7 @@ pub(crate) fn written_value(row: &PropertyRow, input: &str, choices: &[(String, 
         RowControl::Symbols => symbols_value(row, input),
         RowControl::Text | RowControl::Browse(_) => Ok(input.trim().to_owned()),
         RowControl::SeveralLines => Ok(input.to_owned()),
+        RowControl::Usings => Err(USINGS_REFUSAL.to_owned()),
     }
 }
 

@@ -3,11 +3,11 @@
 use proptest::{collection, option, prelude::*};
 
 use crate::{
-    ConfigurationPair, EvaluatedConfiguration, EvaluatedProperty, MessageFromHost, ProjectPropertiesOutcome, ProjectPropertiesResponse, RequestId,
-    decode_message_from_host,
+    ConfigurationPair, EvaluatedConfiguration, EvaluatedProperty, EvaluatedUsing, MessageFromHost, ProjectPropertiesOutcome, ProjectPropertiesResponse,
+    RequestId, decode_message_from_host,
 };
 
-/// Covers PROJPROP-022: the value, how it is written and where come over as the host has them.
+/// Covers PROJPROP-022 and PROJPROP-043: the value, how it is written and where come over as the host has them, and so do the global usings.
 #[test]
 fn decode_message_from_host_when_the_project_was_evaluated_should_return_its_properties() {
     // Arrange
@@ -15,7 +15,8 @@ fn decode_message_from_host_when_the_project_was_evaluated_should_return_its_pro
         r#"{"type":"projectPropertiesResponse","body":{"requestId":7,"outcome":{"kind":"evaluated","configurations":[{"pair":{"configuration":"Debug","#,
         r#""platform":"AnyCPU"},"properties":[{"name":"AssemblyName","value":"River.Gate","written":"$(MSBuildProjectName)","#,
         r#""sourcePath":"C:/sdk/Common.targets"},{"name":"Configuration","value":"Debug","written":"Debug","sourcePath":null}]}],"#,
-        r#""startupObjects":["River.Gate.Program"]}}}"#,
+        r#""startupObjects":["River.Gate.Program"],"globalUsings":[{"name":"System.Math","alias":null,"isStatic":true,"sourcePath":"C:/sdk/Sdk.props"},"#,
+        r#"{"name":"River.Depth","alias":"Depth","isStatic":false,"sourcePath":"C:/River/River.Gate.csproj"}]}}}"#,
     );
 
     // Act
@@ -32,7 +33,14 @@ fn decode_message_from_host_when_the_project_was_evaluated_should_return_its_pro
         vec![property("AssemblyName", "River.Gate", "$(MSBuildProjectName)", Some("C:/sdk/Common.targets")), property("Configuration", "Debug", "Debug", None)];
     let pair = ConfigurationPair { configuration: "Debug".to_owned(), platform: "AnyCPU".to_owned() };
     let configurations = vec![EvaluatedConfiguration { pair, properties }];
-    let outcome = ProjectPropertiesOutcome::Evaluated { configurations, startup_objects: vec!["River.Gate.Program".to_owned()] };
+    let using = |name: &str, alias: Option<&str>, is_static: bool, source_path: &str| EvaluatedUsing {
+        name: name.to_owned(),
+        alias: alias.map(str::to_owned),
+        is_static,
+        source_path: source_path.to_owned(),
+    };
+    let global_usings = vec![using("System.Math", None, true, "C:/sdk/Sdk.props"), using("River.Depth", Some("Depth"), false, "C:/River/River.Gate.csproj")];
+    let outcome = ProjectPropertiesOutcome::Evaluated { configurations, startup_objects: vec!["River.Gate.Program".to_owned()], global_usings };
     assert_eq!(message, MessageFromHost::ProjectPropertiesResponse(ProjectPropertiesResponse { request_id: RequestId::new(7), outcome }));
 }
 
@@ -63,18 +71,32 @@ fn deserialize_when_json_has_an_unknown_field_should_fail() {
     assert!(error.to_string().contains("extra"), "unexpected error: {error}");
 }
 
+/// Covers PROJPROP-043.
+#[test]
+fn deserialize_when_a_using_has_an_unknown_field_should_fail() {
+    // Act
+    let result = serde_json::from_str::<EvaluatedUsing>(r#"{"name":"A","alias":null,"isStatic":false,"sourcePath":"C:/a.props","extra":1}"#);
+
+    // Assert
+    let error = result.expect_err("a using with an unknown field must be rejected");
+    assert!(error.to_string().contains("extra"), "unexpected error: {error}");
+}
+
 proptest! {
-    /// Covers PROJPROP-021.
+    /// Covers PROJPROP-021 and PROJPROP-043.
     #[test]
     fn deserialize_when_given_serialized_response_should_return_the_same_response(
         request_id in 0..=u64::MAX,
         properties in collection::vec(("\\PC{0,16}", "\\PC{0,16}", "\\PC{0,16}", option::of("\\PC{0,16}")), 0..=4),
         startup_objects in collection::vec("\\PC{0,16}", 0..=3),
+        usings in collection::vec(("\\PC{0,16}", option::of("\\PC{0,16}"), any::<bool>(), "\\PC{0,16}"), 0..=3),
     ) {
         // Arrange
         let properties = properties.into_iter().map(|(name, value, written, source_path)| EvaluatedProperty { name, value, written, source_path }).collect();
         let pair = ConfigurationPair { configuration: "Debug".to_owned(), platform: "AnyCPU".to_owned() };
-        let outcome = ProjectPropertiesOutcome::Evaluated { configurations: vec![EvaluatedConfiguration { pair, properties }], startup_objects };
+        let global_usings = usings.into_iter().map(|(name, alias, is_static, source_path)| EvaluatedUsing { name, alias, is_static, source_path }).collect();
+        let configurations = vec![EvaluatedConfiguration { pair, properties }];
+        let outcome = ProjectPropertiesOutcome::Evaluated { configurations, startup_objects, global_usings };
         let response = ProjectPropertiesResponse { request_id: RequestId::new(request_id), outcome };
         let json = serde_json::to_string(&response).expect("a response always serializes");
 

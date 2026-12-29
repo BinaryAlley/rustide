@@ -3,9 +3,9 @@
 use std::{collections::BTreeMap, path::Path};
 
 use rustide_host_protocol::ConfigurationPair;
-use rustide_workspace::{BuildEvent, BuildEventEntry, ProjectConfigurations, ProjectProperties, PropertyEntry, PropertyScope};
+use rustide_workspace::{BuildEvent, BuildEventEntry, ProjectConfigurations, ProjectProperties, PropertyEntry, PropertyScope, UsingEntry};
 
-use crate::{property_row::PropertyRow, property_table::all_rows};
+use crate::{package_license::LICENSE_ADDRESS, property_row::PropertyRow, property_table::all_rows};
 
 /// The property with several frameworks, in whose place the one framework cannot be chosen.
 pub(crate) const SEVERAL_FRAMEWORKS: &str = "TargetFrameworks";
@@ -20,6 +20,8 @@ pub(crate) struct ProjectFile {
     entries: BTreeMap<&'static str, Vec<PropertyEntry>>,
     /// What happens before a build and after it.
     events: [(BuildEvent, BuildEventEntry); 2],
+    /// The global usings that it names, in its order.
+    usings: Vec<UsingEntry>,
     /// The configurations of the project.
     configurations: Vec<String>,
     /// Its platforms.
@@ -37,12 +39,18 @@ impl ProjectFile {
         let known = ProjectConfigurations::parse(text).unwrap_or_default();
         let entries = property_names().into_iter().map(|name| (name, properties.entries(name))).filter(|(_, found)| !found.is_empty()).collect();
         let events = [BuildEvent::Before, BuildEvent::After].map(|event| (event, properties.event(event)));
-        Ok(Self { properties, entries, events, configurations: known.configurations().to_vec(), platforms: known.platforms().to_vec() })
+        let usings = properties.usings();
+        Ok(Self { properties, entries, events, usings, configurations: known.configurations().to_vec(), platforms: known.platforms().to_vec() })
     }
 
     /// Returns the text with what can be changed in it.
     pub(crate) const fn properties(&self) -> &ProjectProperties {
         &self.properties
+    }
+
+    /// Returns the global usings that the file names (PROJPROP-043).
+    pub(crate) fn usings(&self) -> &[UsingEntry] {
+        &self.usings
     }
 
     /// Returns the configurations of the project.
@@ -97,9 +105,9 @@ impl ProjectFile {
     }
 }
 
-/// Returns the name of every property behind a row, and of the one with several frameworks.
+/// Returns the name of every property behind a row, and of those without one that the page has to know: several frameworks, and the address of a license.
 pub(crate) fn property_names() -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = all_rows().filter_map(|(.., row)| PropertyRow::property(row)).chain([SEVERAL_FRAMEWORKS]).collect();
+    let mut names: Vec<&'static str> = all_rows().filter_map(|(.., row)| PropertyRow::property(row)).chain([SEVERAL_FRAMEWORKS, LICENSE_ADDRESS]).collect();
     names.sort_unstable();
     names.dedup();
     names

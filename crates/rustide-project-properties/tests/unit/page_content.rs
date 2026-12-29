@@ -274,3 +274,52 @@ fn choices_when_the_program_has_types_with_a_start_should_list_them_after_none()
     assert_eq!(labels, ["(Not set)", "River.Gate.Program"]);
     assert_eq!(content.choices(row("assembly-name")), []);
 }
+
+/// Covers PROJPROP-043: the usings of the project come first, then those of others, with the place of those that belong to the solution.
+#[test]
+fn usings_when_msbuild_knows_more_should_put_them_behind_the_own_ones() {
+    // Arrange
+    let mut content = content(&TEXT.replace("</Project>", "  <ItemGroup>\n    <Using Include=\"River\" />\n  </ItemGroup>\n</Project>"));
+    let using = |name: &str, source_path: &str| EvaluatedUsing { name: name.to_owned(), alias: None, is_static: false, source_path: source_path.to_owned() };
+    content.take_usings(vec![using("System", "Tools/Sdk.props"), using("Water", "Solution/Directory.Build.props"), using("River", PROJECT)]);
+
+    // Act
+    let usings = content.usings();
+
+    // Assert
+    let shown: Vec<(&str, bool, Option<String>)> = usings.iter().map(|own| (own.using.name.as_str(), own.can_change(), own.note())).collect();
+    assert_eq!(shown, [("River", true, None), ("System", false, None), ("Water", false, Some("From Directory.Build.props".to_owned()))]);
+}
+
+/// Covers PROJPROP-042: a chosen way to name the license holds through other changes, until the file names one.
+#[test]
+fn choose_license_when_the_file_changes_should_hold_until_it_names_a_license() {
+    // Arrange
+    let mut content = content(TEXT);
+    let has = |own: &PageContent, id: &str| shown(own, id).is_some();
+
+    // Act
+    content.choose_license(LicenseKind::File);
+    content.take_file(file(&text_with("<Nullable>enable</Nullable>")));
+    let held = has(&content, "license-file");
+    content.take_file(file(&text_with("<PackageLicenseExpression>MIT</PackageLicenseExpression>")));
+
+    // Assert
+    assert!(held);
+    assert!(has(&content, "license-expression") && !has(&content, "license-file"));
+    assert_eq!(cell(&content, "package-license").written, "expression");
+}
+
+/// Covers PROJPROP-042 and PROJPROP-036: a license of another file shows with that file.
+#[test]
+fn rows_when_another_file_names_the_license_should_say_which() {
+    // Arrange
+    let mut content = content(TEXT);
+    content.take_evaluation(evaluated(&[("PackageLicenseExpression", "MIT", "MIT", "Solution/Directory.Build.props")]), Vec::new());
+
+    // Act
+    let license = cell(&content, "package-license");
+
+    // Assert
+    assert_eq!((license.written.as_str(), license.is_set, license.origin.as_deref()), ("expression", false, Some("From Directory.Build.props")));
+}

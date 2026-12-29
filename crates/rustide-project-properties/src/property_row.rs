@@ -2,6 +2,8 @@
 
 use rustide_workspace::BuildEvent;
 
+use crate::{package_license::LicenseKind, packed_file::PackedKind};
+
 /// A category of the page, which has a large heading (PROJPROP-003).
 #[derive(Debug)]
 pub(crate) struct PropertyCategory {
@@ -94,7 +96,7 @@ impl PropertyRow {
         match self.source {
             RowSource::Property(name) => Some(name),
             RowSource::Framework(_) => Some("TargetFramework"),
-            RowSource::Event(_) => None,
+            RowSource::Event(_) | RowSource::License | RowSource::Usings => None,
         }
     }
 }
@@ -108,6 +110,10 @@ pub(crate) enum RowSource {
     Framework(FrameworkPart),
     /// The commands that run at an event of the build.
     Event(BuildEvent),
+    /// How the package names its license, which decides which property has it.
+    License,
+    /// The global usings, which are items.
+    Usings,
 }
 
 /// A part of the value of `TargetFramework`, as in `net9.0-windows10.0.19041.0`.
@@ -152,6 +158,8 @@ pub(crate) enum RowControl {
     Browse(BrowsedKind),
     /// The symbols that the project adds to those that it has anyway, separated by semicolons.
     Symbols,
+    /// The table of the global usings, with a line for a new one.
+    Usings,
 }
 
 /// What "Browse..." asks for.
@@ -161,6 +169,8 @@ pub(crate) enum BrowsedKind {
     File,
     /// A folder.
     Folder,
+    /// A file in the folder of the project that goes into its package.
+    Packed(PackedKind),
 }
 
 /// Whether the value of a row can differ between configurations (PROJPROP-024).
@@ -185,4 +195,6 @@ pub(crate) enum RowCondition {
     WindowsChosen,
     /// When the property with this name is `true`.
     Checked(&'static str),
+    /// When the package names its license in this way.
+    License(LicenseKind),
 }

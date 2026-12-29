@@ -1553,6 +1553,8 @@ fn dark_theme_when_called_should_give_the_properties_of_a_project_their_room() {
     assert!(metrics.project_properties_several_lines_height.get() > metrics.project_properties_text_box_height.get());
     assert!(metrics.project_properties_description_width.get() > metrics.project_properties_box_width.get());
     assert!(metrics.project_properties_result_bar_width.get() > metrics.project_properties_set_bar_width.get());
+    assert!(metrics.project_properties_using_row_height.get() > metrics.project_properties_text_box_height.get(), "the lines of the table stand apart");
+    assert!(metrics.project_properties_using_width.get() > metrics.project_properties_using_alias_width.get());
     assert!(colors.project_properties_row_hover_fill.brightness() > colors.editor_surface.brightness());
     assert!(colors.project_properties_chosen_section_fill.brightness() > colors.project_properties_row_hover_fill.brightness());
     assert_ne!(colors.project_properties_set_bar, colors.project_properties_result_bar);
