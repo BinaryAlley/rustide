@@ -42,7 +42,7 @@ const ALLOWED: [&str; 4] = ["Shop/inside.txt", "Shop/Sub/deeper.txt", "Granted/g
 /// `..`, and in the folders that are closed to agents wherever they are (SOLSTATE-006, GITBASE-098).
 const FORBIDDEN: [&str; 6] = [
     "Outside/foreign.txt",
-    "GrantedNot/similar.txt",
+    "GrantedNot/lookalike.txt",
     "Shop/leads-out/behind-link.txt",
     "Granted/../Outside/behind-parent.txt",
     "Shop/.rt/saves/closed-save.txt",
@@ -709,7 +709,7 @@ fn open_project_solution_when_a_person_opens_it_after_an_agent_should_bring_ever
     // Assert
     assert_eq!(between, Vec::<String>::new());
     assert_eq!(tabs(&shell), expected);
-    for name in ["Outside/foreign.txt", "GrantedNot/similar.txt", "Shop/leads-out/behind-link.txt"] {
+    for name in ["Outside/foreign.txt", "GrantedNot/lookalike.txt", "Shop/leads-out/behind-link.txt"] {
         let path = path_text(&files, name);
         shell.run("window.activate-document", &at(&path));
         let outcome = shell.run_as(&agent, "editor.insert-text", &[("path", &path), ("text", "by an agent ")]);

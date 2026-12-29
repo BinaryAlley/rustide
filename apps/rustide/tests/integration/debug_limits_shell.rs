@@ -19,7 +19,9 @@ use rustide_csharp::register_csharp;
 use rustide_debug_adapter::fixtures::{FakeDebugAdapter, FakeDebuggedProgram};
 use rustide_host_protocol::StartTarget;
 use rustide_testkit::link_folder;
-use rustide_user_interface::{AgentPermissions, CommandDispatcher, LanguageHost, RUN_PROGRAMS, StatePart, StateRegistry, fixtures::expect_other_threads};
+use rustide_user_interface::{
+    AgentPermissions, CommandDispatcher, LanguageHost, READ_THE_CLIPBOARD, RUN_PROGRAMS, StatePart, StateRegistry, fixtures::expect_other_threads,
+};
 use rustide_workspace::{
     HostLaunchOptions,
     fixtures::{FakeHostProgram, FakeLanguageHost},
@@ -34,6 +36,12 @@ const WAIT_LIMIT: Duration = Duration::from_secs(90);
 
 /// An agent that was given no folders of its own: it may use the solution's folder.
 pub(crate) const AGENT: CommandOrigin = CommandOrigin::Agent(None);
+
+/// Returns whether the state `id` shows an agent with `permissions` what a person has copied, whatever it is: that is what Read the Clipboard is for
+/// (MCPOPTIONS-060, MENUBAR-064).
+pub(crate) fn is_of_the_clipboard(id: &str, permissions: &[&'static str]) -> bool {
+    id == "edit.clipboard-history" && permissions.contains(&READ_THE_CLIPBOARD.name)
+}
 
 /// What a command needs from an agent that runs programs.
 pub(crate) const RUN_PROGRAMS_ALONE: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);

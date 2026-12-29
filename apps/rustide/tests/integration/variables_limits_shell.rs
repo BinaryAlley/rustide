@@ -14,7 +14,7 @@ use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
 use rustide_user_interface::{CommandDispatcher, StatePart, StateRegistry, fixtures::with_mcp_on};
 use serde_json::{Value, json};
 
-use crate::debug_limits_shell::{AGENT, DebugLimitsShell};
+use crate::debug_limits_shell::{AGENT, DebugLimitsShell, is_of_the_clipboard};
 
 /// The state of the window Locals.
 pub(crate) const LOCALS: &str = "debug.locals";
@@ -123,10 +123,12 @@ impl VariablesLimitsShell {
         read.unwrap_or_default()
     }
 
-    /// Returns every registered state with its value as an agent reads it while exactly `permissions` are on.
+    /// Returns every registered state with its value as an agent reads it while exactly `permissions` are on, but for the history of the clipboard when one of
+    /// them is for that.
     pub(crate) fn states_for_an_agent(&self, permissions: &[&'static str]) -> Vec<(&'static str, Value)> {
         let all: Vec<&'static str> = self.shell.context.read(|app| StateRegistry::states(app).into_iter().map(|(id, _)| id).collect());
-        all.into_iter().map(|id| (id, self.part_for_an_agent(permissions, id, None, None))).collect()
+        let others = all.into_iter().filter(|id| !is_of_the_clipboard(id, permissions));
+        others.map(|id| (id, self.part_for_an_agent(permissions, id, None, None))).collect()
     }
 
     /// Lets the debugger give the answers that it has held back, and waits until Rustide has read what the program writes after them, so that they have come.

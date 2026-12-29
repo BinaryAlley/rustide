@@ -10,7 +10,7 @@ use rustide_testkit::link_folder;
 use rustide_user_interface::{CommandDispatcher, DebugService, StateRegistry};
 use serde_json::{Value, json};
 
-use crate::debug_limits_shell::{AGENT, DebugLimitsShell, OUTSIDE, OUTSIDE_LINE, holds_number, read_whole};
+use crate::debug_limits_shell::{AGENT, DebugLimitsShell, OUTSIDE, OUTSIDE_LINE, holds_number, is_of_the_clipboard, read_whole};
 
 /// The state with the frames.
 pub(crate) const FRAMES: &str = "debug.call-stack";
@@ -200,10 +200,11 @@ impl CallStackLimitsShell {
         self.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, origin, names_on, |origin_app| read_whole(origin_app, state)))
     }
 
-    /// Returns every registered state with its value as an agent reads it while exactly `permissions` are on.
+    /// Returns every registered state with its value as an agent reads it while exactly `permissions` are on, but for the history of the clipboard when one of
+    /// them is for that.
     pub(crate) fn states_for_an_agent(&self, permissions: &[&'static str]) -> Vec<(&'static str, Value)> {
         let all: Vec<&'static str> = self.shell.context.read(|app| StateRegistry::states(app).into_iter().map(|(id, _)| id).collect());
-        all.into_iter().map(|id| (id, self.read_as(AGENT, permissions, id))).collect()
+        all.into_iter().filter(|id| !is_of_the_clipboard(id, permissions)).map(|id| (id, self.read_as(AGENT, permissions, id))).collect()
     }
 
     /// Returns the states in which an agent for whom exactly `permissions` are on reads one of [`HIDDEN_WORDS`] or [`OUTSIDE_LINE`].
