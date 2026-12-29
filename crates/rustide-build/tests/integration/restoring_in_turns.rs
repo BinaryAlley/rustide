@@ -3,7 +3,7 @@
 use async_channel::Receiver;
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::BuildOutcome;
-use rustide_user_interface::{PackageRestoreEnd, PackageTurn, package_turns};
+use rustide_user_interface::{PackageRestoreEnd, PackageTurn, SolutionService, package_turns};
 use serde_json::json;
 
 use crate::{
@@ -12,6 +12,9 @@ use crate::{
     restoring_later::{ask, take_next_restore},
     restoring_shell::{CANCEL_RESTORE, RESTORE, RestoringShell},
 };
+
+/// Whether a restore has ended as it should.
+type EndCheck = fn(&PackageRestoreEnd) -> bool;
 
 /// Opens a solution whose packages are there, so that nothing is restored by itself.
 ///
@@ -27,6 +30,11 @@ fn open_restored() -> Result<RestoringShell, String> {
 }
 
 /// Puts a change of packages into the queue.
+///
+/// # Panics
+///
+/// Panics when the build feature gives no turns, which makes the test fail.
+#[expect(clippy::expect_used, reason = "without turns there is nothing to test")]
 fn wait_for_turn(restoring: &RestoringShell) -> Receiver<PackageTurn> {
     let turn = restoring.shell.context.update(|app| package_turns(app).expect("the build feature gives turns").take_turn(app));
     restoring.shell.context.run_until_parked();
@@ -39,7 +47,7 @@ fn wait_for_turn(restoring: &RestoringShell) -> Receiver<PackageTurn> {
 ///
 /// Returns why that was refused.
 fn restore_in_turn(restoring: &RestoringShell, origin: CommandOrigin) -> Result<Receiver<PackageRestoreEnd>, String> {
-    let end = restoring.shell.context.update(|app| package_turns(app).expect("the build feature gives turns").restore(origin, app));
+    let end = restoring.shell.context.update(|app| package_turns(app).ok_or_else(|| "the build feature gives no turns".to_owned())?.restore(origin, app));
     restoring.shell.context.run_until_parked();
     end
 }
@@ -117,7 +125,7 @@ fn restore_packages_when_packages_are_being_changed_should_restore_afterwards() 
 /// Covers NUGET-055: whoever changes packages hears how its restore ended.
 #[test]
 fn restore_when_it_ends_should_tell_how() {
-    let ends: [(BuildOutcome, fn(&PackageRestoreEnd) -> bool); 2] =
+    let ends: [(BuildOutcome, EndCheck); 2] =
         [(BuildOutcome::Succeeded, |end| *end == PackageRestoreEnd::Succeeded), (BuildOutcome::Failed, |end| matches!(end, PackageRestoreEnd::Failed { .. }))];
     for (outcome, is_expected) in ends {
         // Arrange
@@ -162,7 +170,7 @@ fn take_turn_when_the_solution_is_closed_should_let_everybody_go() {
     let end = restore_in_turn(&restoring, CommandOrigin::User).expect("a person may restore");
 
     // Act
-    restoring.shell.context.update(|app| restoring.shell.solution.update(app, |service, context| service.close(context)));
+    restoring.shell.context.update(|app| restoring.shell.solution.update(app, SolutionService::close));
     restoring.shell.context.run_until_parked();
 
     // Assert

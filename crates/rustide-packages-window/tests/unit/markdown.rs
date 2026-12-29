@@ -17,7 +17,7 @@ fn read_markdown_when_every_part_is_used_should_return_the_blocks() {
     let blocks = read_markdown(text, false);
 
     // Assert
-    let item = |depth, marker: &str, text| TextBlock::Item { depth, marker: marker.to_owned(), text: plain(text) };
+    let item = |depth, marker: &str, words| TextBlock::Item { depth, marker: marker.to_owned(), text: plain(words) };
     let row = |is_heading, cells: [&str; 2]| TextBlock::TableRow { is_heading, cells: cells.map(plain).to_vec() };
     let expected = vec![
         TextBlock::Heading(1, plain("Title")),

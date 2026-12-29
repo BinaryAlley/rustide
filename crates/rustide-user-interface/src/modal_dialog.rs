@@ -3,8 +3,9 @@
 use std::{fmt, mem, rc::Rc};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DisplayId, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
-    Render, SharedString, Size, Styled as _, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, anchored, deferred, div, point, px, size,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DisplayId, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Point, Render, SharedString, Size, Styled as _, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, anchored, deferred, div, point, px,
+    size,
 };
 use rustide_platform::NativeWindow;
 
@@ -535,8 +536,8 @@ fn activate(window: Option<AnyWindowHandle>, app: &mut App) {
     }
 }
 
-/// Returns where the content of `dialog` goes over the window `over` that asked, when the dialog's window did not open with the size `expected`. Windows draws an invisible frame around a window without a title bar of its
-/// own, which the pinned gpui counts as part of the content while it opens the window.
+/// Returns where the content of `dialog` goes over the window `over` that asked, when the dialog's window did not open with the size `expected`. Windows draws
+/// an invisible frame around a window without a title bar of its own, which the pinned gpui counts as part of the content while it opens the window.
 fn native_placement(
     dialog: AnyWindowHandle,
     over: AnyWindowHandle,

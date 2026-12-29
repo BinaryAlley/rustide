@@ -1,6 +1,9 @@
 //! The commands of the pages with the properties of projects (PROJPROP-050).
 
-use std::{path::Path, rc::Rc};
+use std::{
+    path::{MAIN_SEPARATOR, Path},
+    rc::Rc,
+};
 
 use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOutcome, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
@@ -280,7 +283,7 @@ fn relative_path(folder: &Path, path: &Path, kind: BrowsedKind) -> String {
     match kind {
         BrowsedKind::File => shown,
         BrowsedKind::Folder if shown.is_empty() || shown.ends_with(['/', '\\']) => shown,
-        BrowsedKind::Folder => format!("{shown}{}", std::path::MAIN_SEPARATOR),
+        BrowsedKind::Folder => format!("{shown}{MAIN_SEPARATOR}"),
     }
 }
 

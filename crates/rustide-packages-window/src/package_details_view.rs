@@ -15,6 +15,7 @@ use rustide_user_interface::{
 
 use crate::{
     harmless_text::harmless_line,
+    installed_packages::InstalledEntry,
     package_list_view::alternative_link,
     package_page::DetailsPage,
     package_selection::{Loaded, PackageSelection},
@@ -161,8 +162,8 @@ impl PackageDetailsView {
     /// Draws the picture, the name and where the package is from (NUGET-020).
     fn render_heading(&mut self, window: &Window, context: &mut Context<'_, Self>) -> Option<AnyElement> {
         let shown = self.shown.clone();
-        let selection = shown.read(context).selection()?;
-        let (name, version) = (selection.name.clone(), selection.chosen_version.clone().unwrap_or_default());
+        let selected = shown.read(context).selection()?;
+        let (name, version) = (selected.name.clone(), selected.chosen_version.clone().unwrap_or_default());
         let picture = shown.update(context, |read, picture_context| self.pictures.render(read, (&name, &version), window, picture_context));
         let selection = shown.read(context).selection()?;
         let metrics = &ActiveTheme::of(context).metrics;
@@ -216,7 +217,7 @@ impl PackageDetailsView {
             row("Installed:").child(shown).children(button)
         });
         let chosen = selection.chosen_version.as_deref().unwrap_or_default();
-        let with_version = package.clone().with("version", chosen);
+        let with_version = package.with("version", chosen);
         let button = match change {
             RowChange::Install => Some(change_button(("Install", "packages-install"), (INSTALL, with_version), !chosen.is_empty(), change_focus, context)),
             RowChange::UninstallOrUpdate => {
@@ -225,7 +226,7 @@ impl PackageDetailsView {
             RowChange::Uninstall | RowChange::None => None,
         };
         let obstacle =
-            entry.and_then(|known| known.obstacle()).map(|obstacle| div().debug_selector(|| "packages-obstacle".to_owned()).child(obstacle_text(obstacle)));
+            entry.and_then(InstalledEntry::obstacle).map(|obstacle| div().debug_selector(|| "packages-obstacle".to_owned()).child(obstacle_text(obstacle)));
         let trouble = selection.versions_trouble.as_ref().map(|trouble| div().line_clamp(3).child(harmless_line(&trouble.to_string())));
         div()
             .flex()
@@ -276,7 +277,7 @@ impl PackageDetailsView {
             tab.on_click(on_click((SHOW_DETAILS, with_argument("page", named.name())))).child(label)
         });
         let names = div().flex_none().flex().gap(to_pixels(theme.metrics.packages_details_inset)).children(names);
-        let content = match page {
+        let shown_page = match page {
             DetailsPage::Details => self.render_facts(selection, window, context),
             DetailsPage::Readme | DetailsPage::License => self.render_text(selection, page),
         };
@@ -290,7 +291,7 @@ impl PackageDetailsView {
             .gap(to_pixels(theme.metrics.packages_control_gap))
             .child(names)
             .child(div().flex_none().h(height).children(loading))
-            .child(div().flex_1().min_h_0().child(content))
+            .child(div().flex_1().min_h_0().child(shown_page))
             .into_any_element()
     }
 
@@ -315,9 +316,9 @@ impl PackageDetailsView {
             Loaded::Loading(_) | Loaded::NotAsked => Vec::new(),
         };
         let bar = self.bar.render(&self.scroll, "packages-facts-scroll-bar", |this: &mut Self| &mut this.bar, &theme, context);
-        let content = div().flex().flex_col().gap(to_pixels(theme.metrics.packages_control_gap)).children(facts);
+        let listed = div().flex().flex_col().gap(to_pixels(theme.metrics.packages_control_gap)).children(facts);
         let scrolled = div().id("packages-facts").debug_selector(|| "packages-facts".to_owned()).size_full().pr(px(ListScrollBar::WIDTH));
-        div().relative().size_full().child(scrolled.overflow_y_scroll().track_scroll(&self.scroll).child(content)).child(bar).into_any_element()
+        div().relative().size_full().child(scrolled.overflow_y_scroll().track_scroll(&self.scroll).child(listed)).child(bar).into_any_element()
     }
 }
 
@@ -439,7 +440,7 @@ fn dependencies(details: &PackageDetails, app: &App) -> Vec<AnyElement> {
             lines.push(div().pl(indent * 2.0).child("No dependencies").into_any_element());
         }
         lines.extend(group.dependencies.iter().map(|dependency| {
-            let range = dependency.version_range.as_deref().map(|range| format!(" ({})", readable_range(range))).unwrap_or_default();
+            let range = dependency.version_range.as_deref().map_or_default(|range| format!(" ({})", readable_range(range)));
             div().pl(indent * 2.0).child(harmless_line(&format!("{}{range}", dependency.name))).into_any_element()
         }));
     }

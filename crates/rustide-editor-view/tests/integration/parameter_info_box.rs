@@ -24,6 +24,9 @@ const BOX: &str = "parameter-info";
 /// The debug selector of the completion list.
 const LIST: &str = "completion-list";
 
+/// A way to leave the editor.
+type LeaveEditor = fn(&mut PointerShell);
+
 /// Opens `text` in a window, with a language that knows `known` and the caret at `caret`.
 ///
 /// # Panics
@@ -232,7 +235,7 @@ fn box_when_there_is_much_to_say_should_wrap_and_end() {
     type_text(&mut shell, "Wide(");
 
     // Assert
-    let height = |bounds: Option<Bounds<Pixels>>| bounds.map(|drawn| f32::from(drawn.size.height)).unwrap_or_default();
+    let height = |bounds: Option<Bounds<Pixels>>| bounds.map_or_default(|drawn| f32::from(drawn.size.height));
     let line = Theme::dark().metrics.parameter_info_line_height.get();
     let drawn = shell.drawn(BOX).expect("the box is drawn");
     assert!(drawn.right() <= px(1_600.0), "{drawn:?}");
@@ -245,7 +248,7 @@ fn box_when_there_is_much_to_say_should_wrap_and_end() {
 #[test]
 fn box_when_the_editor_is_left_should_go() {
     // Arrange
-    let cases: [(&str, fn(&mut PointerShell)); 4] = [
+    let cases: [(&str, LeaveEditor); 4] = [
         ("another window", |shell| shell.shell.window.deactivate_window()),
         ("another document", |shell| {
             assert!(shell.shell.fixture.open("More.txt", "more\n").is_ok(), "the file opens");

@@ -1,6 +1,6 @@
 //! The [`NamePattern`] type: the one place that decides which names match what was typed, and how well (GOTOALL-009, GOTOALL-010).
 
-use std::ops::Range;
+use std::{iter, ops::Range};
 
 use crate::small_letters::{begins_with, find, same_letter, small_letters};
 
@@ -93,7 +93,7 @@ impl NamePattern {
         }
         if let Some(length) = begins_with(name, &self.text) {
             let quality = if length == name.len() { MatchQuality::Equal } else { MatchQuality::Begins };
-            return found(quality, vec![0..length]);
+            return found(quality, iter::once(0..length).collect());
         }
         if let Some(marks) = self.capitals_in(name) {
             return found(MatchQuality::Capitals, marks);
@@ -118,9 +118,7 @@ impl NamePattern {
             return None;
         }
         // Most names have fewer words than the text has letters, which this finds out without keeping any.
-        if word_starts(name).nth(self.text.len().saturating_sub(1)).is_none() {
-            return None;
-        }
+        word_starts(name).nth(self.text.len().saturating_sub(1))?;
         let starts: Vec<(usize, char)> = word_starts(name).collect();
         let fits = |window: &&[(usize, char)]| window.iter().zip(&self.text).all(|((_, letter), wanted)| same_letter(*letter, *wanted));
         let window = starts.windows(self.text.len()).find(fits)?;
@@ -157,7 +155,7 @@ impl NamePattern {
 fn word_starts(name: &str) -> impl Iterator<Item = (usize, char)> {
     let mut before = None;
     let mut letters = name.char_indices().peekable();
-    std::iter::from_fn(move || {
+    iter::from_fn(move || {
         loop {
             let (start, letter) = letters.next()?;
             let earlier = before.replace(letter);

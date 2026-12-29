@@ -24,7 +24,7 @@ fn note_when_a_file_is_opened_again_should_put_it_first_once() {
     assert_eq!(names(&files, None), ["c.cs", "a.cs", "b.cs"]);
     assert_eq!(names(&files, Some("c.cs")), ["a.cs", "b.cs"]);
     files.clear();
-    assert!(names(&files, None).is_empty());
+    assert_eq!(names(&files, None), Vec::<String>::new());
 }
 
 #[test]

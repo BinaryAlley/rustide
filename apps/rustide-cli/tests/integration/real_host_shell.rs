@@ -68,9 +68,9 @@ impl RealHostShell {
         open_solution_as_a_person(&context, &workbench, &folder.path().join("Shop.slnx")).map_err(|outcome| format!("{outcome:?}"))?;
         let (client, answering) = context.update(with_mcp_on(start_automation));
         answering.detach();
-        let shell = Self { context, client, _workbench: workbench, folder };
-        shell.wait_until("the language services have the solution", || !shell.context.read(LanguageKnowledge::lacks_solution));
-        Ok(shell)
+        let opened = Self { context, client, _workbench: workbench, folder };
+        opened.wait_until("the language services have the solution", || !opened.context.read(LanguageKnowledge::lacks_solution));
+        Ok(opened)
     }
 
     /// Returns the path of the file `name` of the solution.

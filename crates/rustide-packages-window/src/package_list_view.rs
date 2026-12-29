@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    ScrollHandle, StatefulInteractiveElement as _, Styled, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::ThemeMetrics;
@@ -14,6 +14,7 @@ use crate::{
     harmless_text::{harmless_line, short_count},
     package_page::PackagePage,
     package_rows::{PackageGroup, PackageRow},
+    package_search::PackageSearch,
     packages_commands::{CHECK_ALL_UPDATES, CHECK_UPDATE, LOAD_MORE, MOST_ROWS_IN_VIEW, SEARCH, SELECT_PACKAGE, SHOW_PAGE, SHOW_ROWS, TOGGLE_GROUP},
     packages_view_commands::{HIDE_LICENSE_NOTE, INSTALL, SHOW_LICENSE_NOTE, UNINSTALL, UPDATE, UPDATE_CHECKED, is_window_in_front},
     packages_window::PackagesWindow,
@@ -193,7 +194,7 @@ impl PackageListView {
         let selector = group.clone();
         let fill = to_color(colors.packages_row_fill);
         let mark = if said.update.is_some() { Some("package-update") } else { said.is_installed.then_some("package-installed") };
-        let mark = mark.map(|picture| div().absolute().right(px(-4.0)).bottom(px(-4.0)).child(icon(picture, window)));
+        let mark = mark.map(|mark_icon| div().absolute().right(px(-4.0)).bottom(px(-4.0)).child(icon(mark_icon, window)));
         let check = (shown.page() == PackagePage::Updates).then(|| render_update_check(shown, (row, name), window, context));
         let pressed_focus = self.focus.clone();
         let select = on_click((SELECT_PACKAGE, with_argument("package", name)));
@@ -275,13 +276,13 @@ impl PackageListView {
             |_, (), _, _| {},
         );
         let bar = self.bar.render(&self.scroll, "packages-scroll-bar", |this: &mut Self| &mut this.bar, &theme, context);
-        let content = div().relative().w_full().h(px(self.places.height())).children(drawn);
+        let all_rows = div().relative().w_full().h(px(self.places.height())).children(drawn);
         div()
             .relative()
             .flex_1()
             .min_h_0()
             .child(measure.absolute().size_full())
-            .child(div().id("packages-rows").size_full().pr(px(ListScrollBar::WIDTH)).overflow_y_scroll().track_scroll(&self.scroll).child(content))
+            .child(div().id("packages-rows").size_full().pr(px(ListScrollBar::WIDTH)).overflow_y_scroll().track_scroll(&self.scroll).child(all_rows))
             .children(self.render_message(context))
             .child(bar)
             .into_any_element()
@@ -317,10 +318,9 @@ impl PackageListView {
         let shown = self.shown.read(context);
         let gap = to_pixels(ActiveTheme::of(context).metrics.packages_control_gap);
         let troubles: Vec<(String, String)> = match shown.page() {
-            PackagePage::Browse => shown
-                .search_results()
-                .map(|search| search.troubles().map(|(source, trouble)| (source.to_owned(), trouble.to_string())).collect())
-                .unwrap_or_default(),
+            PackagePage::Browse => {
+                shown.search_results().map_or_default(|search| search.troubles().map(|(source, trouble)| (source.to_owned(), trouble.to_string())).collect())
+            }
             PackagePage::Installed | PackagePage::Updates => shown.news_troubles().map(|(source, trouble)| (source.to_owned(), trouble.to_string())).collect(),
         };
         let row = |(place, (source, trouble)): (usize, (String, String))| {
@@ -357,7 +357,7 @@ impl Render for PackageListView {
         let shown = self.shown.read(context);
         let loading = shown.is_loading_list(context).then(|| moving_line("packages-loading", context));
         let may_have_more = shown.page() == PackagePage::Browse && !shown.is_loading_list(context);
-        let more = (may_have_more && shown.search_results().is_some_and(|search| search.may_have_more())).then(|| {
+        let more = (may_have_more && shown.search_results().is_some_and(PackageSearch::may_have_more)).then(|| {
             let gap = to_pixels(ActiveTheme::of(context).metrics.packages_control_gap);
             let load = (LOAD_MORE, CommandArguments::default());
             div().flex_none().flex().p(gap).child(action_link("packages-load-more", "Load more results", "Ask the package sources for more", load, context))
@@ -524,7 +524,7 @@ fn render_versions(said: &ShownRow<'_>, (row, group, is_selected): (usize, &str,
     };
     let version_line = |version: &str, mark: Option<gpui::Div>, change: Option<AnyElement>| {
         let shown_on_hover = div().absolute().inset_0().flex().items_center().justify_center().children(change);
-        let shown_on_hover = if is_selected { shown_on_hover } else { shown_on_hover.invisible().group_hover(group.to_owned(), |style| style.visible()) };
+        let shown_on_hover = if is_selected { shown_on_hover } else { shown_on_hover.invisible().group_hover(group.to_owned(), Styled::visible) };
         let room = div().relative().flex_none().w(to_pixels(metrics.packages_version_right)).h_full().child(shown_on_hover);
         let text = div().min_w_0().truncate().child(harmless_line(version));
         div().h(to_pixels(metrics.packages_version_height)).flex().items_center().justify_end().children(mark).child(text).child(room)

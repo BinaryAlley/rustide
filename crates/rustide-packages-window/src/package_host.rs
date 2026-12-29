@@ -350,15 +350,15 @@ impl PackageHost {
     }
 
     /// Takes the answer to the question `number`.
-    fn take(&mut self, number: u64, answer: PackageAnswer, context: &mut Context<'_, Self>) {
+    fn take(&mut self, number: u64, answer: &PackageAnswer, context: &mut Context<'_, Self>) {
         let Some(place) = self.asked.iter().position(|asked| asked.number == number) else { return };
-        if let Err(trouble) = &answer {
+        if let Err(trouble) = answer {
             self.give_up(trouble);
             context.notify();
             return;
         }
         let asked = self.asked.remove(place);
-        if let Ok(message) = &answer
+        if let Ok(message) = answer
             && asked.question.is_kept()
             && is_success(message)
         {
@@ -407,7 +407,7 @@ fn follow(number: u64, response: PendingResponse, context: &Context<'_, PackageH
     context.spawn(async move |host, task_context| {
         let waiting = task_context.background_executor().clone();
         let answer = answered(response.with_timeout(SILENCE_LIMIT, &waiting).await);
-        if host.update(task_context, |this, host_context| this.take(number, answer, host_context)).is_err() {
+        if host.update(task_context, |this, host_context| this.take(number, &answer, host_context)).is_err() {
             tracing::debug!("the host for packages is gone");
         }
     })
@@ -424,12 +424,8 @@ fn answered<Failure: ToString, Timeout>(waited: Result<Result<MessageFromHost, F
 
 /// Returns whether `message` tells something that stays true: the versions, the details or a text of a package.
 const fn is_success(message: &MessageFromHost) -> bool {
-    match message {
-        MessageFromHost::ListPackageVersionsResponse(response) => matches!(response.outcome, ListPackageVersionsOutcome::Listed { .. }),
-        MessageFromHost::DescribePackageResponse(response) => matches!(response.outcome, DescribePackageOutcome::Described { .. }),
-        MessageFromHost::ReadPackageTextResponse(response) => {
-            matches!(response.outcome, ReadPackageTextOutcome::Read { .. } | ReadPackageTextOutcome::Missing)
-        }
-        _ => false,
-    }
+    matches!(message, MessageFromHost::ListPackageVersionsResponse(response) if matches!(response.outcome, ListPackageVersionsOutcome::Listed { .. }))
+        || matches!(message, MessageFromHost::DescribePackageResponse(response) if matches!(response.outcome, DescribePackageOutcome::Described { .. }))
+        || matches!(message, MessageFromHost::ReadPackageTextResponse(response)
+            if matches!(response.outcome, ReadPackageTextOutcome::Read { .. } | ReadPackageTextOutcome::Missing))
 }

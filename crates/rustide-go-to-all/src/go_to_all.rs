@@ -1,6 +1,7 @@
 //! The [`GoToAll`] type.
 
 use std::{
+    mem,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -400,9 +401,9 @@ impl GoToAll {
                 }
             });
         });
-        if let Some(session) = self.session.as_mut() {
-            session.message = None;
-            session.going = Some(going);
+        if let Some(open) = self.session.as_mut() {
+            open.message = None;
+            open.going = Some(going);
         }
         Ok(())
     }
@@ -444,10 +445,10 @@ impl GoToAll {
         let query = session.query();
         if query.is_empty() {
             let rows = if query.filter.is_none() { self.recent_rows(context) } else { Vec::new() };
-            let Some(session) = self.session.as_mut() else { return };
-            session.names.begin(None);
-            session.lines.begin(None);
-            session.names.found = FoundRows { rows, has_more: false };
+            let Some(emptied) = self.session.as_mut() else { return };
+            emptied.names.begin(None);
+            emptied.lines.begin(None);
+            emptied.names.found = FoundRows { rows, has_more: false };
         } else {
             self.search_names(context);
             self.search_lines(&query, context);
@@ -478,8 +479,8 @@ impl GoToAll {
                 }
             })
         });
-        if let Some(session) = self.session.as_mut() {
-            session.names.begin(task);
+        if let Some(searched) = self.session.as_mut() {
+            searched.names.begin(task);
         }
     }
 
@@ -512,8 +513,8 @@ impl GoToAll {
                 return;
             }
         };
-        let Some(session) = self.session.as_ref() else { return };
-        let reach = SearchReach { place: self.search_place(session, context), access: session.access.clone() };
+        let Some(searched) = self.session.as_ref() else { return };
+        let reach = SearchReach { place: self.search_place(searched, context), access: searched.access.clone() };
         let sources = LineSources {
             files: self.files_in(&reach.place),
             documents: Arc::new(self.open_texts(&reach, context)),
@@ -539,8 +540,8 @@ impl GoToAll {
                 tracing::debug!("Go To All is gone");
             }
         });
-        if let Some(session) = self.session.as_mut() {
-            session.lines.begin(Some(task));
+        if let Some(begun) = self.session.as_mut() {
+            begun.lines.begin(Some(task));
         }
     }
 
@@ -628,7 +629,7 @@ impl GoToAll {
             self.recent.clear();
             self.last = None;
             self.knows_declarations = false;
-            drop_in_background((std::mem::take(&mut self.files), std::mem::take(&mut self.declarations), self.tree.take()), context);
+            drop_in_background((mem::take(&mut self.files), mem::take(&mut self.declarations), self.tree.take()), context);
             self.files_task = None;
             self.follow_documents(context);
         }
@@ -648,7 +649,7 @@ impl GoToAll {
             let files = collecting.await;
             let taken = this.update(task_context, |feature, update_context| {
                 feature.files_task = None;
-                let before = std::mem::replace(&mut feature.files, Arc::new(files));
+                let before = mem::replace(&mut feature.files, Arc::new(files));
                 drop_in_background(before, update_context);
                 feature.search(update_context);
             });
@@ -671,7 +672,7 @@ impl GoToAll {
         }
         self.listing_delay = Some(context.spawn(async move |this, task_context| {
             task_context.background_executor().timer(LISTING_DELAY).await;
-            if this.update(task_context, |feature, update_context| feature.list_declarations(update_context)).is_err() {
+            if this.update(task_context, Self::list_declarations).is_err() {
                 tracing::debug!("Go To All is gone");
             }
         }));
@@ -711,7 +712,7 @@ impl GoToAll {
         let taking = context.background_spawn(async move { take_declarations(&client, &index, &news).await });
         self.listing = Some(context.spawn(async move |this, task_context| {
             while told.recv().await.is_ok() {
-                if this.update(task_context, |feature, update_context| feature.search_names_again(update_context)).is_err() {
+                if this.update(task_context, Self::search_names_again).is_err() {
                     return;
                 }
             }
@@ -778,7 +779,7 @@ impl GoToAll {
     /// Looks where the files of the rows lead, before an agent reads them (GOTOALL-021).
     pub(crate) fn look_for_reading(&mut self, context: &mut Context<'_, Self>) -> Task<()> {
         let access = FileAccess::now(context);
-        let paths = self.session.as_ref().map(BoxSession::paths).unwrap_or_default();
+        let paths = self.session.as_ref().map_or_default(BoxSession::paths);
         if access.is_unrestricted() || paths.is_empty() {
             return Task::ready(());
         }

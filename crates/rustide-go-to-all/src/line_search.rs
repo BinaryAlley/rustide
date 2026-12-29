@@ -105,9 +105,9 @@ pub(crate) async fn search_lines(pattern: TextPattern, sources: LineSources, new
     while let Ok((position, rows)) = results.recv().await {
         waiting.insert(position, rows);
         let mut in_order = Vec::new();
-        while let Some(rows) = waiting.remove(&next_file) {
+        while let Some(next_rows) = waiting.remove(&next_file) {
             next_file = next_file.saturating_add(1);
-            in_order.extend(rows);
+            in_order.extend(next_rows);
         }
         if in_order.is_empty() {
             continue;

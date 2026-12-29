@@ -85,8 +85,8 @@ impl ProjectFileWriter {
         let place = self.access.place_to_write(project)?;
         let file = TextFile::read_as(&place, self.saves.detection()).map_err(|error| unusable(project, &error))?;
         let references = PackageReferences::parse(project, &file.text).map_err(|error| error.to_string())?;
-        let changed = references.with_changes(changes).map_err(|error| error.to_string())?;
-        Ok((place, file.text, changed))
+        let after = references.with_changes(changes).map_err(|error| error.to_string())?;
+        Ok((place, file.text, after))
     }
 }
 
@@ -97,9 +97,8 @@ impl WrittenProjectFile {
     ///
     /// Returns why it stays as it is.
     pub(crate) fn take_back(&self) -> Result<(), TakeBackFailure> {
-        self.saves.replace_text(&self.place, &self.after, &self.before).map_err(|error| match error {
-            TextFileError::Changed { .. } => TakeBackFailure::ChangedMeanwhile,
-            other => TakeBackFailure::Unwritable(other.reason()),
+        self.saves.replace_text(&self.place, &self.after, &self.before).map_err(|error| {
+            if matches!(error, TextFileError::Changed { .. }) { TakeBackFailure::ChangedMeanwhile } else { TakeBackFailure::Unwritable(error.reason()) }
         })
     }
 }

@@ -1,6 +1,6 @@
 //! What a page has changed and is about to change: [`PageChanges`], and the writing of one change ([`PageWrite`]).
 
-use std::{collections::VecDeque, path::PathBuf};
+use std::{collections::VecDeque, path::Path};
 
 use gpui::SharedString;
 use rustide_commands::{AgentPermission, CommandOrigin};
@@ -203,7 +203,7 @@ impl PageWrite {
     /// # Errors
     ///
     /// Returns, as a sentence, why nothing was written.
-    pub(crate) fn run(&self, project: &PathBuf, access: &FileAccess, saves: &SolutionSaves) -> Result<WrittenFile, String> {
+    pub(crate) fn run(&self, project: &Path, access: &FileAccess, saves: &SolutionSaves) -> Result<WrittenFile, String> {
         let unusable = |reason: String| format!("{} was not changed: {}.", file_name(project), reason.trim_end_matches('.'));
         // What was checked is what is written: a link cannot lead elsewhere meanwhile (FILEOP-212).
         let place = access.place_to_write(project)?;

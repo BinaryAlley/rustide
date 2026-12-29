@@ -239,7 +239,8 @@ fn next_when_output_arrives_before_the_response_should_give_it_first() {
     let mut pending = find_references(&client);
     let request_id = pending.request_id();
     let mut host = host_with_request(&fake_host, request_id);
-    let output = |request| MessageFromHost::BuildOutputNotification(BuildOutputNotification { request_id: request, omitted_output_count: 0, outputs: Vec::new() });
+    let output =
+        |request| MessageFromHost::BuildOutputNotification(BuildOutputNotification { request_id: request, omitted_output_count: 0, outputs: Vec::new() });
     for message in [output(RequestId::new(u64::MAX)), output(request_id), response(request_id)] {
         host.send(&message).expect("the client reads the host's messages");
     }

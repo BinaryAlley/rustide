@@ -46,7 +46,7 @@ pub(crate) struct SolutionFiles {
 impl SolutionFiles {
     /// Collects the files of `tree`. It walks the tree, so it is work for the background.
     pub(crate) fn of(tree: &SolutionTree) -> Self {
-        let folder = tree.node(tree.root()).and_then(|root| root.path()).and_then(|path| path.parent()).map(Path::to_path_buf).unwrap_or_default();
+        let folder = tree.node(tree.root()).and_then(|root| root.path()).and_then(|path| path.parent()).map_or_default(Path::to_path_buf);
         let mut found: Vec<(String, SolutionFile)> = Vec::new();
         let mut waiting: Vec<(_, Option<Arc<NamedProject>>)> = vec![(tree.root(), None)];
         while let Some((node_id, around)) = waiting.pop() {
@@ -65,12 +65,11 @@ impl SolutionFiles {
         found.sort_by(|(one, _), (other, _)| one.cmp(other));
         let (mut once, mut positions): (Vec<SolutionFile>, _) = (Vec::with_capacity(found.len()), PathMap::default());
         for (_, file) in found {
-            match positions.get(&file.path).and_then(|position: &usize| once.get_mut(*position)) {
-                Some(known) => known.further_projects.extend(file.project),
-                None => {
-                    positions.insert(&file.path, once.len());
-                    once.push(file);
-                }
+            if let Some(known) = positions.get(&file.path).and_then(|position: &usize| once.get_mut(*position)) {
+                known.further_projects.extend(file.project);
+            } else {
+                positions.insert(&file.path, once.len());
+                once.push(file);
             }
         }
         Self { files: once.into_iter().map(Arc::new).collect(), folder, positions }

@@ -133,7 +133,7 @@ fn set_when_the_file_is_gone_should_say_why_nothing_changed() {
     let shell = PropertiesShell::with_page(GATE).expect("the page opens");
     let project = shell.project("River.Gate");
     fs::remove_file(&project).expect("the file can be removed");
-    fs::create_dir(&project).expect("a folder can be made in its place");
+    fs::create_dir_all(&project).expect("a folder can be made in its place");
 
     // Act
     shell.run(SET, &[("property", "nullable"), ("value", "disable")]);
@@ -142,7 +142,7 @@ fn set_when_the_file_is_gone_should_say_why_nothing_changed() {
     // Assert
     assert!(project.is_dir());
     assert_ne!(shell.page("/changes/0/state"), "succeeded");
-    assert!(!shell.status().is_empty());
+    assert_ne!(shell.status(), "");
 }
 
 /// Covers PROJPROP-050: what does not exist or does not fit is refused, and the file stays as it is.

@@ -47,7 +47,7 @@ fn question(changing: &ChangingShell, origin: CommandOrigin) -> Value {
 
 /// Gives the open question the answer `answer` on behalf of `origin`.
 fn answer(changing: &ChangingShell, origin: CommandOrigin, answer: &str) -> CommandOutcome {
-    let id = question(changing, CommandOrigin::User)["id"].to_string();
+    let id = question(changing, CommandOrigin::User).get("id").map_or_default(Value::to_string);
     changing.shell.run_for(origin, "window.answer-question", &[("question", &id), ("answer", answer)])
 }
 
@@ -172,7 +172,7 @@ fn change_when_the_packages_are_out_of_date_should_restore_them_first() {
     // Assert
     assert_eq!(result, "failed");
     assert!(message.contains("NU1101"), "{message}");
-    assert!(changing.tried_out().is_empty());
+    assert_eq!(changing.tried_out(), Vec::<Vec<PackageChange>>::new());
     assert_eq!(changing.project_text(), PROJECT_TEXT);
 }
 
@@ -287,7 +287,7 @@ fn close_when_a_change_is_being_tried_out_should_cancel_it() {
     let closed = changing.shell.context.update(|app| changing.shell.documents.update(app, |well, context| well.close(document.as_ref(), context)));
 
     // Assert
-    assert!(closed.is_ok());
+    closed.expect("the tab closes");
     changing.shell.wait_until(|_| changing.turns.is_released());
     assert_eq!(changing.project_text(), PROJECT_TEXT);
 }
@@ -307,7 +307,7 @@ fn close_when_a_change_is_restored_should_carry_it_to_its_end() {
     changing.turns.end_restore(failed("NU1605: a downgrade"));
 
     // Assert
-    assert!(closed.is_ok());
+    closed.expect("the tab closes");
     changing.shell.wait_until(|_| changing.turns.is_released());
     assert_eq!(changing.project_text(), PROJECT_TEXT);
 }

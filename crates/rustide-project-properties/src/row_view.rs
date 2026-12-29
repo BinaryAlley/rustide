@@ -375,6 +375,6 @@ impl RowRenderer<'_> {
 
 /// Returns what tests find a part of the value `key` as, such as `project-property-list-nullable` or `project-property-check-optimize-code-Debug`.
 fn selector(kind: &str, key: &ControlKey) -> String {
-    let place = key.1.label().map(|label| format!("-{label}")).unwrap_or_default();
+    let place = key.1.label().map_or_default(|label| format!("-{label}"));
     format!("project-property-{kind}-{}{place}", key.0)
 }

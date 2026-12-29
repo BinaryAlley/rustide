@@ -31,9 +31,9 @@ impl ShownPictures {
                 .child(icon_of_size(PACKAGES_ICON, size, window))
                 .into_any_element();
         };
-        let (side, scale) = (to_pixels(size), window.scale_factor());
-        let common = move || img(icon_asset_path(PACKAGES_ICON, scale)).size(side).into_any_element();
-        img(image).flex_none().size(side).with_fallback(common).into_any_element()
+        let (edge, scale) = (to_pixels(size), window.scale_factor());
+        let common = move || img(icon_asset_path(PACKAGES_ICON, scale)).size(edge).into_any_element();
+        img(image).flex_none().size(edge).with_fallback(common).into_any_element()
     }
 
     /// Returns the picture of the package `name` in `version`, if there is one that can be drawn.

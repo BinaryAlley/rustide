@@ -129,7 +129,7 @@ impl GoToWindow {
 
     /// Lets the field be as guarded as the text of the box.
     fn guard_field(&self, context: &mut Context<'_, Self>) {
-        let needs = self.feature.read(context).session.as_ref().map(|session| session.typed.needs().clone()).unwrap_or_default();
+        let needs = self.feature.read(context).session.as_ref().map_or_default(|session| session.typed.needs().clone());
         self.field.update(context, |field, _| field.set_reading_needs(&needs));
     }
 

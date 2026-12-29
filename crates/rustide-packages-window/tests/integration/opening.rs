@@ -1,7 +1,7 @@
 //! Behavior tests for opening and closing the NuGet windows.
 
 use rustide_commands::{CommandId, CommandOutcome};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, SolutionService};
 
 use crate::{
     packages_shell::{LIBRARY, PackagesShell, failure_of},
@@ -51,7 +51,7 @@ fn close_when_a_window_is_open_should_close_its_tab() {
     let shell = PackagesShell::with_window(ShopHost::default()).expect("the shell starts");
 
     // Act
-    shell.context.update(|app| shell.solution.update(app, |service, context| service.close(context)));
+    shell.context.update(|app| shell.solution.update(app, SolutionService::close));
     shell.context.run_until_parked();
 
     // Assert

@@ -28,7 +28,8 @@ pub(crate) fn argument_place(snapshot: &TextSnapshot, open: ByteOffset, caret: B
         closing,
         nested: Vec::new(),
         names: Vec::new(),
-        current: None,
+        has_begun: false,
+        name: None,
         place: None,
         previous: Previous::Other,
         is_function_ahead: false,
@@ -305,8 +306,10 @@ struct Arguments {
     nested: Vec<Nested>,
     /// The arguments that a comma has ended, each with its name.
     names: Vec<Option<ArgumentName>>,
-    /// The argument that is being read, with its name; `None` while nothing of it was read.
-    current: Option<Option<ArgumentName>>,
+    /// Whether something was read of the argument that is being read.
+    has_begun: bool,
+    /// The name of that argument, if it has one.
+    name: Option<ArgumentName>,
     /// The index of the argument with the caret, and whether something stands before the caret in it, once the caret was reached.
     place: Option<(usize, bool)>,
     /// What was read last.
@@ -323,7 +326,7 @@ impl Arguments {
                 if self.nested.iter().any(|nested| nested.is_block) {
                     return None;
                 }
-                self.place = Some((self.names.len(), self.current.is_some()));
+                self.place = Some((self.names.len(), self.has_begun));
             }
             let Some(next) = code.peek(0) else { return Some(false) };
             if next.is_whitespace() {
@@ -335,8 +338,8 @@ impl Arguments {
                 self.read_word(code);
             } else if next == ',' && self.nested.is_empty() {
                 code.take();
-                self.names.push(self.current.take().flatten());
-                (self.previous, self.is_function_ahead) = (Previous::Other, false);
+                self.names.push(self.name.take());
+                (self.previous, self.is_function_ahead, self.has_begun) = (Previous::Other, false, false);
             } else if next == '=' && code.peek(1) == Some('>') {
                 code.take_many(2);
                 self.note(Previous::Arrow);
@@ -357,7 +360,7 @@ impl Arguments {
 
     /// Notes that something of the argument was read, and of what kind it was.
     fn note(&mut self, previous: Previous) {
-        self.current.get_or_insert(None);
+        self.has_begun = true;
         self.previous = previous;
     }
 
@@ -372,14 +375,14 @@ impl Arguments {
             code.take();
         }
         self.is_function_ahead |= word == "delegate";
-        if self.current.is_none() && self.nested.is_empty() && word.chars().next().is_some_and(|first| !first.is_numeric()) {
+        if !self.has_begun && self.nested.is_empty() && word.chars().next().is_some_and(|first| !first.is_numeric()) {
             let distance = code.blanks_from(0);
             let sign = match (code.peek(distance), code.peek(distance.saturating_add(1))) {
                 (Some(':'), behind) if behind != Some(':') => Some(ArgumentSign::Colon),
                 (Some('='), behind) if !matches!(behind, Some('=' | '>')) => Some(ArgumentSign::Equals),
                 _ => None,
             };
-            self.current = Some(sign.map(|sign| ArgumentName { text: word, sign }));
+            self.name = sign.map(|sign| ArgumentName { text: word, sign });
         }
         self.note(Previous::Word);
     }
@@ -419,8 +422,8 @@ impl Arguments {
     fn finish(self, is_closed: bool) -> Option<ArgumentPlace> {
         let (index, has_text) = self.place?;
         let mut names = self.names;
-        if self.current.is_some() || !names.is_empty() {
-            names.push(self.current.flatten());
+        if self.has_begun || !names.is_empty() {
+            names.push(self.name);
         }
         if !is_closed {
             // What follows an open bracket is other code, not more arguments.

@@ -16,7 +16,7 @@ pub(crate) struct TargetFramework {
 impl TargetFramework {
     /// Takes `value` apart. Any text can be: what is behind the first hyphen is the system, whose version begins with the first digit.
     pub(crate) fn parse(value: &str) -> Self {
-        let (version, platform) = value.trim().split_once('-').unwrap_or((value.trim(), ""));
+        let (version, platform) = value.trim().split_once('-').unwrap_or_else(|| (value.trim(), ""));
         let (system, system_version) = platform.split_at(platform.find(|letter: char| letter.is_ascii_digit()).unwrap_or(platform.len()));
         Self { version: version.to_owned(), system: system.to_owned(), system_version: system_version.to_owned() }
     }

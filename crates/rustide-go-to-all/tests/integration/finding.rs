@@ -168,7 +168,7 @@ fn select_row_when_the_preview_is_on_should_show_the_place_without_opening_the_f
     // Assert
     assert!(preview["path"].as_str().is_some_and(|path| path.ends_with("Cart.cs")), "{preview}");
     assert_eq!((&preview["firstLine"], &preview["lines"][3]), (&json!(1), &json!("    int half = Total + Total;")));
-    assert!(shell.open_files().is_empty());
+    assert_eq!(shell.open_files(), Vec::<String>::new());
     shell.run("go-to-all.set-text", &[("text", "x:nothing has this")]);
     let state = shell.go_to_all();
     assert!(state["preview"].is_null() && state["showsPreview"] == true, "{state}");

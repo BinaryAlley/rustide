@@ -12,6 +12,7 @@ use rustide_host_protocol::{
 /// A host with the sources River and Lake, and Pond, which is switched off. The project has the top-level packages Alpha 1.0.0 and Sdk.Tools 5.0.0, which the
 /// SDK brings, and with them the transitive Gamma 3.0.0. River knows Alpha 1.2.0 and Lake Alpha 2.0.0-beta.1; Gamma is deprecated.
 #[derive(Debug, Clone, Default)]
+#[expect(clippy::struct_excessive_bools, reason = "each is one way in which the host of a test differs, and tests combine them freely")]
 pub(crate) struct ShopHost {
     /// A source that cannot be reached.
     pub(crate) unreachable_source: Option<&'static str>,
@@ -29,6 +30,7 @@ pub(crate) struct ShopHost {
 
 impl ShopHost {
     /// Returns the answer to `message`, or `None` when the host says nothing to it.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "this host stays silent about every message that the tests do not need, also about later ones")]
     pub(crate) fn answer(&self, message: &MessageToHost) -> Option<MessageFromHost> {
         Some(match message {
             MessageToHost::ListPackageSourcesRequest(request) => {

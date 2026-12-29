@@ -57,7 +57,7 @@ const APPLICATION_ROWS: [PropertyRow; 8] = [
         RowControl::List(&FRAMEWORKS),
         "The version of .NET that the project is written for. It needs this version or a later one to run.",
     )
-    .from_source(RowSource::Framework(FrameworkPart::Version))
+    .with_source(RowSource::Framework(FrameworkPart::Version))
     .varying(RowVariation::Never)
     .documented_at("https://learn.microsoft.com/en-us/dotnet/standard/frameworks"),
     PropertyRow::of_property(
@@ -67,7 +67,7 @@ const APPLICATION_ROWS: [PropertyRow; 8] = [
         RowControl::List(&SYSTEMS),
         "The operating system whose own functions the project calls. Without one it runs wherever .NET does.",
     )
-    .from_source(RowSource::Framework(FrameworkPart::System))
+    .with_source(RowSource::Framework(FrameworkPart::System))
     .varying(RowVariation::Never),
     PropertyRow::of_property(
         "target-system-version",
@@ -76,7 +76,7 @@ const APPLICATION_ROWS: [PropertyRow; 8] = [
         RowControl::List(&SYSTEM_VERSIONS),
         "The version of the operating system whose functions the compiler offers.",
     )
-    .from_source(RowSource::Framework(FrameworkPart::SystemVersion))
+    .with_source(RowSource::Framework(FrameworkPart::SystemVersion))
     .varying(RowVariation::Never)
     .shown_when(RowCondition::WindowsChosen),
     PropertyRow::of_property(
@@ -243,10 +243,10 @@ const OUTPUT_ROWS: [PropertyRow; 4] = [
 /// What runs before and after a build (Build, Events).
 const EVENT_ROWS: [PropertyRow; 3] = [
     PropertyRow::of_property("pre-build-event", "Pre-build event", "PreBuildEvent", RowControl::SeveralLines, "The commands that run before each build.")
-        .from_source(RowSource::Event(BuildEvent::Before))
+        .with_source(RowSource::Event(BuildEvent::Before))
         .varying(RowVariation::Never),
     PropertyRow::of_property("post-build-event", "Post-build event", "PostBuildEvent", RowControl::SeveralLines, "The commands that run after a build.")
-        .from_source(RowSource::Event(BuildEvent::After))
+        .with_source(RowSource::Event(BuildEvent::After))
         .varying(RowVariation::Never),
     PropertyRow::of_property(
         "run-post-build-event",

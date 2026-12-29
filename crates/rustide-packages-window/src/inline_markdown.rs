@@ -110,7 +110,7 @@ impl<'text> InlineReader<'text> {
             '!' => {
                 let opening = place.saturating_add(1);
                 let closing = *self.brackets.get(&opening)?;
-                let (_, end) = self.target(closing).unwrap_or((None, closing.saturating_add(1)));
+                let (_, end) = self.target(closing).unwrap_or_else(|| (None, closing.saturating_add(1)));
                 self.read.push(self.source.get(opening.saturating_add(1)..closing)?, style);
                 end.checked_sub(place)
             }

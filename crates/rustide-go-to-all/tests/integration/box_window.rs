@@ -7,6 +7,11 @@ use serde_json::json;
 use crate::go_shell::{GO_TO_ALL, GO_TO_FILE, GoShell, shop};
 
 /// Opens the main window of `shell`.
+///
+/// # Panics
+///
+/// Panics when the commands of the docking are registered already, which makes the test fail.
+#[expect(clippy::expect_used, reason = "without its commands the window cannot be tested")]
 fn open_main_window(shell: &mut GoShell) -> VisualTestContext {
     let docking = shell.context.update(|app| {
         let docking = app.new(|_| DockingService::new(0.25));

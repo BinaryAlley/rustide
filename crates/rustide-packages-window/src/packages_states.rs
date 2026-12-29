@@ -165,7 +165,7 @@ fn change_state(change: &PackageChangeRun) -> Value {
 fn troubles_state(window: &PackagesWindow) -> Vec<Value> {
     let state = |(source, trouble): (&str, &PackageTrouble)| json!({ "source": source, "message": trouble.to_string() });
     match window.page() {
-        PackagePage::Browse => window.search_results().map(|search| search.troubles().map(state).collect()).unwrap_or_default(),
+        PackagePage::Browse => window.search_results().map_or_default(|search| search.troubles().map(state).collect()),
         PackagePage::Installed | PackagePage::Updates => window.news_troubles().map(state).collect(),
     }
 }
@@ -186,7 +186,7 @@ fn selection_state(window: &PackagesWindow, selection: &PackageSelection, is_ope
         "isOtherVersionChosen": is_told.then(|| selection.is_other_version_chosen()),
         "latestStableVersion": is_open.then(|| selection.latest_stable_version()),
         "latestPrereleaseVersion": is_open.then(|| selection.latest_prerelease_version()),
-        "versionCount": is_open.then(|| selection.versions.len()),
+        "versionCount": is_open.then_some(selection.versions.len()),
         "leftOutVersionCount": is_open.then_some(selection.left_out_version_count),
         "versionsMessage": is_open.then(|| selection.versions_trouble.as_ref().map(ToString::to_string)),
         "isLoading": selection.is_loading(),
@@ -275,7 +275,7 @@ fn installed_entry_state(window: &PackagesWindow, entry: &InstalledEntry, is_ope
 /// Returns all packages of the project, which every agent may read (NUGET-043).
 fn installed_state(window: &PackagesWindow, part: StatePart, app: &App) -> Value {
     let withheld = withheld(app);
-    let entries = window.installed().and_then(|known| known.as_ref().ok()).map(|known| known.entries()).unwrap_or_default();
+    let entries = window.installed().and_then(|known| known.as_ref().ok()).map_or_default(|known| known.entries());
     let shown = entries.iter().skip(part.start()).take(part.count()).map(|entry| installed_entry_state(window, entry, withheld.is_none()));
     json!({ "packages": part.read_items(shown), "firstPackage": part.start(), "packageCount": entries.len(), "withheld": withheld })
 }

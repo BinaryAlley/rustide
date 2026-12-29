@@ -198,25 +198,25 @@ impl PackagesShell {
 
     /// Returns those of the messages that the running host has got for which `pick` returns something.
     pub(crate) fn asked<Picked>(&self, pick: impl Fn(&MessageToHost) -> Option<Picked>) -> Vec<Picked> {
-        self.process.borrow().as_ref().map(|process| process.received().iter().filter_map(pick).collect()).unwrap_or_default()
+        self.process.borrow().as_ref().map_or_default(|process| process.received().iter().filter_map(pick).collect())
     }
 
     /// Returns the sources and the texts of the searches that the running host was asked for.
     pub(crate) fn searches(&self) -> Vec<(String, String)> {
-        self.asked(|message| match message {
-            MessageToHost::SearchPackagesRequest(request) => Some((request.source_name.clone(), request.text.clone())),
-            _ => None,
-        })
+        self.asked(
+            |message| {
+                if let MessageToHost::SearchPackagesRequest(request) = message { Some((request.source_name.clone(), request.text.clone())) } else { None }
+            },
+        )
     }
 
     /// Returns how many requests that name a source the running host has got.
     pub(crate) fn asked_source_count(&self) -> usize {
-        let names_source = |message: &MessageToHost| match message {
-            MessageToHost::SearchPackagesRequest(_) | MessageToHost::CheckPackagesRequest(_) | MessageToHost::ListPackageVersionsRequest(_) => true,
-            MessageToHost::DescribePackageRequest(request) => request.source_name.is_some(),
-            MessageToHost::ReadPackageTextRequest(request) => request.source_name.is_some(),
-            MessageToHost::ReadPackageIconRequest(request) => request.source_name.is_some(),
-            _ => false,
+        let names_source = |message: &MessageToHost| {
+            matches!(message, MessageToHost::SearchPackagesRequest(_) | MessageToHost::CheckPackagesRequest(_) | MessageToHost::ListPackageVersionsRequest(_))
+                || matches!(message, MessageToHost::DescribePackageRequest(request) if request.source_name.is_some())
+                || matches!(message, MessageToHost::ReadPackageTextRequest(request) if request.source_name.is_some())
+                || matches!(message, MessageToHost::ReadPackageIconRequest(request) if request.source_name.is_some())
         };
         self.asked(|message| names_source(message).then_some(())).len()
     }

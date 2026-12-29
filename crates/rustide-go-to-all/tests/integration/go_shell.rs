@@ -128,12 +128,15 @@ impl GoShell {
     /// Returns the kind and the title of each row.
     pub(crate) fn rows(&self) -> Vec<(String, String)> {
         let text = |row: &Value, name: &str| row[name].as_str().unwrap_or_default().to_owned();
-        self.go_to_all()["rows"].as_array().map_or_else(Vec::new, |rows| rows.iter().map(|row| (text(row, "kind"), text(row, "title"))).collect())
+        self.go_to_all()
+            .get("rows")
+            .and_then(Value::as_array)
+            .map_or_else(Vec::new, |rows| rows.iter().map(|row| (text(row, "kind"), text(row, "title"))).collect())
     }
 
     /// Returns the number of the selected row.
     pub(crate) fn selected(&self) -> Option<usize> {
-        self.go_to_all()["rows"].as_array().and_then(|rows| rows.iter().position(|row| row["isSelected"] == true))
+        self.go_to_all().get("rows").and_then(Value::as_array).and_then(|rows| rows.iter().position(|row| row["isSelected"] == true))
     }
 
     /// Returns the value of the setting `name`.
@@ -156,7 +159,7 @@ impl GoShell {
     /// Returns the editor's state of the active document, or null when no document is open.
     pub(crate) fn active_document(&self) -> Value {
         let documents = self.state("shell.documents");
-        let active = documents["documents"].as_array().and_then(|all| all.iter().find(|document| document["isActive"] == true));
+        let active = documents.get("documents").and_then(Value::as_array).and_then(|all| all.iter().find(|document| document["isActive"] == true));
         active.map_or(Value::Null, |active| active["state"].clone())
     }
 
@@ -164,7 +167,7 @@ impl GoShell {
     pub(crate) fn open_files(&self) -> Vec<String> {
         let documents = self.state("shell.documents");
         let name = |document: &Value| Path::new(document["path"].as_str().unwrap_or_default()).file_name().unwrap_or_default().to_string_lossy().into_owned();
-        documents["documents"].as_array().map_or_else(Vec::new, |all| all.iter().map(name).collect())
+        documents.get("documents").and_then(Value::as_array).map_or_else(Vec::new, |all| all.iter().map(name).collect())
     }
 }
 

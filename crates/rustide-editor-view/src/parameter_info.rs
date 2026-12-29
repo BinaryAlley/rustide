@@ -4,7 +4,7 @@
 //! Nothing here waits on the language service (AGENTS.md rule 24): the request runs in a task that the editor keeps, and dropping the task cancels it. Which
 //! argument the caret stands in comes from the text itself, so that the bold parameter follows each key at once (PARAMINFO-012).
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{App, Bounds, Context, Pixels, Task};
 use rustide_commands::{Command, CommandError, CommandId};
@@ -336,7 +336,7 @@ impl EditorView {
     /// Takes the overload that the user has chosen in the call whose bracket opens at `open` from what is remembered, and forgets those of brackets that are
     /// gone.
     fn take_choice(&mut self, open: ByteOffset) -> Option<usize> {
-        let mut choices = std::mem::take(&mut self.parameter_info.choices);
+        let mut choices = mem::take(&mut self.parameter_info.choices);
         let model = self.model()?;
         let place_of = |choice: &ChosenOverload| model.map_offset(choice.open, choice.version, Bias::Right).ok();
         choices.retain(|choice| place_of(choice).is_some());

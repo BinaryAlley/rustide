@@ -1,6 +1,6 @@
 //! How the box is drawn (GOTOALL-002, GOTOALL-006, GOTOALL-011, GOTOALL-013).
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use gpui::{
     ClickEvent, Context, Div, Focusable as _, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -41,7 +41,7 @@ impl GoToWindow {
             small_button((option.name(), icon_name), session.choices.is_on(option), theme, window)
                 .on_click(move |_, _, app| run(TOGGLE_OPTION, &arguments, app))
         });
-        let recorded = std::rc::Rc::clone(&self.scope_button);
+        let recorded = Rc::clone(&self.scope_button);
         let scope = small_button(("go-to-all-scope", session.choices.scope(filter).icon()), false, theme, window)
             .child(canvas(move |drawn_at, _, _| recorded.set(Some(drawn_at)), |_, (), _, _| {}).absolute().inset_0())
             .on_click(context.listener(|this, _, click_window, click_context| this.open_scope_menu(click_window, click_context)));
@@ -115,14 +115,14 @@ impl GoToWindow {
         let count = session.rows.len().saturating_add(usize::from(session.has_more));
         let view = context.entity();
         let rows = move |range: Range<usize>, window: &mut Window, app: &mut gpui::App| -> Vec<Stateful<Div>> {
-            let theme = ActiveTheme::of(app);
+            let row_theme = ActiveTheme::of(app);
             let shown = view.read(app);
-            let Some(session) = shown.feature.read(app).session.as_ref() else { return Vec::new() };
+            let Some(searched) = shown.feature.read(app).session.as_ref() else { return Vec::new() };
             let access = FileAccess::now(app);
             range
-                .map(|position| match session.rows.get(position) {
-                    Some(row) => render_row(row, (position, position == session.selected), (&theme, &access), window),
-                    None => render_last_row(&theme),
+                .map(|position| match searched.rows.get(position) {
+                    Some(row) => render_row(row, (position, position == searched.selected), (&row_theme, &access), window),
+                    None => render_last_row(&row_theme),
                 })
                 .collect()
         };
@@ -165,16 +165,16 @@ impl Render for GoToWindow {
         }
         let eye =
             dialog_title_button(("go-to-all-preview", "eye"), window, context).on_click(|_, _, app| run(TOGGLE_PREVIEW, &CommandArguments::default(), app));
-        let content = div().id("go-to-all").flex().flex_col().size_full().min_h_0().capture_key_down(context.listener(Self::press_key));
-        let content = if let Some(session) = &self.feature.read(context).session {
+        let area = div().id("go-to-all").flex().flex_col().size_full().min_h_0().capture_key_down(context.listener(Self::press_key));
+        let area = if let Some(session) = &self.feature.read(context).session {
             let (field, preview) = (self.render_field(session, &theme, window, context), Self::render_preview(session, &theme, window));
             let results = self.render_results(session, &theme, context);
-            content.child(field).child(self.render_filters(session, &theme, window, context)).child(results).children(preview)
+            area.child(field).child(self.render_filters(session, &theme, window, context)).child(results).children(preview)
         } else {
-            content
+            area
         };
         let colors = (theme.colors.go_to_all_fill, theme.colors.go_to_all_border);
-        let body = div().child(content.children(self.scope_menu.as_ref().map(|(menu, _)| menu.clone())));
+        let body = div().child(area.children(self.scope_menu.as_ref().map(|(menu, _)| menu.clone())));
         dialog_frame_with_buttons((HEADING.into(), vec![eye]), &self.give_up, body, colors, window, context)
     }
 }
@@ -200,7 +200,7 @@ fn small_button((name, icon_name): (&'static str, &'static str), is_on: bool, th
 /// Returns `text` with the parts `marks` in bold.
 fn marked(text: String, marks: &[Range<usize>]) -> StyledText {
     let bold = HighlightStyle { font_weight: Some(FontWeight::BOLD), ..HighlightStyle::default() };
-    StyledText::new(text).with_highlights(marks.iter().filter(|mark| !mark.is_empty()).map(|mark| (mark.clone(), bold)).collect::<Vec<_>>())
+    StyledText::new(text).with_highlights(marks.iter().filter(|mark| !mark.is_empty()).map(|mark| (mark.clone(), bold)))
 }
 
 /// Returns the row at `position` (GOTOALL-011). A click selects it and a double click goes to it (GOTOALL-015).

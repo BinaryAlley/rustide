@@ -169,8 +169,7 @@ fn render_text((block, cell): (usize, usize), text: &InlineText, app: &App) -> A
         underline: style.link.is_some().then(|| UnderlineStyle { thickness: px(1.0), ..UnderlineStyle::default() }),
         ..HighlightStyle::default()
     };
-    let styled =
-        StyledText::new(text.text.clone()).with_highlights(text.spans.iter().map(|(range, style)| (range.clone(), highlight(style))).collect::<Vec<_>>());
+    let styled = StyledText::new(text.text.clone()).with_highlights(text.spans.iter().map(|(range, style)| (range.clone(), highlight(style))));
     let links: Vec<_> = text.spans.iter().filter_map(|(range, style)| Some((range.clone(), style.link.clone()?))).collect();
     if links.is_empty() {
         return styled.into_any_element();

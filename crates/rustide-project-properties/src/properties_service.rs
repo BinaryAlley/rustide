@@ -178,7 +178,7 @@ impl ProjectPropertiesService {
     pub(crate) fn project_of_node(&self, key: Option<&str>, app: &App) -> Result<PathBuf, String> {
         let not_a_project = || "Only the properties of projects can be shown. Select a project.".to_owned();
         // The selected project can be one of the solution before.
-        let projects = self.solution.read(app).session().map(|session| session.solution().project_paths()).unwrap_or_default();
+        let projects = self.solution.read(app).session().map_or_default(|session| session.solution().project_paths());
         let selected = SelectedProject::now(app);
         let is_meant = |path: &PathBuf| match key {
             None => selected.is_some_and(|own| is_same_path(own, path)),

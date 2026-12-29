@@ -1,6 +1,6 @@
 //! The [`BoxSession`] type: what is typed, found and selected while the box is open.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{mem, path::PathBuf, sync::Arc};
 
 use gpui::{Entity, Task};
 use rustide_commands::Guarded;
@@ -93,7 +93,7 @@ impl PartOfSearch {
 
     /// Takes the rows `found`, behind those of the same search.
     pub(crate) fn add(&mut self, found: FoundRows) {
-        if std::mem::take(&mut self.is_from_before) {
+        if mem::take(&mut self.is_from_before) {
             self.found = found;
         } else {
             self.found.rows.extend(found.rows);
@@ -104,7 +104,7 @@ impl PartOfSearch {
     /// Ends the search. What is left of the one before goes.
     pub(crate) fn finish(&mut self) {
         self.task = None;
-        if std::mem::take(&mut self.is_from_before) {
+        if mem::take(&mut self.is_from_before) {
             self.found = FoundRows::default();
         }
     }

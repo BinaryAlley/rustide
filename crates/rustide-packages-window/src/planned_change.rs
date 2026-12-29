@@ -116,9 +116,10 @@ impl ChangeKind {
             None => selection.ok_or(NOTHING_SELECTED)?.name.clone(),
         };
         let entry = installed.find(&name).filter(|entry| entry.is_top_level());
-        let chosen = || match arguments.get("version") {
-            Some(version) => check_version(version).map(|()| version.to_owned()),
-            None => {
+        let chosen = || {
+            if let Some(version) = arguments.get("version") {
+                check_version(version).map(|()| version.to_owned())
+            } else {
                 let selected = selection.filter(|selected| selected.name == name);
                 selected.and_then(|selected| selected.chosen_version.clone()).ok_or_else(|| format!("No version of {name} is chosen."))
             }

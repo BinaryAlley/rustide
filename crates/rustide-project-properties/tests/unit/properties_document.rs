@@ -54,10 +54,9 @@ fn is_checked_when_a_value_says_yes_in_any_way_should_return_true() {
 fn gear_menu_when_a_value_cannot_vary_should_disable_the_first_three_rows() {
     // Arrange
     let enabled = |shown: &ShownRow| -> Vec<bool> {
-        let rows = gear_menu(shown, "River.Gate.csproj").into_iter().filter_map(|item| match item {
-            MenuItem::CommandRow(row) => Some(row.is_available),
-            _ => None,
-        });
+        let rows = gear_menu(shown, "River.Gate.csproj")
+            .into_iter()
+            .filter_map(|item| if let MenuItem::CommandRow(row) = item { Some(row.is_available) } else { None });
         rows.collect()
     };
     let mut fixed = shown(("Application", "General"), "assembly-name", "River");

@@ -33,7 +33,8 @@ fn rows_in_when_a_line_has_two_matches_should_give_two_rows() {
     // Assert
     let told: Vec<_> = found.iter().map(|row| (row.title.as_str(), row.detail.as_str(), row.position.and_then(|place| place.column), bold(row))).collect();
     assert_eq!(told, [("one two one", "ln 2", Some(4), "one"), ("one two one", "ln 2", Some(12), "one"), ("last one", "ln 3", Some(6), "one")]);
-    assert_eq!(found.iter().map(|row| row.title_marks.clone()).collect::<Vec<_>>(), [vec![0..3], vec![8..11], vec![5..8]]);
+    let marks: Vec<Vec<_>> = found.iter().map(|row| row.title_marks.iter().map(|mark| (mark.start, mark.end)).collect()).collect();
+    assert_eq!(marks, [[(0, 3)], [(8, 11)], [(5, 8)]]);
     assert!(found.iter().all(|row| row.kind == RowKind::Line && row.length == 3));
 }
 

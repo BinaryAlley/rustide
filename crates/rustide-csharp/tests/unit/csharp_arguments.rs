@@ -8,9 +8,9 @@ use super::{MAXIMUM_LENGTH, argument_place};
 
 /// Returns the place of the caret, which `|` marks in `marked`, in the call whose bracket is the first one that `opening` names.
 fn place_in(marked: &str, opening: char) -> Option<ArgumentPlace> {
-    let caret = marked.find('|').expect("the test marks the caret");
+    let caret = marked.find('|')?;
     let text = marked.replacen('|', "", 1);
-    let open = text.find(opening).expect("the test has a bracket");
+    let open = text.find(opening)?;
     argument_place(&TextSnapshot::new(&text, TextVersion::new(1)), ByteOffset::new(open), ByteOffset::new(caret))
 }
 

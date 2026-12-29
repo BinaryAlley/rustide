@@ -58,7 +58,7 @@ fn finish_when_nothing_was_found_should_drop_the_earlier_rows() {
     part.finish();
 
     // Assert
-    assert!(titles(&part).is_empty());
+    assert_eq!(titles(&part), Vec::<&str>::new());
 }
 
 /// Covers GOTOALL-012: rows that come in before the chosen one do not take the selection away, and without a choice the first row is selected.

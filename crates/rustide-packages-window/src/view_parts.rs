@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, FocusHandle, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, relative,
+    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, relative,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, TooltipView, WebPages, check_box, icon, to_color, to_pixels};
@@ -48,7 +48,7 @@ pub(crate) fn action_link(name: impl Into<SharedString>, text: &str, tooltip: &s
         .truncate()
         .text_color(color)
         .cursor_pointer()
-        .hover(|style| style.underline())
+        .hover(Styled::underline)
         .tooltip(TooltipView::builder(harmless_line(tooltip)))
         .on_click(on_click(action))
         .child(harmless_line(text))

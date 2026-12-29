@@ -1,7 +1,7 @@
 //! An end-to-end test with the real host for packages and the .NET SDK. Its only source is a folder, so it needs no network. Run `dotnet build host` first.
 
 use std::{
-    env,
+    env, fs,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -43,8 +43,8 @@ fn browse_when_the_real_host_runs_should_ask_the_folder() {
     files.add_project("App", &["Program.cs"]);
     let folder = files.solution_path().parent().map(Path::to_path_buf).expect("the solution is in a folder");
     let configuration = "<configuration><packageSources><clear /><add key=\"Shelf\" value=\"Shelf\" /></packageSources></configuration>";
-    std::fs::write(folder.join("nuget.config"), configuration).expect("the folder is writable");
-    std::fs::create_dir(folder.join("Shelf")).expect("the folder is writable");
+    fs::write(folder.join("nuget.config"), configuration).expect("the folder is writable");
+    fs::create_dir_all(folder.join("Shelf")).expect("the folder is writable");
     let load = files.load();
     context.update(|app| solution.update(app, |service, service_context| service.open_load(load, service_context)));
     let run = |id, name: Option<&str>, value| {

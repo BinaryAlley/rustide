@@ -3,7 +3,7 @@
 use std::fs;
 
 use rustide_commands::{CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, SelectedProject};
+use rustide_user_interface::{CommandDispatcher, SelectedProject, SolutionService};
 use serde_json::{Value, json};
 
 use crate::properties_shell::{GATE, PropertiesShell};
@@ -122,7 +122,7 @@ fn follow_solution_when_the_solution_closes_should_close_the_pages() {
     let shell = PropertiesShell::with_page(GATE).expect("the page opens");
 
     // Act
-    shell.context.update(|app| shell.solution.update(app, |service, context| service.close(context)));
+    shell.context.update(|app| shell.solution.update(app, SolutionService::close));
     shell.context.run_until_parked();
 
     // Assert

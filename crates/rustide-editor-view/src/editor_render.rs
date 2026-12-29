@@ -637,6 +637,15 @@ fn scroll_bar_layout(model: &EditorModel, (visible, track): (usize, f32), mark_h
     ScrollBarLayout { rows: model.outlining().display_map().row_count().max(1), visible, track, minimum: mark_height.get() }
 }
 
+impl EditorView {
+    /// Draws the text of an editor over another one, which has the bars, the margins and the background.
+    fn render_drawn_over(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Div {
+        let lines = self.render_text_area(theme, window, context);
+        let information = self.render_information(theme, window, context);
+        div().size_full().child(lines).children(self.context_menu.as_ref().map(|(popup, _)| popup.clone())).children(information)
+    }
+}
+
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         if let Some(position) = self.pending_context_menu.take() {
@@ -674,10 +683,7 @@ impl Render for EditorView {
         }
         self.follow_hint_height(&theme.metrics);
         if self.drawn_over().is_some() {
-            // The editor below has the bars, the margins and the background.
-            let lines = self.render_text_area(&theme, window, context);
-            let information = self.render_information(&theme, window, context);
-            return div().size_full().child(lines).children(self.context_menu.as_ref().map(|(popup, _)| popup.clone())).children(information);
+            return self.render_drawn_over(&theme, window, context);
         }
         let navigation_bar = self.render_navigation_bar(&theme, window, context);
         let panes = self.render_panes(&theme, window, context);

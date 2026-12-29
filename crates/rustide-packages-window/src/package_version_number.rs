@@ -30,7 +30,7 @@ impl PackageVersionNumber {
             let is_number = !part.is_empty() && part.bytes().all(|digit| digit.is_ascii_digit());
             *places.next()? = is_number.then(|| part.parse().ok()).flatten()?;
         }
-        let labels: Vec<String> = written_labels.map(|labels| labels.split('.').map(str::to_ascii_lowercase).collect()).unwrap_or_default();
+        let labels: Vec<String> = written_labels.map_or_default(|labels| labels.split('.').map(str::to_ascii_lowercase).collect());
         labels.iter().all(|label| is_plain(label)).then_some(Self { numbers, labels })
     }
 

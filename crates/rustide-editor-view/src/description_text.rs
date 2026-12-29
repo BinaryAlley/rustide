@@ -94,7 +94,7 @@ impl DescriptionLine {
         for line in &shaped {
             for boundary in line.wrap_boundaries() {
                 let run = line.unwrapped_layout.runs.get(boundary.run_ix);
-                breaks.extend(run.and_then(|run| run.glyphs.iter().nth(boundary.glyph_ix)).map(|glyph| glyph.index));
+                breaks.extend(run.and_then(|run| run.glyphs.get(boundary.glyph_ix)).map(|glyph| glyph.index));
             }
         }
         breaks

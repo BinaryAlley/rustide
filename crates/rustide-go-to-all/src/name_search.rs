@@ -2,6 +2,7 @@
 
 use std::{
     cmp::Ordering,
+    future,
     ops::Range,
     path::{Path, PathBuf},
     sync::{
@@ -151,7 +152,7 @@ pub(crate) async fn search_names(query: TypedQuery, sources: NameSources, execut
                 while let Some(files) = declaring.get(next_step(&next, declaring.len())).filter(|files| !files.is_empty()) {
                     add_declarations(files, (&query, &pattern), &sources, &mut best);
                     // A search that nobody waits for any more ends here.
-                    std::future::ready(()).await;
+                    future::ready(()).await;
                 }
                 best.cut();
                 best
@@ -210,7 +211,7 @@ fn row_of(hit: &NameHit, pattern: &NamePattern, files: &SolutionFiles) -> Option
             let marks = pattern.match_declaration(&declaration.name, &declaration.container)?.marks;
             let path = PathBuf::from(&declaring.path);
             let file = files.get(&path);
-            let file_name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let file_name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
             Some(FoundRow::of_declaration(declaration, marks, (path, file_name), file.and_then(|known| known.project.clone())))
         }
         HitSource::File(file) => {

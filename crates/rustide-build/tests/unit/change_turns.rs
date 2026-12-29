@@ -16,8 +16,8 @@ fn give_when_two_wait_should_give_the_turn_to_the_first() {
 
     // Assert
     assert!(given.is_some() && turns.is_taken());
-    assert!(first.try_recv().is_ok());
-    assert!(second.try_recv().is_err());
+    first.try_recv().expect("the first has its turn");
+    second.try_recv().expect_err("the second still waits");
 }
 
 /// Whoever has given up its place does not keep the others waiting.
@@ -33,7 +33,7 @@ fn give_when_the_first_has_given_up_should_give_the_turn_to_the_next() {
 
     // Assert
     assert!(given.is_some());
-    assert!(second.try_recv().is_ok());
+    second.try_recv().expect("the second has its turn");
 }
 
 /// Covers NUGET-058.
@@ -98,5 +98,5 @@ fn tell_restore_end_when_somebody_waits_should_tell_it_once() {
 
     // Assert
     assert_eq!(end.try_recv(), Ok(PackageRestoreEnd::Cancelled));
-    assert!(end.try_recv().is_err());
+    end.try_recv().expect_err("the end is told once");
 }

@@ -9,6 +9,11 @@ use crate::{
 };
 
 /// Returns the shell with Alpha selected on Installed.
+///
+/// # Panics
+///
+/// Panics when the shell cannot be started, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a shell that does not start must fail the test that needs it")]
 fn selected() -> PackagesShell {
     let shell = PackagesShell::with_window(ShopHost::default()).expect("the shell starts");
     shell.run("packages.select-package", &[("package", "alpha")]);

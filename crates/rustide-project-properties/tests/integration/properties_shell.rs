@@ -63,7 +63,7 @@ impl PropertiesShell {
         let shell = Self { context, files, documents, solution };
         fs::write(shell.project("River.Gate"), gate).map_err(|error| error.to_string())?;
         let load = shell.files.load();
-        shell.context.update(|app| shell.solution.update(app, |service, context| service.open_load(load, context)));
+        shell.context.update(|app| shell.solution.update(app, |service, service_context| service.open_load(load, service_context)));
         shell.wait_until(|waiting| waiting.context.read(|app| waiting.solution.read(app).tree().is_some()));
         Ok(shell)
     }

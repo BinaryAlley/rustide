@@ -9,6 +9,11 @@ use crate::{
 };
 
 /// Returns the shell with the window on Browse, where `text` was searched for.
+///
+/// # Panics
+///
+/// Panics when the shell cannot be started, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a shell that does not start must fail the test that needs it")]
 fn browsing(answers: ShopHost, text: &str) -> PackagesShell {
     let shell = PackagesShell::with_window(answers).expect("the shell starts");
     shell.run("packages.search", &[("text", text)]);

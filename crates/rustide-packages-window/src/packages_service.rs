@@ -86,8 +86,8 @@ pub fn register_packages_window(
     register_states(app, &service)?;
     let ending = service.clone();
     let finish = Rc::new(move |exiting_app: &mut App| {
-        let host = ending.read(exiting_app).host.clone();
-        let written = host.update(exiting_app, PackageHost::finish);
+        let ending_host = ending.read(exiting_app).host.clone();
+        let written = ending_host.update(exiting_app, PackageHost::finish);
         exiting_app.background_spawn(async move {
             written.await;
             Ok(())
@@ -205,19 +205,16 @@ impl PackagesService {
         let solution = self.solution.read(app).session().ok_or(NO_SOLUTION)?.solution();
         let folder = solution.folder().to_path_buf();
         let mut projects = solution.project_paths().into_iter().map(|path| AsRef::<Path>::as_ref(&path).to_path_buf());
-        let project = match named {
-            Some(named) => {
-                // Joining an absolute path gives that path. Collecting the parts makes the separators the same.
-                let wanted: PathBuf = folder.join(named).components().collect();
-                projects.find(|path| path.components().collect::<PathBuf>() == wanted).ok_or("The solution has no project with this file.")?
+        let project = if let Some(named) = named {
+            // Joining an absolute path gives that path. Collecting the parts makes the separators the same.
+            let wanted: PathBuf = folder.join(named).components().collect();
+            projects.find(|path| path.components().collect::<PathBuf>() == wanted).ok_or("The solution has no project with this file.")?
+        } else {
+            let first = projects.next().ok_or("The solution has no project.")?;
+            if projects.next().is_some() {
+                return Err("The solution has several projects, so the argument project has to say which one is meant.".to_owned());
             }
-            None => {
-                let first = projects.next().ok_or("The solution has no project.")?;
-                if projects.next().is_some() {
-                    return Err("The solution has several projects, so the argument project has to say which one is meant.".to_owned());
-                }
-                first
-            }
+            first
         };
         Ok((project, folder))
     }

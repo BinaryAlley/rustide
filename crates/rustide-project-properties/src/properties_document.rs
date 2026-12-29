@@ -228,9 +228,9 @@ impl PropertiesDocument {
         });
         let place = cell.place.clone();
         let changed = context.subscribe(&field, move |this, changed_field, event: &TextFieldEvent, field_context| {
-            let text = changed_field.read(field_context).text().to_owned();
+            let typed = changed_field.read(field_context).text().to_owned();
             this.page.update(field_context, |page, page_context| match event {
-                TextFieldEvent::Changed => page.note_typed(row, place.clone(), text),
+                TextFieldEvent::Changed => page.note_typed(row, place.clone(), typed),
                 TextFieldEvent::Submitted(_) => page.accept(row.id, &place, page_context),
                 TextFieldEvent::Cancelled => {
                     page.forget_typed(row, &place);
@@ -651,7 +651,7 @@ impl DocumentView for PropertiesDocument {
 
     fn step_names(&self, direction: UndoDirection, range: Range<usize>) -> Vec<SharedString> {
         let names = self.steps.get(direction_index(direction));
-        names.map(|known| known.iter().rev().skip(range.start).take(range.len()).cloned().collect()).unwrap_or_default()
+        names.map_or_default(|known| known.iter().rev().skip(range.start).take(range.len()).cloned().collect())
     }
 
     fn step_version(&self) -> u64 {

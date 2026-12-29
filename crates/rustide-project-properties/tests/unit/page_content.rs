@@ -108,7 +108,7 @@ fn rows_when_a_row_varies_should_have_a_value_for_each_configuration() {
 
     // Act
     let labels = |id: &str| shown(&varied, id).map(|row| row.cells.iter().map(|cell| cell.place.label().unwrap_or_default()).collect::<Vec<String>>());
-    let nullable: Vec<String> = shown(&varied, "nullable").map(|row| row.cells.iter().map(|cell| cell.written.clone()).collect()).unwrap_or_default();
+    let nullable: Vec<String> = shown(&varied, "nullable").map_or_default(|row| row.cells.iter().map(|cell| cell.written.clone()).collect());
 
     // Assert
     assert_eq!(labels("nullable"), Some(vec!["Debug".to_owned(), "Release".to_owned()]));

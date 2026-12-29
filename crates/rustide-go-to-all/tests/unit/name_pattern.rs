@@ -4,28 +4,33 @@ use std::ops::Range;
 
 use super::{MatchQuality, NamePattern};
 
+/// Returns where each of `marks` begins and ends.
+fn pairs(marks: &[Range<usize>]) -> Vec<(usize, usize)> {
+    marks.iter().map(|mark| (mark.start, mark.end)).collect()
+}
+
 /// Returns how `typed` matches a declaration called `name` in `container`, and the parts of the name that are bold.
-fn declaration(typed: &str, name: &str, container: &str) -> Option<(MatchQuality, Vec<Range<usize>>)> {
-    NamePattern::new(typed).match_declaration(name, container).map(|found| (found.quality, found.marks))
+fn declaration(typed: &str, name: &str, container: &str) -> Option<(MatchQuality, Vec<(usize, usize)>)> {
+    NamePattern::new(typed).match_declaration(name, container).map(|found| (found.quality, pairs(&found.marks)))
 }
 
 /// Returns how `typed` matches the file called `name` at `place`, and the bold parts.
-fn file(typed: &str, name: &str, place: &str) -> Option<(MatchQuality, Vec<Range<usize>>)> {
-    NamePattern::new(typed).match_file(name, place).map(|found| (found.quality, found.marks))
+fn file(typed: &str, name: &str, place: &str) -> Option<(MatchQuality, Vec<(usize, usize)>)> {
+    NamePattern::new(typed).match_file(name, place).map(|found| (found.quality, pairs(&found.marks)))
 }
 
 /// Covers GOTOALL-009: the examples of its table.
 #[test]
 fn match_declaration_when_the_name_fits_should_say_how_and_where() {
     let cases = [
-        ("basket", "Basket", MatchQuality::Equal, vec![0..6]),
-        (" basket ", "Basket", MatchQuality::Equal, vec![0..6]),
-        ("crop", "CropRowPlanner", MatchQuality::Begins, vec![0..4]),
-        ("CRP", "CropRowPlanner", MatchQuality::Capitals, vec![0..1, 4..5, 7..8]),
-        ("rp", "CropRowPlanner", MatchQuality::Capitals, vec![4..5, 7..8]),
-        ("crop", "ICrop", MatchQuality::Contains, vec![1..5]),
-        ("row plan", "PlanRows", MatchQuality::Words, vec![0..7]),
-        ("plan crop", "CropRowPlanner", MatchQuality::Words, vec![0..4, 7..11]),
+        ("basket", "Basket", MatchQuality::Equal, vec![(0, 6)]),
+        (" basket ", "Basket", MatchQuality::Equal, vec![(0, 6)]),
+        ("crop", "CropRowPlanner", MatchQuality::Begins, vec![(0, 4)]),
+        ("CRP", "CropRowPlanner", MatchQuality::Capitals, vec![(0, 1), (4, 5), (7, 8)]),
+        ("rp", "CropRowPlanner", MatchQuality::Capitals, vec![(4, 5), (7, 8)]),
+        ("crop", "ICrop", MatchQuality::Contains, vec![(1, 5)]),
+        ("row plan", "PlanRows", MatchQuality::Words, vec![(0, 7)]),
+        ("plan crop", "CropRowPlanner", MatchQuality::Words, vec![(0, 4), (7, 11)]),
         ("baskte", "Basket", MatchQuality::Similar, Vec::new()),
         ("baskat", "Basket", MatchQuality::Similar, Vec::new()),
     ];
@@ -56,9 +61,9 @@ fn match_declaration_when_the_name_does_not_fit_should_find_nothing() {
 #[test]
 fn match_declaration_when_the_text_has_a_dot_should_match_the_container_too() {
     let cases = [
-        ("Basket.Add", "Basket", Some((MatchQuality::Equal, vec![0..3]))),
-        ("bask.ad", "Shop.Basket", Some((MatchQuality::Begins, vec![0..2]))),
-        ("shop.basket.add", "Shop.Basket", Some((MatchQuality::Equal, vec![0..3]))),
+        ("Basket.Add", "Basket", Some((MatchQuality::Equal, vec![(0, 3)]))),
+        ("bask.ad", "Shop.Basket", Some((MatchQuality::Begins, vec![(0, 2)]))),
+        ("shop.basket.add", "Shop.Basket", Some((MatchQuality::Equal, vec![(0, 3)]))),
         ("basket.", "Basket", Some((MatchQuality::Begins, Vec::new()))),
         ("Basket.Add", "Order", None),
         ("Basket.Add", "", None),
@@ -77,11 +82,11 @@ fn match_declaration_when_the_text_has_a_dot_should_match_the_container_too() {
 #[test]
 fn match_file_when_the_name_or_the_path_fits_should_say_which() {
     let cases = [
-        ("basket", "Basket.cs", r"Shop\Basket.cs", Some((MatchQuality::Equal, vec![0..6]))),
-        ("basket.cs", "Basket.cs", r"Shop\Basket.cs", Some((MatchQuality::Equal, vec![0..9]))),
-        ("harvest.core", "Harvest.Core.csproj", r"Harvest.Core\Harvest.Core.csproj", Some((MatchQuality::Equal, vec![0..12]))),
-        ("harvest.core", "Crops.cs", r"Harvest.Core\Crops.cs", Some((MatchQuality::Path, vec![0..12]))),
-        ("core/crops", "Crops.cs", r"Harvest.Core\Crops.cs", Some((MatchQuality::Path, vec![8..18]))),
+        ("basket", "Basket.cs", r"Shop\Basket.cs", Some((MatchQuality::Equal, vec![(0, 6)]))),
+        ("basket.cs", "Basket.cs", r"Shop\Basket.cs", Some((MatchQuality::Equal, vec![(0, 9)]))),
+        ("harvest.core", "Harvest.Core.csproj", r"Harvest.Core\Harvest.Core.csproj", Some((MatchQuality::Equal, vec![(0, 12)]))),
+        ("harvest.core", "Crops.cs", r"Harvest.Core\Crops.cs", Some((MatchQuality::Path, vec![(0, 12)]))),
+        ("core/crops", "Crops.cs", r"Harvest.Core\Crops.cs", Some((MatchQuality::Path, vec![(8, 18)]))),
         ("corps", "Crops.cs", "Crops.cs", Some((MatchQuality::Similar, Vec::new()))),
         ("fence", "Crops.cs", r"Harvest.Core\Crops.cs", None),
     ];
@@ -104,7 +109,10 @@ fn match_declaration_when_letters_take_several_bytes_should_mark_whole_letters()
         let found = declaration(typed, name, "").expect("the name matches");
 
         // Assert
-        assert!(!found.1.is_empty() && found.1.iter().all(|mark| name.get(mark.clone()).is_some_and(|part| !part.is_empty())), "{typed} in {name}: {found:?}");
+        assert!(
+            !found.1.is_empty() && found.1.iter().all(|(start, end)| name.get(*start..*end).is_some_and(|part| !part.is_empty())),
+            "{typed} in {name}: {found:?}"
+        );
     }
 }
 

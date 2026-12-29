@@ -44,12 +44,12 @@ fn part(text: &str) -> Vec<DescriptionPart> {
 /// Returns an overload of `name` with the parameters `parameters`, of which one with `*` behind it takes all arguments from its place on.
 fn overload(name: &str, parameters: &[&str]) -> CallOverload {
     let parameter = |text: &&str| {
-        let name = text.trim_end_matches('*');
+        let plain_name = text.trim_end_matches('*');
         CallParameter {
-            name: name.to_owned(),
-            parts: part(&format!("int {name}")),
+            name: plain_name.to_owned(),
+            parts: part(&format!("int {plain_name}")),
             takes_rest: text.ends_with('*'),
-            documentation: part(&format!("The {name}.")),
+            documentation: part(&format!("The {plain_name}.")),
         }
     };
     CallOverload {
@@ -106,10 +106,10 @@ fn shown_signature(fixture: &EditorFixture) -> Option<(String, Option<u64>)> {
     Some((signature, state.get("currentParameter").and_then(Value::as_u64)))
 }
 
-/// Returns what [`shown_signature`] does for the overload of `name` with `parameters` and the parameter at `current` in bold.
-fn signature(name: &str, parameters: &[&str], current: Option<u64>) -> Option<(String, Option<u64>)> {
+/// Returns what [`shown_signature`] finds for the overload of `name` with `parameters` and the parameter at `current` in bold.
+fn signature(name: &str, parameters: &[&str], current: Option<u64>) -> (String, Option<u64>) {
     let parameters = parameters.iter().map(|parameter| format!("int {parameter}")).collect::<Vec<_>>().join(", ");
-    Some((format!("void {name}({parameters})"), current))
+    (format!("void {name}({parameters})"), current)
 }
 
 /// Covers PARAMINFO-001, PARAMINFO-006 and PARAMINFO-013.
@@ -145,11 +145,11 @@ fn insert_text_when_arguments_are_typed_should_follow_them_at_once() {
     fixture.type_text("Add(");
     service.hold_calls();
     let cases = [
-        ("1", signature("Add", ADD[0], Some(0))),
-        (",", signature("Add", ADD[1], Some(1))),
-        ("2", signature("Add", ADD[1], Some(1))),
-        (",", signature("Add", ADD[2], Some(2))),
-        ("3,", signature("Add", ADD[2], None)),
+        ("1", Some(signature("Add", ADD[0], Some(0)))),
+        (",", Some(signature("Add", ADD[1], Some(1)))),
+        ("2", Some(signature("Add", ADD[1], Some(1)))),
+        (",", Some(signature("Add", ADD[2], Some(2)))),
+        ("3,", Some(signature("Add", ADD[2], None))),
     ];
 
     for (typed, expected) in cases {
@@ -177,8 +177,8 @@ fn caret_when_it_moves_between_the_arguments_should_change_the_parameter() {
     }
 
     // Assert
-    assert_eq!(in_the_rest, signature("Join", &["between", "names"], Some(1)));
-    assert_eq!(shown_signature(&fixture), signature("Join", &["between", "names"], Some(0)));
+    assert_eq!(in_the_rest, Some(signature("Join", &["between", "names"], Some(1))));
+    assert_eq!(shown_signature(&fixture), Some(signature("Join", &["between", "names"], Some(0))));
 }
 
 /// Covers PARAMINFO-010 and PARAMINFO-009: the inner call takes the place of the outer one until its bracket is closed, and the outer one comes back with the
@@ -200,9 +200,9 @@ fn insert_text_when_calls_are_nested_should_show_the_innermost_one() {
     let after = shown(&fixture);
 
     // Assert
-    assert_eq!(chosen, signature("Add", ADD[2], Some(0)));
-    assert_eq!(inner, signature("Twice", &["number"], Some(0)));
-    assert_eq!(outer, signature("Add", ADD[2], Some(1)));
+    assert_eq!(chosen, Some(signature("Add", ADD[2], Some(0))));
+    assert_eq!(inner, Some(signature("Twice", &["number"], Some(0))));
+    assert_eq!(outer, Some(signature("Add", ADD[2], Some(1))));
     assert_eq!(after, Value::Null, "the bracket of the outermost call closes the box");
 }
 
@@ -246,7 +246,7 @@ fn parameter_info_when_the_call_is_finished_should_show_the_called_overload() {
 
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
-    assert_eq!(shown_signature(&fixture), signature("Print", &["number"], Some(0)));
+    assert_eq!(shown_signature(&fixture), Some(signature("Print", &["number"], Some(0))));
 }
 
 /// Covers PARAMINFO-003: what closes the box, and that nothing but a key for it opens it again.
@@ -278,7 +278,7 @@ fn box_when_the_caret_leaves_the_call_or_the_user_closes_it_should_go() {
         // Assert
         assert_eq!(closed, Value::Null, "case: {case}");
         assert_eq!(moved_back, (Value::Null, 1), "case: {case}");
-        assert_eq!(shown_signature(&fixture), signature("Add", ADD[1], Some(1)), "case: {case}: a comma opens it again");
+        assert_eq!(shown_signature(&fixture), Some(signature("Add", ADD[1], Some(1))), "case: {case}: a comma opens it again");
     }
 }
 
@@ -298,8 +298,8 @@ fn setting_when_it_is_off_should_leave_the_box_to_the_command() {
 
     // Assert
     assert_eq!(typed, (Value::Null, 0));
-    assert_eq!(opened, signature("Twice", &["number"], Some(0)));
-    assert_eq!(shown_signature(&fixture), signature("Add", ADD[1], Some(1)));
+    assert_eq!(opened, Some(signature("Twice", &["number"], Some(0))));
+    assert_eq!(shown_signature(&fixture), Some(signature("Add", ADD[1], Some(1))));
 }
 
 /// Covers PARAMINFO-012: an answer for brackets that the caret has left is dropped, and a request that nobody needs is cancelled.
@@ -339,7 +339,7 @@ fn answer_when_more_was_typed_meanwhile_should_show_the_argument_of_now() {
     // Assert
     assert_eq!(requests, 2, "the bracket and the comma");
     assert!(service.is_call_cancelled(0), "the comma takes the place of the bracket's request");
-    assert_eq!(shown_signature(&fixture), signature("Add", ADD[1], Some(1)));
+    assert_eq!(shown_signature(&fixture), Some(signature("Add", ADD[1], Some(1))));
 }
 
 /// Covers PARAMINFO-003: the box goes with its bracket, and the command brings it back once that is there again.
@@ -357,7 +357,7 @@ fn undo_when_it_takes_the_bracket_away_should_close_the_box() {
 
     // Assert
     assert_eq!(undone, Value::Null, "the bracket is gone");
-    assert_eq!(shown_signature(&fixture), signature("Add", ADD[0], Some(0)));
+    assert_eq!(shown_signature(&fixture), Some(signature("Add", ADD[0], Some(0))));
 }
 
 /// Covers PARAMINFO-002: without a call the command opens nothing, and says so.
@@ -426,7 +426,7 @@ fn insert_text_when_less_than_is_typed_should_not_open_a_closed_box() {
 
     // Assert
     assert_eq!(after_a_comparison, Value::Null);
-    assert_eq!(shown_signature(&fixture), signature("Add", ADD[1], Some(1)));
+    assert_eq!(shown_signature(&fixture), Some(signature("Add", ADD[1], Some(1))));
 }
 
 /// Covers PARAMINFO-001: the brackets of an indexer and of a generic type.
@@ -444,7 +444,7 @@ fn insert_text_when_another_bracket_opens_a_call_should_open_the_box() {
         fixture.type_text(&closing.to_string());
 
         // Assert
-        assert_eq!(opened, signature("Map", &["key", "value"], Some(0)), "after `{typed}`");
+        assert_eq!(opened, Some(signature("Map", &["key", "value"], Some(0))), "after `{typed}`");
         assert_eq!(shown(&fixture), Value::Null, "after `{typed}{closing}`");
     }
 }

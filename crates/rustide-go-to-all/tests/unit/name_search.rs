@@ -20,6 +20,9 @@ use crate::{
 /// The project whose files the tests look in.
 const PROJECT: &str = "Sample.Library";
 
+/// Returns a place to search in a solution.
+type PlaceIn = fn(&SampleSolutionLoad) -> SearchPlace;
+
 /// Returns a declaration called `name` in `container`.
 fn declaration(name: &str, container: &str, icon: CompletionEntryKind) -> Declaration {
     Declaration { name: name.to_owned(), signature: String::new(), container: container.to_owned(), icon, line: 3, column: 14 }
@@ -120,7 +123,7 @@ fn search_names_when_the_text_names_a_line_should_find_files_at_that_line() {
 /// Covers GOTOALL-007.
 #[test]
 fn search_names_when_the_scope_is_smaller_should_find_only_what_is_in_it() {
-    let places: [(fn(&SampleSolutionLoad) -> SearchPlace, usize); 5] = [
+    let places: [(PlaceIn, usize); 5] = [
         (|load| SearchPlace::Project(load.project_path(PROJECT)), 3),
         (|load| SearchPlace::Project(load.project_path("Sample.App")), 0),
         (|load| SearchPlace::Document(load.project_file(PROJECT, "Basket.cs")), 3),

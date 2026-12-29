@@ -63,7 +63,7 @@ fn joined_when_parts_have_line_breaks_should_make_one_line_with_its_colors_in_pl
 
     // Assert
     assert_eq!(line.text.as_ref(), "a void");
-    assert_eq!(line.colors.iter().map(|(range, _)| range.clone()).collect::<Vec<_>>(), [2..6]);
+    assert_eq!(line.colors.iter().map(|(range, _)| (range.start, range.end)).collect::<Vec<_>>(), [(2, 6)]);
 }
 
 /// Covers the cut of long documentation in the edge cases of specs/editor/parameter-info.md.

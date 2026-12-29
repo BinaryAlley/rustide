@@ -4,6 +4,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     rc::Rc,
+    slice,
     time::Duration,
 };
 
@@ -217,8 +218,8 @@ impl PropertiesPage {
         let is_meant =
             |shown: &&ShownRow| shown.category.eq_ignore_ascii_case(category) && section.is_none_or(|wanted| shown.section.eq_ignore_ascii_case(wanted));
         let found = self.shown_rows().find(is_meant).map(|shown| (shown.category, shown.section));
-        let (category, section) = found.ok_or_else(|| "The page shows no such section now.".to_owned())?;
-        self.request_section(category, section);
+        let (found_category, found_section) = found.ok_or_else(|| "The page shows no such found_section now.".to_owned())?;
+        self.request_section(found_category, found_section);
         context.notify();
         Ok(())
     }
@@ -271,11 +272,11 @@ impl PropertiesPage {
         wanted: (Option<&str>, Option<&str>),
         context: &mut Context<'_, Self>,
     ) -> Result<Option<u64>, String> {
-        let (content, shown) = self.changeable_row(name)?;
+        let (ready, shown) = self.changeable_row(name)?;
         let row = shown.row;
-        let value = written_value(row, input, &content.choices(row))?;
-        let (place, pairs) = content.place(row, wanted.0, wanted.1)?;
-        let present = content.present_value(row);
+        let value = written_value(row, input, &ready.choices(row))?;
+        let (place, pairs) = ready.place(row, wanted.0, wanted.1)?;
+        let present = ready.present_value(row);
         if row.source == RowSource::Framework(FrameworkPart::System) && !value.is_empty() && !TargetFramework::parse(&present).knows_systems() {
             return Err("This version of .NET does not know operating systems. Choose .NET 5.0 or a later one first.".to_owned());
         }
@@ -293,16 +294,16 @@ impl PropertiesPage {
     ///
     /// Returns, as a sentence, why that is not possible.
     pub(crate) fn reset(&mut self, name: &str, wanted: (Option<&str>, Option<&str>), context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let (content, shown) = self.changeable_row(name)?;
+        let (ready, shown) = self.changeable_row(name)?;
         let row = shown.row;
-        let (_, pairs) = content.place(row, wanted.0, wanted.1)?;
+        let (_, pairs) = ready.place(row, wanted.0, wanted.1)?;
         if !shown.can_be_reset() {
             return Err(format!("The project file says nothing about \"{}\".", row.name));
         }
         // The version of .NET cannot go without the rest, but a part of it can.
         let work = match row.source {
             RowSource::Framework(FrameworkPart::System | FrameworkPart::SystemVersion) => {
-                PropertyWork::Set { value: String::new(), pairs: None, present: content.present_value(row) }
+                PropertyWork::Set { value: String::new(), pairs: None, present: ready.present_value(row) }
             }
             RowSource::Framework(FrameworkPart::Version) | RowSource::Property(_) | RowSource::Event(_) => PropertyWork::Reset { pairs },
         };
@@ -326,9 +327,9 @@ impl PropertiesPage {
             return Err("The project has only one platform.".to_owned());
         }
         if is_by_platform {
-            variation.by_platform = true
+            variation.by_platform = true;
         } else {
-            variation.by_configuration = true
+            variation.by_configuration = true;
         }
         self.change_content(|content| content.set_variation(row, variation), context);
         Ok(())
@@ -341,10 +342,10 @@ impl PropertiesPage {
     ///
     /// Returns, as a sentence, why it cannot.
     pub(crate) fn unify(&mut self, name: &str, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
-        let (content, shown) = self.changeable_row(name)?;
+        let (ready, shown) = self.changeable_row(name)?;
         let row = shown.row;
         let RowSource::Property(property) = row.source else { return Ok(None) };
-        let is_in_file = content.file().pairs().iter().any(|pair| content.file().has_own_entry(property, pair));
+        let is_in_file = ready.file().pairs().iter().any(|pair| ready.file().has_own_entry(property, pair));
         self.change_content(|page_content| page_content.set_variation(row, Variation::default()), context);
         if !is_in_file {
             return Ok(None);
@@ -400,7 +401,7 @@ impl PropertiesPage {
     pub(crate) fn accept(&mut self, id: &'static str, place: &CellPlace, context: &mut Context<'_, Self>) {
         let Some(row) = find_row(id) else { return };
         let Some(text) = self.typed(row, place).map(str::to_owned) else { return };
-        let shown = self.row(id).ok().and_then(|shown| shown.cell(place)).map(|cell| cell.written.clone()).unwrap_or_default();
+        let shown = self.row(id).ok().and_then(|shown| shown.cell(place)).map_or_default(|cell| cell.written.clone());
         // The box for symbols is for one more.
         let is_for_more = row.control == RowControl::Symbols;
         if text == shown || (is_for_more && text.trim().is_empty()) {
@@ -547,7 +548,7 @@ impl PropertiesPage {
         }
         self.evaluate(context);
         let project = self.place.project.clone();
-        follow_changed_files(&self.documents, std::slice::from_ref(&project), context);
+        follow_changed_files(&self.documents, slice::from_ref(&project), context);
         LanguageHost::tell_of_changed_files(context, vec![project.clone()]);
         // The language host loads the project anew by this (PROJPROP-037).
         self.solution.update(context, |solution, solution_context| solution.follow_files([project].into(), solution_context));
@@ -602,7 +603,7 @@ impl PropertiesPage {
         }
         match read {
             Ok(file) => {
-                let is_same = matches!(&self.file, PageFile::Ready(content) if content.file().properties().text() == file.properties().text());
+                let is_same = matches!(&self.file, PageFile::Ready(ready) if ready.file().properties().text() == file.properties().text());
                 self.take_file(file, context);
                 if !is_same || is_more_changed {
                     self.evaluate(context);
@@ -618,8 +619,8 @@ impl PropertiesPage {
 
     /// Asks the language host what MSBuild makes of the file as it is now (PROJPROP-021). A question that is under way is cancelled.
     fn evaluate(&mut self, context: &mut Context<'_, Self>) {
-        let PageFile::Ready(content) = &self.file else { return };
-        let mut pairs = content.file().pairs();
+        let PageFile::Ready(ready) = &self.file else { return };
+        let mut pairs = ready.file().pairs();
         pairs.truncate(ProjectPropertiesRequest::MAXIMUM_PAIR_COUNT);
         self.evaluation = None;
         let Some(client) = LanguageHost::client(context) else {
@@ -764,8 +765,8 @@ pub(crate) fn shown_label(row: &PropertyRow, value: &str, choices: &[(String, St
 
 /// Returns whether the file at `path` is one that projects take values from without naming it.
 fn is_imported_file(path: &Path) -> bool {
-    let name = file_name(path).to_ascii_lowercase();
-    name.starts_with("directory.") && (name.ends_with(".props") || name.ends_with(".targets"))
+    let has_extension = |wanted: &str| path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(wanted));
+    file_name(path).to_ascii_lowercase().starts_with("directory.") && (has_extension("props") || has_extension("targets"))
 }
 
 #[cfg(test)]

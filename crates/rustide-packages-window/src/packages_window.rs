@@ -484,18 +484,18 @@ impl PackagesWindow {
         let waiting: BTreeSet<usize> = places.filter(|(_, entry)| entry.identity().is_some()).map(|(place, _)| place).collect();
         let names = self.asked_sources();
         self.news_sources = names.iter().map(|name| NewsSource { name: name.clone(), waiting: waiting.clone(), loading: None, trouble: None }).collect();
-        for name in names {
+        for name in &names {
             self.ask_for_more_news(name, origin, context);
         }
     }
 
     /// Asks the source `name` about the next hundred packages: those in view first, then the top-level ones.
-    fn ask_for_more_news(&mut self, name: String, origin: CommandOrigin, context: &mut Context<'_, Self>) {
+    fn ask_for_more_news(&mut self, name: &str, origin: CommandOrigin, context: &mut Context<'_, Self>) {
         let Some(Ok(installed)) = &self.installed else { return };
         let installed = Arc::clone(installed);
         let in_view: Vec<usize> = self.visible_rows().filter_map(|row| if let PackageRow::Installed(place) = row { Some(place) } else { None }).collect();
         let Some(source) = self.news_sources.iter_mut().find(|source| source.name == name) else { return };
-        let mut places: Vec<usize> = in_view.into_iter().take(PackageMessageLimits::CHECKED_COUNT).filter(|place| source.waiting.remove(place)).collect();
+        let mut places: Vec<usize> = in_view.iter().copied().take(PackageMessageLimits::CHECKED_COUNT).filter(|place| source.waiting.remove(place)).collect();
         while places.len() < PackageMessageLimits::CHECKED_COUNT
             && let Some(place) = source.waiting.pop_first()
         {
@@ -505,17 +505,17 @@ impl PackagesWindow {
         if packages.is_empty() {
             return;
         }
-        let asked = name.clone();
-        let question = PackageQuestion::News { source: name.clone(), packages };
-        let take = move |this: &mut Self, news, window_context: &mut Context<'_, Self>| this.take_news(asked, news, origin, window_context);
+        let asked = name.to_owned();
+        let question = PackageQuestion::News { source: name.to_owned(), packages };
+        let take = move |this: &mut Self, news, window_context: &mut Context<'_, Self>| this.take_news(&asked, news, origin, window_context);
         let task = self.ask((question, origin), read_news, take, context);
-        if let Some(source) = self.news_sources.iter_mut().find(|source| source.name == name) {
-            source.loading = Some(task);
+        if let Some(asked_source) = self.news_sources.iter_mut().find(|asked_source| asked_source.name == name) {
+            asked_source.loading = Some(task);
         }
     }
 
     /// Takes what the source `name` has said about a hundred packages, and asks it about the next ones.
-    fn take_news(&mut self, name: String, news: Result<HashMap<String, PackageNews>, PackageTrouble>, origin: CommandOrigin, context: &mut Context<'_, Self>) {
+    fn take_news(&mut self, name: &str, news: Result<HashMap<String, PackageNews>, PackageTrouble>, origin: CommandOrigin, context: &mut Context<'_, Self>) {
         let Some(source) = self.news_sources.iter_mut().find(|source| source.name == name) else { return };
         source.loading = None;
         match news {
@@ -595,11 +595,11 @@ impl PackagesWindow {
                 (question, origin),
                 read_picture,
                 move |this, read, _| {
-                    let picture = read.unwrap_or_else(|trouble| {
+                    let loaded_picture = read.unwrap_or_else(|trouble| {
                         tracing::debug!(%trouble, "a picture of a package could not be loaded");
                         None
                     });
-                    this.pictures.take(loaded, picture);
+                    this.pictures.take(loaded, loaded_picture);
                 },
                 context,
             );
@@ -698,16 +698,16 @@ impl PackagesWindow {
                 (question, origin),
                 read_found,
                 move |this, part, window_context| {
-                    if let Some(search) = &mut this.search {
-                        search.take(&asked, part);
+                    if let Some(running) = &mut this.search {
+                        running.take(&asked, part);
                     }
                     this.arrange_rows();
                     this.load_pictures(origin, window_context);
                 },
                 context,
             );
-            if let Some(search) = &mut self.search {
-                search.load(&source, task);
+            if let Some(running) = &mut self.search {
+                running.load(&source, task);
             }
         }
     }
@@ -918,7 +918,7 @@ impl PackagesWindow {
         let key = name.to_lowercase();
         let selected = self.selection.as_ref().map(|selection| selection.name.as_str()).filter(|selected| selected.to_lowercase() == key);
         let installed = || entries_of(self.installed.as_ref()).iter().find(|entry| entry.key == key).map(|entry| entry.package.name.as_str());
-        let found = || self.search.iter().flat_map(|search| search.found()).map(|found| found.package.name.as_str()).find(|found| found.to_lowercase() == key);
+        let found = || self.search.iter().flat_map(PackageSearch::found).map(|found| found.package.name.as_str()).find(|found| found.to_lowercase() == key);
         selected.or_else(installed).or_else(found)
     }
 
@@ -966,17 +966,17 @@ impl PackagesWindow {
                 (question, origin),
                 read_versions,
                 move |this, versions, window_context| {
-                    let Some(selection) = &mut this.selection else { return };
-                    selection.take_versions(&asked, versions);
-                    if selection.chosen_version.is_none() && selection.version_requests.is_empty() {
-                        selection.chosen_version = selection.latest_stable_version().or_else(|| selection.latest_prerelease_version()).map(str::to_owned);
+                    let Some(selected) = &mut this.selection else { return };
+                    selected.take_versions(&asked, versions);
+                    if selected.chosen_version.is_none() && selected.version_requests.is_empty() {
+                        selected.chosen_version = selected.latest_stable_version().or_else(|| selected.latest_prerelease_version()).map(str::to_owned);
                         this.load_details(window_context);
                     }
                 },
                 context,
             );
-            if let Some(selection) = &mut self.selection {
-                selection.version_requests.push((source, task));
+            if let Some(selected) = &mut self.selection {
+                selected.version_requests.push((source, task));
             }
         }
     }
@@ -1010,9 +1010,9 @@ impl PackagesWindow {
             read_details,
             move |this, details, window_context| match details {
                 Ok(details) => {
-                    if let Some(selection) = &mut this.selection {
-                        selection.details = Loaded::Known(details);
-                        selection.place = place;
+                    if let Some(selected) = &mut this.selection {
+                        selected.details = Loaded::Known(details);
+                        selected.place = place;
                     }
                     this.load_words(origin, window_context);
                 }
@@ -1021,8 +1021,8 @@ impl PackagesWindow {
             },
             context,
         );
-        if let Some(selection) = &mut self.selection {
-            selection.details = Loaded::Loading(task);
+        if let Some(selected) = &mut self.selection {
+            selected.details = Loaded::Loading(task);
         }
     }
 
@@ -1046,14 +1046,14 @@ impl PackagesWindow {
             (question, origin),
             read_words,
             move |this, words, _| {
-                if let Some(selection) = &mut this.selection {
-                    selection.set_words(page, words.map_or_else(Loaded::Failed, Loaded::Known));
+                if let Some(selected) = &mut this.selection {
+                    selected.set_words(page, words.map_or_else(Loaded::Failed, Loaded::Known));
                 }
             },
             context,
         );
-        if let Some(selection) = &mut self.selection {
-            selection.set_words(page, Loaded::Loading(task));
+        if let Some(selected) = &mut self.selection {
+            selected.set_words(page, Loaded::Loading(task));
         }
     }
 }

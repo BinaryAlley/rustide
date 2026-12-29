@@ -60,7 +60,7 @@ impl PropertyRow {
     }
 
     /// Returns the row with `source`.
-    pub(crate) const fn from_source(mut self, source: RowSource) -> Self {
+    pub(crate) const fn with_source(mut self, source: RowSource) -> Self {
         self.source = source;
         self
     }

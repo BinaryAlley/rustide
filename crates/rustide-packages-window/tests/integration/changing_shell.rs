@@ -107,10 +107,7 @@ impl ChangingShell {
 
     /// Returns what the host was asked to try out, each time.
     pub(crate) fn tried_out(&self) -> Vec<Vec<PackageChange>> {
-        self.shell.asked(|message| match message {
-            MessageToHost::PreparePackageChangeRequest(request) => Some(request.changes.clone()),
-            _ => None,
-        })
+        self.shell.asked(|message| if let MessageToHost::PreparePackageChangeRequest(request) = message { Some(request.changes.clone()) } else { None })
     }
 
     /// Opens the project file in a tab with unsaved changes.
