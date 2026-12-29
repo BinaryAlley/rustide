@@ -34,13 +34,13 @@ use crate::{
 const SLOW_CLICK_LIMIT_MILLIS: u128 = 600;
 
 /// Runs `command` with `arguments` and notes the outcome.
-fn run(command: CommandId, arguments: &CommandArguments, app: &mut App) {
+pub(crate) fn run(command: CommandId, arguments: &CommandArguments, app: &mut App) {
     let outcome = CommandDispatcher::run(command, arguments, app);
     tracing::debug!(%command, ?outcome, "configuration dialog command");
 }
 
 /// Returns a handler that runs `command` when the service is still there.
-fn service_command(service: &Entity<ConfigurationService>, command: CommandId) -> DialogGiveUp {
+pub(crate) fn service_command(service: &Entity<ConfigurationService>, command: CommandId) -> DialogGiveUp {
     let weak = service.downgrade();
     Rc::new(move |app| {
         if weak.upgrade().is_some() {
@@ -182,13 +182,13 @@ pub(crate) fn dialog_box(text: impl Into<SharedString>, is_open: bool, is_enable
 }
 
 /// Returns the label above a control in a configuration dialog.
-fn field_label(text: impl Into<SharedString>, app: &App) -> Div {
+pub(crate) fn field_label(text: impl Into<SharedString>, app: &App) -> Div {
     let colors = &ActiveTheme::of(app).colors;
     div().flex_none().whitespace_nowrap().text_color(to_color(colors.text_primary)).child(text.into())
 }
 
 /// Returns a clickable check box with its label, `13 × 13 px` (THEMEDARK-206), for a configuration dialog.
-fn dialog_check_box(is_checked: bool, label: impl Into<SharedString>, is_enabled: bool, name: &'static str, app: &App) -> gpui::Stateful<Div> {
+pub(crate) fn dialog_check_box(is_checked: bool, label: impl Into<SharedString>, is_enabled: bool, name: &'static str, app: &App) -> gpui::Stateful<Div> {
     let theme = ActiveTheme::of(app);
     let (colors, metrics) = (&theme.colors, &theme.metrics);
     let (outline, mark) = if is_enabled {
@@ -210,7 +210,7 @@ fn dialog_check_box(is_checked: bool, label: impl Into<SharedString>, is_enabled
 }
 
 /// Returns a dialog's row of buttons at the bottom right.
-fn bottom_buttons(buttons: Vec<AnyElement>, app: &App) -> Div {
+pub(crate) fn bottom_buttons(buttons: Vec<AnyElement>, app: &App) -> Div {
     let metrics = &ActiveTheme::of(app).metrics;
     div()
         .flex_none()

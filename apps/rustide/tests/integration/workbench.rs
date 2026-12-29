@@ -76,6 +76,7 @@ const STATES: &[&str] = &[
     "debug.session",
     "debug.starts",
     "debug.startup-items",
+    "debug.startup-page",
     "debug.value-at-pointer",
     "debug.watch-1",
     "debug.watch-2",

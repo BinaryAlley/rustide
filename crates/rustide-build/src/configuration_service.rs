@@ -52,6 +52,9 @@ use crate::{
     launch_profile_service::{LaunchProfileEvent, LaunchProfileService},
     name_change::{NameAction, NameChange, NameCreation},
     startup_candidate::{StartupCandidate, startup_items, startup_project},
+    startup_page::StartupPage,
+    startup_page_commands::register_startup_page,
+    startup_page_dialog::StartupPageDialog,
     startup_state::StartupState,
 };
 
@@ -216,6 +219,8 @@ pub(crate) struct DialogHandles {
     pub new_platform: Option<ModalDialog>,
     /// The Edit dialog.
     pub edit: Option<ModalDialog>,
+    /// The page "Configure Startup Projects".
+    pub startup_page: Option<ModalDialog>,
 }
 
 /// The open lists under the toolbar boxes.
@@ -406,6 +411,8 @@ pub(crate) struct ConfigurationService {
     pub(crate) new_platform: Option<NewPlatformState>,
     /// The Edit dialog's state, while it is open.
     pub(crate) edit: Option<EditState>,
+    /// The draft of the page "Configure Startup Projects", while it is open (REFS-066).
+    pub(crate) startup_page: Option<StartupPage>,
     /// The start controls' choices.
     pub(crate) start_settings: StartSettings,
     /// The subscriptions to the solution and the builds.
@@ -434,7 +441,10 @@ impl ConfigurationService {
                 context.subscribe(solution, |this, _, event, subscriber_context| this.follow_change(event, subscriber_context)),
                 context.observe(build, |this, _, observer_context| this.follow_build(observer_context)),
                 context.subscribe(&profiles, |this, _, event, subscriber_context| this.follow_profile(event, subscriber_context)),
-                context.observe(&profiles, |_, _, observer_context| Self::show_startup_change(observer_context)),
+                context.observe(&profiles, |this, _, observer_context| {
+                    this.follow_files_in_page(observer_context);
+                    Self::show_startup_change(observer_context);
+                }),
                 context.observe_global::<ProjectUsedLast>(Self::follow_selected_project),
             ];
             Self {
@@ -461,6 +471,7 @@ impl ConfigurationService {
                 new_configuration: None,
                 new_platform: None,
                 edit: None,
+                startup_page: None,
                 start_settings: StartSettings::default(),
                 _subscriptions: subscriptions,
             }
@@ -576,6 +587,7 @@ impl ConfigurationService {
             }
             return;
         }
+        self.close_startup_page(context);
         let names = project_names(solution.entries());
         let usable: HashMap<PathBuf, bool> = states.into_iter().collect();
         let known = self.remembered_for(&path);
@@ -684,6 +696,7 @@ impl ConfigurationService {
         self.new_configuration = None;
         self.new_platform = None;
         self.edit = None;
+        self.startup_page = None;
         self.project_destinations = HashMap::new();
         self.project_configurations_task = None;
         self.projects_being_read = HashSet::new();
@@ -695,7 +708,15 @@ impl ConfigurationService {
     /// Closes the windows of all open dialogs.
     fn close_all_dialogs(&mut self, context: &mut Context<'_, Self>) {
         let handles = mem::take(&mut self.dialogs);
-        for dialog in [handles.manager, handles.new_configuration, handles.new_platform, handles.edit].into_iter().flatten() {
+        for dialog in [handles.manager, handles.new_configuration, handles.new_platform, handles.edit, handles.startup_page].into_iter().flatten() {
+            dialog.close(context);
+        }
+    }
+
+    /// Closes the page "Configure Startup Projects", which was about the solution before (REFS-066).
+    fn close_startup_page(&mut self, context: &mut Context<'_, Self>) {
+        self.startup_page = None;
+        if let Some(dialog) = self.dialogs.startup_page.take() {
             dialog.close(context);
         }
     }
@@ -750,6 +771,9 @@ impl ConfigurationService {
             self.chosen_startup_project = startup_project(None, &self.startup_candidates).map(|project| project.path.clone());
         }
         self.startup_candidates = candidates;
+        if let Some(page) = &mut self.startup_page {
+            page.take_projects(&self.startup_candidates);
+        }
     }
 
     /// Reads the configurations and platforms of the projects at `paths` in the background, finds out there where the paths lead, and updates the model when
@@ -977,6 +1001,11 @@ impl ConfigurationService {
         startup_project(selected.or(self.chosen_startup_project.as_deref()), &self.startup_candidates)
     }
 
+    /// Returns the project of "Single startup project:", whichever choice is on (REFS-041).
+    pub(crate) fn single_startup_project(&self) -> Option<&StartupCandidate> {
+        startup_project(self.chosen_startup_project.as_deref(), &self.startup_candidates)
+    }
+
     /// Makes `choice` what is started, and remembers it for the solution (REFS-058). The list of the startup item closes.
     pub(crate) fn choose(&mut self, choice: StartupChoice) {
         if self.open_list == Some(ToolbarListKind::StartupItem) {
@@ -1008,6 +1037,7 @@ impl ConfigurationService {
                     self.startup.last_profile = Some(to.clone());
                 }
             }
+            LaunchProfileEvent::Ended { number, reason } => self.follow_written_page(*number, reason.as_deref(), context),
         }
         Self::show_startup_change(context);
     }
@@ -1044,21 +1074,29 @@ impl ConfigurationService {
 
     /// Chooses the project at `path` as the single startup project and remembers it for the solution (STARTBAR-013, STARTBAR-014, STARTBAR-044).
     fn choose_startup_project(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let Some(model) = &self.model else { return Err("There is no open solution.".to_owned()) };
+        if self.model.is_none() {
+            return Err("There is no open solution.".to_owned());
+        }
         if self.build.read(context).is_running() {
             return Err("A build is running, so the startup item cannot be changed until it has ended.".to_owned());
         }
         let Some(chosen) = self.startup_candidates.iter().find(|candidate| is_same_path(&candidate.path, Path::new(path))) else {
             return Err(format!("The open solution has no project at {path}."));
         };
-        let (project, solution_path) = (chosen.path.clone(), model.solution_path.clone());
-        let (configuration, platform) = (model.active_configuration.clone(), model.active_platform.clone());
-        self.remember(&solution_path, &configuration, &platform, RememberedPart::Project(project.clone()));
-        self.chosen_startup_project = Some(project);
-        self.has_chosen_startup_project = true;
+        let project = chosen.path.clone();
+        self.keep_startup_project(project);
         self.choose(StartupChoice::Single);
         Self::show_startup_change(context);
         Ok(())
+    }
+
+    /// Makes `project` the single startup project and remembers it for the solution. Whether it is started is up to the choice (REFS-058).
+    pub(crate) fn keep_startup_project(&mut self, project: PathBuf) {
+        let Some(model) = &self.model else { return };
+        let (solution_path, configuration, platform) = (model.solution_path.clone(), model.active_configuration.clone(), model.active_platform.clone());
+        self.remember(&solution_path, &configuration, &platform, RememberedPart::Project(project.clone()));
+        self.chosen_startup_project = Some(project);
+        self.has_chosen_startup_project = true;
     }
 
     /// Opens the startup item's list, or closes it when it is open (STARTBAR-013).
@@ -1482,7 +1520,7 @@ impl ConfigurationService {
     }
 
     /// Makes the dialog windows match the dialog states: closes those whose state is gone and opens those whose state is there.
-    fn sync_dialogs(&mut self, service: &Entity<Self>, app: &mut App) {
+    pub(crate) fn sync_dialogs(&mut self, service: &Entity<Self>, app: &mut App) {
         let mut closed = Vec::new();
         if self.manager.is_none() {
             closed.extend(self.dialogs.manager.take());
@@ -1495,6 +1533,9 @@ impl ConfigurationService {
         }
         if self.edit.is_none() {
             closed.extend(self.dialogs.edit.take());
+        }
+        if self.startup_page.is_none() {
+            closed.extend(self.dialogs.startup_page.take());
         }
         for dialog in closed {
             dialog.close(app);
@@ -1517,10 +1558,17 @@ impl ConfigurationService {
         {
             self.dialogs.edit = opened(configuration_dialogs::open_edit(service, &state, app));
         }
+        if self.startup_page.is_some() && self.dialogs.startup_page.is_none() {
+            self.dialogs.startup_page = opened(StartupPageDialog::open(service, app));
+        }
     }
 
     /// Runs `work` on the entity, tells observers and keeps the dialog windows in step.
-    fn update_command(service: &Entity<Self>, app: &mut App, work: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Result<(), String>) -> Result<(), String> {
+    pub(crate) fn update_command(
+        service: &Entity<Self>,
+        app: &mut App,
+        work: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Result<(), String>,
+    ) -> Result<(), String> {
         service.update(app, |this, context| {
             let result = work(this, context);
             this.sync_dialogs(service, context);
@@ -2178,6 +2226,7 @@ fn register_commands(app: &mut App, service: &Entity<ConfigurationService>) -> R
     register_dialog_commands(app, service)?;
     register_start_commands(app, service)?;
     register_launch_profiles(app, service)?;
+    register_startup_page(app, service)?;
     set_enablements(app, service);
     Ok(())
 }

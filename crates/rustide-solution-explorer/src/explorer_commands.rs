@@ -98,6 +98,9 @@ const TREE_CONTEXT: &str = "SolutionExplorer && !TextField";
 pub(crate) const BUILD_SOLUTION: CommandId = CommandId::new("build.build-solution");
 /// A project's context menu: Set as Startup Project, which chooses the project as the startup item does (STARTBAR-013).
 pub(crate) const SET_AS_STARTUP_PROJECT: CommandId = CommandId::new("solution-explorer.set-as-startup-project");
+/// Opens the page that says what is started (REFS-040). The feature that starts programs brings it; while there is none,
+/// [`configure_startup_projects_placeholder`] stands for it.
+pub(crate) const CONFIGURE_STARTUP_PROJECTS: CommandId = CommandId::new("solution-explorer.configure-startup-projects");
 /// A file's context menu: Compare With..., which asks for the other file (COMPARE-066).
 pub(crate) const COMPARE_WITH: CommandId = CommandId::new("solution-explorer.compare-with");
 /// Compares two files. The feature that shows comparisons brings it; [`COMPARE_WITH`] runs it with the chosen file and the file of its node.
@@ -239,7 +242,7 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 64] = [
     ("solution-explorer.navigate-to-project", "Navigate to Project", Some("F12"), None),
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
@@ -258,7 +261,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
     ("solution-explorer.project-dependencies", "Project Dependencies...", None, None),
     ("solution-explorer.project-build-order", "Project Build Order...", None, None),
     ("solution-explorer.sync-namespaces", "Sync Namespaces", None, None),
-    ("solution-explorer.configure-startup-projects", "Configure Startup Projects...", None, Some("gear")),
     ("solution-explorer.paste", "Paste", Some("Ctrl+V"), Some("paste")),
     ("solution-explorer.rename", "Rename", Some("F2"), Some("rename")),
     ("solution-explorer.open-folder-in-file-explorer", "Open Folder in File Explorer", None, Some("go-to")),
@@ -339,6 +341,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         ADD_NEW_ITEM,
         ADD_NEW_FOLDER,
         SET_AS_STARTUP_PROJECT,
+        CONFIGURE_STARTUP_PROJECTS,
         ADD_PROJECT_REFERENCE,
         SELECT_REFERENCE,
         TOGGLE_REFERENCE,
@@ -457,6 +460,11 @@ pub(crate) const fn build_solution_placeholder() -> Command {
         .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]))
 }
 
+/// Returns the command that stands for [`CONFIGURE_STARTUP_PROJECTS`] until a feature that starts programs is registered (REFS-040).
+pub(crate) const fn configure_startup_projects_placeholder() -> Command {
+    Command::new(CONFIGURE_STARTUP_PROJECTS, "Configure Startup Projects...").with_icon("gear")
+}
+
 /// Returns the command that stands for [`RESTORE_PACKAGES`] until a feature that restores packages is registered (RESTORE-022).
 pub(crate) const fn restore_packages_placeholder() -> Command {
     Command::new(RESTORE_PACKAGES, "Restore NuGet Packages").with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]))
@@ -493,7 +501,6 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.add-shared-project-reference"
         | "solution-explorer.browse-with"
         | "solution-explorer.configure-external-tools"
-        | "solution-explorer.configure-startup-projects"
         | "solution-explorer.cut"
         | "solution-explorer.exclude-from-project"
         | "solution-explorer.manage-client-side-libraries"

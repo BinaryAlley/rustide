@@ -356,8 +356,9 @@ them. From the menus above, those are:
 - Package management: Manage NuGet Packages for Solution..., Manage NuGet Packages..., Update..., Manage Client-Side
   Libraries.... Restore NuGet Packages works (`specs/packages/restore-on-open.md`, RESTORE-022).
 - Testing: Run Tests, Debug Tests, Show in Test Explorer.
-- Debugging: Configure Startup Projects..., Debug ▸. Set as Startup Project works: it chooses the startup item
+- Debugging: Debug ▸. Set as Startup Project works: it chooses the startup item
   (`specs/build/start-toolbar.md`, STARTBAR-013), and is disabled while no feature is installed that keeps one.
+  Configure Startup Projects... works too: it opens the page of `references.md` (REFS-040).
 - Source control: Git ▸.
 - Document editor: Open, Open With..., Compare With..., Edit Project File, View ▸, View in Browser, Browse With....
 - Properties window and project property pages: Properties.

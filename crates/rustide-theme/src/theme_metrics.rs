@@ -597,6 +597,24 @@ pub struct ThemeMetrics {
     pub previewed_changes_button_height: LogicalPixels,
     /// The space between those buttons.
     pub previewed_changes_button_gap: LogicalPixels,
+    /// The width at which the page "Configure Startup Projects" opens (REFS-040).
+    pub startup_page_width: LogicalPixels,
+    /// The height at which that page opens.
+    pub startup_page_height: LogicalPixels,
+    /// The width down to which that page can be made narrower.
+    pub startup_page_minimum_width: LogicalPixels,
+    /// The height down to which that page can be made lower.
+    pub startup_page_minimum_height: LogicalPixels,
+    /// The width of the list of launch profiles in that page (REFS-042).
+    pub startup_page_list_width: LogicalPixels,
+    /// The height of a row in that list.
+    pub startup_page_profile_height: LogicalPixels,
+    /// The height of a row in the table of that page.
+    pub startup_page_row_height: LogicalPixels,
+    /// The width and the height of the buttons with icons in that page.
+    pub startup_page_button_size: LogicalPixels,
+    /// How far the parts of a choice stand to the right of its round button.
+    pub startup_page_indent: LogicalPixels,
     /// The width at which the dialog for references to projects opens (REFS-001).
     pub reference_dialog_width: LogicalPixels,
     /// The height at which that dialog opens.

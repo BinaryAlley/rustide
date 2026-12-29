@@ -32,11 +32,11 @@ use crate::{
     explorer_commands::{
         ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
         CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES, COMPARE_WITH,
-        CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE,
-        FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS,
-        SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME,
-        SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, explorer_commands,
-        restore_packages_placeholder,
+        CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE,
+        EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES,
+        REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM,
+        SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE,
+        build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands, restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::ExplorerTree,
@@ -186,8 +186,7 @@ impl SolutionExplorer {
             register_command(command, &explorer, app)?;
         }
         Self::register_references(&explorer, app)?;
-        CommandDispatcher::register_placeholder(app, build_solution_placeholder())?;
-        CommandDispatcher::register_placeholder(app, restore_packages_placeholder())?;
+        Self::register_placeholders(app)?;
         Self::limit_commands(&explorer, app);
         Self::register_tree_state(&explorer, app);
         Self::register_file_states(&explorer, app);
@@ -195,6 +194,18 @@ impl SolutionExplorer {
         Self::follow_renames(&explorer, app);
         Self::follow_startup_mark(&explorer, app);
         Ok(explorer)
+    }
+
+    /// Registers what stands for the commands of other features in the menus until those bring them (BUILD-005, RESTORE-022, REFS-040).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+    fn register_placeholders(app: &mut App) -> Result<(), CommandError> {
+        for placeholder in [build_solution_placeholder(), restore_packages_placeholder(), configure_startup_projects_placeholder()] {
+            CommandDispatcher::register_placeholder(app, placeholder)?;
+        }
+        Ok(())
     }
 
     /// Draws the rows anew when something else is started, which is bold (REFS-030, REFS-045).
@@ -247,7 +258,7 @@ impl SolutionExplorer {
         if let Err(error) = QuestionService::register(app, SAVE_PROJECT_FILE) {
             tracing::warn!(%error, "nobody can be asked about unsaved edits of a project file");
         }
-        let items = vec![MenuItem::Command(ADD_PROJECT_REFERENCE), MenuItem::Command(SET_AS_STARTUP_PROJECT)];
+        let items = vec![MenuItem::Command(ADD_PROJECT_REFERENCE), MenuItem::Command(SET_AS_STARTUP_PROJECT), MenuItem::Command(CONFIGURE_STARTUP_PROJECTS)];
         let group = MenuGroup { id: "solution-explorer.references", menu: &["Project"], place: GroupPlace::new(100), items };
         if let Err(error) = register_menu_group(app, group) {
             tracing::warn!(%error, "the menu Project has no rows for references");

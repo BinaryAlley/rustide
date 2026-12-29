@@ -76,7 +76,7 @@ fn start_building(shell: &BuildShell) -> Result<PlayedBuild, String> {
 }
 
 /// Lets `window` draw what changed, and returns where the elements with the debug selectors `selectors` are drawn.
-fn draw_and_find<const COUNT: usize>(window: &mut VisualTestContext, selectors: [&'static str; COUNT]) -> [Option<Bounds<Pixels>>; COUNT] {
+pub(crate) fn draw_and_find<const COUNT: usize>(window: &mut VisualTestContext, selectors: [&'static str; COUNT]) -> [Option<Bounds<Pixels>>; COUNT] {
     window.run_until_parked();
     selectors.map(|selector| window.debug_bounds(selector))
 }

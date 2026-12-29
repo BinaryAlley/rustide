@@ -5,7 +5,10 @@ use std::{collections::HashSet, path::Path};
 use rustide_commands::{AgentAccess, CommandAvailability, PermissionNeed};
 use rustide_user_interface::{DELETE_FILES, RUN_PROGRAMS};
 
-use crate::explorer_commands::{COLLAPSE_ALL, build_solution_placeholder, command_id, explorer_commands, restore_packages_placeholder};
+use crate::explorer_commands::{
+    COLLAPSE_ALL, CONFIGURE_STARTUP_PROJECTS, build_solution_placeholder, command_id, configure_startup_projects_placeholder, explorer_commands,
+    restore_packages_placeholder,
+};
 
 #[test]
 fn explorer_commands_when_called_should_give_every_command_its_own_identifier_and_label() {
@@ -98,6 +101,17 @@ fn restore_packages_placeholder_when_called_should_look_and_be_limited_as_the_re
     // Assert
     assert_eq!((command.id.as_str(), command.label), ("packages.restore", "Restore NuGet Packages"));
     assert_eq!(command.agent_access, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]));
+}
+
+/// Covers REFS-040: without a feature that starts programs, the row is there, and an agent is told the same as with one.
+#[test]
+fn configure_startup_projects_placeholder_when_called_should_look_as_the_real_command() {
+    // Act
+    let command = configure_startup_projects_placeholder();
+
+    // Assert
+    assert_eq!((command.id, command.label, command.icon), (CONFIGURE_STARTUP_PROJECTS, "Configure Startup Projects...", Some("gear")));
+    assert_eq!(command.agent_access, AgentAccess::Harmless);
 }
 
 /// Covers FILEOP-213: stopping needs no permission, and the number is optional.

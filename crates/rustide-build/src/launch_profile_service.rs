@@ -3,6 +3,7 @@
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
+    slice,
     time::Duration,
 };
 
@@ -38,6 +39,62 @@ pub(crate) enum LaunchProfileEvent {
         /// What it is.
         to: LaunchProfileKey,
     },
+    /// A change has ended. What it did is told before.
+    Ended {
+        /// The number of the change.
+        number: u64,
+        /// Why it was not made, as a sentence, if so.
+        reason: Option<String>,
+    },
+}
+
+/// What is changed at one time.
+#[derive(Debug, Clone)]
+enum ProfileWork {
+    /// One change.
+    One(LaunchProfileChange),
+    /// Everything that was done in the page, of which all is made or nothing (REFS-067).
+    Page {
+        /// The changes, in order.
+        changes: Vec<LaunchProfileChange>,
+        /// What an agent needs for them.
+        needs: &'static [&'static AgentPermission],
+    },
+}
+
+impl ProfileWork {
+    /// Returns the changes, in order.
+    fn changes(&self) -> &[LaunchProfileChange] {
+        match self {
+            Self::One(change) => slice::from_ref(change),
+            Self::Page { changes, .. } => changes,
+        }
+    }
+
+    /// Returns what an agent needs for it (REFS-065).
+    const fn needs(&self) -> &'static [&'static AgentPermission] {
+        match self {
+            Self::One(change) => needs_of(change),
+            Self::Page { needs, .. } => needs,
+        }
+    }
+
+    /// Makes the changes to `files`, writing with `saves` what `check` allows, and returns the key of the profile of each afterwards.
+    ///
+    /// # Errors
+    ///
+    /// Returns why they cannot be made.
+    fn apply(
+        &self,
+        files: &LaunchProfiles,
+        saves: &SolutionSaves,
+        check: &dyn Fn(&Path) -> Result<(), String>,
+    ) -> Result<Vec<LaunchProfileKey>, LaunchProfilesError> {
+        match self {
+            Self::One(change) => files.apply(change, saves, check).map(|key| vec![key]),
+            Self::Page { changes, .. } => files.apply_all(changes, saves, check),
+        }
+    }
 }
 
 /// What was read of one of the two files.
@@ -96,8 +153,8 @@ struct WaitingChange {
     number: u64,
     /// The solution that it is for.
     solution_path: PathBuf,
-    /// The change.
-    change: LaunchProfileChange,
+    /// What is changed.
+    work: ProfileWork,
     /// For whom it is made.
     origin: CommandOrigin,
 }
@@ -219,6 +276,40 @@ impl LaunchProfileService {
     ///
     /// Returns, as a sentence, that no solution is open or that its profiles were not read yet.
     pub(crate) fn request(&mut self, change: LaunchProfileChange, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        self.request_work(ProfileWork::One(change), context)
+    }
+
+    /// Makes all of `changes`, for which an agent `needs` these permissions, or none of them, as [`Self::request`] makes one, and returns their one number.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::request`] returns.
+    pub(crate) fn request_all(
+        &mut self,
+        changes: Vec<LaunchProfileChange>,
+        needs: &'static [&'static AgentPermission],
+        context: &mut Context<'_, Self>,
+    ) -> Result<u64, String> {
+        self.request_work(ProfileWork::Page { changes, needs }, context)
+    }
+
+    /// Returns whether the files were read once.
+    pub(crate) const fn is_read(&self) -> bool {
+        self.is_read
+    }
+
+    /// Returns whether the file that is shared, or the user's own, cannot be read now (REFS-061).
+    pub(crate) const fn is_broken(&self, is_shared: bool) -> bool {
+        let file = if is_shared { &self.shared } else { &self.own };
+        file.problem.is_some()
+    }
+
+    /// Does `work` for whoever runs the command, after what waits, and returns its number.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::request`] returns.
+    fn request_work(&mut self, work: ProfileWork, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let Some(solution_path) = self.solution_path.clone() else { return Err("There is no open solution.".to_owned()) };
         if !self.is_read {
             return Err("The launch profiles are still being read.".to_owned());
@@ -231,7 +322,7 @@ impl LaunchProfileService {
             place = place.saturating_add(1);
             place <= RECENT_CHANGE_COUNT || record.state == ChangeState::Writing
         });
-        self.waiting.push_back(WaitingChange { number, solution_path, change, origin: CommandDispatcher::origin(context) });
+        self.waiting.push_back(WaitingChange { number, solution_path, work, origin: CommandDispatcher::origin(context) });
         // It begins after the command has ended, so that what an agent may do is looked at once more then (REFS-065).
         context
             .spawn(async move |service, task_context| {
@@ -336,7 +427,7 @@ impl LaunchProfileService {
             }
             // The user may have switched the permission off since the command ran (MCPOPTIONS-041).
             let allowed = CommandDispatcher::run_for(context, next.origin, |app| {
-                AgentPermissions::check_going_on(app, needs_of(&next.change)).map(|()| (FileAccess::now(app), OpenSolutionSaves::now(app)))
+                AgentPermissions::check_going_on(app, next.work.needs()).map(|()| (FileAccess::now(app), OpenSolutionSaves::now(app)))
             });
             match allowed {
                 Ok(means) => self.write(next, means, context),
@@ -350,11 +441,11 @@ impl LaunchProfileService {
         self.is_writing = true;
         // Rustide waits for the files when it exits, as for those that are saved.
         let under_way = DocumentEntry::saves(context).begin();
-        let WaitingChange { number, solution_path, change, .. } = next;
-        let (files, applied_change) = (LaunchProfiles::of_solution(&solution_path), change.clone());
+        let WaitingChange { number, solution_path, work, .. } = next;
+        let (files, applied_work) = (LaunchProfiles::of_solution(&solution_path), work.clone());
         let applying = context.background_spawn(async move {
             let followed = access.with_followed_folders();
-            files.apply(&applied_change, &saves, &|path| followed.check(path, Some(&PathDestination::of(path))))
+            applied_work.apply(&files, &saves, &|path| followed.check(path, Some(&PathDestination::of(path))))
         });
         context
             .spawn(async move |service, task_context| {
@@ -367,10 +458,12 @@ impl LaunchProfileService {
                 }
                 let ended = service.update(task_context, |this, update_context| {
                     this.is_writing = false;
-                    if let Ok(key) = &applied
+                    if let Ok(keys) = &applied
                         && this.solution_path.as_ref() == Some(&solution_path)
                     {
-                        Self::tell(number, &change, key, update_context);
+                        for (change, key) in work.changes().iter().zip(keys) {
+                            Self::tell(number, change, key, update_context);
+                        }
                     }
                     this.end_change(number, applied.map(drop).map_err(|error| error.to_string()), update_context);
                     this.go_on(update_context);
@@ -391,23 +484,29 @@ impl LaunchProfileService {
             LaunchProfileChange::Rename { profile, .. } | LaunchProfileChange::Share { profile, .. } => {
                 context.emit(LaunchProfileEvent::Moved { from: profile.clone(), to: key.clone() });
             }
-            LaunchProfileChange::Delete { .. } | LaunchProfileChange::SetAction { .. } | LaunchProfileChange::Move { .. } => {}
+            LaunchProfileChange::Delete { .. }
+            | LaunchProfileChange::SetAction { .. }
+            | LaunchProfileChange::Move { .. }
+            | LaunchProfileChange::Order { .. } => {}
         }
     }
 
     /// Notes how the change `number` ended, and says in the status bar why it was not made, if so.
     fn end_change(&mut self, number: u64, result: Result<(), String>, context: &mut Context<'_, Self>) {
+        let mut told_reason = None;
         let state = match result {
             Ok(()) => ChangeState::Succeeded,
             Err(cause) => {
                 let reason = format!("The launch profiles were not changed: {}.", cause.trim_end_matches('.'));
                 StatusMessage::set(context, reason.clone());
+                told_reason = Some(reason.clone());
                 ChangeState::Failed { reason }
             }
         };
         if let Some(record) = self.changes.iter_mut().find(|record| record.number == number) {
             record.state = state;
         }
+        context.emit(LaunchProfileEvent::Ended { number, reason: told_reason });
         context.notify();
     }
 }
@@ -421,7 +520,8 @@ const fn needs_of(change: &LaunchProfileChange) -> &'static [&'static AgentPermi
         | LaunchProfileChange::Rename { .. }
         | LaunchProfileChange::Share { .. }
         | LaunchProfileChange::SetAction { .. }
-        | LaunchProfileChange::Move { .. } => &[&RUN_PROGRAMS],
+        | LaunchProfileChange::Move { .. }
+        | LaunchProfileChange::Order { .. } => &[&RUN_PROGRAMS],
     }
 }
 

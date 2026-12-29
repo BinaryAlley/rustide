@@ -40,40 +40,40 @@ pub(crate) const PROFILE_ARGUMENT: &str = "profile";
 pub(crate) const SHARED_ARGUMENT: &str = "shared";
 
 /// The word for the project of the current selection.
-const CURRENT_SELECTION: &str = "current-selection";
+pub(crate) const CURRENT_SELECTION: &str = "current-selection";
 /// The word for a single startup project.
-const SINGLE: &str = "single";
+pub(crate) const SINGLE: &str = "single";
 /// The word for a launch profile.
-const MULTIPLE: &str = "multiple";
+pub(crate) const MULTIPLE: &str = "multiple";
 
 /// The words for how a profile starts a project.
-const ACTIONS: [(&str, Option<LaunchAction>); 3] =
+pub(crate) const ACTIONS: [(&str, Option<LaunchAction>); 3] =
     [("none", None), ("start", Some(LaunchAction::Start)), ("start-without-debugging", Some(LaunchAction::StartWithoutDebugging))];
 
 /// What an agent needs to delete a profile.
 const DELETES_PROFILES: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&DELETE_FILES)]);
 
 /// Returns a parameter that is a text.
-const fn text_parameter(name: &'static str, description: &'static str, is_required: bool) -> CommandParameter {
+pub(crate) const fn text_parameter(name: &'static str, description: &'static str, is_required: bool) -> CommandParameter {
     CommandParameter { name, description, kind: ParameterKind::Text, is_required }
 }
 
 /// The parameter that names a profile.
-const PROFILE: CommandParameter = text_parameter(PROFILE_ARGUMENT, "The name of the launch profile.", true);
+pub(crate) const PROFILE: CommandParameter = text_parameter(PROFILE_ARGUMENT, "The name of the launch profile.", true);
 /// The parameter that says in which file a profile is.
-const SHARED: CommandParameter = text_parameter(
+pub(crate) const SHARED: CommandParameter = text_parameter(
     SHARED_ARGUMENT,
     "true for the profile in the shared file, false for the one in the user's own; needed only when both have the name.",
     false,
 );
 /// The parameter that names one of the three ways to say what is started.
-const CHOICE_PARAMETERS: &[CommandParameter] = &[text_parameter(
+pub(crate) const CHOICE_PARAMETERS: &[CommandParameter] = &[text_parameter(
     "choice",
     "current-selection for the project of the item selected in Solution Explorer, single for the startup project, multiple for a launch profile.",
     true,
 )];
 /// The parameter that names a project.
-const PROJECT: CommandParameter =
+pub(crate) const PROJECT: CommandParameter =
     CommandParameter { name: "project", description: "The absolute path of the project file.", kind: ParameterKind::Path, is_required: true };
 
 /// The commands that change profiles, each with its label, its parameters and what makes the change of its arguments.
@@ -122,9 +122,7 @@ const CHANGES: [(CommandId, &str, &[CommandParameter], ChangeMaker); 7] = [
         &[PROFILE, SHARED, PROJECT, text_parameter("action", "none, start (with the debugger) or start-without-debugging.", true)],
         |service, arguments, app| {
             let profile = service.profile_in(arguments, app)?;
-            let word = required(arguments, "action")?;
-            let action = ACTIONS.into_iter().find(|(known, _)| *known == word).map(|(_, action)| action);
-            let action = action.ok_or_else(|| format!("\"{word}\" is no action; write none, start or start-without-debugging."))?;
+            let action = action_in(arguments)?;
             Ok(LaunchProfileChange::SetAction { profile, project: service.project_in(arguments)?.path.clone(), action })
         },
     ),
@@ -189,7 +187,7 @@ impl ConfigurationService {
     /// # Errors
     ///
     /// Returns, as a sentence, why not.
-    fn check_may_change_startup(&self, app: &App) -> Result<(), String> {
+    pub(crate) fn check_may_change_startup(&self, app: &App) -> Result<(), String> {
         if self.model.is_none() {
             return Err("There is no open solution.".to_owned());
         }
@@ -274,7 +272,7 @@ impl ConfigurationService {
 /// # Errors
 ///
 /// Returns, as a sentence, that it is missing.
-fn required<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Result<&'arguments str, String> {
+pub(crate) fn required<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Result<&'arguments str, String> {
     arguments.get(name).ok_or_else(|| format!("The argument \"{name}\" is missing."))
 }
 
@@ -283,8 +281,19 @@ fn required<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> 
 /// # Errors
 ///
 /// Returns, as a sentence, that it is neither true nor false.
-fn shared_in(arguments: &CommandArguments) -> Result<Option<bool>, String> {
+pub(crate) fn shared_in(arguments: &CommandArguments) -> Result<Option<bool>, String> {
     arguments.get(SHARED_ARGUMENT).map(parse_bool).transpose()
+}
+
+/// Returns the action that the arguments name, or `None` when they say that the project is not started.
+///
+/// # Errors
+///
+/// Returns, as a sentence, that they name none.
+pub(crate) fn action_in(arguments: &CommandArguments) -> Result<Option<LaunchAction>, String> {
+    let word = required(arguments, "action")?;
+    let action = ACTIONS.into_iter().find(|(known, _)| *known == word).map(|(_, action)| action);
+    action.ok_or_else(|| format!("\"{word}\" is no action; write none, start or start-without-debugging."))
 }
 
 /// Adds the commands of the startup choice and the launch profiles, and their state, to `app`, for what `service` starts.
