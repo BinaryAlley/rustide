@@ -8,7 +8,9 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, Com
 use rustide_user_interface::{CommandDispatcher, CommandHandler, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS};
 
 use crate::{
+    editor_watch::register_editor_command,
     variables_service::VariablesService,
+    watch_changes::LinesSource,
     watch_number::WatchNumber,
     window_commands::{COPY, SELECT_ALL, WINDOW_PARAMETERS, acting as acting_on_any, row_argument},
 };
@@ -31,6 +33,8 @@ pub(crate) const MOVE: CommandId = CommandId::new("watch.move");
 pub(crate) const REMOVE: CommandId = CommandId::new("watch.remove");
 /// Removes all watches.
 pub(crate) const CLEAR: CommandId = CommandId::new("watch.clear");
+/// Adds the lines of a text, such as one that was dropped.
+pub(crate) const ADD_TEXT: CommandId = CommandId::new("watch.add-text");
 /// Adds what is on the clipboard.
 pub(crate) const PASTE: CommandId = CommandId::new("watch.paste");
 
@@ -46,7 +50,7 @@ pub(crate) const EDIT_MENU_COMMANDS: &[(CommandId, CommandId)] = &[
 ];
 
 /// What an agent needs for a command that has an expression evaluated, which runs code of the program (VARIABLES-121).
-const RUNS_PROGRAM: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
+pub(crate) const RUNS_PROGRAM: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
 
 /// What an agent needs for a command that only changes the list, and tells by whether it is done what is in it (VARIABLES-121).
 const READS_PROGRAM: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]);
@@ -79,6 +83,10 @@ const BEFORE: CommandParameter = parameter("before", "The id of the row of the w
 
 /// The argument with an expression.
 const EXPRESSION: CommandParameter = parameter("expression", "The expression, in one line of at most 4,096 characters. It has to be given.");
+
+/// The argument with several expressions.
+const LINES: CommandParameter =
+    parameter("text", "The expressions, each in a line of its own: at most 100 of at most 4,096 characters. Empty lines do not count. It has to be given.");
 
 /// Returns the argument `name`, a text that `description` explains.
 const fn parameter(name: &'static str, description: &'static str) -> CommandParameter {
@@ -113,6 +121,13 @@ pub(crate) fn register_watch_commands(app: &mut App, service: &Entity<VariablesS
     let paste = acting(service, |this, number, _, context| this.paste_watches(number, context));
     let paste_command = Command::new(PASTE, "Paste into Watch").with_icon("paste").with_parameters(&[WINDOW]).with_agent_access(RUNS_CLIPBOARD);
     CommandDispatcher::register(app, in_watch(paste_command, "Ctrl+V"), Some(paste))?;
+    let add_text = acting(service, |this, number, arguments, context| {
+        let text = arguments.get("text").ok_or("The argument text is missing.")?;
+        this.add_lines(number, text, LinesSource::Given, context)
+    });
+    let add_text_command = Command::new(ADD_TEXT, "Add Lines to Watch").with_parameters(&[LINES, WINDOW]).with_agent_access(RUNS_PROGRAM);
+    CommandDispatcher::register(app, add_text_command, Some(add_text))?;
+    register_editor_command(app, service)?;
     register_box_commands(app, service)
 }
 

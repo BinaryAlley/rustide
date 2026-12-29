@@ -7,6 +7,7 @@ use std::{
 
 use rustide_debug_adapter::DebuggedVariable;
 use rustide_user_interface::ListRows;
+use rustide_workspace::characters_in_one_line;
 
 use crate::{
     member_list::PART,
@@ -281,6 +282,10 @@ impl ListRows for VariableRows {
 
     fn can_be_moved(&self, key: VariableRowKey) -> bool {
         self.has_empty_row() && self.row_of(key).is_some_and(|row| row.watch.is_some())
+    }
+
+    fn dragged_text(&self, key: VariableRowKey) -> Option<String> {
+        self.row_of(key).and_then(VariableRow::expression).map(|expression| characters_in_one_line(expression).collect())
     }
 
     fn stands_behind_all(&self, position: usize) -> bool {

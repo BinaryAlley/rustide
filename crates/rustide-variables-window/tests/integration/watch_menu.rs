@@ -125,6 +125,23 @@ fn add_watch_when_a_row_is_selected_should_add_its_whole_expression() {
     assert_eq!((watched.shell.names(SECOND_WATCH), watched.names().len()), (vec!["other".to_owned(), "other".to_owned()], 1));
 }
 
+/// Covers VARIABLES-094: Edit Value shows no shortcut in any of the menus, and the others keep theirs.
+#[test]
+fn context_menu_when_it_has_edit_value_should_show_no_shortcut_for_it() {
+    // Arrange
+    let watched = WatchShell::new().expect("the shell can be set up");
+
+    for state in [WATCH, LOCALS] {
+        // Act
+        let shown = watched.shell.state(state);
+
+        // Assert
+        let rows = shown.get("contextMenu").and_then(Value::as_array).cloned().unwrap_or_default();
+        let shortcut_of = |label: &str| rows.iter().find(|row| text_in(row, "label") == label).map(|row| text_in(row, "shortcut"));
+        assert_eq!((shortcut_of("Edit Value"), shortcut_of("Copy")), (Some(String::new()), Some("Ctrl+C".to_owned())), "{state}");
+    }
+}
+
 /// Covers VARIABLES-082: a row that names no expression, and none at all, add nothing.
 #[test]
 fn add_watch_when_the_row_has_no_expression_should_be_refused() {

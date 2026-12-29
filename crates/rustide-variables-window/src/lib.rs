@@ -6,6 +6,7 @@
 //! All of them are one kind of window with other rows, a [`variables_window_kind::VariablesWindowKind`] each. The variables come from the debugger through
 //! [`rustide_user_interface::DebugService`]. The behavior is specified in `specs/debugger/variables.md`.
 
+mod editor_watch;
 mod hexadecimal;
 mod member_list;
 mod named_variable;

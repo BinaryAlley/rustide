@@ -27,6 +27,33 @@ const MOST_PASTED: usize = 100;
 /// Why nothing is added to a full window.
 const NO_ROOM: &str = "The window has room for 1,000 watches, and these would be more.";
 
+/// Where text with several expressions comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinesSource {
+    /// From the clipboard.
+    Clipboard,
+    /// From where the user has dragged it, or from an agent.
+    Given,
+}
+
+impl LinesSource {
+    /// Returns why nothing is added of a text without anything in it.
+    const fn nothing(self) -> &'static str {
+        match self {
+            Self::Clipboard => "There is no text on the clipboard.",
+            Self::Given => "There is no text that could be watched.",
+        }
+    }
+
+    /// Returns why nothing is added of a text with too many lines.
+    const fn too_many(self) -> &'static str {
+        match self {
+            Self::Clipboard => "The text on the clipboard has more than 100 lines, so nothing was added.",
+            Self::Given => "The text has more than 100 lines, so nothing was added.",
+        }
+    }
+}
+
 /// Why nothing is done with a row that is no watch.
 pub(crate) const ONLY_A_WATCH: &str = "Only a watch can be changed, moved, removed or evaluated, not a member of its value.";
 
@@ -57,18 +84,28 @@ impl VariablesService {
     ///
     /// # Errors
     ///
-    /// Returns why nothing was added: the program runs, there is no text on the clipboard, it has too many lines or a too long one, or the window has no room
-    /// for all.
+    /// Returns why nothing was added, as [`Self::add_lines`] does.
     pub(crate) fn paste_watches(&mut self, number: WatchNumber, context: &mut Context<'_, Self>) -> Result<(), String> {
-        check_lists_can_change(context)?;
         let text = context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+        self.add_lines(number, &text, LinesSource::Clipboard, context)
+    }
+
+    /// Adds a watch for each line of `text`, which comes from `source`, with something in it to the end of the window `number`, and selects the first of them
+    /// (VARIABLES-113, VARIABLES-114).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was added: the program runs, there is nothing in the text, it has too many lines or a too long one, or the window has no room for
+    /// all.
+    pub(crate) fn add_lines(&mut self, number: WatchNumber, text: &str, source: LinesSource, context: &mut Context<'_, Self>) -> Result<(), String> {
+        check_lists_can_change(context)?;
         let filled = text.split(['\r', '\n']).filter(|line| !characters_in_one_line(line).all(char::is_whitespace));
         let lines: Vec<&str> = filled.take(MOST_PASTED.saturating_add(1)).collect();
         if lines.is_empty() {
-            return Err("There is no text on the clipboard.".to_owned());
+            return Err(source.nothing().to_owned());
         }
         if lines.len() > MOST_PASTED {
-            return Err("The text on the clipboard has more than 100 lines, so nothing was added.".to_owned());
+            return Err(source.too_many().to_owned());
         }
         let count = self.watches.lists.of(number).len();
         if count.saturating_add(lines.len()) > MOST_WATCHES {

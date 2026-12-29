@@ -10,12 +10,13 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, ColumnListPointerEvent, CommandDispatcher, DefaultPlace, DockingService, DocumentWell,
     GroupPlace, ListRows as _, MenuPopup, MenuPopupEvent, QuestionService, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StatePart, StateRegistry,
-    ToolWindowEntry, TypingReceiver, dim_headings_while_running, follow_column_setting, menu_rows_state, register_tool_window, tool_window,
+    ToolWindowEntry, TypingReceiver, dim_headings_while_running, follow_column_setting, menu_rows_state, register_tool_window, text_drop_area, tool_window,
     tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Map, Value, json};
 
 use crate::{
+    editor_watch::register_editor_rows,
     pointed_variable::{KEEP_EXPANDED_OPEN, register_values},
     row_box::RowBox,
     value_box::register_value_state,
@@ -28,7 +29,8 @@ use crate::{
     variables_toolbar::toolbar_items,
     variables_view::VariablesView,
     variables_window_kind::VariablesWindowKind,
-    watch_commands::{EDIT, EDIT_MENU_COMMANDS, EVALUATE, MOVE, register_watch_commands},
+    watch_changes::check_lists_can_change,
+    watch_commands::{ADD_TEXT, EDIT, EDIT_MENU_COMMANDS, EVALUATE, MOVE, register_watch_commands},
     watch_number::WatchNumber,
     watching::begin_watching,
     window_commands::{EDIT_VALUE, SELECT_ROW, TOGGLE_ROW, VARIABLES_KEY_CONTEXT, context_menu, register_commands},
@@ -53,6 +55,7 @@ pub fn register_variables_windows(app: &mut App, documents: &Entity<DocumentWell
     QuestionService::register(app, VALUE_NOT_SET)?;
     register_commands(app, &service)?;
     register_watch_commands(app, &service)?;
+    register_editor_rows(app)?;
     register_values(app, &service)?;
     register_value_state(app, &service)?;
     for kind in VariablesWindowKind::ALL {
@@ -356,6 +359,11 @@ impl Render for VariablesWindow {
             };
             canvas(|_, _, _| {}, take).absolute().size_full()
         });
+        // What is dropped on the rows or below them is watched (VARIABLES-114).
+        let drop_area = self
+            .kind
+            .watch()
+            .map(|number| text_drop_area(number.name(), |app| check_lists_can_change(app).is_ok(), move |text, app| add_dropped(number, text, app)));
         div()
             .id(self.kind.name())
             .track_focus(&self.focus_handle)
@@ -365,7 +373,7 @@ impl Render for VariablesWindow {
             .size_full()
             .on_key_down(context.listener(Self::key_down))
             .child(tool_window_toolbar(toolbar_items(&ActiveTheme::of(context).metrics, self.kind.tool_window()), context))
-            .child(div().relative().flex_1().min_h_0().children(typing).child(self.list.clone()))
+            .child(div().relative().flex_1().min_h_0().children(typing).child(self.list.clone()).children(drop_area))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 }
@@ -389,6 +397,13 @@ fn type_into(service: &Entity<VariablesService>, number: WatchNumber, text: &str
         let outcome = CommandDispatcher::run(EDIT, &arguments, app);
         tracing::debug!(?outcome, "typed in the empty row of a watch window");
     }
+}
+
+/// Has the lines of `text`, which was dropped on the window `number`, watched there.
+fn add_dropped(number: WatchNumber, text: &str, app: &mut App) {
+    let arguments = CommandArguments::default().with("text", text).with("window", number.name());
+    let outcome = CommandDispatcher::run(ADD_TEXT, &arguments, app);
+    tracing::debug!(?outcome, "text was dropped on a watch window");
 }
 
 /// Returns the text box `open` as state. That of a name is told as it always was, and that of a value says so (VARIABLES-133).

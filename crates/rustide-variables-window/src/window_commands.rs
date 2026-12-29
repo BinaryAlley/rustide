@@ -273,7 +273,7 @@ pub(crate) fn context_menu(service: &VariablesService, kind: VariablesWindowKind
     items.extend(in_watch(PASTE, "Paste", |_, _| true));
     items.extend([
         MenuItem::Separator,
-        MenuItem::CommandRow(row(EDIT_VALUE).available_when(can_edit)),
+        MenuItem::CommandRow(row(EDIT_VALUE).available_when(can_edit).without_shortcut()),
         in_this_window(COPY_VALUE),
         MenuItem::CommandRow(row(ADD_WATCH).available_when(can_watch)),
     ]);

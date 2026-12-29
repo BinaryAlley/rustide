@@ -14,6 +14,7 @@ gpui.workspace = true
 rustide-commands.workspace = true
 rustide-debug-adapter.workspace = true
 rustide-editor.workspace = true
+rustide-editor-view.workspace = true
 rustide-host-protocol.workspace = true
 rustide-text.workspace = true
 rustide-theme.workspace = true
@@ -26,7 +27,6 @@ tracing.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
 rustide-editor = { workspace = true, features = ["fixtures"] }
-rustide-editor-view.workspace = true
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }
 

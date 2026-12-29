@@ -215,11 +215,16 @@ pub(crate) fn type_text(window: &mut VisualTestContext, text: &str) {
 }
 /// Runs `command` with `pairs` as an agent that has the permissions `names`, and returns what came of it.
 pub(crate) fn run_as_agent(watched: &WatchShell, names: &[&'static str], command: &'static str, pairs: &[(&'static str, &str)]) -> CommandOutcome {
+    run_shell_as_agent(&watched.shell, names, command, pairs)
+}
+
+/// Does what [`run_as_agent`] does in `shell`.
+pub(crate) fn run_shell_as_agent(shell: &VariablesShell, names: &[&'static str], command: &'static str, pairs: &[(&'static str, &str)]) -> CommandOutcome {
     let names: BTreeSet<&'static str> = names.iter().copied().collect();
     let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
     let run = |app: &mut gpui::App| CommandDispatcher::run(CommandId::new(command), &arguments, app);
-    let outcome = watched.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names, run));
-    watched.shell.context.run_until_parked();
+    let outcome = shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names, run));
+    shell.context.run_until_parked();
     outcome
 }
 /// Returns the expressions that the debugger of `program` was asked for, in their order.
