@@ -87,13 +87,15 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   and the button Uninstall, and a line "Version:" with a list and the button Update; for any other package only
   "Version:" with the button Install. A transitive package can be installed too, which makes it a top-level one
   (observed for the button). Update is disabled while the installed version is chosen (observed).
-- **NUGET-022** (stage 1) — **The list of versions** starts with "Latest stable" and its version, then a separator, then
-  all versions, newest first (observed); with Include prerelease also "Latest prerelease" (inferred). The
-  user may type in it (inferred from its look).
+- **NUGET-022** (stage 1) — **The list of versions** starts with the installed version, or with the range that the project names, then "Latest stable" and its
+  version, then a separator, then all versions, newest first (observed 2026-12-29); with Include prerelease also "Latest prerelease" (inferred). A package that
+  is not installed has no first entry. The user may type in it (inferred from its look).
+  - **With a range** (observed 2026-12-29) "Installed:" shows the version in use and "Version:" the range, as the project has it, with Update disabled until
+    a version is chosen. Choosing the range in the list goes back to that. The version in use is the marked one among all versions.
 - **NUGET-023** (stage 2) — **For the solution** (observed) a table stands above these lines: a check box per project
   and one for all in the heading, then the columns Project, Version, Installed and Package Level ("Top-level" or
   "Transitive"). Above it "Versions:" and the number of different versions. The buttons act on the checked projects and
-  are disabled without one.
+  are disabled without one. The column Version has the text of the project file, so also a range, and Installed the version in use (observed 2026-12-29).
 - **NUGET-024** (stage 3) — A line says whether sources are mapped to packages, with a link to the options page
   (observed).
 - **NUGET-025** (stage 1) — **Options** is a part that can be folded, closed at first (observed). It holds "Show preview
@@ -116,9 +118,24 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   the project was saved (observed); Rustide saves the project file at once, because it edits projects by their files
   (decision).
 - **NUGET-033** (stage 1) — **License**: if a package asks for its license to be accepted, a dialog lists these packages
-  with links, and the buttons I Accept and I Decline; declining changes nothing (inferred).
-- **NUGET-034** (stage 3) — **The preview**, if switched on, lists before every change what is installed, updated and
-  removed in which project, with OK and Cancel (inferred).
+  with links, and the buttons I Accept and I Decline; declining changes nothing (observed 2026-12-29). The dialog "License Acceptance" is 436 × 443 px.
+  For each package the box has its name in bold, a line "Author(s):" and its license as a link by its short name, without a version. Below stands
+  what accepting means. *Different on purpose* (decision, 2026-12-30): the keyboard starts on I Decline, and Esc declines, as in all our questions.
+- **NUGET-034** (stage 1) — **The preview**, if switched on, lists before every change what is installed, updated and
+  removed in which project, with Apply and Cancel (observed 2026-12-29). It comes before the licenses.
+  - The dialog "Preview Changes" is 484 × 491 px. A line says that the solution is about to be changed, with Copy at its right. The box has the name of the
+    project in large text, and below it bold headings, "Updates:", "Installing:" and "Uninstalling:", each with a line for each package, also those that come
+    along, in the order of their names: `Name.1.0.0 -> Name.1.1.0` or `Name.1.0.0`.
+  - **What else changes** has headings of its own in the same box (decision, 2026-12-30): each version in a central file with every project that it reaches,
+    a central version that stays although another one was chosen, and each range that one version replaces. A central change reaches the projects that follow
+    the file and reference the package without a `VersionOverride`.
+  - At the bottom are the check box "Don't show this again", Apply and Cancel. The keyboard starts on Apply. *Different on purpose* (decision, 2026-12-30): Esc
+    cancels. The check box is empty at first, because the preview is switched on then; ticking it switches the preview off at once, whatever button
+    follows, and unticking it on again.
+  - Cancel changes no file. The packages are downloaded already by then.
+  - The setting is `packages.show-preview`, off by default, and the check box "Show preview window" (NUGET-025) and `packages.toggle-preview` change it. An
+    agent needs for that what a change needs, because the preview protects the person who has switched it on.
+  - A change of an agent shows it too. An agent can answer Apply with the permissions of a change (NUGET-043).
 - **NUGET-035** (stage 1) — **Uninstall** goes on when another package or project needs this one (decision): the package
   then stays as a transitive one, and the output and the status bar say so in our own words and name who needs it.
   It does not ask (observed).
@@ -172,6 +189,7 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   | `packages.search`, `packages.include-prerelease`, `packages.choose-source`, `packages.refresh`, `packages.load-more` | as they say | Sources |
   | `packages.show-rows` | says which rows are in view, whose pictures are then loaded | none |
   | `packages.toggle-group`, `packages.toggle-options` | folds and unfolds | none |
+  | `packages.toggle-preview` | switches the preview on or off (NUGET-034) | Changes |
   | `packages.select-package` | selects a package | Sources, unless the package is installed |
   | `packages.choose-version` | chooses a version of the selected package | Sources |
   | `packages.show-details` | shows the README, the details or the text of the license | none |
@@ -292,8 +310,8 @@ each field.
      (`<project file>.nuget.dgspec.json`), with the same library, sources and rules as a restore. New packages are
      downloaded to the package folder, as by a restore. Nothing is written into the project or the folder of its notes, and
      no build, no target and no script of a package runs. What does not fit, such as a framework or a version, shows here.
-  3. **Licenses.** The answer names the packages that come new, or in another version, and want their license accepted.
-     Only when the user has accepted (NUGET-033) does it go on.
+  3. **The preview and the licenses.** If the preview is switched on, it goes on only with Apply (NUGET-034). The answer also names the packages that come
+     new, or in another version, and want their license accepted. Only when the user has accepted (NUGET-033) does it go on.
   4. **The project file is written, and the packages are restored.**
 - **NUGET-054** (stage 1) — **The frontend writes the project file** once for all packages of a change, in one piece. A new
   reference stands with the other package references, in the order of their names if they are in it, otherwise as the last;
@@ -357,10 +375,10 @@ each field.
   - **An agent's writing meanwhile** is not restored with a person's change (RESTORE-045). The change ends then as when its restore fails.
   - **Output "Package Manager"** can name what a person has found, so an agent reads it only with Ask Package Sources. So it is with the status bar. In the
     Error List, which every agent reads, an installation that has failed before the file was written is told without the name of the package.
-  - **The license dialog** shows each package with its version and license, and the address as a link that opens in the browser. I Decline is chosen at first.
+  - **The license dialog** (NUGET-033) opens the license in the browser when its link is clicked.
     A license that is a text in the package has no address; the window shows it on the page License of the details.
 - **NUGET-091** (stage 1) — **State.** `packages.window` has `isChanging`, which every agent reads, and `change`, which needs Ask Package Sources: the `step` of
-  the change that runs (`waiting`, `preparing`, `trying-out`, `asking-about-licenses`, `writing`, `restoring` or `taking-back`), or the `result` of the last
+  the change that runs (`waiting`, `preparing`, `trying-out`, `previewing`, `asking-about-licenses`, `writing`, `restoring` or `taking-back`), or the `result` of the last
   one (`succeeded`, `failed` or `canceled`) with its `message` (decision, 2026-12-29).
 
 **Sources and secrets**
@@ -503,6 +521,9 @@ Sizes are screen pixels at 100%, measured on captures.
 | Line above the updates | 40 px high | capture, approximate |
 | Insets of the details | 24 px at the left and right; labels 94 px wide | capture, approximate |
 | Table of projects | rows 20 px; the table 451 × 168 px | capture |
+| Dialog of the preview | 484 × 491 px with its title bar of 30 px | capture |
+| Dialog of the licenses | 436 × 443 px with its frame | capture |
+| Buttons of both dialogs | 86 × 24 px, 6 px apart | capture |
 
 ## Edge cases
 
@@ -549,8 +570,7 @@ Sizes are screen pixels at 100%, measured on captures.
        scroll bar: the name of the project in large text, then a bold heading, "Updates:" or "Installing:", and a line
        for each package, `Name.1.0.0 -> Name.1.1.0` or `Name.1.0.0`. Packages that come along are listed like the chosen
        one, all in the order of their names.
-     - At the bottom are the check box "Don't show this again", Apply and Cancel. *Differs from NUGET-034,* which has
-       OK.
+     - At the bottom are the check box "Don't show this again", Apply and Cancel. *Taken over into NUGET-034.*
      - The check box **was ticked each time** the dialog came, but the preview stayed switched on after Cancel and after
        Apply. Unticking it was not tried.
      - Apply has the keyboard at first: Enter applied the change. Tab goes to Cancel and, after two stops that show no
@@ -559,10 +579,10 @@ Sizes are screen pixels at 100%, measured on captures.
    - **The license dialog** ("License Acceptance", 436 × 443 px with its frame; 2026-12-29-23-02-40.png) says that these
      packages want their license accepted. A box with a scroll bar lists each with its name in bold, "Author(s):" and
      the authors, and below that the license as a link, by its short name such as MIT. It lists the packages that come
-     along too, but only those that ask for it. No version is shown: *differs from NUGET-090*. Below are a sentence on
+     along too, but only those that ask for it. No version is shown. Below are a sentence on
      what accepting means, and I Accept and I Decline.
      - The keyboard is probably on I Accept at first: the first Tab went to I Decline and the next ones through the
-       links (2026-12-29-23-03-06.png, 2026-12-29-23-03-10.png). *Differs from NUGET-090,* where I Decline is chosen at
+       links (2026-12-29-23-03-06.png, 2026-12-29-23-03-10.png). *NUGET-033 differs on purpose:* I Decline is chosen at
        first. Enter was not tried.
      - I Decline changed no file, and the details still showed the package, with Install (agrees with NUGET-033).
 3. What does the Version column show for a project that names a range of versions?
@@ -573,8 +593,8 @@ Sizes are screen pixels at 100%, measured on captures.
    - **In the window of the project** "Installed:" and the row in the list show the version in use, and "Version:" the
      range, with Update disabled. The list of versions begins with the range, then come "Latest stable", a line and all
      versions; the version in use is bold among them (2026-12-29-23-04-50.png, 2026-12-29-23-05-11.png). With one plain
-     version the list begins with that one in the same way (2026-12-29-22-59-52.png): *differs from NUGET-022,* which
-     begins with "Latest stable". Versions known to be vulnerable say so in parentheses.
+     version the list begins with that one in the same way (2026-12-29-22-59-52.png): *taken over into NUGET-022.*
+     Versions known to be vulnerable say so in parentheses.
    - **The row has the blue arrow** when there is a newer version, inside the range (13.0.4) and outside it (4.4.2 for
      `3.*`), and Updates counts both.
    - **Update is possible** once another version is chosen. It wrote that one version, `13.0.3`, into the project file,

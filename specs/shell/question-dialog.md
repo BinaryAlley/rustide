@@ -69,7 +69,16 @@ Each requirement names its **stage** in brackets after its id, and its source: *
   "Undo in All Files", never "Yes", "No" or "OK" (decision, as GITBASE-061). The order from left to right is the order
   the feature gives, with the answer of QUESTION-021 last.
 - **QUESTION-015** (stage 1) — **No check box and no text field.** None of the questions of QUESTION-003 needs one, and
-  there is no "do not ask again" (decision, as GITBASE-062). A feature that needs one later adds it here, for all.
+  there is no "do not ask again" (decision, as GITBASE-062). A feature that needs one later adds it here, for all; QUESTION-072 is such a one.
+- **QUESTION-072** (stage 1) — **A question with a look of its own** (decision, 2026-12-30), for the preview and the licenses of packages (NUGET-033,
+  NUGET-034), whose looks were observed:
+  - **A size of its own**: the dialog is as large as the feature says, whatever its contents, and the list box takes all the room that the rest leaves. Its
+    buttons are 86 px wide and 6 px apart.
+  - **A check box** left of the buttons. It stands for a setting: it runs a command of the feature at once and shows what the setting is then, whatever
+    answer follows. Tab goes from the last button to it, and Space ticks it. The state has its label, its command and whether it is ticked, as `checkBox`.
+  - **Copy** at the right of the question copies the question's list as text, one line for each item. The command is `window.copy-question` with `question`,
+    and an agent copies only what it may read. Tab goes to it after the check box.
+  - **Headings in the list**: an item can stand in large or in bold text.
 - **QUESTION-016** (stage 1) — **In the active theme.** Title bar, body, list, buttons and scroll bar use theme tokens,
   and change with the theme while the dialog is open: THEMEDARK-185, the list's rows THEMEDARK-185's labels, the
   dimmer text THEMEDARK-243, the scroll bar THEMEDARK-017, the focused control THEMEDARK-245 (operator for following
