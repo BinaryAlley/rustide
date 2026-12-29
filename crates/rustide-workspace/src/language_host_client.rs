@@ -12,7 +12,7 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{
-    CancelRequestNotification, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest,
+    BuildOutputTakenNotification, CancelRequestNotification, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest,
     MessageFromHost, MessageToHost, OpenWorkspaceRequest, ReferencesTakenNotification, RequestId, SourceFilesAddedNotification, SourceFilesChangedNotification,
     WorkspaceClosedNotification,
 };
@@ -304,6 +304,13 @@ impl LanguageHostClient {
         self.send(Outgoing::OnlyWhenRunning(MessageToHost::ReferencesTakenNotification(notification)));
     }
 
+    /// Tells the host that one more batch of the output of the request `request_id` was taken, so that it goes on (NUGET-031). Without a running host it does
+    /// nothing and starts none.
+    pub fn take_output(&self, request_id: RequestId) {
+        let notification = BuildOutputTakenNotification { request_id, batch_count: NonZeroU32::MIN };
+        self.send(Outgoing::OnlyWhenRunning(MessageToHost::BuildOutputTakenNotification(notification)));
+    }
+
     /// Sends the request `make` builds with a new identifier, and returns what `wait` makes to wait for the answer with, from the identifier and what cancels
     /// the request.
     fn send_request<Pending>(
@@ -498,8 +505,7 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
         {
             tracing::debug!("nobody listens to the language host's events");
         }
-        if let MessageFromHost::ReferencesFoundNotification(notification) = &message {
-            let request_id = notification.request_id;
+        if let Some(request_id) = request_told_before_response(&message) {
             tell_before_response(state, request_id, message);
             continue;
         }
@@ -515,6 +521,17 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
         if let Some(sender) = sender {
             sender.succeed(message);
         }
+    }
+}
+
+/// Returns the request that `message` is a part of the answer to, when it comes before the response: references that were found, or output.
+const fn request_told_before_response(message: &MessageFromHost) -> Option<RequestId> {
+    if let MessageFromHost::ReferencesFoundNotification(notification) = message {
+        Some(notification.request_id)
+    } else if let MessageFromHost::BuildOutputNotification(notification) = message {
+        Some(notification.request_id)
+    } else {
+        None
     }
 }
 

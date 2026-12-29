@@ -126,6 +126,7 @@ mod output_message;
 mod output_snapshot;
 mod output_text;
 mod outside_change;
+mod package_references;
 mod path_pattern;
 mod pause_watch;
 mod paused_frames;
@@ -254,7 +255,7 @@ pub use entry_sources::EntrySources;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
     AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError,
-    LaunchProfilesError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, ProjectAdditionError, ProjectChoicesFileError,
+    LaunchProfilesError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, PackageReferencesError, ProjectAdditionError, ProjectChoicesFileError,
     ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError,
     SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
@@ -318,6 +319,7 @@ pub use output_message::OutputMessage;
 pub use output_snapshot::{OutputLine, OutputSnapshot};
 pub use output_text::OutputText;
 pub use outside_change::OutsideChange;
+pub use package_references::PackageReferences;
 pub use paused_frames::PausedFrames;
 pub use pending_answers::PendingAnswers;
 pub use pending_debug_answer::{DebugAnswer, PendingDebugAnswer};
