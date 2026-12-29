@@ -85,7 +85,7 @@ internal abstract class HostProgram : IDisposable
         }
     }
 
-    public void SendCancellation() => SendLine(JsonSerializer.Serialize(new { type = "cancelRequestNotification", body = new { requestId = RequestId } }));
+    public void SendCancellation(ulong requestId = RequestId) => SendLine(JsonSerializer.Serialize(new { type = "cancelRequestNotification", body = new { requestId } }));
 
     /// <summary>Writes <paramref name="line"/> as it is, for what no well-behaved frontend writes.</summary>
     public void SendLine(string line)
