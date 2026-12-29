@@ -202,8 +202,9 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   | `watch.remove` | `row`, `window` | removes the watch, or without `row` all that are selected (VARIABLES-084); Del | Read Program Output |
   | `watch.paste` | `window` | adds the lines of the clipboard as watches (VARIABLES-113); Ctrl+V | Run Programs, Read the Clipboard |
   | `watch.edit` | `row`, `text`, `window` | opens the text box of the watch `row`, or of the selected one, with `text` in it, or with its whole expression selected; F2 | Run Programs, Read Program Output |
-  | `watch.apply-edit` | `window` | does what Enter does in the open text box (VARIABLES-131) | Run Programs |
-  | `watch.cancel-edit` | `window` | does what Esc does there | Read Program Output |
+  | `watch.apply-edit` | `window` | does what Enter does in the open text box (VARIABLES-131, VARIABLES-133). `window` can be any of the six windows, and is the one used last without it | Run Programs |
+  | `watch.cancel-edit` | `window` | does what Esc does there, in the same windows | Read Program Output |
+  | `watch.clear` | `window` | Clear All: removes all watches of the window (VARIABLES-094) | Read Program Output |
 
   - While the program runs, all of them but the first refuse and say so (VARIABLES-089). `watch.evaluate` also refuses without a pause, and while the watch is being evaluated on request.
   - The empty last row has the id `new`. It can be selected and its text box opened; it is neither copied nor removed, and Select All leaves it out.
@@ -233,6 +234,18 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   - The state has the empty row as `emptyRow` (`id`, `name`, `isSelected`; null while it is not there), not among `rows`, and the open box as `textBox` (`row`, `text`; null without one).
   - An agent that opens a box takes the focus from nobody. While a box is open that a person opened, an agent can neither open another one in that window nor apply or cancel it.
     A box that an agent opened belongs to the person as soon as the person gives it the focus or types in it.
+- **VARIABLES-133** â€” **The text box of a value** (decision, 2026-12-29). It is the box of VARIABLES-131 in the Value column, in all six windows, and a window has one box, for a name or a value.
+  - Whether something can be set is found out before the box opens (EXPREAD-012), so the box opens a moment after the double click; only the row is selected at once. When it cannot be set, no box opens and the
+    status bar says why (VARIABLES-030, VARIABLES-093). A value of an earlier moment, an error, a value with more than 4,096 characters or with control characters, and a row for which the debugger names no
+    expression open none either.
+  - The box has the whole value, however the list cuts it off, in the way in which it is shown (VARIABLES-066). Enter with the value as it was closes it and sets nothing. An empty box is refused.
+  - While a value is being set the box stays, and a second Enter is refused. One value is set at a time. Esc closes the box; what the program is at already is not taken back, and why it failed is said in the status bar then.
+  - The box also closes when another call becomes the current one, and when its row goes. The dialog of VARIABLES-092 goes with the pause.
+  - The row of the expression that was set is red in every window that shows it until the next pause or another call, also when the value is the one of the pause before.
+  - The dialog has the buttons Edit Again, which opens the box again and is the default, and Keep Old Value, which Esc stands for: a question of Rustide has two answers (QUESTION-014). While another question is open the
+    status bar says what is wrong, and the box is open again at once.
+  - That nothing was set (VARIABLES-092) is told when the value that is read again is the old one, although what was typed has another. It is not told when that cannot be found out without running code of the program again.
+  - The state `textBox` has the field `column` with `value` for such a box, and Locals and Autos have `textBox` too.
 - **VARIABLES-132** — **Dragging a watch** (decision). It goes with what is open below it. A line between two watches shows where it lands; Esc gives the drag up, and so does the removal of the
   dragged watch. Members and the empty row cannot be dragged.
 
@@ -340,6 +353,8 @@ These say what the requirements above leave open, for Locals and Autos, and what
   | `variables.select-all` | `window` | selects all rows | Read Program Output |
   | `variables.collapse-parent` | `window` | Collapse Parent | Read Program Output |
   | `variables.copy`, `variables.copy-value` | `window` | Copy, Copy Value | Read Program Output |
+  | `variables.edit-value` | `row`, `text`, `window` | Edit Value: opens the text box of the value of `row`, or of the selected row, with `text` in it, or with the whole value selected (VARIABLES-133); F2 on a row that is no watch | Read Program Output and Run Programs |
+  | `variables.add-watch` | `row`, `window` | Add Watch: adds the expression of `row`, or of the selected row, and shows its Watch with the focus (VARIABLES-082, VARIABLES-110) | Read Program Output and Run Programs |
   | `variables.toggle-hexadecimal` | | turns Hexadecimal Display around | nothing |
   | `variables.move-column`, `variables.set-column-width` | as LISTCOL-011 | arrange the columns | nothing |
 
