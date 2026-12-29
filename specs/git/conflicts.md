@@ -61,17 +61,18 @@ Stages, sources and example names are explained in [shared-behavior.md](shared-b
   | both changed it | both modified |
   | both added it | both added |
   | both deleted it, for example by renaming it differently | both deleted |
-  | changed here, deleted there | deleted by incoming |
-  | deleted here, changed there | deleted by current |
+  | changed here, deleted there | deleted in incoming (corrected 2026-12-29, question 17) |
+  | deleted here, changed there | deleted in current (corrected 2026-12-29, question 17) |
   | added only here, or only there, for example by a rename | added by current, added by incoming |
 
 - **GITCONFLICT-012** (stage 1) — A double click opens the file in the editor, where Git has put both versions between
-  its markers (decision). Once Rustide has a merge editor, it opens that one (observed; GITCONFLICT-040).
+  its markers (decision). A file that both sides changed or added opens in the merge editor (observed; MERGEEDITOR-001).
+  For a file that one side deleted, the remaining version opens in the editor, as text (observed).
 - **GITCONFLICT-020** (stage 4) — **The context menu** of a file in conflict (observed):
 
   | Row | Label | What it does | Stage |
   |---|---|---|---|
-  | 1 | Merge... | the merge editor (GITCONFLICT-040) | 7 |
+  | 1 | Merge... | the merge editor (MERGEEDITOR-001) | 7 |
   | — | | | |
   | 2 | Compare Current and Incoming | the two versions side by side | L1 |
   | 3 | Compare Current (Local) | the current version against the common one (inferred) | L1 |
@@ -82,8 +83,23 @@ Stages, sources and example names are explained in [shared-behavior.md](shared-b
   | — | | | |
   | 7 | Stage | GITCONFLICT-021 | 1 |
 
-  In a conflict from applying stashed changes the product writes "(Ours)" and "(Theirs)" for "(Local)" and "(Remote)"
-  (observed). Rustide adds "Open" above them all (decision).
+  In a merge the rows name the branches in place of "(Local)" and "(Remote)": "Compare Current (main)", "Keep Current
+  (main)", "Take Incoming (harvest)" (observed; corrected 2026-12-29, question 17). In a conflict from applying stashed
+  changes the product writes "(Ours)" and "(Theirs)" (observed). Rustide adds "Open" above them all (decision).
+
+  A file that **one side deleted** has another menu (observed; question 15), here with `main` as the current and
+  `harvest` as the incoming branch. "Compare" is with the common version (inferred); "Delete File" deletes the file and
+  stages that at once, "Keep File" stages the version that is left (inferred):
+
+  | Deleted in incoming | Deleted in current |
+  |---|---|
+  | Compare Current (main) | View Current (main) |
+  | View Incoming (harvest) | Compare Incoming (harvest) |
+  | — | — |
+  | Keep File (main) | Delete File (main) |
+  | Delete File (harvest) | Keep File (harvest) |
+  | — | — |
+  | Stage | Stage |
 - **GITCONFLICT-021** (stage 1) — **Stage** says that the conflict is resolved with the file as it is on disk, which is
   how Git itself is told (public documentation of Git). If the file still holds conflict markers, Stage is refused in
   stage 1, with a message that names the first line that has one; from stage 2 on, when there are questions
@@ -117,11 +133,12 @@ Stages, sources and example names are explained in [shared-behavior.md](shared-b
 
 ### Merge editor
 
-- **GITCONFLICT-040** (stage 7) — The product resolves conflicts in an editor with both versions side by side above the
-  result, with a check box for each difference, buttons and keys to take all of one side (F10 for incoming, F11 for
-  current), and "Accept Merge" (public documentation). A file with conflicts that is open in the text editor shows a
-  bar with a link to it (public documentation). It gets a spec of its own, after comparing (L1) exists. Until then the
-  bar is not shown and row 1 of the context menu is red. For that spec, observed with one conflict on 2026-12-19:
+- **GITCONFLICT-040** (stage 7) — Conflicts are resolved in the merge editor, with both versions above the result, check
+  boxes that say which side goes into the result, and "Accept Merge". Its requirements are in
+  [merge-editor.md](merge-editor.md), which counts where the two differ. Corrected on 2026-12-29 by question 17: a
+  conflict has two boxes, a difference that was merged by itself only one; F10 and F11 take one difference and the boxes
+  in the headings a whole side; the two upper texts share one vertical scroll bar; "Accept Merge" does ask while
+  conflicts are open. What was observed with one conflict on 2026-12-19:
   - Its tab has the file's name. Its toolbar holds: previous and next difference; "Show Conflicts Only", "Take
     Incoming", "Take Current"; "Compare" with a menu (current with incoming, current with base, incoming with base);
     "Accept Merge"; and at the right "Show Word Diffs", on, and a gear with a menu: vertical, horizontal and mixed view
@@ -130,11 +147,11 @@ Stages, sources and example names are explained in [shared-behavior.md](shared-b
     right above "Current:" and the current one's, each with a check box for all its differences; below, over the whole
     width, "Result:" and the file's path. Each part has its own scroll bars and position line. The result starts with
     the text the two branches had in common.
-  - Every difference has a check box in both upper parts. Not decided, its lines are red in all three parts, with a
+  - The conflict has a check box in both upper parts. Not decided, its lines are red in all three parts, with a
     dashed border and the changed words stronger. Ticked, they are green in that part and in the result; the side not
     taken loses its fill, and its text is dimmed. Both can be ticked: the result then has both, the one ticked first on
     top, and hatched rows keep the two sides level.
-  - "Accept Merge" saves the result, stages the file and closes the tab without a question. Closing the tab without it
+  - "Accept Merge" saves the result, stages the file and closes the tab, without a question when all is decided. Closing the tab without it
     asks whether to save, and the entry in that question names the number of unresolved conflicts.
 
 ### Automation
@@ -142,8 +159,8 @@ Stages, sources and example names are explained in [shared-behavior.md](shared-b
 - **GITCONFLICT-050** (stage 4) — Commands: `git.keep-current` and `git.take-incoming` (`path`), `git.abort-operation`,
   `git.continue-operation`, `git.skip-commit`; staging and committing as in GITCHANGES-090. The operation in progress,
   its step and the names of both sides are in `git.repository`, and the files in conflict with their kind in
-  `git.changed-files`, both from stage 1 on. An agent resolves a conflict by editing the open file, saving and staging
-  it.
+  `git.changed-files`, both from stage 1 on. An agent resolves a conflict in the merge editor (MERGEEDITOR-080), or by
+  editing the open file, saving and staging it.
 
 ## Measurements
 
@@ -163,7 +180,8 @@ Stages, sources and example names are explained in [shared-behavior.md](shared-b
 
 ## Out of scope
 
-- The merge editor (GITCONFLICT-040) and other merge programs set in the user's Git configuration.
+- The merge editor, which has [a spec of its own](merge-editor.md), and other merge programs set in the user's Git
+  configuration.
 
 ## Open questions
 
