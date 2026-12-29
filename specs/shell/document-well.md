@@ -681,6 +681,8 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
      downward triangle alone; while at least one document has no tab, a short bar stands over the triangle (8 × 2 px,
      2 px above it). *Differs from DOCWELL-015*, which gives the bar at all times. Captures 2026-12-23-19-16-36.png
      (five tabs, triangle alone) and 2026-12-23-19-36-32.png (bar and triangle).
+   - **Observed 2026-12-29:** with 75 documents open it was not there either, in one row or in several
+     (2026-12-29-23-12-09.png, 2026-12-29-23-12-18.png). Stays open.
 8. Please capture the document well with every document closed.
    **Observed 2026-12-23:** with no document open the well is frame background and nothing else: no line where the
    strip would end, no tab list button, no gear (a column of pixels through the place of the strip and the 40 px
