@@ -294,6 +294,19 @@ each field.
     and messages these characters stay in the message; the window shows them harmlessly, as the other lists do.
   - **Owners, downloads and the reserved name** may be missing in the details, when only a search knows them. The window then shows what the row says.
 
+- **NUGET-069** (stage 1) — **Trying out in detail** (decision, 2026-12-29):
+  - **Effects** are changes of versions only. A package that keeps its version is none, also when it becomes top-level or stays as a transitive one
+    after uninstalling; the latter is among those still needed.
+  - **The version asked for has to exist.** NuGet would take the next higher one and only warn. For a package that the change names, that is `failed`,
+    because the project file would then name a version that is not used. For the others it is as in any restore.
+  - **A package that only some frameworks reference, or in different versions**, is the obstacle `someFrameworks`, also for installing it. An obstacle is
+    said before `alreadyInstalled`.
+  - **A version in a request is one plain version.** A range or a floating one is `failed`, before anything is asked.
+  - **The configuration files count as they are now**, not as they were at the last restore, because the restore afterwards reads them too.
+  - **Trouble with a source** ends as `source` with its trouble, as for the other requests, not as `failed`.
+  - **A project with a `packages.config`** is `notSupported`, whether it was restored or not.
+  - **How much a package unpacks to** has no limit of ours: the restore afterwards has none either. NuGet's own checks of paths and signatures hold.
+
 **Messages**
 
 - **NUGET-063** (stage 1) — **The requests**, each answered by one response with the same name:
