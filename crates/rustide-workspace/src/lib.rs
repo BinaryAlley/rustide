@@ -135,6 +135,7 @@ mod project_choices;
 mod project_choices_file;
 mod project_configurations;
 mod project_creation_record;
+mod project_entries;
 mod project_index;
 mod project_kind;
 mod project_layout;
