@@ -219,6 +219,14 @@ internal static class MessageCodec
             {
                 throw new InvalidMessageException($"the field `restore` is not a known choice: `{unknownChoice.Restore}`");
             }
+            if (message is BuildSolutionRequest { Task: not (BuildTask.Build or BuildTask.Rebuild or BuildTask.Clean or BuildTask.Pack) } unknownTask)
+            {
+                throw new InvalidMessageException($"the field `task` is not a known task: `{unknownTask.Task}`");
+            }
+            if (message is BuildSolutionRequest { ProjectPaths: { } built } && (built.Count == 0 || built.Any(projectPath => projectPath is null)))
+            {
+                throw new InvalidMessageException("the field `projectPaths` is empty or holds a null");
+            }
             if (message is DiscoverTestsRequest { ProjectPaths: { } lookedIn } && lookedIn.Any(projectPath => projectPath is null))
             {
                 throw new InvalidMessageException("the field `projectPaths` holds a null");
