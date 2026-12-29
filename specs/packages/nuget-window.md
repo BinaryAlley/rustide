@@ -144,6 +144,188 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **NUGET-044** (stage 1) — Account names, passwords and addresses with them in a source never appear in state, output
   or logs (AGENTS.md rule 56).
 
+### How it works
+
+All of this is decided (2026-12-29). The messages are defined in `crates/rustide-host-protocol`, with the meaning of
+each field.
+
+**Who does what**
+
+- **NUGET-045** (stage 1) — **Three parts, each with what it does already elsewhere:**
+
+  | Part | Does | Why it |
+  |---|---|---|
+  | A language host for packages, started as `Rustide.Host.dll packages` | asks the sources, reads what is installed, and tries a change out | a source that hangs, or an answer that breaks NuGet's library, never touches the language services or a build. It is the same program and the same way of starting, asking and ending as for builds, tests and new projects |
+  | The frontend | writes the project file | it writes references to projects too, with the same checks for links, agents, encoding and what has changed meanwhile |
+  | The restore of [restore-on-open.md](restore-on-open.md) | brings the packages, with its output, errors, status bar and cancelling | there is one way of restoring |
+
+- **NUGET-046** (stage 1) — **The host for packages** takes many requests, unlike the hosts for builds and new projects,
+  because a search follows every pause in typing and a new process for each would cost more than the answer.
+  - It works on up to eight requests at the same time; the others wait in their order. It does not answer a request of
+    another kind, except for a line on standard error.
+  - The existing `cancelRequestNotification` cancels a request, also a waiting one. The answer is `cancelled`, comes at
+    once whatever the source does, and is the last thing said about the request.
+  - It starts when a NuGet window first needs it, is shared by all of them, and ends when the last one closes, when the
+    solution closes and when Rustide exits: when its input is closed it ends everything, waits for no source, and
+    exits with code 0. Whatever it has started is ended with it.
+  - When it stops by itself, what was asked has failed, the window says so, and the next request starts a new one.
+- **NUGET-047** (stage 1) — **One request asks one source.** For "All" the frontend asks each source that is switched
+  on with a request of its own and shows what each says as it comes. So a slow source delays nobody and one that fails
+  hides nothing (NUGET-038). A package that several sources have is one row, with the highest version.
+- **NUGET-048** (stage 1) — **A source has a limited time.** Each request that asks a source carries the longest time
+  that it may take, with all attempts; Rustide gives 15 seconds. After that the answer is a failure with the reason
+  `timedOut`. Trying a change out and restoring have no such limit as a whole, since a large package may take long. NuGet's
+  own limits for a source that is silent hold there, and Cancel works at any moment.
+- **NUGET-049** (stage 1) — **NuGet's library is that of the .NET SDK** that the solution's folder chooses, as with MSBuild
+  and the kinds of projects. It is not shipped: a second version beside the one that MSBuild loads would disturb it, and what
+  is tried out has to behave like the restore that follows. Without an SDK the answer is `noSdk`. One that a folder brings
+  along is not used (NEWPROJ-114), because searching must not run what lies in a solution: `sdkBroughtAlong`. The window
+  shows both in place of the list.
+
+**What is read**
+
+- **NUGET-050** (stage 1) — **The installed packages** are read from what the last restore wrote about the project
+  (`project.assets.json`) and from the packages on this computer. No project is evaluated, no program runs and no source is
+  asked for it. When the project was never restored the answer is `notRestored`, and the window shows the packages that the
+  evaluated project names, as top-level ones.
+- **NUGET-051** (stage 1) — **What is new about them** is asked afterwards, for at most 100 packages in a request, those in
+  view first: the latest stable version, the latest one of all, and whether the installed version is deprecated or
+  vulnerable. A package that a source does not know, or could not be asked about, takes nothing away from the others.
+- **NUGET-052** (stage 1) — **Pictures and texts** are asked for one by one, only for what is in view. The host looks at the
+  packages on this computer first, and at the source only when it is named in the request.
+  - From a source it loads them only from the server of the source or one that the source's own index names, over a
+    connection that is no less safe than the source's, and follows no redirection to another place. An address
+    that the author of a package has chosen is never loaded.
+  - A picture is a PNG or a JPEG file by its contents, whatever its name says. Any other counts as none.
+
+**Changing**
+
+- **NUGET-053** (stage 1) — **A change has four steps**, and the first that fails ends it:
+  1. **Is it a simple case?** The frontend looks at the text of the project file, and the host at what the last restore
+     knew (NUGET-057). If the packages were not restored yet, or RESTORE-003 says that they are out of date, they are restored
+     first.
+  2. **It is tried out.** The host has NuGet work out the packages with the change, from the notes of the last restore
+     (`<project file>.nuget.dgspec.json`), with the same library, sources and rules as a restore. New packages are
+     downloaded to the package folder, as by a restore. Nothing is written into the project or the folder of its notes, and
+     no build, no target and no script of a package runs. What does not fit, such as a framework or a version, shows here.
+  3. **Licenses.** The answer names the packages that come new, or in another version, and want their license accepted.
+     Only when the user has accepted (NUGET-033) does it go on.
+  4. **The project file is written, and the packages are restored.**
+- **NUGET-054** (stage 1) — **The frontend writes the project file** once for all packages of a change, in one piece. A new
+  reference stands with the other package references, in the order of their names if they are in it, otherwise as the last;
+  without any, in a new `ItemGroup` of its own. Everything else in the file stays as it is.
+- **NUGET-055** (stage 1) — **If the restore fails or is cancelled, the project file gets its former text back**, byte for
+  byte. Afterwards the packages are restored once more (RESTORE-045), since a failed restore leaves notes about the change.
+  If something else has changed the file meanwhile, it is left alone, and the output says that the reference is still in it.
+  When Rustide itself ends between writing and restoring, the reference stays, as if written by hand; the next
+  opening restores it.
+- **NUGET-056** (stage 1) — **Cancelling** a change before the file is written changes nothing. During the restore it cancels
+  the restore, and NUGET-055 holds.
+- **NUGET-057** (stage 1) — **Only the simple case is changed**: one `PackageReference` in the project file itself, with
+  one plain version, without a condition. Everything else is recognized before anything is written, is said in our own
+  words, and changes nothing:
+
+  | Case | Known by | Stage 1 |
+  |---|---|---|
+  | Central package versions | the notes of the restore: host, `centralVersions` | install, update and uninstall are refused |
+  | A range or a floating version, such as `[1.0,2.0)` or `1.*` | the notes: an upper bound, an excluded lower one or a floating part: host, `versionRange` | shown with its range; update is refused, uninstall works |
+  | Several target frameworks | the notes: host | a reference without a condition is for all of them: works, and is tried out for each |
+  | A package that only some of them reference | the notes: host, `someFrameworks` | update and uninstall are refused |
+  | A condition on the reference, on its group or around it | the text: frontend | update and uninstall are refused |
+  | The version is a property, `VersionOverride` or an `Update` entry, or the package is referenced twice | the text: frontend | the same |
+  | The reference is in an imported file, such as `Directory.Build.props` | the project file does not name it: frontend | the same |
+  | A package of the SDK (NUGET-036) | the notes: host, `fromSdk` | the same |
+  | `packages.config` | the file, or no package references in the notes: `notSupported` | read-only |
+
+- **NUGET-058** (stage 1) — **One change at a time** in a solution. While a build or a restore runs, a change waits for its
+  end, and a build that is started during a change waits as for a restore (RESTORE-020). Between the steps nothing else
+  restores the solution.
+- **NUGET-067** (stage 1) — **For an agent** the permissions of NUGET-043, and Open Solutions where RESTORE-048 asks for it, are
+  looked at before trying out, before writing and before restoring (MCPOPTIONS-041). Without them the change ends there,
+  and NUGET-055 holds for a file that is already written. If a license has to be accepted, an agent's change ends
+  with a message that names the packages.
+
+**Sources and secrets**
+
+- **NUGET-059** (stage 1) — **An account and a password that the NuGet configuration files hold** for a source are used by
+  NuGet for that source alone, as in a restore. Rustide neither asks for one nor keeps one. A source that wants another is
+  a failure with the reason `needsSigningIn`.
+- **NUGET-060** (stage 1) — **Credential providers are programs**, so searching and reading never start one: the host gives
+  NuGet no service for credentials, and leaves out those parts of its library that start plug-ins. Trying a change out and
+  restoring may start them, as every restore does, without a question to the user.
+- **NUGET-061** (stage 1) — **What leaves the host about a source** is its name, and for a server only the scheme, the
+  host and the port. The rest of the address can hold a key, so it is never told. If the name itself is an address,
+  it is shortened in the same way. In every message and every line of output the host replaces the address of each source by
+  its name and leaves out accounts and passwords. A link with an account in it, or one that is neither `http` nor `https`,
+  counts as none.
+- **NUGET-062** (stage 1) — **What asking sends out.** Every request tells the source this computer's network address and
+  NuGet's own name and version, and its account if it has one. Besides that:
+
+  | Request | Sends |
+  |---|---|
+  | Search | the text, as typed, and whether prerelease versions count |
+  | What is new about the installed packages | their names, not their versions |
+  | Versions, details, README, picture | the name, and mostly the version |
+  | Trying out, restoring | names and versions of all packages that are not on this computer |
+
+  Nothing about the solution, its files or the user is sent. If the configuration maps packages to sources, a source is only
+  asked about names that are mapped to it (`notMapped`), so that names of private packages stay private.
+
+**Messages**
+
+- **NUGET-063** (stage 1) — **The requests**, each answered by one response with the same name:
+
+  | Request | Asks a source | Successful outcome |
+  |---|---|---|
+  | `listPackageSourcesRequest` | no | `listed`: the sources in their order, also those that are switched off |
+  | `searchPackagesRequest` | yes | `found`: a part of the results and whether there may be more; an empty text finds the most used ones |
+  | `listInstalledPackagesRequest` | no | `listed`, or `notRestored` |
+  | `checkPackagesRequest` | yes | `checked`: one entry for each package asked about, in the same order |
+  | `listPackageVersionsRequest` | yes | `listed`: newest first, without those that the author has hidden; or `notFound` |
+  | `describePackageRequest` | if it names one | `described`, or `notFound` |
+  | `readPackageTextRequest` | if it names one | `read`: the README or the license as text; or `missing` |
+  | `readPackageIconRequest` | if it names one | `read`: the picture in Base64; or `missing` |
+  | `preparePackageChangeRequest` | yes, all that a restore asks | `prepared`: what changes, the licenses to accept, and which packages need one that is uninstalled; or `refused` |
+
+  Every one can also end as `cancelled` or as `failed`, whose `failure` says why. While a change is tried out, NuGet's words
+  come as `buildOutputNotification`s, with the pace of `buildOutputTakenNotification`, as in a build. The paths of the project
+  and of its notes come from the frontend, which knows them from evaluating. The version of the protocol stays, because no
+  message of an existing process has changed.
+- **NUGET-064** (stage 1) — **What is refused**, before anything is asked or downloaded: `notRestored`; `notSupported`, a project
+  without package references; `obstacle`, with the package and the case of NUGET-057; `notInstalled`, to update or uninstall
+  something that is not a top-level package; `alreadyInstalled`, to install one that is. A transitive package can be installed
+  (NUGET-021).
+- **NUGET-065** (stage 1) — **Limits**, in characters (Unicode code points) and in entries:
+
+  | What | At most |
+  |---|---|
+  | a name: of a package, source, owner or framework; a version or range; a date | 256 characters |
+  | the text of a search | 1,024 characters |
+  | the description in a row, and the authors | 512 characters |
+  | the description in the details; a message; a line of output | 4,096 characters |
+  | an address; the expression of a license | 2,048 characters |
+  | a path | 32,767 characters |
+  | a README or a license as text | 262,144 characters |
+  | a picture | 1,048,576 bytes, before Base64 |
+  | sources | 256 |
+  | results in a part; packages in a check; packages in a change | 100 of each |
+  | results that a search can leave out before a part | 10,000 |
+  | installed packages; packages that a change affects | 10,000 of each |
+  | versions of a package | 5,000 |
+  | owners; vulnerabilities; reasons of a deprecation | 32 of each |
+  | frameworks | 100 |
+  | dependencies of a version, for all frameworks together | 1,000 |
+  | the time for asking a source | 100,000 milliseconds |
+
+  The host cuts descriptions, authors, messages, lines and texts that are longer, and ends them with "…" within the limit; a README
+  or license that was cut says so. It never cuts anything that names something: an entry with such a name is left out. Of
+  too many entries the first ones stay, and the answer says how many are missing where the window needs to know. A change with
+  more effects than allowed fails. Both sides reject a message past a limit as no message.
+- **NUGET-066** (stage 1) — **What the frontend does not trust.** Besides the limits it rejects an answer with an address that
+  holds an account or is neither `http` nor `https`, a place of a server with more than scheme, host and port, a picture that is
+  no Base64, and an effect that says neither a version before nor one after. It ignores answers to requests it has not sent, or
+  has cancelled. Texts of packages are shown as text; a README follows NUGET-027.
+
 ## Measurements
 
 Sizes are screen pixels at 100%, measured on captures.
@@ -164,7 +346,7 @@ Sizes are screen pixels at 100%, measured on captures.
 ## Edge cases
 
 - **Central package versions** (a `Directory.Packages.props` file): versions are changed there; what the window shows
-  was not observed (open question 1).
+  was not observed (open question 1). Until then NUGET-057 holds.
 - **A project of the old format** with `packages.config`: shown read-only until a later stage (decision).
 - **The project is unloaded or the solution is closed**: the tab closes (inferred).
 - **Two windows change packages at the same time**: the second change waits until the first is done (decision).
@@ -180,3 +362,17 @@ Sizes are screen pixels at 100%, measured on captures.
 1. How does the window look with central package versions?
 2. The dialogs for the license and for the preview: the look of both. Our package asked for neither.
 3. What does the Version column show for a project that names a range of versions?
+4. Does an agent need a permission to ask a source? NUGET-043 says that searching and reading need none.
+   - **For a permission**, off by default: asking sends something to a server, which ADR 0006 names as a harm. A search text can
+     be anything, so an agent can carry text of the solution out with it, and nobody can take it back. The sources stand in
+     `nuget.config` files, which an agent may be able to write, so it could choose the server too, and an account that
+     the file names for it. READMEs and descriptions are texts of strangers that an agent then reads.
+   - **Against it**: people let agents look for packages all the time, and mostly in their own way, beside Rustide. A
+     permission more is one more to understand, and without it the window is of little use to an agent. Only names and a short text
+     leave the computer.
+   - **Proposal**: a permission of its own, "Ask Package Sources", off by default, for everything that NUGET-063 marks
+     as asking a source. Listing the sources and the installed packages needs none. In doubt it is dangerous (ADR 0006), and
+     Run Programs would be far too much for a search. The messages are the same either way.
+5. NUGET-035 (inferred) lets uninstalling fail if another package needs the package. With package references nothing would break:
+   the package only becomes a transitive one. The answer to trying out names who needs it, so both are possible. Proposal: go on
+   and say in the output that it stays as a transitive package.
