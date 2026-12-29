@@ -5,7 +5,7 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     rc::Rc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
@@ -13,25 +13,33 @@ use rustide_commands::{CommandOrigin, Guarded};
 use rustide_process_diagnostics::SessionClock;
 use rustide_user_interface::{
     AgentConnections, AgentPermissions, CommandDispatcher, DebugService, DebuggedProgramEvent, DocumentEntry, DocumentWell, DocumentWellEvent, ExitWork,
-    READ_PROGRAM_OUTPUT, RegistrationError, SolutionService, StatePart, StateRegistry, StatusMessage, open_at_name, register_exit_work, tool_window_tabs_state,
+    FileAccess, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, open_at_name,
+    register_exit_work, tool_window_tabs_state,
 };
-use rustide_workspace::{MemoryProfiler, MemorySessionError, ProfiledProgram, shown_program_name};
+use rustide_workspace::{MemoryProfiler, MemorySessionError, ProfiledProgram, StoredSnapshot, shown_program_name};
 use serde_json::{Value, json};
 
 use crate::{
+    condition_commands::register_condition_commands,
+    graph_commands::register_graph_commands,
     memory_analysis::MemoryAnalysis,
     profiled_session::{SessionOrigin, sentence},
     profiler_columns::register_profiler_columns,
     profiler_commands::{NOT_OPEN, register_commands},
     profiler_document::{ProfilerDocument, view_tabs},
     snapshot_commands::register_snapshot_commands,
+    snapshot_files::{kept_name, register_snapshot_files},
     source_search::{FoundDeclaration, RunningSearch, SourceSearch, WantedType},
+    storage_settings::{apply_storage, register_storage_settings},
 };
 
 /// The state of the document that the commands act on (MEMPROF-141).
 const PROFILER_STATE: &str = "debug.memory-profiler";
 /// The state with the rows of its table (MEMPROF-141).
 const ROWS_STATE: &str = "memory-profiler.rows";
+
+/// The state with the graph of the memory over the time (MEMPROF-141).
+const GRAPH_STATE: &str = "memory-profiler.graph";
 
 /// Why there is no snapshot of the debugged program: there is none.
 const NOT_DEBUGGED: &str = "No program is being debugged.";
@@ -94,13 +102,17 @@ pub fn register_memory_profiler(
     let service = app.new(|context| MemoryProfilerService::new(solution.clone(), documents.clone(), Box::new(start), context));
     register_commands(app, &service)?;
     register_snapshot_commands(app, &service)?;
+    register_graph_commands(app, &service)?;
+    register_condition_commands(app, &service)?;
     register_profiler_columns(app)?;
+    register_storage_settings(app)?;
+    register_snapshot_files(app, &service)?;
     AgentPermissions::need_for_reading(app, &READ_PROGRAM_OUTPUT);
     let read = service.clone();
     StateRegistry::register(
         app,
         PROFILER_STATE,
-        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is and why one has failed; the comparison; the trail of what was opened from what, with the number by which the commands know each block, its size, and which is the present one; which view is shown, of what, and which others there are; whether objects are being looked for that will be opened then, and why none were; the open menu; in the overview what is largest, what waits for a finalizer and how full each part of the heap is; which path to a root is shown and how many there are; its table with the filter, the columns in the order shown and how wide each is in pixels, with null for the one that takes the rest, what it is sorted by and the text in place of rows; and, while that is the view, what holds an object: whether that is known, the stretch that all paths share and the ways to the roots with the numbers of their objects and of those that the drawing leaves out, and the selected object.",
+        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows, and the snapshots kept from earlier sessions, each with the name by which memory-profiler.open-kept opens it and when it was taken, in seconds since 1970; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is and why one has failed; the comparison; the trail of what was opened from what, with the number by which the commands know each block, its size, and which is the present one, none of them while the page of the session is shown; which view is shown, of what, and which others there are; whether objects are being looked for that will be opened then, and why none were; the open menu; in the overview what is largest, what waits for a finalizer and how full each part of the heap is; which path to a root is shown and how many there are; its table with the filter, the columns in the order shown and how wide each is in pixels, with null for the one that takes the rest, what it is sorted by and the text in place of rows; and, while that is the view, what holds an object: whether that is known, the stretch that all paths share and the ways to the roots with the numbers of their objects and of those that the drawing leaves out, and the selected object.",
         Rc::new(move |reader_app| read.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -110,6 +122,14 @@ pub fn register_memory_profiler(
         ROWS_STATE,
         "The rows of the table that the Memory Profiler shows, in the order and with the filter that the user chose: programs, types, objects, comparison, generations, refers-to, referred-to-by, paths or merged-paths. In a tree a row has its level and whether it is open, or null when nothing is below it. Each row has the name by which the commands call it and a value for each column; a number that is not known yet is null. In the view what-holds-it the rows are the paths that hold the object: first the stretch shared by all, from the object itself on, each held by the next; then each way from the end of that stretch, with its root in the last row.",
         Rc::new(move |reader_app, part| listed.read(reader_app).rows_state(part, reader_app)),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })?;
+    let drawn = service.clone();
+    StateRegistry::register_long(
+        app,
+        GRAPH_STATE,
+        "The memory of the profiled program over the time, as the page of the session shows it, or null without a session. Times are in milliseconds since the session began and sizes in bytes. It has the message in place of the graph or about what is missing in it, why the last request to the program failed, whether the program can be asked to collect its garbage and be ended and why not, the condition on which snapshots are taken with how many it has taken, the dialog for one while it is open, the stretch in view, the last time of which anything is known, whether more is to come, whether the graph follows that or shows the whole time, whether unmanaged memory is shown, the present sizes and those at the pointer, how many collections there were and those in view with when each began and how many milliseconds it took, what stands out with its stretch, and the snapshots in view. The rows are the points of the graph as it is drawn, so no more than twice as many as it has columns of pixels, each with the size of every area.",
+        Rc::new(move |reader_app, part| drawn.read(reader_app).graph_state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     let ending = service.clone();
@@ -127,9 +147,20 @@ impl MemoryProfilerService {
         Self { profiler: LazyCell::new(start), solution, documents, analyses: Vec::new(), last_number: 0, debugged: None, following: None, source_search: None }
     }
 
-    /// Starts the profiler if it was not needed yet. That deletes what a Rustide that crashed has left (MEMPROF-100).
-    pub fn start(&self) {
-        LazyCell::force(&self.profiler);
+    /// Starts the profiler if it was not needed yet. That deletes what a Rustide that crashed has left (MEMPROF-100), and kept snapshots that are too old or
+    /// too many (MEMPROF-101).
+    pub fn start(&self, context: &mut Context<'_, Self>) {
+        let profiler = LazyCell::force(&self.profiler).clone();
+        // The limits of the user are in the settings file. Going by the defaults could delete what the user wants to keep.
+        let loaded = SettingsRegistry::loaded(context);
+        context
+            .spawn(async move |_, task_context| {
+                loaded.await;
+                let cleaned = profiler.clone();
+                task_context.update(|app| apply_storage(&profiler, app));
+                task_context.background_executor().spawn(async move { cleaned.clean_storage() }).await;
+            })
+            .detach();
     }
 
     /// Cancels the work on every snapshot because Rustide exits, and returns what is ready once its file is gone (MEMPROF-100, EXITING-010).
@@ -244,25 +275,54 @@ impl MemoryProfilerService {
 
     /// Returns what the document without a session shows that was in front last, if there is one.
     fn without_session(&self, app: &App) -> Option<Entity<MemoryAnalysis>> {
-        self.analyses.iter().rev().find(|analysis| analysis.read(app).session().is_none()).cloned()
+        self.analyses.iter().rev().find(|analysis| analysis.read(app).programs().is_some()).cloned()
     }
 
     /// Opens a document without a session.
     fn open_document(&mut self, context: &mut Context<'_, Self>) -> Entity<MemoryAnalysis> {
+        let path = PathBuf::from(format!("memory-profiler:{}", self.last_number.saturating_add(1)));
+        let (analysis, entry) = self.create_document(path, context);
+        self.show_document(entry, context);
+        analysis
+    }
+
+    /// Opens `entry` in the main window.
+    pub(crate) fn show_document(&self, entry: DocumentEntry, context: &mut Context<'_, Self>) {
+        self.documents.update(context, |well, well_context| well.open(entry, well_context));
+    }
+
+    /// Creates the document for the snapshot in the file at `path`, which `access` has to allow, and begins to read it (MEMPROF-102).
+    pub(crate) fn file_document(
+        &mut self,
+        path: PathBuf,
+        access: Option<FileAccess>,
+        context: &mut Context<'_, Self>,
+    ) -> (Entity<MemoryAnalysis>, DocumentEntry) {
+        let (analysis, entry) = self.create_document(path.clone(), context);
+        analysis.update(context, |this, analysis_context| this.read_file(path, access, analysis_context));
+        (analysis, entry)
+    }
+
+    /// Returns what the open document `path` shows, if it is one of the Memory Profiler.
+    pub(crate) fn analysis_at(&self, path: &Path, app: &App) -> Option<Entity<MemoryAnalysis>> {
+        self.analyses.get(self.place_of(path, app)?).cloned()
+    }
+
+    /// Creates the document `path` without a session.
+    fn create_document(&mut self, path: PathBuf, context: &mut Context<'_, Self>) -> (Entity<MemoryAnalysis>, DocumentEntry) {
         self.last_number = self.last_number.saturating_add(1);
-        let path = PathBuf::from(format!("memory-profiler:{}", self.last_number));
         let profiler = LazyCell::force(&self.profiler).clone();
+        apply_storage(&profiler, context);
         let analysis = context.new(|analysis_context| MemoryAnalysis::new(path, profiler, analysis_context));
         context.observe(&analysis, |this, _, observer_context| this.follow_work(observer_context)).detach();
         self.analyses.push(analysis.clone());
         let view = context.new(|view_context| ProfilerDocument::new(&analysis, view_context));
         let entry = DocumentEntry::new(&view, context);
-        self.documents.update(context, |well, well_context| well.open(entry, well_context));
-        analysis
+        (analysis, entry)
     }
 
     /// Puts the document that shows `analysis` in front.
-    fn bring_to_front(&self, analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn bring_to_front(&self, analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let path = analysis.read(context).path().to_path_buf();
         self.documents.update(context, |well, well_context| well.activate(&path, well_context)).map_err(|error| error.to_string())
     }
@@ -406,6 +466,12 @@ impl MemoryProfilerService {
         }
         if let Value::Object(fields) = &mut state {
             fields.insert("views".to_owned(), tool_window_tabs_state(&view_tabs(analysis), app));
+            if analysis.programs().is_some() {
+                fields.insert("kept".to_owned(), analysis.kept.iter().map(kept_state).collect());
+            }
+            if let Some(text) = &analysis.file_text {
+                fields.insert("message".to_owned(), text.as_str().into());
+            }
         }
         state
     }
@@ -417,6 +483,20 @@ impl MemoryProfilerService {
         }
         self.current().map_or(Value::Null, |analysis| analysis.read(app).rows_state(part))
     }
+
+    /// Returns the graph with `part` of its points (MEMPROF-141), or for an agent that may not read it what [`Self::state`] returns then.
+    fn graph_state(&self, part: StatePart, app: &App) -> Value {
+        if let Err(withheld) = AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT) {
+            return json!({ "withheld": withheld });
+        }
+        self.current().map_or(Value::Null, |analysis| analysis.read(app).graph_state(part))
+    }
+}
+
+/// Returns the kept snapshot `stored` as state (MEMPROF-101).
+fn kept_state(stored: &StoredSnapshot) -> Value {
+    let seconds = stored.taken_at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
+    json!({ "kept": kept_name(stored), "name": stored.name, "program": stored.program, "takenAt": seconds, "bytes": stored.bytes })
 }
 
 /// Opens the first of the declarations `found` of the type `name` in `documents` on behalf of `origin`, and says in the status bar when there are more or none.

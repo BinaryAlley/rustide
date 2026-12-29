@@ -73,3 +73,22 @@ pub(crate) fn compare_types(before: &KeptHeap, after: &KeptHeap, progress: &Anal
     keys_after.extend(after.types().iter().map(|kind| (kind.id, is_another(kind))));
     TypeComparison::compare((&keys_before, before.type_totals()), (&keys_after, after.type_totals()), progress).map(Arc::from)
 }
+
+/// Compares the heap `before` with the heap `after` of another session by type (MEMPROF-045). The runtimes gave the types other numbers, so they are the same
+/// when they have the same name. A type without a name is only in its own heap.
+///
+/// # Errors
+///
+/// Returns what [`compare_types`] returns.
+pub(crate) fn compare_types_by_name(before: &KeptHeap, after: &KeptHeap, progress: &AnalysisProgress) -> Result<Arc<[TypeComparison]>, HeapSnapshotError> {
+    fn keys_of(heap: &KeptHeap, side: u64) -> Result<Vec<(Option<&str>, u64)>, HeapSnapshotError> {
+        let mut keys = room_for(heap.types().len())?;
+        keys.extend(heap.types().iter().zip(0_u64..).map(|(kind, number)| match &kind.name {
+            Some(name) => (Some(name.as_str()), u64::from(kind.is_array)),
+            None => (None, number.saturating_mul(2).saturating_add(side)),
+        }));
+        Ok(keys)
+    }
+    let (keys_before, keys_after) = (keys_of(before, 0)?, keys_of(after, 1)?);
+    TypeComparison::compare((&keys_before, before.type_totals()), (&keys_after, after.type_totals()), progress).map(Arc::from)
+}

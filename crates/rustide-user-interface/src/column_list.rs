@@ -1393,13 +1393,19 @@ impl<R: ListRows> ColumnList<R> {
                 let gap = px(metrics.list_leading_icon_gap.get());
                 div().debug_selector(move || format!("{name}-row-{position}-{id}-icon")).flex_none().mr(gap).opacity(dimming).child(icon(icon_name, window))
             });
+            let mark = cell.chart_mark().and_then(|place| theme.colors.memory_profiler_chart.get(place)).map(|color| {
+                let mark =
+                    div().debug_selector(move || format!("{name}-row-{position}-{id}-mark")).flex_none().size(px(metrics.memory_profiler_mark_size.get()));
+                mark.mr(px(metrics.list_leading_icon_gap.get())).bg(to_color(*color))
+            });
             let button = cell.button().map(|icon_name| {
                 let drawn = self.render_cell_button(entity, (position, key), id, icon_name, (theme, window));
                 let drawn = drawn.opacity(if cell.has_dimmed_button() { DISABLED_ICON_OPACITY } else { 1.0 });
                 let explanation = cell.button_explanation().filter(|_| !self.is_context_menu_open);
                 drawn.when_some(explanation.cloned(), |explained, words| explained.tooltip(TooltipView::builder(words)))
             });
-            let contents = contents.children(expander).children(fold_slot).children(check).children(leading_icon).child(content).children(button);
+            let contents =
+                contents.children(expander).children(fold_slot).children(check).children(leading_icon).children(mark).child(content).children(button);
             place.relative().children(guide).child(contents).into_any_element()
         });
         self.render_room_for_levels(theme).into_iter().chain(cells).collect()

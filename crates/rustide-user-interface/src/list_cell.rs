@@ -75,6 +75,8 @@ pub struct ListCell {
     check: Option<CheckState>,
     /// The icon before the text, if any.
     leading_icon: Option<&'static str>,
+    /// The place of the color of the mark before the text, if there is one.
+    chart_mark: Option<usize>,
     /// The icon of the button behind the text, if there is one.
     button: Option<&'static str>,
     /// Whether the text stands at the right of its column.
@@ -109,6 +111,7 @@ impl ListCell {
             tree_expansion: None,
             check: None,
             leading_icon: None,
+            chart_mark: None,
             button: None,
             is_aligned_right: false,
             button_explanation: None,
@@ -248,6 +251,14 @@ impl ListCell {
     #[must_use]
     pub const fn with_leading_icon(mut self, icon: &'static str) -> Self {
         self.leading_icon = Some(icon);
+        self
+    }
+
+    /// Returns the cell with a small square before its text, in the color of the part of the chart beside the list that the row stands for: the one at `place`
+    /// among those of the charts of the Memory Profiler (MEMPROF-071).
+    #[must_use]
+    pub const fn with_chart_mark(mut self, place: usize) -> Self {
+        self.chart_mark = Some(place);
         self
     }
 
@@ -433,6 +444,11 @@ impl ListCell {
     /// Returns the name of the icon before the text.
     pub(crate) const fn leading_icon(&self) -> Option<&'static str> {
         self.leading_icon
+    }
+
+    /// Returns the place of the color of the mark before the text.
+    pub(crate) const fn chart_mark(&self) -> Option<usize> {
+        self.chart_mark
     }
 
     /// Returns the name of the icon of the button behind the text.

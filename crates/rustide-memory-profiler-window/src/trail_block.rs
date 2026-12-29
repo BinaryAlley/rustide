@@ -7,7 +7,10 @@ use rustide_heap_snapshot::{ObjectNumber, TypeNumber, TypeTotal};
 use rustide_user_interface::group_digits;
 use rustide_workspace::{HeapSet, MemorySnapshotId};
 
-use crate::{profiler_view::ProfilerView, shown_object::ShownObject, shown_overview::ShownOverview, shown_table::ShownTable, table_kind::TableKind};
+use crate::{
+    profiler_view::ProfilerView, shown_examples::ShownExamples, shown_object::ShownObject, shown_overview::ShownOverview, shown_table::ShownTable,
+    table_kind::TableKind,
+};
 
 /// What a document looks at.
 #[derive(Debug, Clone)]
@@ -51,6 +54,8 @@ pub(crate) struct TrailBlock {
     pub(crate) object: Option<ShownObject>,
     /// The first view of a snapshot.
     pub(crate) overview: Option<ShownOverview>,
+    /// Two paths of the selected group of similar objects.
+    pub(crate) examples: Option<ShownExamples>,
 }
 
 impl Subject {
@@ -75,14 +80,25 @@ impl Subject {
             Self::Set { set, .. } if set.is_all() => &[
                 ProfilerView::Overview,
                 ProfilerView::Table(TableKind::Types),
+                ProfilerView::Table(TableKind::Dominators),
+                ProfilerView::Table(TableKind::Similar),
                 ProfilerView::Table(TableKind::Objects),
                 ProfilerView::Table(TableKind::Generations),
             ],
             // A list with the only type would say nothing.
-            Self::Set { kind: Some(_), .. } => &[ProfilerView::Table(TableKind::Objects), ProfilerView::Table(TableKind::Generations)],
-            Self::Set { kind: None, .. } => {
-                &[ProfilerView::Table(TableKind::Types), ProfilerView::Table(TableKind::Objects), ProfilerView::Table(TableKind::Generations)]
-            }
+            Self::Set { kind: Some(_), .. } => &[
+                ProfilerView::Table(TableKind::Dominators),
+                ProfilerView::Table(TableKind::Similar),
+                ProfilerView::Table(TableKind::Objects),
+                ProfilerView::Table(TableKind::Generations),
+            ],
+            Self::Set { kind: None, .. } => &[
+                ProfilerView::Table(TableKind::Types),
+                ProfilerView::Table(TableKind::Dominators),
+                ProfilerView::Table(TableKind::Similar),
+                ProfilerView::Table(TableKind::Objects),
+                ProfilerView::Table(TableKind::Generations),
+            ],
             Self::Object { .. } => &[
                 ProfilerView::WhatHoldsIt,
                 ProfilerView::Table(TableKind::RefersTo),
@@ -97,7 +113,7 @@ impl Subject {
 impl TrailBlock {
     /// Creates the block of `subject`, to which the user came as `text` says, with nothing worked out.
     pub(crate) const fn new(subject: Subject, text: String, total: Option<TypeTotal>, view: ProfilerView) -> Self {
-        Self { subject, text, total, view, tables: BTreeMap::new(), object: None, overview: None }
+        Self { subject, text, total, view, tables: BTreeMap::new(), object: None, overview: None, examples: None }
     }
 
     /// Returns the line with the number of its objects and their size; for one object that is what it retains.
@@ -122,6 +138,7 @@ impl TrailBlock {
         if let Some(overview) = &mut self.overview {
             overview.rest();
         }
+        self.examples = None;
     }
 
     /// Lets go of all tables off the UI thread.

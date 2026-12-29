@@ -135,10 +135,10 @@ fn run_when_the_row_between_the_boxes_is_selected_should_open_no_object() {
     assert!(refused.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{refused:?}");
 }
 
-/// Covers MEMPROF-049 and MEMPROF-069: Tab goes from the table to the tiles and on to the filter box and the table, and Shift+Tab back. The arrow keys, Home
-/// and End go through the tiles.
+/// Covers MEMPROF-049 and MEMPROF-069: Tab goes from the table to the filter box and back, and the tiles get the keyboard with the page of the session. The
+/// arrow keys, Home and End go through the tiles.
 #[test]
-fn simulate_keystrokes_when_tab_is_pressed_should_give_the_tiles_the_keyboard() {
+fn simulate_keystrokes_when_the_page_is_shown_should_give_the_tiles_the_keyboard() {
     // Arrange
     let shell = with_snapshots(3);
     let mut window = open_window(&shell);
@@ -146,17 +146,19 @@ fn simulate_keystrokes_when_tab_is_pressed_should_give_the_tiles_the_keyboard() 
     let at_first = tiles_with(&shell, "isSelected");
 
     // Act
-    let selected = ["tab", "down", "end", "down", "up", "home", "up"].map(|key| {
-        press(&mut window, key);
-        tiles_with(&shell, "isSelected")
-    });
     press(&mut window, "tab");
     window.simulate_input("Order");
     draw(&mut window);
     let filter = shell.state("/table/filter");
     press(&mut window, "tab");
     let row = selected_after(&shell, &mut window, ["home"]);
-    press(&mut window, "shift-tab shift-tab end");
+    shell.run("memory-profiler.show-session", &[]);
+    draw(&mut window);
+    let selected = ["tab", "down", "end", "right", "left", "home", "up"].map(|key| {
+        press(&mut window, key);
+        tiles_with(&shell, "isSelected")
+    });
+    press(&mut window, "shift-tab end");
 
     // Assert
     assert_eq!(at_first, Vec::<usize>::new());
@@ -172,6 +174,7 @@ fn simulate_keystrokes_when_tab_is_pressed_should_give_the_tiles_the_keyboard() 
 fn simulate_keystrokes_when_a_tile_is_selected_should_do_what_the_mouse_can() {
     // Arrange
     let shell = with_snapshots(3);
+    shell.run("memory-profiler.show-session", &[]);
     let mut window = open_window(&shell);
     let ids = [0, 1, 2].map(|place| shell.snapshot_id(place));
     click(&mut window, "memory-snapshot-2", MouseButton::Left, 1);
@@ -189,6 +192,8 @@ fn simulate_keystrokes_when_a_tile_is_selected_should_do_what_the_mouse_can() {
     press(&mut window, "space enter");
     shell.settle();
     let opened = (tiles_with(&shell, "isChosen"), shell.state("/subject/snapshot").to_string());
+    shell.run("memory-profiler.show-session", &[]);
+    draw(&mut window);
     let was_asked = delete(&mut window);
     let next = shell.snapshot_id(1);
     let after_the_middle = tiles_with(&shell, "isSelected");
@@ -215,6 +220,8 @@ fn simulate_keystrokes_when_the_menu_is_asked_for_should_open_that_of_what_is_se
     let of_the_row = is_open(&mut window);
     press(&mut window, "escape");
     let closed = is_open(&mut window);
+    shell.run("memory-profiler.show-session", &[]);
+    draw(&mut window);
     press(&mut window, "tab menu");
     let of_the_tile = is_open(&mut window);
     press(&mut window, "escape");
@@ -233,6 +240,7 @@ fn simulate_keystrokes_when_the_menu_is_asked_for_should_open_that_of_what_is_se
 fn simulate_keystrokes_when_a_name_is_typed_should_leave_the_tile_alone() {
     // Arrange
     let shell = with_snapshots(1);
+    shell.run("memory-profiler.show-session", &[]);
     let mut window = open_window(&shell);
     click(&mut window, "memory-profiler.begin-rename-1", MouseButton::Left, 1);
 

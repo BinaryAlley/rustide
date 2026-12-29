@@ -1,6 +1,7 @@
 //! Integration tests for the public API of `rustide-memory-profiler-window`.
 
 mod columns;
+mod dominators;
 mod going_to_source;
 mod grouping;
 mod held_objects;
@@ -13,7 +14,10 @@ mod profiler_limits_shell;
 mod profiler_shell;
 mod profiler_window;
 mod programs;
+mod session_page;
 mod shop_language;
+mod similar_retention;
+mod snapshot_files;
 mod snapshots;
 mod source_limits_for_agents;
 mod tables;

@@ -1,12 +1,11 @@
 use std::path::PathBuf;
 
-use rustide_user_interface::ListRows as _;
+use rustide_user_interface::{ListRows as _, SessionTime};
 
 use super::*;
 use crate::{
     event_rows::EventRowKey,
     pause::{EventPlace, PauseKind},
-    session_time::SessionTime,
 };
 
 /// Returns a time in milliseconds.

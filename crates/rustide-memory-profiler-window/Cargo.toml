@@ -30,6 +30,7 @@ rustide-language.workspace = true
 rustide-process-diagnostics = { workspace = true, features = ["fixtures"] }
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true
 
 [[test]]
 name = "integration"

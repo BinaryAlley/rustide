@@ -255,7 +255,7 @@ fn on_snapshot(
 /// # Errors
 ///
 /// Returns that none is named, or not by a number.
-fn snapshot_argument(arguments: &CommandArguments) -> Result<MemorySnapshotId, String> {
+pub(crate) fn snapshot_argument(arguments: &CommandArguments) -> Result<MemorySnapshotId, String> {
     let number = argument(arguments, "snapshot")?.parse().map_err(|_| "snapshot must be the number of a snapshot, in digits.")?;
     Ok(MemorySnapshotId::new(number))
 }

@@ -62,13 +62,17 @@ impl RuntimeWatch {
     fn report_events(&self, runtime: &mut TellingRuntime<'_>) -> TraceEnd {
         let begin = runtime.begin;
         let mut reader = TraceReader::new(|buffer: &mut [u8]| runtime.stream.read(buffer, || false));
+        if self.topic == RuntimeTopic::Memory {
+            reader = reader.telling_heap();
+        }
         loop {
             let collections = match reader.next_object() {
                 Ok(collections) => collections,
                 Err(end) => return end,
             };
             let exceptions = reader.take_exceptions();
-            if collections.is_empty() && exceptions.is_empty() {
+            let heap = reader.take_heap_facts();
+            if collections.is_empty() && exceptions.is_empty() && heap.is_empty() {
                 continue;
             }
             let now = Instant::now();
@@ -86,7 +90,8 @@ impl RuntimeWatch {
                     message: raised.message,
                 })
             });
-            self.reporter.report(collected.chain(thrown));
+            let told = heap.into_iter().map(|(since_start, fact)| ProcessDiagnosticsEvent::HeapTold { time: session_time(since_start), fact });
+            self.reporter.report(collected.chain(thrown).chain(told));
         }
     }
 

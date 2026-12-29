@@ -10,7 +10,10 @@ use std::{
 
 use parking_lot::{Condvar, Mutex};
 use rustide_platform::RuntimeProgram;
-use rustide_process_diagnostics::fixtures::FakeHeapRuntime;
+use rustide_process_diagnostics::{
+    ProcessDiagnosticsError,
+    fixtures::{FakeHeapRuntime, FakeMeasuredProcess},
+};
 use tempfile::TempDir;
 
 use crate::{
@@ -51,6 +54,14 @@ struct ComputerContent {
     runtimes: BTreeMap<u32, FakeHeapRuntime>,
     /// The files with which programs began.
     entry_assemblies: BTreeMap<u32, String>,
+    /// What measures the memory of each while it runs. One without has nothing to tell.
+    measured: BTreeMap<u32, FakeMeasuredProcess>,
+    /// The programs that were asked to collect their garbage, in this order.
+    collected: Vec<u32>,
+    /// The programs that were ended from the profiler, in this order.
+    stopped: Vec<u32>,
+    /// Whether the programs neither collect nor end when they are asked to.
+    is_refusing: bool,
     /// The programs that have ended.
     ended: BTreeSet<u32>,
     /// The program whose number goes to another process as soon as the programs were listed once more, if there is one.
@@ -91,6 +102,26 @@ impl FakeMemoryProfiler {
     /// Lets the runtime of the program `process_id` say that it began with the file at `path`.
     pub fn set_entry_assembly(&self, process_id: u32, path: &str) {
         self.computer.content.lock().entry_assemblies.insert(process_id, path.to_owned());
+    }
+
+    /// Lets the memory of the program `process_id` be measured by `process`, for sessions that begin after this. Without it nothing is measured.
+    pub fn set_measured(&self, process_id: u32, process: FakeMeasuredProcess) {
+        self.computer.content.lock().measured.insert(process_id, process);
+    }
+
+    /// Lets every program refuse to collect its garbage and to end.
+    pub fn refuse_requests(&self) {
+        self.computer.content.lock().is_refusing = true;
+    }
+
+    /// Returns the programs that were asked to collect their garbage, in this order.
+    pub fn collected(&self) -> Vec<u32> {
+        self.computer.content.lock().collected.clone()
+    }
+
+    /// Returns the programs that a profiler has ended, in this order.
+    pub fn stopped(&self) -> Vec<u32> {
+        self.computer.content.lock().stopped.clone()
     }
 
     /// Ends the program `process_id`.
@@ -148,15 +179,21 @@ impl FakeMemoryProfiler {
     pub fn start(&self) -> MemoryProfiler {
         let of = || Arc::clone(&self.computer);
         let (runtimes, programs, files, processes, memory) = (of(), of(), of(), of(), of());
+        let (measured, collecting, ending) = (of(), of(), of());
+        let standard = MemoryTools::default();
         let mut tools = MemoryTools {
             start_capture: Box::new(move |process_id, clock, path| runtimes.runtime_of(process_id).start(clock, path)),
+            start_measuring: Box::new(move |process_id, clock| measured.measured(process_id).start_for_memory(clock)),
+            collect_garbage: Box::new(move |process_id| collecting.collect_garbage(process_id)),
+            end_program: Box::new(move |process_id, is_replaced| ending.stop_program(process_id, is_replaced)),
             running_programs: Box::new(move || programs.running_programs()),
             entry_assembly: Box::new(move |process_id| files.content.lock().entry_assemblies.get(&process_id).cloned()),
             process_memory: Box::new(move |process_id| {
                 if processes.content.lock().ended.contains(&process_id) { ProcessMemory::Ended } else { ProcessMemory::Known(PROCESS_BYTES) }
             }),
             free_memory: Box::new(move || Ok(memory.next_free_memory())),
-            ..MemoryTools::default()
+            maximum_objects: standard.maximum_objects,
+            maximum_references: standard.maximum_references,
         };
         if let Some((objects, references)) = self.computer.content.lock().maximum {
             (tools.maximum_objects, tools.maximum_references) = (objects, references);
@@ -193,6 +230,36 @@ impl FakeComputer {
     /// Returns the runtime of the program `process_id`, or one that refuses everything.
     fn runtime_of(&self, process_id: u32) -> FakeHeapRuntime {
         self.content.lock().runtimes.get(&process_id).cloned().unwrap_or_else(|| FakeHeapRuntime::refusing(1))
+    }
+
+    /// Returns what measures the memory of the program `process_id`: without any a process that has nothing to tell.
+    fn measured(&self, process_id: u32) -> FakeMeasuredProcess {
+        self.content.lock().measured.get(&process_id).cloned().unwrap_or_else(|| {
+            let ended = FakeMeasuredProcess::default();
+            ended.end();
+            ended
+        })
+    }
+
+    /// Takes note that the program `process_id` was asked to collect its garbage.
+    fn collect_garbage(&self, process_id: u32) -> Result<(), ProcessDiagnosticsError> {
+        let mut content = self.content.lock();
+        content.collected.push(process_id);
+        if content.is_refusing { Err(ProcessDiagnosticsError::NoAnswer { limit: Duration::from_secs(30) }) } else { Ok(()) }
+    }
+
+    /// Ends the program `process_id` unless `is_replaced` holds. No real process is touched.
+    fn stop_program(&self, process_id: u32, is_replaced: &dyn Fn() -> bool) -> io::Result<()> {
+        if is_replaced() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let mut content = self.content.lock();
+        if content.is_refusing {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        content.stopped.push(process_id);
+        content.ended.insert(process_id);
+        Ok(())
     }
 
     /// Returns the running programs.

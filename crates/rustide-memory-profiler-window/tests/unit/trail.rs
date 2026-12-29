@@ -96,6 +96,34 @@ fn retain_when_the_present_block_goes_should_show_the_one_before() {
     assert!(!trail.can_move(TrailDirection::Back) && !trail.can_move(TrailDirection::Forward));
 }
 
+/// Covers MEMPROF-017: the page of the session leaves the blocks as they are and is a place of Back and Forward.
+#[test]
+fn show_page_when_something_was_opened_should_be_a_place_of_its_own() {
+    // Arrange
+    let mut trail = trail_of(&["snapshot", "type"]);
+
+    // Act
+    trail.show_page();
+    trail.show_page();
+    let page = (texts(&trail).0.len(), texts(&trail).1.map(str::to_owned));
+    let is_back = trail.step(TrailDirection::Back);
+    let back = texts(&trail).1.map(str::to_owned);
+    let is_forward = trail.step(TrailDirection::Forward);
+
+    // Assert
+    assert_eq!((page, back), ((2, None), Some("type".to_owned())));
+    assert!(is_back && is_forward && trail.present_id().is_none() && !trail.can_move(TrailDirection::Forward));
+}
+
+/// Covers MEMPROF-017: before anything was opened there is nothing to go back to.
+#[test]
+fn show_page_when_nothing_was_opened_should_be_no_place() {
+    let mut trail = Trail::default();
+    trail.show_page();
+    trail.open(None, block("snapshot"));
+    assert!(!trail.can_move(TrailDirection::Back));
+}
+
 /// Covers MEMPROF-060: a number that no block of the trail has is refused.
 #[test]
 fn go_to_when_there_is_no_such_block_should_be_refused() {

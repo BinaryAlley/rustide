@@ -1,20 +1,26 @@
 //! The [`MemorySession`] type.
 
-use std::{iter, mem, sync::Arc, thread};
+use std::{
+    iter, mem,
+    sync::Arc,
+    thread,
+    time::{Duration, SystemTime},
+};
 
 use async_channel::{Receiver, Sender};
-use rustide_heap_snapshot::AnalysisProgress;
-use rustide_process_diagnostics::SessionClock;
+use rustide_heap_snapshot::{AnalysisProgress, DominatorTreeBuffer};
+use rustide_process_diagnostics::{ProcessDiagnostics, ProcessDiagnosticsEvents, SessionClock};
 
 use crate::{
     KeptHeap, MemoryComparison, MemoryComparisonState, MemorySessionError, MemorySessionNews, MemorySnapshot, MemorySnapshotId, MemorySnapshotStage,
-    MemorySnapshotState, ProfiledProgram,
+    MemorySnapshotState, OpenedSnapshot, ProfiledProgram, SnapshotCopy,
     background_drop::drop_in_background,
     characters_in_one_line,
-    memory_comparison::compare_types,
+    memory_comparison::{compare_types, compare_types_by_name},
     memory_profiler::ProfilerCore,
     memory_session_news::{NewsKind, SnapshotEnd, SnapshotNews},
     snapshot_budget::WorkSlot,
+    snapshot_description::{SnapshotDescription, seconds_of},
     snapshot_taker::{SnapshotTaker, send},
     snapshot_work::SnapshotWork,
 };
@@ -50,6 +56,10 @@ pub struct MemorySession {
     comparison: Option<MemoryComparison>,
     /// The number of the next comparison.
     next_comparison: u64,
+    /// Whether the program was asked to collect its garbage and has not ended that.
+    is_collecting: bool,
+    /// Why the last collection that was asked for, or the end of the program, has failed.
+    request_problem: Option<String>,
     /// Where the threads send their news.
     sender: Sender<MemorySessionNews>,
     /// Where the news arrive.
@@ -65,6 +75,8 @@ enum Connection {
     Ended,
     /// The user has detached the session.
     Detached,
+    /// There is none, because the first snapshot comes from a file.
+    NoProgram,
 }
 
 impl MemorySession {
@@ -82,6 +94,8 @@ impl MemorySession {
             next_work: 1,
             comparison: None,
             next_comparison: 1,
+            is_collecting: false,
+            request_problem: None,
             sender,
             news,
         }
@@ -121,6 +135,7 @@ impl MemorySession {
         match self.connection {
             Connection::Ended => Err(MemorySessionError::ProgramEnded),
             Connection::Detached => Err(MemorySessionError::Detached),
+            Connection::NoProgram => Err(MemorySessionError::FromFile),
             Connection::Attached if !self.clock.is_running() => Err(MemorySessionError::ProgramPaused),
             Connection::Attached if self.core.budget.is_working() => Err(MemorySessionError::Busy),
             Connection::Attached => Ok(()),
@@ -135,12 +150,15 @@ impl MemorySession {
     pub fn take_snapshot(&mut self) -> Result<MemorySnapshotId, MemorySessionError> {
         self.check_can_take()?;
         let id = MemorySnapshotId::new(self.next_id);
-        let (work, taker) = self.begin_work(MemorySnapshotStage::Starting)?;
+        let (work, mut taker) = self.begin_work(MemorySnapshotStage::Starting)?;
         let (program, clock) = (self.program.clone(), self.clock.clone());
+        let session_time = clock.session_time();
+        let (name, taken_at) = (format!("Snapshot {}", self.next_name), SystemTime::now());
+        taker.description = Some(self.description(name.clone(), taken_at));
         spawn("memory snapshot", move || taker.take(&program, &clock))?;
         self.snapshots.push(MemorySnapshot {
             id,
-            name: format!("Snapshot {}", self.next_name),
+            name,
             process_bytes: None,
             standstill: None,
             state: MemorySnapshotState::Working,
@@ -148,10 +166,75 @@ impl MemorySession {
             work: Some(work),
             missing_before: None,
             attempt_error: None,
+            taken_at,
+            session_time: Some(session_time),
+            file: None,
+            is_opened: false,
         });
         self.next_id = self.next_id.saturating_add(1);
         self.next_name = self.next_name.saturating_add(1);
         Ok(id)
+    }
+
+    /// Adds the snapshot `opened`, which can be of another program or session, to those of this one, so that they can be compared (MEMPROF-045).
+    pub fn add_opened(&mut self, opened: OpenedSnapshot) -> MemorySnapshotId {
+        let OpenedSnapshot { heap, description, file } = opened;
+        let id = MemorySnapshotId::new(self.next_id);
+        let state = if heap.tree.is_some() {
+            MemorySnapshotState::Complete
+        } else {
+            let object_count = heap.objects.objects.types().len();
+            MemorySnapshotState::WithoutRetainedSizes { missing: DominatorTreeBuffer::required_memory(object_count) }
+        };
+        let (process_bytes, standstill, taken_at) = (description.process_bytes, description.standstill_time(), description.time());
+        self.snapshots.push(MemorySnapshot {
+            id,
+            name: description.name,
+            process_bytes,
+            standstill,
+            state,
+            heap: Some(heap),
+            work: None,
+            missing_before: None,
+            attempt_error: None,
+            taken_at,
+            session_time: None,
+            file: Some(file),
+            is_opened: true,
+        });
+        self.next_id = self.next_id.saturating_add(1);
+        id
+    }
+
+    /// Returns the snapshot `id` for a file of the user, with the name that it has now (MEMPROF-102).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemorySessionError::UnknownSnapshot`], or [`MemorySessionError::NotOpen`] until its objects are linked.
+    pub fn copy_for_file(&self, id: MemorySnapshotId) -> Result<SnapshotCopy, MemorySessionError> {
+        let snapshot = self.snapshot(id).ok_or(MemorySessionError::UnknownSnapshot)?;
+        let heap = snapshot.heap.clone().filter(|heap| heap.links.is_some()).ok_or(MemorySessionError::NotOpen)?;
+        let standstill = snapshot.standstill.and_then(|standstill| u64::try_from(standstill.as_millis()).ok());
+        let known = self.description(snapshot.name.clone(), snapshot.taken_at);
+        Ok(SnapshotCopy { heap, description: SnapshotDescription { process_bytes: snapshot.process_bytes, standstill, ..known } })
+    }
+
+    /// Notes that no program can be asked.
+    pub(crate) const fn leave_program(&mut self) {
+        self.connection = Connection::NoProgram;
+    }
+
+    /// Returns what is known before of a snapshot `name` of the program that was taken at `taken_at`.
+    fn description(&self, name: String, taken_at: SystemTime) -> SnapshotDescription {
+        SnapshotDescription {
+            name,
+            program: self.program.name.clone(),
+            process_id: self.program.process_id,
+            program_start: self.program.start.map(seconds_of),
+            taken_at: seconds_of(taken_at),
+            process_bytes: None,
+            standstill: None,
+        }
     }
 
     /// Cancels the work on the snapshot `id`, which removes it (MEMPROF-035). When only its retained sizes are worked out all the same, it stays as it was
@@ -192,6 +275,9 @@ impl MemorySession {
         let line = line.trim();
         if !line.is_empty() {
             line.clone_into(&mut snapshot.name);
+            if let Some(file) = &snapshot.file {
+                file.note_name(line);
+            }
         }
         Ok(())
     }
@@ -207,7 +293,10 @@ impl MemorySession {
         let MemorySnapshotState::WithoutRetainedSizes { missing } = snapshot.state else { return Err(MemorySessionError::NothingMissing) };
         let parts = snapshot.heap.as_ref().and_then(KeptHeap::without_tree);
         let (objects, links) = parts.ok_or(MemorySessionError::NothingMissing)?;
-        let (work, taker) = self.begin_work(MemorySnapshotStage::FindingHolders)?;
+        // One from a file has its file already.
+        let copy = self.copy_for_file(id).ok().filter(|_| !snapshot.is_in_file());
+        let (work, mut taker) = self.begin_work(MemorySnapshotStage::FindingHolders)?;
+        taker.description = copy.map(|copy| copy.description);
         spawn("retained sizes", move || taker.work_out_retained_sizes(&objects, &links))?;
         if let Some(changed) = self.snapshots.iter_mut().find(|other| other.id == id) {
             (changed.state, changed.work, changed.missing_before) = (MemorySnapshotState::Working, Some(work), Some(missing));
@@ -227,13 +316,19 @@ impl MemorySession {
         if first == second {
             return Err(MemorySessionError::SameSnapshot);
         }
-        // A later snapshot has a larger id.
-        let (before, after) = (first.min(second), first.max(second));
+        let (one, other) = (self.snapshot(first), self.snapshot(second));
+        let (one, other) = one.zip(other).ok_or(MemorySessionError::UnknownSnapshot)?;
+        // Of the snapshots of the session a later one has a larger id. Those from files come later into it, whenever they were taken.
+        let has_opened = one.is_opened || other.is_opened;
+        let is_in_order = if has_opened { (one.taken_at, first) < (other.taken_at, second) } else { first < second };
+        let (before, after) = if is_in_order { (first, second) } else { (second, first) };
         let (heap_before, heap_after) = (self.open_heap(before)?, self.open_heap(after)?);
+        // Another run of a program gives its types other numbers.
+        let compare = if has_opened { compare_types_by_name } else { compare_types };
         let progress = Arc::new(AnalysisProgress::default());
         let (number, news, thread_progress) = (self.next_comparison, self.sender.clone(), Arc::clone(&progress));
         spawn("memory comparison", move || {
-            let result = compare_types(&heap_before, &heap_after, &thread_progress);
+            let result = compare(&heap_before, &heap_after, &thread_progress);
             // Somebody can have deleted a snapshot meanwhile, which is then freed here.
             drop((heap_before, heap_after));
             send(&news, NewsKind::Compared(number, result.map_err(Into::into)));
@@ -249,6 +344,82 @@ impl MemorySession {
         if let Some(comparison) = self.comparison.take() {
             drop_in_background(comparison);
         }
+    }
+
+    /// Returns the time on the clock of the session.
+    pub fn session_time(&self) -> Duration {
+        self.clock.session_time()
+    }
+
+    /// Starts to measure the memory of the program while it runs, or returns `None` when there is no program that can be asked (MEMPROF-023).
+    pub fn measure_memory(&self) -> Option<(ProcessDiagnostics, ProcessDiagnosticsEvents)> {
+        (self.connection == Connection::Attached).then(|| (self.core.tools.start_measuring)(self.program.process_id, &self.clock))
+    }
+
+    /// Returns why the last collection that was asked for, or the end of the program, has failed.
+    pub fn request_problem(&self) -> Option<&str> {
+        self.request_problem.as_deref()
+    }
+
+    /// Checks whether the program can be asked to collect its garbage now.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::check_can_take`], or [`MemorySessionError::Collecting`].
+    pub fn check_can_collect(&self) -> Result<(), MemorySessionError> {
+        self.check_can_take()?;
+        if self.is_collecting { Err(MemorySessionError::Collecting) } else { Ok(()) }
+    }
+
+    /// Lets the program collect all of its garbage, in the background (MEMPROF-024).
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::check_can_collect`], or [`MemorySessionError::NoThread`].
+    pub fn collect_garbage(&mut self) -> Result<(), MemorySessionError> {
+        self.check_can_collect()?;
+        let (core, program, news) = (Arc::clone(&self.core), self.program.clone(), self.sender.clone());
+        spawn("garbage collection", move || {
+            let outcome = if core.tools.is_replaced(&program) {
+                Err(MemorySessionError::ProgramEnded.to_string())
+            } else {
+                (core.tools.collect_garbage)(program.process_id).map_err(|error| error.to_string())
+            };
+            send(&news, NewsKind::Collected(outcome));
+        })?;
+        (self.is_collecting, self.request_problem) = (true, None);
+        Ok(())
+    }
+
+    /// Checks whether the program can be ended.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemorySessionError::ProgramEnded`], [`MemorySessionError::Detached`] or [`MemorySessionError::FromFile`].
+    pub const fn check_can_end(&self) -> Result<(), MemorySessionError> {
+        match self.connection {
+            Connection::Attached => Ok(()),
+            Connection::Ended => Err(MemorySessionError::ProgramEnded),
+            Connection::Detached => Err(MemorySessionError::Detached),
+            Connection::NoProgram => Err(MemorySessionError::FromFile),
+        }
+    }
+
+    /// Ends the program itself, in the background (MEMPROF-020). Another program that has got its number meanwhile is left alone. That the program is gone is
+    /// told by [`Self::end_program`] as always.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::check_can_end`], or [`MemorySessionError::NoThread`].
+    pub fn stop_program(&mut self) -> Result<(), MemorySessionError> {
+        self.check_can_end()?;
+        let (core, program, news) = (Arc::clone(&self.core), self.program.clone(), self.sender.clone());
+        spawn("end of a program", move || {
+            let outcome = (core.tools.end_program)(program.process_id, &|| core.tools.is_replaced(&program));
+            send(&news, NewsKind::EndAsked(outcome.map_err(|error| format!("the program could not be ended: {error}"))));
+        })?;
+        self.request_problem = None;
+        Ok(())
     }
 
     /// Takes note that the program has ended. No more snapshots can be taken; one that is being taken goes on, and fails if the program had not told
@@ -278,9 +449,17 @@ impl MemorySession {
                 let snapshot = self.snapshots.iter_mut().find(|snapshot| snapshot.work.as_ref().is_some_and(|work| work.number() == number));
                 match snapshot {
                     Some(snapshot) => take_snapshot_news(snapshot, news),
-                    None => drop_in_background(news),
+                    None => {
+                        // It was canceled or deleted while its file was finished.
+                        if let SnapshotNews::Ended(SnapshotEnd::Stored { file, .. }) = &news {
+                            file.delete_when_unused();
+                        }
+                        drop_in_background(news);
+                    }
                 }
             }
+            NewsKind::Collected(outcome) => (self.is_collecting, self.request_problem) = (false, outcome.err()),
+            NewsKind::EndAsked(outcome) => self.request_problem = outcome.err(),
             NewsKind::Compared(number, result) => {
                 if let Some(comparison) = self.comparison.as_mut().filter(|comparison| comparison.number == number) {
                     comparison.state = match result {
@@ -297,7 +476,7 @@ impl MemorySession {
         let slot: WorkSlot = self.core.budget.begin_work().ok_or(MemorySessionError::Busy)?;
         let work = Arc::new(SnapshotWork::beginning_with(self.next_work, stage));
         self.next_work = self.next_work.saturating_add(1);
-        let taker = SnapshotTaker { core: Arc::clone(&self.core), work: Arc::clone(&work), news: self.sender.clone(), slot };
+        let taker = SnapshotTaker { core: Arc::clone(&self.core), work: Arc::clone(&work), news: self.sender.clone(), slot, description: None };
         Ok((work, taker))
     }
 
@@ -313,6 +492,9 @@ impl MemorySession {
         let snapshot = self.snapshots.remove(place);
         if let Some(work) = &snapshot.work {
             work.cancel();
+        }
+        if let Some(file) = &snapshot.file {
+            file.delete_when_unused();
         }
         if self.comparison.as_ref().is_some_and(|comparison| comparison.before == id || comparison.after == id) {
             self.clear_comparison();
@@ -357,6 +539,12 @@ fn take_snapshot_news(snapshot: &mut MemorySnapshot, news: SnapshotNews) {
                     if let Some(heap) = &mut snapshot.heap {
                         heap.add_tree(tree);
                     }
+                    MemorySnapshotState::Complete
+                }
+                (SnapshotEnd::Stored { heap, file }, _) => {
+                    // The user can have changed the name since the work has begun.
+                    file.note_name(&snapshot.name);
+                    (snapshot.heap, snapshot.file) = (Some(heap), Some(file));
                     MemorySnapshotState::Complete
                 }
                 (SnapshotEnd::WithoutRetainedSizes(missing), _) => MemorySnapshotState::WithoutRetainedSizes { missing },

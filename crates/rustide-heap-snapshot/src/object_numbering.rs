@@ -107,25 +107,26 @@ impl ObjectNumbering {
         let mut meter = progress.begin(count.saturating_mul(2).saturating_add(arrived.targets.len()))?;
         let starts = arrived_starts(arrived, &mut meter)?;
         let mut pairs = pairs.into_iter().peekable();
-        let mut references = NumberGroupsBuffer { starts: room_for(count.saturating_add(1))?, members: room_for(most_references)? };
-        references.starts.push(0);
+        let (mut reference_starts, mut members) = (room_for(count.saturating_add(1))?, room_for(most_references)?);
+        reference_starts.push(0);
         for (arrival, number) in self.arrivals.iter().zip(0_u32..) {
             let place = to_place(*arrival);
             let range = starts.get(place).zip(starts.get(place.saturating_add(1))).map(|(start, end)| to_place(*start)..to_place(*end));
             for target in range.and_then(|range| arrived.targets.get(range)).unwrap_or_default() {
                 match self.object_at(*target) {
-                    Some(object) => references.members.push(object.get()),
+                    Some(object) => members.push(object.get()),
                     None => unknown_address_count = unknown_address_count.saturating_add(1),
                 }
                 meter.advance(1)?;
             }
             while let Some((_, value)) = pairs.next_if(|(key, _)| *key == number) {
-                references.members.push(value);
+                members.push(value);
             }
-            references.starts.push(to_number(references.members.len()));
+            reference_starts.push(to_number(members.len()));
             meter.advance(1)?;
         }
         meter.finish();
+        let references = NumberGroupsBuffer { starts: reference_starts.into(), members: members.into() };
         Ok(ResolvedReferences { references, unknown_address_count })
     }
 

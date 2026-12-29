@@ -84,6 +84,7 @@ pub(crate) fn progress_text(progress: &MemorySnapshotProgress) -> String {
         MemorySnapshotStage::CountingTypes => format!("Counting the types{percent}"),
         MemorySnapshotStage::LinkingObjects => format!("Linking the objects{percent}"),
         MemorySnapshotStage::FindingHolders => format!("Working out what holds the objects{percent}"),
+        MemorySnapshotStage::WritingFile => "Writing the snapshot to its file".to_owned(),
     };
     format!("{step}, {} s", progress.elapsed.as_secs())
 }
@@ -175,6 +176,7 @@ const fn stage_name(stage: MemorySnapshotStage) -> &'static str {
         MemorySnapshotStage::CountingTypes => "countingTypes",
         MemorySnapshotStage::LinkingObjects => "linkingObjects",
         MemorySnapshotStage::FindingHolders => "findingHolders",
+        MemorySnapshotStage::WritingFile => "writingFile",
     }
 }
 

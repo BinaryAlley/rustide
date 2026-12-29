@@ -553,6 +553,17 @@ pub struct ThemeColors {
     /// The parts of a ring in the overview of a snapshot, the largest first (MEMPROF-066). The first two also show the used and the pinned memory of a part of
     /// the heap (MEMPROF-068).
     pub memory_profiler_chart: [ThemeColor; 5],
+    /// The areas of the memory over the time in the Memory Profiler, from below: large and pinned objects, generation 2, 1 and 0, what was allocated since the
+    /// last collection, and unmanaged memory (MEMPROF-021).
+    pub memory_profiler_areas: [ThemeColor; 6],
+    /// The line over the sum of these areas, and the line that says where the present is.
+    pub memory_profiler_sum: ThemeColor,
+    /// The marks of the garbage collections below these areas.
+    pub memory_profiler_collection: ThemeColor,
+    /// The colors that the snapshots of a session have in turn (MEMPROF-019).
+    pub memory_profiler_snapshots: [ThemeColor; 8],
+    /// In the comparison of two snapshots what survived, what is new and what is dead (MEMPROF-046).
+    pub memory_profiler_survival: [ThemeColor; 3],
     /// The rest of a ring, and the free memory of a part of the heap.
     pub memory_profiler_chart_rest: ThemeColor,
     /// The text of a control whose command is not implemented yet: a menu row's label, shortcut and submenu arrow, or

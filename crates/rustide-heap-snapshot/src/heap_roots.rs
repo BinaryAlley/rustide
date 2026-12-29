@@ -33,6 +33,11 @@ impl HeapRoots {
         Ok(Self { roots, held_objects, held_bits })
     }
 
+    /// Returns the roots in the order of the objects that they hold, and then of their kinds.
+    pub fn as_slice(&self) -> &[HeapRoot] {
+        &self.roots
+    }
+
     /// Returns the objects that roots hold, in order, each once.
     pub fn held_objects(&self) -> &[u32] {
         &self.held_objects

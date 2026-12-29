@@ -12,8 +12,8 @@ use rustide_user_interface::{
     ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockSide, DockingService, FileAccess,
     ListRows as _, MenuPopup, MenuPopupEvent, OutputService, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, SplitAxis, StateRegistry, TextField,
     TextFieldEvent, ToolWindowEntry, ToolWindowId, ViewSplit, ViewSplitBorder, ViewSplitLayout, ViewSplitStyle, dialog_text_field_style, follow_column_setting,
-    icon, menu_rows_state, register_tool_window, share_argument, share_number, to_color, to_pixels, tool_window, tool_window_tabs, tool_window_tabs_state,
-    tool_window_toolbar, toolbar_state,
+    icon, menu_rows_state, number_of, register_tool_window, share_argument, share_number, to_color, to_pixels, tool_window, tool_window_tabs,
+    tool_window_tabs_state, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -24,7 +24,6 @@ use crate::{
     event_column::COLUMNS_SETTING,
     event_list::event_list_content,
     event_rows::{EventRowKey, EventRows},
-    numbers::from_count,
     open_menu::OpenMenu,
     session_follower::{Measuring, SessionFollower},
     summary::{render_summary, summary_state},
@@ -292,7 +291,7 @@ impl DiagnosticToolsWindow {
     /// Returns the line above the list of events when old ones were left out (DIAGTOOLS-076).
     fn left_out_text(&self, app: &App) -> Option<String> {
         let count = self.tools.read(app).events().left_out();
-        (count > 0).then(|| format!("{} older events were left out.", grouped(from_count(count))))
+        (count > 0).then(|| format!("{} older events were left out.", grouped(number_of(count))))
     }
 
     /// Returns what a person sees of the window (DIAGTOOLS-121).

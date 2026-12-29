@@ -48,7 +48,7 @@ impl HeapGraph {
             members.extend_from_slice(targets);
             starts.push(u32::try_from(members.len()).unwrap_or(u32::MAX));
         }
-        NumberGroupsBuffer { starts, members }
+        NumberGroupsBuffer { starts: starts.into(), members: members.into() }
     }
 
     /// Returns the roots, each a static field.

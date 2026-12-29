@@ -132,6 +132,7 @@ const WITHHELD_WHOLE: &[&str] = &[
     "debug.watch-2",
     "debug.watch-3",
     "debug.watch-4",
+    "memory-profiler.graph",
     "memory-profiler.rows",
 ];
 

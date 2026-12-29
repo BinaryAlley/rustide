@@ -9,6 +9,7 @@ use crate::{
     profiled_session::{ProfiledSession, sentence},
     profiler_view::ProfilerView,
     program_list::ProgramList,
+    shown_examples::ShownExamples,
     shown_object::ShownObject,
     shown_overview::ShownOverview,
     shown_table::ShownTable,
@@ -130,7 +131,7 @@ impl MemoryAnalysis {
                 "view": block.view.name(),
                 "isPresent": present == Some(id),
                 // The blocks are numbered in the order in which they were opened.
-                "isBelowPresent": present.is_some_and(|other| id > other),
+                "isBelowPresent": present.is_none_or(|other| id > other),
             })
         });
         blocks.collect()
@@ -174,6 +175,7 @@ impl MemoryAnalysis {
             "trail": self.trail_state(),
             "canGoBack": self.session.is_some() && self.trail.can_move(TrailDirection::Back),
             "canGoForward": self.session.is_some() && self.trail.can_move(TrailDirection::Forward),
+            "isPageShown": self.is_page_shown(),
             "view": self.view().map(ProfilerView::name),
             "subject": self.subject_state(),
             "line": self.line(),
@@ -182,9 +184,18 @@ impl MemoryAnalysis {
             "menu": self.menu.map(TableMenu::name),
             "overview": self.overview().map(ShownOverview::state),
             "path": self.path_place().map(|(place, count)| json!({ "place": place, "count": count })),
+            "chart": self.chart_state(),
+            "examples": self.examples().map(ShownExamples::state),
+            "viewShare": self.shown_share().map(share_number),
             "table": self.table().map(ShownTable::state),
             "holding": self.shown_object().map(ShownObject::state),
         })
+    }
+
+    /// Returns the left side's part of the width of a view with two sides.
+    fn shown_share(&self) -> Option<f32> {
+        let Some(ProfilerView::Table(kind @ (TableKind::Dominators | TableKind::Similar))) = self.view() else { return None };
+        Some(self.view_share(kind))
     }
 
     /// Returns the present object while What Holds It is in view.
@@ -223,6 +234,16 @@ fn set_line(shown: (ProfilerView, Option<rustide_heap_snapshot::TypeNumber>), bl
         (ProfilerView::Table(TableKind::Generations), _) => {
             let objects = if is_all { format!("the objects of {name}") } else { format!("these objects of {name} ({text})") };
             format!("In which parts of the heap {objects} are. Few are left in generation 0, because the program collects its garbage before a snapshot.")
+        }
+        (ProfilerView::Table(TableKind::Dominators), _) if is_all => {
+            format!("What each object of {name} holds alone. Everything below a row would be freed with it.")
+        }
+        (ProfilerView::Table(TableKind::Dominators), _) => {
+            format!("{text}: what holds these objects of {name} alone. Only these are counted, and only what leads to them is listed.")
+        }
+        (ProfilerView::Table(TableKind::Similar), _) => {
+            let objects = if is_all { format!("The objects of {name}") } else { format!("{text}: these objects of {name}") };
+            format!("{objects} in groups of one type that is held in the same way.")
         }
         _ => format!("What stands out in {name}."),
     }

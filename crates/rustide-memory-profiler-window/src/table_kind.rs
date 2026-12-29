@@ -24,6 +24,10 @@ pub(crate) enum TableKind {
     PathSteps,
     /// All paths to the roots, merged (MEMPROF-083).
     MergedPaths,
+    /// What each object holds alone (MEMPROF-070).
+    Dominators,
+    /// Objects that are held in the same way (MEMPROF-075).
+    Similar,
 }
 
 /// A column of a table.
@@ -43,6 +47,8 @@ pub(crate) enum TableColumn {
     Bytes,
     /// How many bytes they retain.
     RetainedBytes,
+    /// How many objects they retain.
+    RetainedObjects,
     /// How many objects the older snapshot has.
     ObjectsBefore,
     /// How many objects the newer one has.
@@ -75,7 +81,7 @@ pub(crate) enum TableColumn {
 
 impl TableKind {
     /// Every kind.
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Programs,
         Self::Types,
         Self::Objects,
@@ -85,6 +91,8 @@ impl TableKind {
         Self::ReferredToBy,
         Self::PathSteps,
         Self::MergedPaths,
+        Self::Dominators,
+        Self::Similar,
     ];
 
     /// Returns what the state calls it.
@@ -99,6 +107,8 @@ impl TableKind {
             Self::ReferredToBy => "referred-to-by",
             Self::PathSteps => "paths",
             Self::MergedPaths => "merged-paths",
+            Self::Dominators => "dominators",
+            Self::Similar => "similar-retention",
         }
     }
 
@@ -131,6 +141,8 @@ impl TableKind {
             }
             Self::PathSteps => &[TableColumn::Name, TableColumn::Field, TableColumn::Address, TableColumn::Bytes],
             Self::MergedPaths => &[TableColumn::Name, TableColumn::Roots, TableColumn::Bytes],
+            Self::Dominators => &[TableColumn::Name, TableColumn::RetainedBytes, TableColumn::RetainedObjects],
+            Self::Similar => &[TableColumn::Name, TableColumn::Objects, TableColumn::Bytes],
         }
     }
 
@@ -148,7 +160,8 @@ impl TableKind {
     pub(crate) const fn first_sorting(self) -> ColumnSorting {
         let (column, direction) = match self {
             Self::Programs | Self::Generations | Self::PathSteps => (TableColumn::Name, SortDirection::Up),
-            Self::Types | Self::Objects | Self::RefersTo | Self::ReferredToBy => (TableColumn::RetainedBytes, SortDirection::Down),
+            Self::Similar => (TableColumn::Bytes, SortDirection::Down),
+            Self::Types | Self::Objects | Self::RefersTo | Self::ReferredToBy | Self::Dominators => (TableColumn::RetainedBytes, SortDirection::Down),
             Self::Comparison => (TableColumn::BytesDifference, SortDirection::Down),
             Self::MergedPaths => (TableColumn::Roots, SortDirection::Down),
         };
@@ -194,6 +207,7 @@ impl TableColumn {
             Self::Objects => "objects",
             Self::Bytes => "bytes",
             Self::RetainedBytes => "retained-bytes",
+            Self::RetainedObjects => "retained-objects",
             Self::ObjectsBefore => "objects-before",
             Self::ObjectsAfter => "objects-after",
             Self::ObjectsDifference => "objects-difference",
@@ -221,6 +235,7 @@ impl TableColumn {
             Self::Objects => "Objects",
             Self::Bytes => "Bytes",
             Self::RetainedBytes => "Retained Bytes",
+            Self::RetainedObjects => "Retained Objects",
             Self::ObjectsBefore => "Objects before",
             Self::ObjectsAfter => "Objects after",
             Self::ObjectsDifference => "Objects difference",

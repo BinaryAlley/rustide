@@ -73,7 +73,7 @@ impl TypeGroups {
     pub(crate) fn work_out(heap: &KeptHeap, set: &HeapSet, figures: &SetFigures, progress: &AnalysisProgress) -> Result<Self, MemoryQueryError> {
         let mut known = Self::default();
         let mut numbers: BTreeMap<String, u32> = BTreeMap::new();
-        let mut around = NumberGroupsBuffer { starts: vec![0], members: Vec::new() };
+        let (mut starts, mut members) = (vec![0], Vec::new());
         for (total, number) in figures.totals().iter().zip(0_u32..) {
             if total.object_count > 0 {
                 let namespace = TypeText::of(heap, TypeNumber::new(number)).namespace;
@@ -88,12 +88,13 @@ impl TypeGroups {
                         object_count: own.total.object_count.saturating_add(total.object_count),
                         bytes: own.total.bytes.saturating_add(total.bytes),
                     };
-                    around.members.push(place);
+                    members.push(place);
                     present = own.parent;
                 }
             }
-            around.starts.push(to_number(around.members.len()));
+            starts.push(to_number(members.len()));
         }
+        let around = NumberGroupsBuffer { starts: starts.into(), members: members.into() };
         known.retained = heap.retained_by_type_groups(set, &around, known.groups.len(), progress)?;
         Ok(known)
     }

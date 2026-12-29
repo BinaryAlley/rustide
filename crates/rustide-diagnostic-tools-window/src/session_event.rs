@@ -1,9 +1,10 @@
 //! The [`SessionEvent`] type: an event of the session, as the tab Events lists it (DIAGTOOLS-070 to DIAGTOOLS-073).
 
+use rustide_user_interface::SessionTime;
+
 use crate::{
     event_column::EventColumn,
     pause::{EventPlace, PauseKind},
-    session_time::SessionTime,
     time_text::{list_duration, list_time},
 };
 

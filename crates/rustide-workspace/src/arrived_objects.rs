@@ -1,5 +1,7 @@
 //! The [`ArrivedObjects`] and [`CountedObjects`] types.
 
+use std::sync::Arc;
+
 use rustide_heap_snapshot::{
     AnalysisProgress, HeapGeneration, HeapObjectsBuffer, HeapSnapshotError, HeapStretch, HeapStretches, NumberGroupsBuffer, ObjectNumbering, ObjectSizesBuffer,
     TypeTotal, push_into, room_for,
@@ -117,8 +119,16 @@ impl ArrivedObjects {
         let by_type = NumberGroupsBuffer::by_key(objects.types(), type_count, progress)?;
         let (types, numbers_of_types) = self.types.into_parts();
         let total = TypeTotal::sum(&totals);
-        let objects =
-            KeptObjects { objects, types, totals, total, by_type, heap_bytes: self.heap_bytes, stretches: HeapStretches::new(self.stretches), reservation };
+        let objects = KeptObjects {
+            objects,
+            types,
+            totals,
+            total,
+            by_type,
+            heap_bytes: self.heap_bytes,
+            stretches: HeapStretches::new(self.stretches),
+            reservation: Arc::new(reservation),
+        };
         Ok(CountedObjects { objects, numbering, reference_counts: self.reference_counts, type_numbers: numbers_of_types })
     }
 

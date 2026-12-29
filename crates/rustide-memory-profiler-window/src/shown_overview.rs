@@ -71,7 +71,7 @@ impl RingPart {
         if self.object_count == 1 {
             return self.name.name.clone();
         }
-        format!("{} \u{D7} {}", self.name.name, rustide_user_interface::group_digits(&self.object_count.to_string()))
+        self.name.clone().with_count(usize::try_from(self.object_count).unwrap_or(usize::MAX)).name
     }
 
     /// Returns it as state.

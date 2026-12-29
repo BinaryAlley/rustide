@@ -3,12 +3,12 @@
 use std::{mem, sync::Arc};
 
 use rustide_heap_snapshot::{
-    AnalysisProgress, DirectDominator, GenerationFill, HeapGeneration, HeapSnapshotError, NumberGroupsBuffer, ObjectBits, ObjectColumn, ObjectNumber,
-    ObjectSet, RootKind, RootPaths, SortDirection, TypeNumber, TypeTotal,
+    AnalysisProgress, DirectDominator, DominatorBranch, GenerationFill, HeapGeneration, HeapSnapshotError, NumberGroupsBuffer, ObjectBits, ObjectColumn,
+    ObjectNumber, ObjectSet, RootKind, RootPaths, SortDirection, TypeNumber, TypeTotal,
 };
 
 use crate::{
-    KeptHeap, MemoryQueryError, ObjectListColumn,
+    DominatorGroups, KeptHeap, MemoryQueryError, ObjectListColumn, SimilarRetention,
     background_drop::drop_in_background,
     kept_heap::{KeptLinks, KeptTree},
 };
@@ -50,6 +50,10 @@ pub enum WantedSet {
     WaitingForFinalizer,
     /// What a pinning handle or a pinned local variable keeps at its address (MEMPROF-068).
     Pinned,
+    /// The objects that a row of the dominators puts together (MEMPROF-070).
+    InBranch(DominatorGroups, Arc<DominatorBranch>),
+    /// The objects of the group at this place of the similar ones (MEMPROF-075).
+    HeldAlike(SimilarRetention, usize),
 }
 
 /// A set that was worked out, with how large it is.
@@ -137,7 +141,7 @@ impl SetFigures {
 /// The sets of a heap. All of this goes through many objects, so that it belongs on a background thread.
 impl KeptHeap {
     /// Returns the objects of `set`.
-    fn members<'heap>(&'heap self, set: &'heap HeapSet) -> Result<ObjectSet<'heap>, MemoryQueryError> {
+    pub(crate) fn members<'heap>(&'heap self, set: &'heap HeapSet) -> Result<ObjectSet<'heap>, MemoryQueryError> {
         Ok(match &set.0 {
             Members::All => ObjectSet::every(self.objects.objects.types().len()),
             Members::OfType(number) => ObjectSet::from_range(self.objects.by_type.as_groups().members_of(number.get())),
@@ -155,7 +159,7 @@ impl KeptHeap {
     }
 
     /// Returns what refers to the objects.
-    fn known_links(&self) -> Result<&KeptLinks, MemoryQueryError> {
+    pub(crate) fn known_links(&self) -> Result<&KeptLinks, MemoryQueryError> {
         self.links.as_deref().ok_or(MemoryQueryError::NotReady)
     }
 
@@ -189,6 +193,14 @@ impl KeptHeap {
                 HeapSet::listed(tree.held_only_by(RootKind::Finalizer, &links.references.as_groups(), &links.roots, progress)?)
             }
             WantedSet::Pinned => HeapSet::listed(self.known_links()?.pinned.clone()),
+            WantedSet::InBranch(groups, branch) => {
+                let members = groups.members_of(branch)?;
+                HeapSet::listed(ObjectSet::of_chosen(self.objects.objects.types().len(), members.into_iter().map(Ok))?)
+            }
+            WantedSet::HeldAlike(similar, place) => {
+                let members = similar.members_of(*place).iter().map(|object| Ok(ObjectNumber::new(*object)));
+                HeapSet::listed(ObjectSet::of_chosen(self.objects.objects.types().len(), members)?)
+            }
         };
         let members = self.members(&set)?;
         let mut bytes = 0_u64;

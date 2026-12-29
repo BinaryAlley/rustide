@@ -86,6 +86,14 @@ impl ShownObject {
         Self { heap, object, holding: Holding::Waiting, selected: HoldingSpot::Object(HoldingBox::SUBJECT), opened_counts: BTreeMap::new() }
     }
 
+    /// Creates the view of `object` in `heap` with `path`, the shortest one from it to a root, as the only way (MEMPROF-075).
+    pub(crate) fn with_path(heap: KeptHeap, object: ObjectNumber, path: Vec<ObjectNumber>) -> Self {
+        let is_held = path.last().and_then(|last| heap.roots_of(*last)).is_some_and(|roots| !roots.is_empty());
+        // A way without objects leads from the end of the shared stretch to its root.
+        let ways = if is_held { vec![Vec::new()] } else { Vec::new() };
+        Self { holding: Holding::Found(HoldingPaths { shared: path, ways, has_more: false }), ..Self::new(heap, object) }
+    }
+
     /// Returns the object.
     pub(crate) const fn object(&self) -> ObjectNumber {
         self.object

@@ -1,10 +1,10 @@
 //! The [`OverviewView`] type.
 
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::TAU;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder,
-    Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, point, relative,
+    Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, point, px, relative,
 };
 use rustide_commands::CommandArguments;
 use rustide_heap_snapshot::{GenerationFill, ObjectNumber};
@@ -16,15 +16,13 @@ use crate::{
     memory_analysis::MemoryAnalysis,
     numbers::share_of,
     profiler_commands::run_later,
+    ring_shape::ring_corners,
     shown_overview::{FillPiece, OverviewFigures, RingPart, ShownOverview, WaitingObjects, bar_pieces},
     snapshot_commands::{OPEN_OBJECT, OPEN_TYPE},
     table_rows::{RowKey, generation_name},
     type_text::TypeText,
     view_commands::{MISSING_FINDINGS, OPEN_PINNED_OBJECTS, OPEN_WAITING_FOR_FINALIZER, SHOW_DOMINATORS, SHOW_GENERATIONS},
 };
-
-/// How many straight lines stand for a whole circle.
-const CIRCLE_STEPS: u16 = 180;
 
 /// What stands in place of what needs the references, while they are not worked out (MEMPROF-034).
 const WAITING: &str = "This is shown as soon as the retained sizes of the snapshot are worked out.";
@@ -65,17 +63,11 @@ fn bytes_text(bytes: u64) -> String {
     format!("{} bytes", group_digits(&bytes.to_string()))
 }
 
-/// Returns the corners of the part of a ring in `bounds` from the share `start` of the circle on up to `end`, a quarter of a turn before the right and on
-/// clockwise. The ring is `thickness` thick.
+/// Returns the corners of the part of a ring in `bounds` from the share `start` of the circle on up to `end`. The ring is `thickness` thick.
 fn arc_corners(bounds: Bounds<Pixels>, (start, end): (f32, f32), thickness: Pixels) -> Vec<Point<Pixels>> {
     let (center, outer) = (bounds.center(), bounds.size.width.min(bounds.size.height) / 2.0);
-    let corner = |share: f32, radius: Pixels| {
-        let angle = share.mul_add(TAU, -FRAC_PI_2);
-        point(center.x + radius * angle.cos(), center.y + radius * angle.sin())
-    };
-    let step = (end - start) / f32::from(CIRCLE_STEPS);
-    let shares = || (0..=CIRCLE_STEPS).map(|place| step.mul_add(f32::from(place), start));
-    shares().map(|share| corner(share, outer)).chain(shares().rev().map(|share| corner(share, outer - thickness))).collect()
+    let corners = ring_corners((f32::from(center.x), f32::from(center.y)), (f32::from(outer - thickness), f32::from(outer)), (start, end));
+    corners.into_iter().map(|(x, y)| point(px(x), px(y))).collect()
 }
 
 /// Returns the drawing of a ring whose parts have the shares and colors `parts`, the first one at the top.
@@ -114,8 +106,8 @@ fn render_part(ring: &Ring<'_>, part: &RingPart, color: ThemeColor, theme: &Them
     let link = if ring.ending == "types" {
         command_link(OPEN_TYPE, &ending, &part.name.name, CommandArguments::default().with("row", row), theme, app)
     } else {
-        // It leads to the group among the dominators, whose view is not built yet.
-        command_link(SHOW_DOMINATORS, &ending, &part.group_text(), CommandArguments::default(), theme, app)
+        // It leads to the group among the dominators.
+        command_link(SHOW_DOMINATORS, &ending, &part.group_text(), CommandArguments::default().with("row", row), theme, app)
     };
     let gap = to_pixels(theme.metrics.list_cell_inset);
     let name = div().flex_1().min_w_0().flex().child(link);

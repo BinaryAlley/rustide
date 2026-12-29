@@ -38,7 +38,8 @@ fn runtime_failure(events: &[ProcessDiagnosticsEvent]) -> Option<&ProcessDiagnos
         ProcessDiagnosticsEvent::SourceFailed { .. }
         | ProcessDiagnosticsEvent::UsageMeasured(_)
         | ProcessDiagnosticsEvent::GarbageCollected(_)
-        | ProcessDiagnosticsEvent::ExceptionThrown(_) => None,
+        | ProcessDiagnosticsEvent::ExceptionThrown(_)
+        | ProcessDiagnosticsEvent::HeapTold { .. } => None,
     })
 }
 

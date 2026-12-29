@@ -1,0 +1,117 @@
+//! The [`SessionPage`] type.
+
+use gpui::{
+    AppContext as _, Context, Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+};
+use rustide_commands::CommandArguments;
+use rustide_theme::Theme;
+use rustide_user_interface::{ActiveTheme, check_box, minutes_text, to_color, to_pixels};
+
+use crate::{
+    command_link::command_link,
+    graph_area::{GraphArea, stretch_arguments},
+    graph_commands::{FOLLOW_GRAPH, SHOW_STRETCH, SHOW_WHOLE_TIME, TOGGLE_UNMANAGED_MEMORY},
+    memory_analysis::MemoryAnalysis,
+    memory_graph::MemoryGraph,
+    profiler_commands::run_later,
+    snapshot_comparison::render_comparison,
+    snapshot_list::SnapshotList,
+};
+
+/// How many findings the line above the graph has. They are the latest.
+const SHOWN_FINDINGS: usize = 3;
+
+/// The page of a session, with which the document begins and to which the first block of the trail leads back: the graph of the memory, the snapshots and
+/// their comparison (MEMPROF-017). What it shows belongs to the [`MemoryAnalysis`].
+pub(crate) struct SessionPage {
+    /// What the document shows.
+    analysis: Entity<MemoryAnalysis>,
+    /// The memory over the time.
+    graph: Entity<GraphArea>,
+    /// The tiles of the snapshots.
+    snapshots: Entity<SnapshotList>,
+    /// The subscription that draws the page again when the analysis changes.
+    _observation: Subscription,
+}
+
+impl SessionPage {
+    /// Creates the page of the session of `analysis`.
+    pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Self {
+        let observation = context.observe(analysis, |_, _, observer_context| observer_context.notify());
+        let graph = context.new(|graph_context| GraphArea::new(analysis, graph_context));
+        let snapshots = context.new(|list_context| SnapshotList::new(analysis, list_context));
+        Self { analysis: analysis.clone(), graph, snapshots, _observation: observation }
+    }
+
+    /// Selects a tile because the page gets the keyboard, unless one is selected (MEMPROF-049).
+    pub(crate) fn select_any(&self, context: &mut Context<'_, Self>) {
+        self.snapshots.update(context, |list, list_context| list.select_any(list_context));
+    }
+
+    /// Returns the line with what was found, each a link to its stretch (MEMPROF-027), and with Follow and Show Whole Time (MEMPROF-018).
+    fn render_findings(graph: &MemoryGraph, theme: &Theme, context: &Context<'_, Self>) -> Div {
+        let gap = to_pixels(theme.metrics.list_cell_inset);
+        let found = graph.timeline().findings().found();
+        let hidden = found.len().saturating_sub(SHOWN_FINDINGS);
+        let links = found.iter().enumerate().skip(hidden).map(|(place, finding)| {
+            let text = format!("{} ({})", finding.kind.text(), minutes_text(finding.span.start().whole_milliseconds()));
+            command_link(SHOW_STRETCH, &format!("finding-{place}"), &text, stretch_arguments(finding.span), theme, context)
+        });
+        let more = (hidden > 0).then(|| div().flex_none().text_color(to_color(theme.colors.text_secondary)).child(format!("{hidden} earlier")));
+        let row = div().debug_selector(|| "memory-profiler-findings".to_owned()).flex_none().flex().gap(gap).px(gap);
+        let link = |command, text| command_link(command, "link", text, CommandArguments::default(), theme, context);
+        let follow = (graph.is_running() && !graph.view().is_following()).then(|| link(FOLLOW_GRAPH, "Follow"));
+        let whole = (!graph.view().is_whole()).then(|| link(SHOW_WHOLE_TIME, "Show Whole Time"));
+        row.child(div().flex_1().min_w_0().flex().gap(gap).children(more).children(links)).children(follow).children(whole)
+    }
+
+    /// Returns the heading of the snapshots with the box for what is not managed, while there is a graph (MEMPROF-022).
+    fn render_heading(graph: Option<&MemoryGraph>, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
+        let metrics = &theme.metrics;
+        let gap = to_pixels(metrics.list_cell_inset);
+        let choice = graph.map(|shown| {
+            let group = SharedString::new_static("memory-profiler-unmanaged");
+            let mark = check_box(shown.shows_unmanaged(), group.clone(), (metrics.check_box_width, metrics.check_box_height), window, context);
+            let toggled = div().id(group.clone()).group(group).debug_selector(|| "memory-profiler-unmanaged".to_owned()).flex().items_center().gap(gap);
+            toggled
+                .on_click(|_, _, click_app| run_later(TOGGLE_UNMANAGED_MEMORY, CommandArguments::default(), click_app))
+                .child(mark)
+                .child("Show Unmanaged Memory")
+        });
+        let title = div().flex_1().min_w_0().font_weight(FontWeight::BOLD).child("Memory Snapshots");
+        let row = div().flex_none().flex().items_center().p(gap).border_t_1().border_color(to_color(theme.colors.pane_border));
+        row.child(title).children(choice)
+    }
+}
+
+impl Focusable for SessionPage {
+    fn focus_handle(&self, app: &gpui::App) -> FocusHandle {
+        self.snapshots.focus_handle(app)
+    }
+}
+
+impl Render for SessionPage {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        let theme = ActiveTheme::of(context);
+        let analysis = self.analysis.read(context);
+        let gap = to_pixels(theme.metrics.list_cell_inset);
+        let secondary = to_color(theme.colors.text_secondary);
+        let messages = [analysis.request_problem(), analysis.graph_message()].into_iter().flatten();
+        let messages = messages.map(|text| div().debug_selector(|| "memory-profiler-message".to_owned()).flex_none().px(gap).text_color(secondary).child(text));
+        let graph = analysis.graph().ok();
+        let findings = graph.map(|shown| Self::render_findings(shown, &theme, context));
+        let area = graph.map(|_| div().flex_none().child(self.graph.clone()));
+        div()
+            .debug_selector(|| "memory-profiler-page".to_owned())
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(messages)
+            .children(findings)
+            .children(area)
+            .child(Self::render_heading(graph, &theme, window, context))
+            .child(div().flex_1().min_h_0().child(self.snapshots.clone()))
+            .child(render_comparison(analysis, &theme, context))
+    }
+}

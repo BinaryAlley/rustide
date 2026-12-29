@@ -47,6 +47,15 @@ impl ProcessDiagnostics {
         })
     }
 
+    /// Starts to collect as [`Self::start`] does, but only the memory: how much the process uses, its garbage collections, and what the runtime tells of its
+    /// heap (MEMPROF-023).
+    pub fn start_for_memory(process_id: u32, clock: &SessionClock) -> (Self, ProcessDiagnosticsEvents) {
+        Self::start_with(clock, CollectionLimits::default(), &[RuntimeTopic::Memory], move || {
+            let process = RunningProcess::find(process_id)?;
+            Some(Arc::new(process))
+        })
+    }
+
     /// Starts to collect the numbers of the process that `find` returns, which is called on a thread of the collection, within `limits`. Its runtime is asked
     /// for `topics`.
     pub(crate) fn start_with(

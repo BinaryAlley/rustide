@@ -2,12 +2,9 @@
 
 use std::collections::VecDeque;
 
-use crate::{
-    pause::{EventPlace, PauseKind},
-    session_time::SessionTime,
-    time_span::TimeSpan,
-    time_view::TimeView,
-};
+use rustide_user_interface::{SessionTime, TimeSpan, TimeView};
+
+use crate::pause::{EventPlace, PauseKind};
 
 /// A stretch that the program ran.
 #[derive(Debug, Clone, PartialEq)]

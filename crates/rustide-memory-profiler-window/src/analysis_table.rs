@@ -39,7 +39,7 @@ impl MemoryAnalysis {
     /// # Errors
     ///
     /// Returns that there is none, or what `change` does.
-    fn change_table(&mut self, change: impl FnOnce(&mut ShownTable) -> Result<(), String>, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn change_table(&mut self, change: impl FnOnce(&mut ShownTable) -> Result<(), String>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let id = self.trail.present_id().ok_or(NO_TABLE)?;
         let kind = self.table().ok_or(NO_TABLE)?.kind();
         let table = self.trail.present_mut().and_then(|block| block.tables.get_mut(&kind)).ok_or(NO_TABLE)?;
@@ -130,10 +130,18 @@ impl MemoryAnalysis {
     pub(crate) fn select_row(&mut self, row: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         if let Ok(object) = self.object_in_view() {
             object.select(row)?;
+        } else if let Some((path, name)) = self.example_mut(row) {
+            path.select(name)?;
         } else {
             let key = RowKey::from_text(row).ok_or_else(|| format!("The table has no row {row}."))?;
+            if let Some(number) = self.hidden_dominator(key) {
+                return self.reveal_dominator(number, context);
+            }
             let kind = self.table().ok_or(NO_TABLE)?.kind();
             self.trail.present_mut().and_then(|block| block.tables.get_mut(&kind)).ok_or(NO_TABLE)?.select(key, context)?;
+            if let Some(id) = self.trail.present_id() {
+                self.follow_group(id, context);
+            }
         }
         context.notify();
         Ok(())
@@ -180,6 +188,7 @@ impl MemoryAnalysis {
                     Ok(None) => {}
                     Err(error) => arranged.fail(&error, this.last_revision, rows_context),
                 }
+                this.follow_group(id, rows_context);
                 rows_context.notify();
             });
             if is_open.is_err() {

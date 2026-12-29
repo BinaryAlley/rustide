@@ -335,7 +335,7 @@ fn start_when_times_are_impossible_should_tell_only_times_of_the_session() {
             let read = DrivenEvents::new(waiting).until(|event| match event {
                 ProcessDiagnosticsEvent::ExceptionThrown(thrown) => thrown.message == last,
                 ProcessDiagnosticsEvent::SourceFailed { .. } => true,
-                ProcessDiagnosticsEvent::UsageMeasured(_) | ProcessDiagnosticsEvent::GarbageCollected(_) => false,
+                ProcessDiagnosticsEvent::UsageMeasured(_) | ProcessDiagnosticsEvent::GarbageCollected(_) | ProcessDiagnosticsEvent::HeapTold { .. } => false,
             });
             let now = clock.session_time();
             let case = format!("a clock from {sync_ticks} with {frequency} ticks a second, {ticks:?}");

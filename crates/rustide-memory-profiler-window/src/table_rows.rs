@@ -8,6 +8,7 @@ use rustide_workspace::{KeptHeap, SetFigures};
 use serde_json::{Map, Value, json};
 
 use crate::{
+    dominator_rows::DominatorRows,
     numbers::to_place,
     reference_tree::{NodeKind, ReferenceTree},
     root_text::RootText,
@@ -42,6 +43,8 @@ pub(crate) enum RowKey {
     Node(u32),
     /// The object at this place of a path, or the root behind the last one.
     Step(u32),
+    /// The group of similar objects with this number.
+    Similar(u32),
 }
 
 /// What a cell says.
@@ -92,6 +95,7 @@ impl RowKey {
             Self::Generation(number) => format!("generation-{number}"),
             Self::Node(number) => format!("node-{number}"),
             Self::Step(number) => format!("step-{number}"),
+            Self::Similar(number) => format!("similar-{number}"),
         }
     }
 
@@ -111,6 +115,7 @@ impl RowKey {
             "generation" => Some(Self::Generation(number)),
             "node" => Some(Self::Node(number)),
             "step" => Some(Self::Step(number)),
+            "similar" => Some(Self::Similar(number)),
             _ => None,
         }
     }
@@ -176,7 +181,7 @@ impl TableContent {
             Self::Programs(_) => in_text(TableColumn::Name).or_else(|| in_text(TableColumn::Process)),
             Self::Objects(..) | Self::References(..) | Self::Path(_) => in_name().or_else(|| in_text(TableColumn::Address)),
             Self::Generations(_) => in_text(TableColumn::Name),
-            Self::Types(_) | Self::Comparison { .. } => in_name().or_else(|| {
+            Self::Types(_) | Self::Comparison { .. } | Self::Dominators(_) | Self::Similar(_) => in_name().or_else(|| {
                 let CellValue::Type(text) = self.value(key, TableColumn::Name) else { return None };
                 let behind = text.namespace_start();
                 let parts = filter.text.find(&text.namespace)?;
@@ -224,6 +229,15 @@ impl TableContent {
             (Self::Generations(list), RowKey::Generation(number)) => generation_value(list, number, column),
             (Self::References(tree, _), RowKey::Node(number)) => node_value(tree, number, column),
             (Self::Path(path), RowKey::Step(number)) => step_value(path, number, column),
+            (Self::Dominators(rows), RowKey::Node(number)) => dominator_value(rows, number, column),
+            (Self::Similar(list), RowKey::Similar(number)) => {
+                let group = list.groups().get(to_place(number));
+                if column == TableColumn::Name {
+                    CellValue::Type(list.type_text(number))
+                } else {
+                    total_value(group.map(|known| known.total).unwrap_or_default(), None, column)
+                }
+            }
             _ => CellValue::Text(String::new()),
         }
     }
@@ -237,6 +251,7 @@ impl TableContent {
                 NodeKind::Group(..) | NodeKind::Root(_) | NodeKind::Cut(_) => None,
             },
             (Self::Path(path), RowKey::Step(number)) => numbered(&path.steps, number).copied(),
+            (Self::Dominators(rows), RowKey::Node(number)) => rows.groups()?.only_member(rows.branch(number)?),
             _ => None,
         }
     }
@@ -380,7 +395,8 @@ impl ListRows for TableRows {
             | RowKey::Group(number)
             | RowKey::Generation(number)
             | RowKey::Node(number)
-            | RowKey::Step(number) => number,
+            | RowKey::Step(number)
+            | RowKey::Similar(number) => number,
         };
         let place = self.order.place_of(key, number)?;
         let is_same = self.order.tree().is_some() || self.content.key(number) == key;
@@ -481,6 +497,17 @@ fn step_value(path: &PathSteps, number: u32, column: TableColumn) -> CellValue {
     let roots = path.steps.last().and_then(|object| path.heap.roots_of(*object)).unwrap_or_default();
     let shown = roots.first().filter(|_| column == TableColumn::Name).map(|root| RootText::of(&path.heap, root, roots.len().saturating_sub(1)).shown());
     CellValue::Text(shown.unwrap_or_default())
+}
+
+/// Returns what the row `number` of the dominators in `rows` says in `column`.
+fn dominator_value(rows: &DominatorRows, number: u32, column: TableColumn) -> CellValue {
+    if column == TableColumn::RetainedBytes {
+        CellValue::Number(Some(rows.total(number).bytes))
+    } else if column == TableColumn::RetainedObjects {
+        CellValue::Number(Some(rows.total(number).object_count))
+    } else {
+        rows.type_text(number).map_or_else(|| CellValue::Text(rows.text(number)), CellValue::Type)
+    }
 }
 
 /// Returns what a row with `total` and the retained size `retained` says in `column`.

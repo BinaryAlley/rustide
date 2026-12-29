@@ -1,8 +1,6 @@
 //! How session times and durations are written, which differs from place to place as observed.
 
-use rustide_user_interface::group_digits;
-
-use crate::{session_time::SessionTime, time_span::TimeSpan};
+use rustide_user_interface::{SessionTime, TimeSpan, group_digits, minutes_text};
 
 /// The milliseconds of a second.
 const SECOND: u64 = 1_000;
@@ -16,23 +14,10 @@ pub(crate) fn session_text(now: SessionTime, selection: Option<TimeSpan>) -> Str
     let length = match milliseconds / SECOND {
         1 => "1 second".to_owned(),
         seconds if milliseconds < MINUTE => format!("{seconds} seconds"),
-        _ => format!("{} minutes", minutes(milliseconds)),
+        _ => format!("{} minutes", minutes_text(milliseconds)),
     };
     let selected = selection.map_or_else(String::new, |stretch| format!(" ({} selected)", selected_length(stretch)));
     format!("Diagnostics session: {length}{selected}")
-}
-
-/// Returns what stands beside a line of the ruler at `time`, when the labels are `distance` milliseconds apart (DIAGTOOLS-023).
-pub(crate) fn ruler_label(time: SessionTime, distance: f64) -> String {
-    // The unit of the last digit that a label needs, in milliseconds.
-    let units = [(1_000.0, SECOND), (100.0, 100), (10.0, 10)];
-    let unit = units.into_iter().find(|(least, _)| distance >= *least).map_or(1, |(_, unit)| unit);
-    let rounded = (time.whole_milliseconds().saturating_add(unit / 2) / unit).saturating_mul(unit);
-    let fraction = match unit {
-        SECOND => String::new(),
-        _ => format!(".{:03}", rounded % SECOND).trim_end_matches('0').trim_end_matches('.').to_owned(),
-    };
-    if rounded < MINUTE { format!("{}{fraction}s", rounded / SECOND) } else { format!("{}{fraction}min", minutes(rounded)) }
 }
 
 /// Returns `time` as the tab Events writes it (DIAGTOOLS-070).
@@ -71,13 +56,8 @@ fn selected_length(stretch: TimeSpan) -> String {
     match length.whole_milliseconds() {
         milliseconds if milliseconds < SECOND => format!("{milliseconds} ms"),
         milliseconds if milliseconds < MINUTE => format!("{:.3} s", seconds(length)),
-        milliseconds => format!("{} min", minutes(milliseconds)),
+        milliseconds => format!("{} min", minutes_text(milliseconds)),
     }
-}
-
-/// Returns the whole minutes and seconds of `milliseconds`, such as `1:05`.
-fn minutes(milliseconds: u64) -> String {
-    format!("{}:{:02}", milliseconds / MINUTE, milliseconds % MINUTE / SECOND)
 }
 
 /// Returns how many seconds `time` is after the beginning.

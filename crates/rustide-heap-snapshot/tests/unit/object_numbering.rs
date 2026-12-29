@@ -54,7 +54,7 @@ fn references_when_an_address_is_no_object_should_leave_it_out_and_count_it() {
     let resolved = numbering.references(&arrived, &progress).expect("the counts fit to the targets");
 
     // Assert
-    assert_eq!(resolved.references, NumberGroupsBuffer { starts: vec![0, 2, 3], members: vec![1, 0, 0] });
+    assert_eq!(resolved.references, NumberGroupsBuffer { starts: vec![0, 2, 3].into(), members: vec![1, 0, 0].into() });
     assert_eq!(resolved.unknown_address_count, 3);
 }
 

@@ -5,8 +5,9 @@ use std::{sync::Arc, time::Duration};
 use rustide_heap_snapshot::TypeComparison;
 
 use crate::{
-    MemorySnapshotError,
+    KeptHeap, MemorySnapshotError,
     kept_heap::{KeptLinks, KeptObjects, KeptTree},
+    snapshot_file::SnapshotFile,
 };
 
 /// Something that a background thread has finished for a memory session. Whoever owns the session takes it from [`MemorySession::news`] and gives it to
@@ -24,6 +25,10 @@ pub(crate) enum NewsKind {
     Snapshot(u64, SnapshotNews),
     /// The comparison with this number is finished.
     Compared(u64, Result<Arc<[TypeComparison]>, MemorySnapshotError>),
+    /// The collection that was asked for is over, or why there was none.
+    Collected(Result<(), String>),
+    /// The program was asked to end, or why it could not be.
+    EndAsked(Result<(), String>),
 }
 
 /// What is new about a snapshot.
@@ -49,6 +54,13 @@ pub(crate) enum SnapshotNews {
 pub(crate) enum SnapshotEnd {
     /// Everything is known.
     Complete(Arc<KeptTree>),
+    /// Everything is known, and the snapshot is kept in a file.
+    Stored {
+        /// The heap, as the file has it.
+        heap: KeptHeap,
+        /// The file.
+        file: Arc<SnapshotFile>,
+    },
     /// The retained sizes were not worked out, because so many bytes of memory are missing or were refused (MEMPROF-125).
     WithoutRetainedSizes(u64),
     /// It has failed or was canceled.

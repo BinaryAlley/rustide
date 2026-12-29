@@ -1,7 +1,7 @@
 //! The [`NumberGroups`] type.
 
 use crate::{
-    AnalysisProgress, HeapSnapshotError, SnapshotPart,
+    AnalysisProgress, HeapSnapshotError, NumberArray, SnapshotPart,
     analysis_progress::WorkMeter,
     memory_room::filled,
     numbers::{read, to_count, to_number, to_place, write},
@@ -9,6 +9,9 @@ use crate::{
 
 /// The most references that a snapshot may have (MEMPROF-124).
 pub const MAXIMUM_REFERENCE_COUNT: usize = 4_000_000_000;
+
+/// An odd number whose bits have no pattern, which spreads those of a pair of numbers.
+const MIXER: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// Numbers in groups, one group after the other in one array: the objects that each object refers to, those that refer to it, or the objects of each type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +78,65 @@ impl<'snapshot> NumberGroups<'snapshot> {
             }
         }
         meter.finish();
-        Ok(NumberGroupsBuffer { starts, members })
+        Ok(NumberGroupsBuffer { starts: starts.into(), members: members.into() })
+    }
+
+    /// Checks that these groups, which come from outside, are `forwards` in the other direction, as [`Self::reversed`] gives them. It looks at each reference
+    /// once in both, one after the other, and compares sums over them, so that only an unlikely accident hides a difference.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HeapSnapshotError::Contradiction`] when they are not, or [`HeapSnapshotError::Canceled`].
+    pub fn check_reverse_of(&self, forwards: &Self, progress: &AnalysisProgress) -> Result<(), HeapSnapshotError> {
+        let (part, place) = (SnapshotPart::References, self.members.len());
+        if place != forwards.members.len() {
+            return Err(HeapSnapshotError::Contradiction { part, place });
+        }
+        let mut meter = progress.begin(place.saturating_mul(2))?;
+        let backwards_sum = self.sum_of(|holder, object| (object, holder), &mut meter)?;
+        let forwards_sum = forwards.sum_of(|object, target| (object, target), &mut meter)?;
+        meter.finish();
+        if backwards_sum == forwards_sum { Ok(()) } else { Err(HeapSnapshotError::Contradiction { part, place }) }
+    }
+
+    /// Checks that these groups, which come from outside, put the places in `keys` that have the same key together, as [`NumberGroupsBuffer::by_key`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HeapSnapshotError::Contradiction`] when they do not, or [`HeapSnapshotError::Canceled`].
+    pub fn check_keys(&self, keys: &[u32], progress: &AnalysisProgress) -> Result<(), HeapSnapshotError> {
+        let part = SnapshotPart::Types;
+        if self.members.len() != keys.len() {
+            return Err(HeapSnapshotError::LengthMismatch { part, expected: keys.len(), actual: self.members.len() });
+        }
+        let mut meter = progress.begin(keys.len())?;
+        for group in 0..to_number(self.group_count()) {
+            let mut previous = None;
+            for member in self.members_of(group) {
+                // As many places as there are, none of them twice, are all of them.
+                if previous >= Some(member) || keys.get(to_place(*member)) != Some(&group) {
+                    return Err(HeapSnapshotError::Contradiction { part, place: to_place(*member) });
+                }
+                previous = Some(member);
+                meter.advance(1)?;
+            }
+        }
+        meter.finish();
+        Ok(())
+    }
+
+    /// Returns a sum over all pairs that `pair_of` makes of a group and a member of it, which does not depend on their order.
+    fn sum_of(&self, pair_of: impl Fn(u32, u32) -> (u32, u32), meter: &mut WorkMeter<'_>) -> Result<u64, HeapSnapshotError> {
+        let mut sum = 0_u64;
+        for group in 0..to_number(self.group_count()) {
+            for member in self.members_of(group) {
+                let (first, second) = pair_of(group, *member);
+                let mixed = ((u64::from(first) << 32) | u64::from(second)).wrapping_add(1).wrapping_mul(MIXER);
+                sum = sum.wrapping_add((mixed ^ (mixed >> 29)).wrapping_mul(MIXER));
+                meter.advance(1)?;
+            }
+        }
+        Ok(sum)
     }
 
     /// Returns the number of members of all groups together.
@@ -88,9 +149,9 @@ impl<'snapshot> NumberGroups<'snapshot> {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NumberGroupsBuffer {
     /// Where the members of each group start, and at last where those of the last one end.
-    pub starts: Vec<u32>,
+    pub starts: NumberArray<u32>,
     /// The members of all groups.
-    pub members: Vec<u32>,
+    pub members: NumberArray<u32>,
 }
 
 impl NumberGroupsBuffer {
@@ -109,7 +170,7 @@ impl NumberGroupsBuffer {
             meter.advance(1)?;
         }
         meter.finish();
-        Ok(Self { starts, members })
+        Ok(Self { starts: starts.into(), members: members.into() })
     }
 
     /// Returns the groups. Arrays that were worked out by this crate fit together; others are checked by [`NumberGroups::new`].

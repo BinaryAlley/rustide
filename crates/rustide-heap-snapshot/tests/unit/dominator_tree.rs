@@ -49,7 +49,7 @@ fn work_out_when_there_are_no_objects_should_be_empty() {
     let buffer = graph.analyzed().tree;
 
     // Assert
-    assert_eq!(buffer, DominatorTreeBuffer { dominators: vec![], order: vec![], ends: vec![], retained_sizes: vec![] });
+    assert_eq!(buffer, DominatorTreeBuffer::default());
 }
 
 #[test]

@@ -4,10 +4,9 @@ use std::{borrow::Cow, collections::HashSet, time::Duration};
 
 use gpui::{Context, Subscription};
 use rustide_platform::PathDestination;
-use rustide_user_interface::{FileAccess, ListSelection, SelectionChange, SettingsRegistry};
+use rustide_user_interface::{CollectionMarks, FileAccess, ListSelection, SelectionChange, SessionTime, SettingsRegistry, TimeSpan, TimeView, ValueSeries};
 
 use crate::{
-    collection_marks::CollectionMarks,
     diagnostic_tool::{DiagnosticTool, ENABLED_SETTING},
     event_log::EventLog,
     event_rows::{EventRowKey, EventRows},
@@ -16,10 +15,6 @@ use crate::{
     place_destinations::PlaceDestinations,
     run_stretches::{RunStretch, RunStretches},
     session_event::{EventKind, FilterKind, NewEvent, SessionEvent},
-    session_time::SessionTime,
-    time_span::TimeSpan,
-    time_view::TimeView,
-    value_series::ValueSeries,
 };
 
 /// The kilobytes of a megabyte.

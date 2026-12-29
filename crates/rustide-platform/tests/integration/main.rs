@@ -28,6 +28,7 @@ mod own_console;
 mod pipe_rights;
 mod private_file;
 mod private_folder;
+mod process_ending;
 mod process_meter;
 mod process_tree;
 mod recycle_bin;

@@ -5,7 +5,11 @@ use std::{
     slice::ChunksExact,
 };
 
-use crate::{byte_cursor::ByteCursor, described_event::RUNTIME_PROVIDER, trace_end::TraceEnd};
+use crate::{
+    byte_cursor::ByteCursor,
+    described_event::{COUNTER_PROVIDER, RUNTIME_PROVIDER},
+    trace_end::TraceEnd,
+};
 
 /// What every message begins with: the name and version of the protocol.
 const MAGIC: &[u8; 14] = b"DOTNET_IPC_V1\0";
@@ -52,6 +56,12 @@ const ERROR_LEVEL: u32 = 2;
 /// the stretches of the generations.
 const SNAPSHOT_KEYWORDS: u64 = 0x1D8_0001;
 
+/// The keywords that let the runtime run a full collection at once and tell of it (MEMPROF-024).
+const FULL_COLLECTION_KEYWORDS: u64 = 0x80_0001;
+
+/// What lets the libraries of .NET tell their counters once a second.
+const COUNTER_ARGUMENTS: &str = "EventCounterIntervalSec=1";
+
 /// The code of a runtime that does not know a command.
 pub(crate) const UNKNOWN_COMMAND: u32 = 0x8013_1385;
 /// The codes of a runtime that has not started far enough to answer.
@@ -82,6 +92,24 @@ pub(crate) fn collect_request() -> Vec<u8> {
 /// Returns the message that asks the runtime to send the events about exceptions that are thrown, and nothing else.
 pub(crate) fn exceptions_request() -> Vec<u8> {
     request_for(EXCEPTIONS_KEYWORD, ERROR_LEVEL)
+}
+
+/// Returns the message that asks for the garbage collections with the sizes of the heap after each, and for the counters of the runtime once a second
+/// (MEMPROF-023).
+pub(crate) fn memory_request() -> Vec<u8> {
+    let sources = [event_source(RUNTIME_PROVIDER, COLLECTIONS_KEYWORD, ""), event_source(COUNTER_PROVIDER, 0, COUNTER_ARGUMENTS)];
+    let mut payload = Vec::new();
+    payload.extend(BUFFER_MEGABYTES.to_le_bytes());
+    payload.extend(NETTRACE_FORMAT.to_le_bytes());
+    payload.push(0);
+    payload.extend(2_u32.to_le_bytes());
+    payload.extend(sources.concat());
+    message((EVENT_PIPE, COLLECT_TRACING), &payload)
+}
+
+/// Returns the message that lets the runtime run a full garbage collection and tell of it (MEMPROF-024).
+pub(crate) fn full_collection_request() -> Vec<u8> {
+    request_for(FULL_COLLECTION_KEYWORDS, INFORMATIONAL_LEVEL)
 }
 
 /// Returns the message that asks the runtime to collect and to tell everything that is on the heap then, and lets the program wait when that does not fit.
@@ -134,6 +162,19 @@ fn provider(keywords: u64, level: u32) -> Vec<u8> {
     fields.extend(name.into_iter().flat_map(u16::to_le_bytes));
     // No arguments for the provider.
     fields.extend(0_u32.to_le_bytes());
+    fields
+}
+
+/// Returns the part of a request that names the events of the provider `name` with `keywords` up to the informational ones, and passes `arguments` to it.
+fn event_source(name: &str, keywords: u64, arguments: &str) -> Vec<u8> {
+    let mut fields = Vec::new();
+    fields.extend(keywords.to_le_bytes());
+    fields.extend(INFORMATIONAL_LEVEL.to_le_bytes());
+    for text in [name, arguments] {
+        let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        fields.extend(u32::try_from(units.len()).unwrap_or(u32::MAX).to_le_bytes());
+        fields.extend(units.into_iter().flat_map(u16::to_le_bytes));
+    }
     fields
 }
 

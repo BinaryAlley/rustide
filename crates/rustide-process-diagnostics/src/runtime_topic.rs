@@ -2,7 +2,7 @@
 
 use crate::{
     DiagnosticSource,
-    diagnostics_message::{collect_request, exceptions_request},
+    diagnostics_message::{collect_request, exceptions_request, memory_request},
 };
 
 /// Something that a .NET runtime is asked to tell about. Each has a connection and a thread of its own, so that a program that throws without end keeps nothing
@@ -13,16 +13,18 @@ pub(crate) enum RuntimeTopic {
     GarbageCollections,
     /// The exceptions that the program throws.
     Exceptions,
+    /// The garbage collections with the sizes of the heap after each, and how much is allocated between them (MEMPROF-023).
+    Memory,
 }
 
 impl RuntimeTopic {
-    /// All of them.
+    /// Those that a debugging session tells about.
     pub(crate) const ALL: &[Self] = &[Self::GarbageCollections, Self::Exceptions];
 
     /// Returns the source of the numbers that it brings.
     pub(crate) const fn source(self) -> DiagnosticSource {
         match self {
-            Self::GarbageCollections => DiagnosticSource::GarbageCollections,
+            Self::GarbageCollections | Self::Memory => DiagnosticSource::GarbageCollections,
             Self::Exceptions => DiagnosticSource::Exceptions,
         }
     }
@@ -32,6 +34,7 @@ impl RuntimeTopic {
         match self {
             Self::GarbageCollections => "garbage collections",
             Self::Exceptions => "thrown exceptions",
+            Self::Memory => "managed memory",
         }
     }
 
@@ -40,6 +43,7 @@ impl RuntimeTopic {
         match self {
             Self::GarbageCollections => collect_request(),
             Self::Exceptions => exceptions_request(),
+            Self::Memory => memory_request(),
         }
     }
 }

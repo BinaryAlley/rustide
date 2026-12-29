@@ -9,16 +9,15 @@ use gpui::{
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::{Theme, ThemeColor};
-use rustide_user_interface::{ActiveTheme, FileAccess, ListScrollBar, icon, pointer_capture, to_color, to_pixels, triangle};
+use rustide_user_interface::{ActiveTheme, FileAccess, ListScrollBar, TimeView, icon, paint_labels, pointer_capture, to_color, to_pixels, triangle};
 
 use crate::{
     diagnostic_tools::DiagnosticTools,
     graph_kind::GraphKind,
     graph_pointer::GraphPointer,
-    time_painter::{TimePainter, paint_labels},
+    time_painter::TimePainter,
     time_press::{TimePress, handle_times, page_towards, scroll_thumb, track_width},
     time_text::grouped,
-    time_view::TimeView,
     window_commands::{TOGGLE_GRAPH, run},
 };
 

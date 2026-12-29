@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Returns the shell with a snapshot whose first view is shown.
-fn with_overview() -> ProfilerShell {
+pub(crate) fn with_overview() -> ProfilerShell {
     let shell = profiling(&grown_heap());
     shell.run("memory-profiler.take-snapshot", &[]);
     shell.settle();
@@ -82,8 +82,6 @@ fn is_implemented_when_a_view_is_not_built_should_be_false() {
     // Arrange
     let shell = with_overview();
     let missing = [
-        "memory-profiler.show-dominators",
-        "memory-profiler.show-similar-retention",
         "memory-profiler.group-by-assembly",
         "memory-profiler.group-by-interface",
         "memory-profiler.filter-value-types",

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     background_work::BackgroundWork,
+    dominator_rows::DominatorChange,
     name_filter::NameFilter,
     profiled_session::sentence,
     row_filter::{KindMode, RowFilter, TypeKind},
@@ -166,6 +167,22 @@ impl ShownTable {
         self.content.toggle(key)
     }
 
+    /// Changes the dominators by `change` when the rows are worked out next.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it has none.
+    pub(crate) fn change_dominators(&mut self, change: DominatorChange) -> Result<(), String> {
+        let TableContent::Dominators(rows) = &mut self.content else { return Err("Dominators is not in view.".to_owned()) };
+        rows.change(change);
+        Ok(())
+    }
+
+    /// Returns whether its rows were worked out.
+    pub(crate) const fn has_rows(&self) -> bool {
+        self.has_rows
+    }
+
     /// Goes on to the next path when the rows are worked out next, or back to the one before.
     ///
     /// # Errors
@@ -231,6 +248,11 @@ impl ShownTable {
         // What was worked out for them is not worked out again when they are only sorted.
         self.content = rows.content().clone();
         self.replace_rows(rows, revision, app);
+        let wanted = if let TableContent::Dominators(tree) = &mut self.content { tree.take_wanted() } else { None };
+        if let Some(Err(reason)) = wanted.map(|number| self.select(RowKey::Node(number), app)) {
+            // The filter leaves it out.
+            tracing::debug!(%reason, "a row of the dominators could not be selected");
+        }
     }
 
     /// Puts `rows` with the number `revision` in the place of those before.
@@ -261,7 +283,8 @@ impl ShownTable {
         Some(match (self.filter.is_empty(), self.kind()) {
             (false, _) => "Nothing matches the filter.",
             (true, TableKind::Programs) => "No .NET program was found that Rustide can attach to.",
-            (true, TableKind::Types | TableKind::Comparison) => "There are no objects.",
+            (true, TableKind::Dominators) => "No root holds any of these objects.",
+            (true, TableKind::Types | TableKind::Comparison | TableKind::Similar) => "There are no objects.",
             (true, TableKind::Objects) => "There are no objects of this type.",
             (true, TableKind::Generations) => "The runtime did not tell the parts of the heap.",
             (true, TableKind::RefersTo) => "The object refers to no other.",

@@ -166,6 +166,13 @@ pub enum MemorySnapshotError {
         /// How many bytes are missing.
         missing: u64,
     },
+    /// The file of the snapshot cannot be read or written.
+    #[error("{error}")]
+    File {
+        /// What is wrong with it.
+        #[from]
+        error: SnapshotFileError,
+    },
     /// The folder for the file with what the runtime tells could not be created.
     #[error("no folder for the snapshot can be created among the temporary files: {reason}")]
     NoFolder {
@@ -178,6 +185,56 @@ impl From<rustide_heap_snapshot::HeapSnapshotError> for MemorySnapshotError {
     fn from(error: rustide_heap_snapshot::HeapSnapshotError) -> Self {
         if let rustide_heap_snapshot::HeapSnapshotError::OutOfMemory { bytes } = error { Self::MemoryRefused { bytes } } else { Self::Unusable { error } }
     }
+}
+
+/// Why a file with a snapshot cannot be read or written (MEMPROF-123, MEMPROF-124). The messages can be shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SnapshotFileError {
+    /// The operating system did not let Rustide read the file.
+    #[error("the file cannot be read: {reason}")]
+    Unreadable {
+        /// What the operating system reported.
+        reason: String,
+    },
+    /// The operating system did not let Rustide write the file.
+    #[error("the file cannot be written: {reason}")]
+    Unwritable {
+        /// What the operating system reported.
+        reason: String,
+    },
+    /// The file does not begin as those with a snapshot do.
+    #[error("this is no file with a memory snapshot")]
+    NoSnapshot,
+    /// Another version of Rustide wrote the file in a format that this one does not know.
+    #[error("the file has version {version} of the format for snapshots, which this Rustide does not know")]
+    UnknownVersion {
+        /// The version of the format.
+        version: u32,
+    },
+    /// The file ends before what it should have.
+    #[error("the file is cut off")]
+    CutOff,
+    /// A part of the file is not as Rustide writes it.
+    #[error("the file is damaged: its part \"{part}\" makes no sense")]
+    Damaged {
+        /// What the part is about.
+        part: &'static str,
+    },
+    /// The file does not have a part that every snapshot has.
+    #[error("the file is damaged: it has no part \"{part}\"")]
+    Missing {
+        /// What the part is about.
+        part: &'static str,
+    },
+    /// A name in the file is longer than Rustide writes any.
+    #[error("the file has a name with more than {limit} characters")]
+    NameTooLong {
+        /// How many characters a name can have.
+        limit: usize,
+    },
+    /// The snapshot is not finished, so that there is nothing to write yet.
+    #[error("the snapshot can be saved as soon as its objects are linked")]
+    NotReady,
 }
 
 /// Why a command of a memory session did nothing.
@@ -195,6 +252,12 @@ pub enum MemorySessionError {
     /// The session is no longer attached to the program.
     #[error("the session is no longer attached to the program")]
     Detached,
+    /// The session is about a snapshot from a file, so there is no program to ask.
+    #[error("the snapshot comes from a file, so there is no program to take another one of")]
+    FromFile,
+    /// The program is asked to do something already.
+    #[error("the program is still collecting its garbage")]
+    Collecting,
     /// The session has no such snapshot.
     #[error("there is no such snapshot")]
     UnknownSnapshot,

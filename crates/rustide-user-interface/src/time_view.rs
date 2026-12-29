@@ -27,7 +27,7 @@ enum ViewMode {
 
 /// The part of the session that is in view.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TimeView {
+pub struct TimeView {
     /// The time at its left edge, in milliseconds.
     start: f64,
     /// The milliseconds in a pixel.
@@ -40,10 +40,10 @@ pub(crate) struct TimeView {
 
 impl TimeView {
     /// How many pixels wide it is at least, also where nothing has room.
-    pub(crate) const LEAST_WIDTH: f64 = 1.0;
+    pub const LEAST_WIDTH: f64 = 1.0;
 
     /// Makes it `width` pixels wide, at the same scale, for a session that has come to `now`.
-    pub(crate) fn set_width(&mut self, width: f64, now: SessionTime) {
+    pub fn set_width(&mut self, width: f64, now: SessionTime) {
         self.width = width.max(Self::LEAST_WIDTH);
         match self.mode {
             ViewMode::Following => {
@@ -56,7 +56,7 @@ impl TimeView {
     }
 
     /// Goes along with a session that has come to `now`: when that is at the right edge, the view moves on by thirds of its length (DIAGTOOLS-024).
-    pub(crate) fn advance(&mut self, now: SessionTime) {
+    pub fn advance(&mut self, now: SessionTime) {
         let beyond = now.milliseconds() - self.end().milliseconds();
         if self.mode == ViewMode::Following && beyond >= 0.0 {
             let third = self.length() / 3.0;
@@ -65,13 +65,13 @@ impl TimeView {
     }
 
     /// Halves the time in the view, around its middle, and stops following (DIAGTOOLS-026).
-    pub(crate) fn zoom_in(&mut self) {
+    pub fn zoom_in(&mut self) {
         self.zoom_to_length(self.length() / 2.0);
     }
 
     /// Doubles the time in the view, around its middle, and follows a session that has come to `now` when that is in it and nothing is selected
     /// (DIAGTOOLS-026).
-    pub(crate) fn zoom_out(&mut self, now: SessionTime, has_selection: bool) {
+    pub fn zoom_out(&mut self, now: SessionTime, has_selection: bool) {
         self.zoom_to_length(self.length() * 2.0);
         if !has_selection && now >= self.start() && now < self.end() {
             self.mode = ViewMode::Following;
@@ -79,17 +79,17 @@ impl TimeView {
     }
 
     /// Returns whether less time than now can fill it (DIAGTOOLS-131).
-    pub(crate) fn can_zoom_in(&self) -> bool {
+    pub fn can_zoom_in(&self) -> bool {
         self.length() > SHORTEST * 1.000_001
     }
 
     /// Returns whether more time than now can fill it (DIAGTOOLS-131).
-    pub(crate) fn can_zoom_out(&self) -> bool {
+    pub fn can_zoom_out(&self) -> bool {
         self.length() < LONGEST * 0.999_999
     }
 
     /// Puts `time` at the left edge. At the end of a session that has come to `now` it follows again, unless something is selected (DIAGTOOLS-025).
-    pub(crate) fn scroll_to(&mut self, time: SessionTime, now: SessionTime, has_selection: bool) {
+    pub fn scroll_to(&mut self, time: SessionTime, now: SessionTime, has_selection: bool) {
         let last = self.last_start(now);
         if time.milliseconds() < last {
             self.start = time.milliseconds();
@@ -102,43 +102,53 @@ impl TimeView {
     }
 
     /// Returns whether a session that has come to `now` does not fit, so that there is something to scroll (DIAGTOOLS-025).
-    pub(crate) fn is_longer_session(&self, now: SessionTime) -> bool {
+    pub fn is_longer_session(&self, now: SessionTime) -> bool {
         self.start > 0.0 || now > self.end()
     }
 
     /// Goes back to the first scale and follows a session that has come to `now` (DIAGTOOLS-027).
-    pub(crate) fn reset(&mut self, now: SessionTime) {
+    pub fn reset(&mut self, now: SessionTime) {
         *self = Self { width: self.width, ..Self::default() };
         self.advance(now);
     }
 
     /// Follows a session that has come to `now`, at the present scale (DIAGTOOLS-133).
-    pub(crate) fn follow(&mut self, now: SessionTime) {
+    pub fn follow(&mut self, now: SessionTime) {
         self.start = self.start.min(now.milliseconds());
         self.mode = ViewMode::Following;
         self.advance(now);
     }
 
+    /// Makes the view `factor` times as long, within its limits, so that `time` stays where it is on the screen. A view that would begin before the session
+    /// begins with it.
+    pub fn zoom_around(&mut self, time: SessionTime, factor: f64) {
+        let share = (time.milliseconds() - self.start) / self.length();
+        let limited = (self.length() * factor).clamp(SHORTEST, LONGEST);
+        self.start = share.mul_add(-limited, time.milliseconds()).max(0.0);
+        self.scale = limited / self.width;
+        self.mode = ViewMode::Standing;
+    }
+
     /// Stays where it is from now on (DIAGTOOLS-032).
-    pub(crate) const fn stand_still(&mut self) {
+    pub const fn stand_still(&mut self) {
         self.mode = ViewMode::Standing;
     }
 
     /// Fills it with `stretch` (DIAGTOOLS-028).
-    pub(crate) fn show(&mut self, stretch: TimeSpan) {
+    pub fn show(&mut self, stretch: TimeSpan) {
         self.start = stretch.start().milliseconds();
         self.scale = stretch.length().clamp(SHORTEST, LONGEST) / self.width;
         self.mode = ViewMode::Standing;
     }
 
     /// Fills it with a whole session that ended at `now` (DIAGTOOLS-100).
-    pub(crate) fn show_whole(&mut self, now: SessionTime) {
+    pub fn show_whole(&mut self, now: SessionTime) {
         self.show(TimeSpan::new(SessionTime::default(), now));
         self.mode = ViewMode::Whole;
     }
 
     /// Stops following and brings `stretch` into view, at a coarser scale only when it does not fit otherwise (DIAGTOOLS-033).
-    pub(crate) fn make_room_for(&mut self, stretch: TimeSpan) {
+    pub fn make_room_for(&mut self, stretch: TimeSpan) {
         if stretch.length() > self.length() {
             self.show(stretch);
         } else if stretch.start() < self.start() || stretch.end() > self.end() {
@@ -149,57 +159,57 @@ impl TimeView {
     }
 
     /// Returns the time at its left edge.
-    pub(crate) const fn start(&self) -> SessionTime {
+    pub const fn start(&self) -> SessionTime {
         SessionTime::from_milliseconds(self.start)
     }
 
     /// Returns the time at its right edge.
-    pub(crate) fn end(&self) -> SessionTime {
+    pub fn end(&self) -> SessionTime {
         self.time_at(self.width)
     }
 
     /// Returns how many milliseconds are in it.
-    pub(crate) fn length(&self) -> f64 {
+    pub fn length(&self) -> f64 {
         self.width * self.scale
     }
 
     /// Returns how many pixels wide it is.
-    pub(crate) const fn width(&self) -> f64 {
+    pub const fn width(&self) -> f64 {
         self.width
     }
 
     /// Returns the milliseconds in a pixel.
-    pub(crate) const fn milliseconds_per_pixel(&self) -> f64 {
+    pub const fn milliseconds_per_pixel(&self) -> f64 {
         self.scale
     }
 
     /// Returns how many pixels right of its left edge `time` is.
-    pub(crate) fn x_of(&self, time: SessionTime) -> f64 {
+    pub fn x_of(&self, time: SessionTime) -> f64 {
         (time.milliseconds() - self.start) / self.scale
     }
 
     /// Returns the time at `x` pixels right of its left edge.
-    pub(crate) fn time_at(&self, x: f64) -> SessionTime {
+    pub fn time_at(&self, x: f64) -> SessionTime {
         SessionTime::from_milliseconds(x.mul_add(self.scale, self.start))
     }
 
     /// Returns the latest time that scrolling puts at the left edge while the session has come to `now`: the last page.
-    pub(crate) fn last_start(&self, now: SessionTime) -> f64 {
+    pub fn last_start(&self, now: SessionTime) -> f64 {
         (now.milliseconds() - self.length()).max(0.0)
     }
 
     /// Returns whether it goes along with the session.
-    pub(crate) fn is_following(&self) -> bool {
+    pub fn is_following(&self) -> bool {
         self.mode == ViewMode::Following
     }
 
     /// Returns whether the whole session fills it.
-    pub(crate) fn is_whole(&self) -> bool {
+    pub fn is_whole(&self) -> bool {
         self.mode == ViewMode::Whole
     }
 
     /// Returns whether it has the scale of the beginning.
-    pub(crate) fn is_at_first_scale(&self) -> bool {
+    pub fn is_at_first_scale(&self) -> bool {
         (self.scale / FIRST_SCALE - 1.0).abs() < 1e-9
     }
 

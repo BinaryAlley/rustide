@@ -4,7 +4,7 @@ use std::{mem, sync::Arc};
 
 use rustide_heap_snapshot::{
     AnalysisProgress, DirectDominator, DominatorTreeBuffer, HeapObjectsBuffer, HeapRoot, HeapRoots, HeapSnapshotError, HeapStretches, HoldingPaths,
-    NumberGroupsBuffer, ObjectNumber, ObjectSet, RootDistances, RootKind, SortDirection, TypeNumber, TypeTotal,
+    NumberArray, NumberGroupsBuffer, ObjectNumber, ObjectSet, RootDistances, RootKind, SortDirection, TypeNumber, TypeTotal,
 };
 
 use crate::{HeapSet, HeapStaticField, HeapType, MemoryQueryError, background_drop::drop_in_background, snapshot_budget::SnapshotReservation};
@@ -45,8 +45,7 @@ pub(crate) struct KeptObjects {
     /// The stretches of addresses that the heap has.
     pub(crate) stretches: HeapStretches,
     /// The room that the snapshot takes of what all may have together.
-    #[expect(dead_code, reason = "it is only held, and gives the room back when it is dropped")]
-    pub(crate) reservation: SnapshotReservation,
+    pub(crate) reservation: Arc<SnapshotReservation>,
 }
 
 /// What refers to the objects of a snapshot.
@@ -63,7 +62,7 @@ pub(crate) struct KeptLinks {
     /// The static fields, by the numbers of their roots.
     pub(crate) static_fields: Vec<HeapStaticField>,
     /// How far each object is away from a root.
-    pub(crate) distances: Vec<u32>,
+    pub(crate) distances: NumberArray<u32>,
     /// How many references and roots lead to no object.
     pub(crate) unknown_address_count: u64,
 }
@@ -74,9 +73,9 @@ pub(crate) struct KeptTree {
     /// The dominators and the retained sizes.
     pub(crate) tree: DominatorTreeBuffer,
     /// The retained size of each type.
-    retained_by_type: Vec<u64>,
+    pub(crate) retained_by_type: Vec<u64>,
     /// How many bytes have the objects that anything holds.
-    held_bytes: u64,
+    pub(crate) held_bytes: u64,
 }
 
 /// What a list of objects of a snapshot is sorted by (MEMPROF-055).

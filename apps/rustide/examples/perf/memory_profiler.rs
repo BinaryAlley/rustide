@@ -149,7 +149,8 @@ const fn is_told(stage: MemorySnapshotStage) -> bool {
         MemorySnapshotStage::ReadingObjects
         | MemorySnapshotStage::CountingTypes
         | MemorySnapshotStage::LinkingObjects
-        | MemorySnapshotStage::FindingHolders => true,
+        | MemorySnapshotStage::FindingHolders
+        | MemorySnapshotStage::WritingFile => true,
     }
 }
 
