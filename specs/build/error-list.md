@@ -172,7 +172,13 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 - **ERRORLIST-029** (stage 3) — **Details**: a triangle before the glyph opens, under the row, the whole description on
   as many lines as it needs, with the further lines of the message and the places it names (public documentation:
   published screenshot for the triangle; the content is inferred). Only entries whose text has more to show have the
-  triangle.
+  triangle: those with several lines, or with more than 120 characters. A line of the details goes across all columns
+  and is as tall as a row; a longer one goes on in the next after a space, and at most the first 10,000 characters are
+  shown, as in the tooltip. The places are those that the lines name themselves, as plain text. The lines cannot be
+  selected, are not copied, and the keys pass over them. A click on the triangle selects nothing; Right shows and Left
+  hides the details of the entry selected last, also while the column of the glyph is hidden. Several entries can show
+  their details. They stay while the entry does, through sorting, filters and groups, and are not kept when Rustide
+  ends (decision, 2026-12-29).
 - **ERRORLIST-030** (stage 2) — **Code link**: clicking a code, or F1 with an entry selected, opens its documentation
   page in the operating system's browser, when the entry came with an address or the code is one of the .NET compilers',
   SDK's or package manager's (public documentation for both ways). Other codes are plain text (decision). Nothing is
@@ -248,7 +254,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 
 - **ERRORLIST-060** (stage 1) — **State `error-list.entries`**, a long state (LONGSTATE-001) whose list is the entries
   shown, in the order shown: each with an id, severity, code, description, project, full path of the file, line, column,
-  end line and end column, tool, source, address of its documentation, and whether it is selected. Other fields: the
+  end line and end column, tool, source, address of its documentation, and whether it is selected; an entry that has
+  details (ERRORLIST-029) also says in `isShowingDetails` whether they are shown. Other fields: the
   number of entries shown, the position of the first one returned, the counts for each severity (shown and in total),
   the severity buttons, scope, order, filters, grouping and search, the number of the build the list is of, and whether
   entries were left out (ERRORLIST-041). `isArranging` says that another choice of what is shown is still being worked
@@ -267,7 +274,10 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 - **ERRORLIST-064** (stage 1) — **State `error-list.window`**: what a person sees of the window besides the entries: the
   toolbar, the columns, the rows on the screen with the text of each cell, the text of an empty list, the line about
   entries that were left out, and the context menu. The scope, order, filters, grouping and search of ERRORLIST-060 join
-  the entries' state with the stage that brings them (decision, 2026-12-19).
+  the entries' state with the stage that brings them (decision, 2026-12-19). The row of a group has its text as `group`
+  and a line of details has it as `details`, whichever columns are shown. An agent that is not told a description
+  (MCPOPTIONS-054) is not told its details either: a line that a person has open has the reason in their place, and
+  `error-list.toggle-details` refuses such an entry (decision, 2026-12-29).
 - **ERRORLIST-062** (stage 1) — The toolbar's controls are listed with command, tooltip, whether each is enabled and
   `isImplemented` (NOTDONE-006). Tooltips: "Scope of the list", "Show or hide errors", "Show or hide warnings", "Show or
   hide messages", "Clear All Filters", "Source of the entries" (decision, our words).

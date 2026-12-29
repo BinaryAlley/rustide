@@ -128,7 +128,8 @@ impl<R: ListRows> ListSelection<R> {
     }
 
     /// Selects all of `rows` but those at the top and at the bottom that cannot be selected ([`ListRows::can_be_selected`]), and returns the rows that the
-    /// selection let go of. Rows that cannot be selected belong at the ends: one between others is selected with them.
+    /// selection let go of. A row that cannot be selected is selected with those around it, also by [`SelectionChange::Range`], so an owner that has such rows
+    /// between others passes over them when it asks for [`Self::positions`].
     #[must_use = "the rows may be many, so they are dropped off the user interface thread"]
     pub fn select_all(&mut self, rows: &R) -> Option<R> {
         let is_selectable = |position: &usize| rows.key_at(*position).is_some_and(|key| rows.can_be_selected(key));

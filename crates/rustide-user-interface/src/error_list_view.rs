@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use rustide_workspace::{Severity, SolutionTree};
+use rustide_workspace::{ErrorListEntryId, Severity, SolutionTree};
 
 use crate::{ErrorColumn, ErrorGrouping, FileKey, ListScope, ScopeDocument, ScopeFiles, SortDirection, error_filters::ErrorFilters};
 
@@ -49,6 +49,8 @@ pub(crate) struct ErrorListShowing {
     pub(crate) grouping: ErrorGrouping,
     /// The keys of the groups that are collapsed.
     pub(crate) collapsed: HashSet<u64>,
+    /// The entries whose details are shown.
+    pub(crate) detailed: HashSet<ErrorListEntryId>,
     /// The columns that they are sorted by, the one that decides first at the front.
     pub(crate) sortings: Vec<(ErrorColumn, SortDirection)>,
 }
@@ -66,7 +68,7 @@ pub(crate) struct ErrorListView {
 
 impl Debug for ErrorListShowing {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        let Self { shown, search, columns, filters, grouping, collapsed, sortings, .. } = self;
+        let Self { shown, search, columns, filters, grouping, collapsed, detailed, sortings, .. } = self;
         formatter
             .debug_struct("ErrorListShowing")
             .field("shown", shown)
@@ -75,6 +77,7 @@ impl Debug for ErrorListShowing {
             .field("filters", filters)
             .field("grouping", grouping)
             .field("collapsed", collapsed)
+            .field("detailed", detailed)
             .field("sortings", sortings)
             .finish_non_exhaustive()
     }

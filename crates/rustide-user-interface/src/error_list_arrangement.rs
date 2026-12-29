@@ -1,10 +1,13 @@
 //! The [`ErrorListArrangement`] type.
 
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, mem, path::Path};
 
 use rustide_workspace::{ErrorListSnapshot, ListedEntry, NodeId, Severity, SolutionNode};
 
-use crate::{ErrorColumn, ErrorGroup, ErrorRowKey, FileKey, ScopeFiles, SortValue, contains_ignoring_capitals, error_list_view::ErrorListView};
+use crate::{
+    ErrorColumn, ErrorGroup, ErrorRowKey, FileKey, ScopeFiles, SortValue, contains_ignoring_capitals, error_details::detail_lines,
+    error_list_view::ErrorListView,
+};
 
 /// A row as the arrangement keeps it.
 #[derive(Debug, Clone, Copy)]
@@ -13,6 +16,13 @@ enum ArrangedRow {
     Entry(usize),
     /// The group at this position among the groups.
     Group(usize),
+    /// A line of the details of an entry.
+    Detail {
+        /// The position of the entry in the snapshot.
+        entry: usize,
+        /// Which line it is.
+        line: usize,
+    },
 }
 
 /// Which entries of a snapshot are shown while the user has narrowed the list, in which order and in which groups. Working it out looks at every entry, so it
@@ -25,6 +35,8 @@ pub(crate) struct ErrorListArrangement {
     rows: Vec<ArrangedRow>,
     /// The groups, top down.
     groups: Vec<ErrorGroup>,
+    /// The lines of the details that are shown, by the positions of their entries in the snapshot.
+    details: HashMap<usize, Vec<String>>,
     /// Where each row is.
     positions: HashMap<ErrorRowKey, usize>,
     /// How many entries of each severity are shown, in the order of [`severity_index`].
@@ -76,7 +88,11 @@ impl ErrorListArrangement {
     /// Makes the rows of the entries, in the groups that `view` names, if any (ERRORLIST-021).
     fn group(&mut self, snapshot: &ErrorListSnapshot, view: &ErrorListView) {
         let Some(column) = view.showing.grouping.column() else {
-            self.rows = self.entries.iter().copied().map(ArrangedRow::Entry).collect();
+            let entries = mem::take(&mut self.entries);
+            for position in &entries {
+                self.add_entry(*position, snapshot, view);
+            }
+            self.entries = entries;
             return;
         };
         let groups = ErrorGroup::of(snapshot, &self.entries, column, &view.showing.collapsed);
@@ -84,11 +100,22 @@ impl ErrorListArrangement {
         for (index, (group, members)) in groups.into_iter().enumerate() {
             self.rows.push(ArrangedRow::Group(index));
             if group.is_expanded {
-                self.rows.extend(members.iter().copied().map(ArrangedRow::Entry));
+                for position in &members {
+                    self.add_entry(*position, snapshot, view);
+                }
             }
             self.entries.extend(members);
             self.groups.push(group);
         }
+    }
+
+    /// Adds the row of the entry at `position` of `snapshot`, and below it the lines of its details if `view` shows them (ERRORLIST-029).
+    fn add_entry(&mut self, position: usize, snapshot: &ErrorListSnapshot, view: &ErrorListView) {
+        self.rows.push(ArrangedRow::Entry(position));
+        let Some(listed) = snapshot.entries().get(position).filter(|listed| view.showing.detailed.contains(&listed.id)) else { return };
+        let lines = detail_lines(&listed.entry.description);
+        self.rows.extend((0..lines.len()).map(|line| ArrangedRow::Detail { entry: position, line }));
+        self.details.insert(position, lines);
     }
 
     /// Returns what tells `row` apart from the others.
@@ -96,6 +123,7 @@ impl ErrorListArrangement {
         match row {
             ArrangedRow::Entry(position) => snapshot.entries().get(position).map(|listed| ErrorRowKey::Entry(listed.id)),
             ArrangedRow::Group(index) => self.groups.get(index).map(|group| ErrorRowKey::Group(group.key)),
+            ArrangedRow::Detail { entry, line } => snapshot.entries().get(entry).map(|listed| ErrorRowKey::Detail { entry: listed.id, line }),
         }
     }
 
@@ -124,18 +152,26 @@ impl ErrorListArrangement {
         &self.groups
     }
 
-    /// Returns the position in the snapshot of the entry in the row at `position`, or `None` for the row of a group.
+    /// Returns the position in the snapshot of the entry in the row at `position`, or `None` for the row of a group and for a line of details.
     pub(crate) fn entry_at(&self, position: usize) -> Option<usize> {
         match *self.rows.get(position)? {
             ArrangedRow::Entry(in_snapshot) => Some(in_snapshot),
-            ArrangedRow::Group(_) => None,
+            ArrangedRow::Group(_) | ArrangedRow::Detail { .. } => None,
         }
     }
 
-    /// Returns the group whose row is at `position`, or `None` for the row of an entry.
+    /// Returns the line of details in the row at `position` with the position in the snapshot of its entry, or `None` for every other row.
+    pub(crate) fn detail_at(&self, position: usize) -> Option<(usize, &str)> {
+        match *self.rows.get(position)? {
+            ArrangedRow::Detail { entry, line } => Some((entry, self.details.get(&entry)?.get(line)?)),
+            ArrangedRow::Entry(_) | ArrangedRow::Group(_) => None,
+        }
+    }
+
+    /// Returns the group whose row is at `position`, or `None` for every other row.
     pub(crate) fn group_at(&self, position: usize) -> Option<&ErrorGroup> {
         match *self.rows.get(position)? {
-            ArrangedRow::Entry(_) => None,
+            ArrangedRow::Entry(_) | ArrangedRow::Detail { .. } => None,
             ArrangedRow::Group(index) => self.groups.get(index),
         }
     }

@@ -4,7 +4,8 @@
 /// named by their keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColumnListPointerEvent<K> {
-    /// The user clicked the expander in the row of a group ([`crate::ListCell::with_expansion`]). The click selects nothing, and the owner folds the group.
+    /// The user clicked the expander in the row of a group ([`crate::ListCell::with_expansion`]). The click selects nothing, and the owner folds the group. A
+    /// list that was asked to tells the arrow of a row of a tree so too ([`crate::ColumnList::with_fold_clicks`]).
     ExpanderClicked(K),
     /// The user clicked the text of a cell that is a link ([`crate::ListCell::linked`]). The click selects nothing.
     LinkClicked {

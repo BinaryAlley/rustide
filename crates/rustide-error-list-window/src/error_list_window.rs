@@ -10,11 +10,11 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, CLEAR_ERROR_SEARCH, ColumnList, ColumnListEvent, ColumnListPointerEvent, ColumnSorting, CommandDispatcher, DefaultPlace, DockingService,
     ERROR_COLUMNS_SETTING, ERROR_LIST_KEY_CONTEXT, ErrorColumn, ErrorGroup, ErrorListRows, ErrorListService, ErrorRowKey, GroupPlace, ListRows as _, ListScope,
-    MenuChoice, MenuPopup, MenuPopupEvent, NavigationService, OPEN_ENTRY, RegistrationError, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY,
+    MenuChoice, MenuPopup, MenuPopupEvent, NavigationService, OPEN_ENTRY, RegistrationError, RowExpansion, SEARCH_ERRORS, SELECT_ALL_ENTRIES, SELECT_ENTRY,
     SELECT_ENTRY_SOURCES, SET_ERROR_SCOPE, SHOW_ENTRY_HELP, SORT_ERRORS, SelectionChange, SettingsRegistry, SolutionService, StatePart, StateRegistry,
-    TOGGLE_ERROR_GROUP, TextField, TextFieldEvent, TextFieldStyle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, UNSORTED_ERRORS,
-    follow_column_setting, menu_rows_state, register_column_commands, register_tool_window, to_color, to_pixels, tool_window, tool_window_toolbar,
-    toolbar_state,
+    TOGGLE_ENTRY_DETAILS, TOGGLE_ERROR_GROUP, TextField, TextFieldEvent, TextFieldStyle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
+    ToolbarButtonBounds, UNSORTED_ERRORS, follow_column_setting, menu_rows_state, register_column_commands, register_tool_window, to_color, to_pixels,
+    tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{EntrySources, ErrorListEntryId, Severity};
 use serde_json::{Value, json};
@@ -58,7 +58,7 @@ pub fn register_error_list_window(app: &mut App, solution: &Entity<SolutionServi
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Error List's window: its title, its toolbar, the text of its search box, the columns that the rows are sorted by, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen with the text of each column, the first groups that the entries stand in (groups), each with what commands call it, its name, its number of entries and whether it is expanded, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. isScopeListOpen says whether the list of the scopes is open, and columnFilter is the open list of the values of a column with its rows on the screen, or null. The state error-list.entries holds all entries.",
+        "The Error List's window: its title, its toolbar, the text of its search box, the columns that the rows are sorted by, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen with the text of each column (the row of a group has its text as group, and a line of the details below an entry has it as details, which is null with the reason as withheld where it is not told), the first groups that the entries stand in (groups), each with what commands call it, its name, its number of entries and whether it is expanded, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. isScopeListOpen says whether the list of the scopes is open, and columnFilter is the open list of the values of a column with its rows on the screen, or null. The state error-list.entries holds all entries.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -142,6 +142,8 @@ impl ErrorListWindow {
                 .with_added_sortings()
                 .with_filters(ErrorColumn::FILTERED_IDS)
                 .with_hidden_at_first(ErrorColumn::HIDDEN_AT_FIRST)
+                // A row that is activated opens its file.
+                .with_fold_clicks()
         });
         let mut subscriptions = vec![
             context.observe(&service, |this, _, context| this.refresh(context)),
@@ -300,8 +302,9 @@ impl ErrorListWindow {
                 context.defer(move |app| run_on_row(SHOW_ENTRY_HELP, entry, SelectionChange::Only, app));
             }
             ColumnListPointerEvent::ExpanderClicked(key) => {
-                let group = *key;
-                context.defer(move |app| run_on_row(TOGGLE_ERROR_GROUP, group, SelectionChange::Only, app));
+                let row = *key;
+                let command = if row.entry().is_some() { TOGGLE_ENTRY_DETAILS } else { TOGGLE_ERROR_GROUP };
+                context.defer(move |app| run_on_row(command, row, SelectionChange::Only, app));
             }
             ColumnListPointerEvent::ButtonClicked { .. }
             | ColumnListPointerEvent::RowHovered(_)
@@ -406,10 +409,29 @@ impl ErrorListWindow {
     /// (ERRORLIST-022).
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if self.focus_handle.is_focused(window)
-            && (self.list.update(context, |list, list_context| list.key_down(event, list_context)) || self.clear_search_by(event, context))
+            && (self.turn_details_by(event, context)
+                || self.list.update(context, |list, list_context| list.key_down(event, list_context))
+                || self.clear_search_by(event, context))
         {
             context.stop_propagation();
         }
+    }
+
+    /// Shows the details of the entry selected last when `event` is Right, and hides them when it is Left, by the command for it (ERRORLIST-029). Returns
+    /// whether it does. It runs after the current update.
+    fn turn_details_by(&self, event: &KeyDownEvent, context: &mut Context<'_, Self>) -> bool {
+        let turned = match event.keystroke.key.as_str() {
+            "right" => RowExpansion::Collapsed,
+            "left" => RowExpansion::Expanded,
+            _ => return false,
+        };
+        let Some(id) = self.selected_entry(context).filter(|_| !event.keystroke.modifiers.modified()) else { return false };
+        let rows = self.list.read(context).rows();
+        if rows.snapshot().entry(id).map(|listed| rows.details_of(listed)) != Some(turned) {
+            return false;
+        }
+        context.defer(move |app| run_on_row(TOGGLE_ENTRY_DETAILS, ErrorRowKey::Entry(id), SelectionChange::Only, app));
+        true
     }
 
     /// Handles Esc in the search box before the box gets it: it empties the box, and goes on to the active document when that is empty (ERRORLIST-022).
@@ -432,8 +454,28 @@ impl ErrorListWindow {
         true
     }
 
-    /// Returns what a person sees of the window (ERRORLIST-064). Rows are on the screen only while the window is. An agent is not told the descriptions of
-    /// entries about files in closed folders (MCPOPTIONS-054).
+    /// Returns the rows on the screen as state. An agent is not told the descriptions of entries about files in closed folders, nor the details below them,
+    /// which are the same words (MCPOPTIONS-054).
+    fn rows_state(&self, app: &App) -> Value {
+        let list = self.list.read(app);
+        let rows = list.rows();
+        let withheld = |told: &ErrorListRows, position: usize| ErrorListService::withheld_description(told.entry_at(position)?, app);
+        let mut state = list.rows_state_without(ErrorColumn::Description.id(), withheld, app);
+        // A text across all columns is in none of them.
+        for (position, row) in list.rows_on_screen(app).zip(state.as_array_mut().into_iter().flatten()) {
+            if let Some((listed, line)) = rows.detail_at(position) {
+                *row = match ErrorListService::withheld_description(listed, app) {
+                    Some(reason) => json!({ "details": null, "withheld": reason }),
+                    None => json!({ "details": line }),
+                };
+            } else if let Some((group, fields)) = rows.group_at(position).zip(row.as_object_mut()) {
+                fields.insert("group".to_owned(), group.text().into());
+            }
+        }
+        state
+    }
+
+    /// Returns what a person sees of the window (ERRORLIST-064). Rows are on the screen only while the window is.
     fn state(&self, app: &App) -> Value {
         let (list, docking) = (self.list.read(app), self.docking.read(app));
         let is_scope_list_open = self.is_box_list_open(SET_ERROR_SCOPE);
@@ -442,11 +484,10 @@ impl ErrorListWindow {
             scope: boxes.scope.open_when(is_scope_list_open),
             ..boxes
         });
-        let withheld = |rows: &ErrorListRows, position: usize| ErrorListService::withheld_description(rows.entry_at(position)?, app);
         let is_shown = docking.is_shown(ERROR_LIST_WINDOW);
         let group = |group: &ErrorGroup| json!({ "group": group.identity, "name": group.name, "count": group.count, "isExpanded": group.is_expanded });
         let groups: Value = list.rows().groups().iter().take(StatePart::DEFAULT_COUNT).map(group).collect();
-        let rows = if is_shown { list.rows_state_without(ErrorColumn::Description.id(), withheld, app) } else { json!([]) };
+        let rows = if is_shown { self.rows_state(app) } else { json!([]) };
         json!({
             // It is read where it is drawn from.
             "title": docking.tool_window(ERROR_LIST_WINDOW).map(|registered| registered.entry.title().as_ref()),
@@ -520,6 +561,8 @@ fn run_on_row(command: CommandId, key: ErrorRowKey, change: SelectionChange, app
             let Some(group) = rows.position(key).and_then(|position| rows.group_at(position)) else { return };
             arguments = arguments.with("group", group.identity.clone());
         }
+        // Nothing is done with a line of details.
+        ErrorRowKey::Detail { .. } => return,
     }
     if command == SELECT_ENTRY {
         arguments = arguments.with("selection", change.name());

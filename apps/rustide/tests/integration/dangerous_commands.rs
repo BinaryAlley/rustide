@@ -463,6 +463,7 @@ const HARMLESS: &[&str] = &[
     "error-list.show-project-rank",
     "error-list.sort",
     "error-list.toggle-column",
+    "error-list.toggle-details",
     "error-list.toggle-errors",
     "error-list.toggle-group",
     "error-list.toggle-messages",
