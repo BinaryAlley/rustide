@@ -7,6 +7,7 @@ use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::FileEdits;
 use rustide_testkit::link_folder;
+use rustide_text::{TextSnapshot, TextVersion};
 use rustide_user_interface::{
     AgentFolders, CHANGE_CLOSED_FILES, FileChangesError, FileRename, FileRenameError, FilesInChange, FolderPlace, LanguageHost, OUTSIDE_REFUSAL,
     RENAME_AND_MOVE_FILES, RenamedFiles, UndoDirection,
@@ -780,6 +781,42 @@ fn change_files_and_rename_when_done_should_tell_everybody() {
     shell.run(UNDO_GLOBAL, &[]);
     let (old, new) = (shell.path("old.txt"), shell.path("new.txt"));
     assert_eq!(*told.borrow(), [(old.clone(), new.clone()), (new, old)]);
+}
+
+/// Covers RENAME-022, DIAG-016 and FILEOP-192: after each direction the language host hears of the name that is gone once no document has it any more, also in
+/// an undo and a redo, so that nothing is declared twice.
+#[test]
+fn change_files_and_rename_when_undone_and_redone_should_tell_the_language_host_that_the_other_name_is_gone() {
+    // Arrange
+    let shell = shell(true);
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    expect_other_threads(&shell.context);
+    let mut host = fake_host.start_with_workspace(&client).expect("the host starts");
+    let (mirrored, dispatcher) = (client.clone(), shell.context.dispatcher.clone());
+    let text = TextSnapshot::new(BEFORE, TextVersion::default());
+    client.open_document(&shell.path("old.txt"), &text);
+    shell.context.update(|app| {
+        LanguageHost::set(app, client.clone());
+        RenamedFiles::follow(app, move |old, new, _| {
+            // What was begun in the background before is done before the document follows, as it nearly always is with several threads.
+            while dispatcher.tick(true) {}
+            // The editor of a language does this with its document.
+            mirrored.close_document(old);
+            mirrored.open_document(new, &text);
+        });
+    });
+    assert_eq!(change(&shell), Ok(()));
+    host.told_changes(&client).expect("the messages arrive");
+
+    for (command, gone) in [(UNDO_GLOBAL, "new.txt"), (REDO_GLOBAL, "old.txt")] {
+        // Act
+        shell.run(command, &[]);
+
+        // Assert
+        let told = host.told_changes(&client).expect("the messages arrive").concat();
+        assert!(told.contains(&shell.path(gone).to_string_lossy().into_owned()), "{command}: {told:?}");
+    }
 }
 
 /// Covers RENAME-032 and RENAME-037: nobody else in Rustide has either name while the change runs, and everybody can have both afterwards.
