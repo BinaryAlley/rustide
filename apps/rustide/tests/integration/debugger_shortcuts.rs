@@ -47,7 +47,7 @@ fn effect_of_commands(shell: &EditShell) -> (Value, Value) {
 
 /// Makes the status bar speak of another command, and gives `place` the focus.
 fn start_over(shell: &mut EditShell, place: Place) {
-    shell.run("edit.go-to-symbol", &[]);
+    shell.run("edit.encapsulate-field", &[]);
     shell.focus(place);
 }
 
@@ -107,7 +107,7 @@ fn press_when_the_test_explorer_has_the_focus_should_run_its_own_shortcut_and_th
         for shell in [&pressed, &run] {
             // There is no filter to clear yet, so the command is disabled, and the key of a disabled command does nothing.
             shell.context.update(|app| CommandDispatcher::set_enablement(app, CommandId::new("test.clear-all-filters"), Rc::new(|_| true)));
-            shell.run("edit.go-to-symbol", &[]);
+            shell.run("edit.encapsulate-field", &[]);
             shell.run("view.test-explorer", &[]);
         }
         let before = effect_of_commands(&pressed);

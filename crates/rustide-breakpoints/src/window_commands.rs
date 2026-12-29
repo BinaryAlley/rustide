@@ -7,14 +7,13 @@ use std::rc::Rc;
 use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_user_interface::{
-    ColumnSorting, CommandDispatcher, CommandHandler, DocumentWell, SelectionChange, SettingsRegistry, SortDirection, register_column_commands,
+    ColumnSorting, CommandDispatcher, CommandHandler, DocumentWell, SelectionChange, SettingsRegistry, SortDirection, open_source, register_column_commands,
 };
 
 use crate::{
     breakpoint_column::{BreakpointColumn, COLUMNS_SETTING, arranged_columns},
     breakpoint_commands::SWITCHES_ON,
     breakpoints_view::BreakpointsView,
-    checked_opening::open_source,
     open_menu::OpenMenu,
     row_argument::{CHARACTER_PARAMETER, FILE_PARAMETER, GROUP_PARAMETER, LINE_PARAMETER, RowArgument},
     words_dialog::open_words_dialog,

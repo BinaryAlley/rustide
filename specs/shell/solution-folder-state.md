@@ -66,6 +66,9 @@ project, 2026-12-19).
   beyond the limits is left out, and the rest comes back.
 - **SOLSTATE-012** (stage 1) — **What was chosen in the NuGet windows is in `packages.json`** (decision, 2026-12-29): the source, and whether versions
   before a release count, as [../packages/nuget-window.md](../packages/nuget-window.md) says (NUGET-007). All NuGet windows of a solution share it.
+- **SOLSTATE-013** (stage 1) — **Bookmarks and their folders are in `bookmarks.json`** (decision, 2026-12-29), as
+  [../editor/bookmarks.md](../editor/bookmarks.md) says (BOOKMARK-050, BOOKMARK-051): where they stand in the files on the disk, with
+  paths inside the solution's folder relative to it. What makes no sense and what is beyond the limits is left out.
 
 ### Open documents
 
@@ -184,7 +187,7 @@ None.
 - Opening the last solution by itself when Rustide starts.
 - Keeping unsaved text over an exit. Over a crash it is kept ([recovering-unsaved-work.md](recovering-unsaved-work.md)).
 - The places of tool windows, which are the same for all solutions.
-- Breakpoints and bookmarks, which join the folder with their own specs.
+- Breakpoints, which are kept in the user's own folder (BREAKPOINT-017).
 
 ## Open questions
 

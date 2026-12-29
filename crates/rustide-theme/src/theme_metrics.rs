@@ -1056,6 +1056,12 @@ pub struct ThemeMetrics {
     pub exception_settings_search_box_width: LogicalPixels,
     /// The text box for the name of a type in Exception Settings (THEMEDARK-642).
     pub exception_settings_name_box_width: LogicalPixels,
+    /// The column Name of the Bookmarks window (THEMEDARK-810, as the two below).
+    pub bookmarks_name_width: LogicalPixels,
+    /// Its column File.
+    pub bookmarks_file_width: LogicalPixels,
+    /// Its column Line.
+    pub bookmarks_line_width: LogicalPixels,
     /// The column Name of the Breakpoints window (THEMEDARK-660, as the four below).
     pub breakpoints_name_width: LogicalPixels,
     /// Its column Labels.

@@ -208,6 +208,20 @@ A **place** is a document and a caret position in it (line and column), or a too
 - **NAVHIST-039** — The mouse's back and forward side buttons run Navigate Backward and Navigate Forward, anywhere in
   the main window (operator, 2026-12-18).
 
+### The last edit
+
+Go To Last Edit Location is a row of Edit > Go To (MENUBAR-031, observed with its shortcut). The public documentation does
+not say more about it, so what follows are decisions of 2026-12-29.
+
+- **NAVHIST-043** — `edit.go-to-last-edit-location` (Ctrl+Shift+Backspace) brings the document that was edited last to the
+  front and puts the caret where it stood after that edit, shown as NAVHIST-030 shows a place. An edit is what NAVHIST-020
+  calls one: a change made in the active document. A change that a feature makes elsewhere is none.
+- **NAVHIST-044** — The place follows later changes of the text and a new name of the document, as other places do
+  (NAVHIST-023, NAVHIST-038). It is forgotten when the document or the solution closes (NAVHIST-036, NAVHIST-037). Without
+  one the command is disabled.
+- **NAVHIST-045** — Going there is a jump: Navigate Backward returns to where the user was. The place stays the last edit,
+  so that the command can be used again. The state of NAVHIST-041 has it as `lastEdit`, with the path and the line, or null.
+
 ### Automation
 
 - **NAVHIST-040** — Navigate Backward, Navigate Forward and going to a given row of the list are commands that also
@@ -294,7 +308,6 @@ are the brightest (or, on a light fill, darkest) sample.
   backward and forward commands of profiling and team tool windows.
 - Back, Forward and Home of the Solution Explorer toolbar, which move through its searches
   (SETOOL-015 to SETOOL-020, SESEARCH-090 to SESEARCH-099).
-- Go To Last Edit Location (Ctrl+Shift+Backspace), a separate command (public documentation).
 - Incremental search, Find, Go To Line, Go To Definition, Find All References and the Error List: each records places
   through this history (NAVHIST-020) and is specified with its feature.
 - Keeping the history across runs of Rustide.

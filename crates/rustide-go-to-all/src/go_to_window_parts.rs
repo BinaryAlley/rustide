@@ -94,7 +94,7 @@ impl GoToWindow {
             .flex()
             .items_center()
             .gap(px(4.0))
-            .children(SearchFilter::ALL.map(button))
+            .children(SearchFilter::WITH_BUTTON.map(button))
             .child(div().flex_1())
             .children(incomplete)
     }

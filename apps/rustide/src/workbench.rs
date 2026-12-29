@@ -10,6 +10,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMode, Task, WindowBounds, WindowOptions, px, size};
 use rustide_automation::start_automation;
+use rustide_bookmarks::register_bookmarks;
 use rustide_breakpoints::register_breakpoints;
 use rustide_build::{BuildOptions, register_build, use_console_windows};
 use rustide_call_stack_window::register_call_stack_window;
@@ -167,6 +168,7 @@ impl Workbench {
             configure(BuildOptions::new(host_options.clone()).with_configuration_folder(configuration_folder.clone()).with_console_host(console_host()));
         register_build(app, &solution, &documents, &docking, build_options)?;
         register_breakpoints(app, &solution, &documents, &docking, configuration_folder)?;
+        register_bookmarks(app, &documents, &docking)?;
         register_exception_settings_window(app, &docking)?;
         register_call_stack_window(app, &docking)?;
         register_processes_window(app, &docking)?;

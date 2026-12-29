@@ -862,6 +862,8 @@ pub struct ThemeColors {
     pub breakpoint_disabled_border: ThemeColor,
     /// The mark of a breakpoint in the scroll bar (THEMEDARK-611).
     pub breakpoint_scroll_bar: ThemeColor,
+    /// The mark of a bookmark in the scroll bar (THEMEDARK-810).
+    pub bookmark_scroll_bar: ThemeColor,
     /// The fill of the box Breakpoint Settings while it has the keyboard (THEMEDARK-310).
     pub breakpoint_box_focused_fill: ThemeColor,
     /// The fill of that box while it does not have the keyboard (THEMEDARK-310).

@@ -23,6 +23,7 @@ mod changed_files;
 mod changed_on_disk;
 mod check_box;
 mod check_state;
+mod checked_opening;
 mod chosen_frame;
 mod closed_file;
 mod closed_folder;
@@ -449,6 +450,7 @@ pub use changed_files::{
 pub use changed_on_disk::follow_changed_files;
 pub use check_box::{check_box, mixed_check_box, outlined_check_box, radio_button};
 pub use check_state::CheckState;
+pub use checked_opening::{open_if_allowed, open_source, when_loaded};
 pub use chosen_frame::ChosenFrame;
 pub use closed_file::read_closed_file;
 pub use closed_folder::ClosedFolder;

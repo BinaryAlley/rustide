@@ -98,6 +98,7 @@ mod last_zoom;
 mod line_spacing;
 mod mark_note;
 mod marked_blocks;
+mod method_navigation;
 mod navigation_bar;
 mod overwrite_mode;
 mod parameter_info;
