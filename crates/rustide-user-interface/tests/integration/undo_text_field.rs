@@ -52,8 +52,8 @@ fn simulate_input_when_changes_were_undone_should_make_them_impossible_to_redo()
         let mut shell = UndoShell::new().expect("the shell can be set up");
         let mut window = shell.open_window();
         shell.focus(&mut window, Place::Field);
-        window.simulate_input("ab");
-        window.simulate_keystrokes("ctrl-z");
+        window.simulate_input("a");
+        window.simulate_keystrokes("left right b ctrl-z");
         let before = shell.enabled();
 
         // Act
@@ -80,8 +80,8 @@ fn simulate_keystrokes_when_nothing_changes_in_a_text_field_should_add_no_step_a
     let mut shell = UndoShell::new().expect("the shell can be set up");
     let mut window = shell.open_window();
     shell.focus(&mut window, Place::Field);
-    window.simulate_input("ab");
-    window.simulate_keystrokes("ctrl-z");
+    window.simulate_input("a");
+    window.simulate_keystrokes("left right b ctrl-z");
     let before = (names_in(&shell.state("shell.undo-steps")), names_in(&shell.state("shell.redo-steps")));
 
     for (case, keys) in
@@ -127,8 +127,8 @@ fn simulate_click_when_rows_of_a_text_fields_list_are_chosen_should_take_those_c
     let mut window = shell.open_window();
     shell.focus(&mut window, Place::Field);
     let mut fields = vec![shell.field()];
-    for key in ["a", "b", "shift-home", "c", "d"] {
-        window.simulate_keystrokes(key);
+    for keys in ["a", "left right b", "shift-home", "c", "left right d"] {
+        window.simulate_keystrokes(keys);
         fields.push(shell.field());
     }
 
@@ -145,6 +145,27 @@ fn simulate_click_when_rows_of_a_text_fields_list_are_chosen_should_take_those_c
     assert_eq!((redone, Some(&after_redo)), (CommandOutcome::Completed, fields.last()));
     assert!(matches!(&too_many, CommandOutcome::Failed { message } if message.contains('4')), "there are only 4 steps: {too_many:?}");
     assert_eq!(shell.field(), after_redo);
+}
+
+/// Covers UNDOREDO-028 with UNDOREDO-012: a character that joins the newest step of the field changes the steps, though there are as many as before, so the
+/// open list closes.
+#[test]
+fn simulate_input_when_the_list_of_a_text_field_is_open_and_typing_goes_on_should_close_it() {
+    // Arrange
+    let mut shell = UndoShell::new().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    shell.focus(&mut window, Place::Field);
+    window.simulate_input("a");
+    shell.run("edit.undo-list", &[]);
+    let while_open = shell.state("shell.undo-steps");
+
+    // Act
+    shell.type_in_field("b");
+
+    // Assert
+    let after = shell.state("shell.undo-steps");
+    assert_eq!((&while_open["isListOpen"], &while_open["stepCount"]), (&true.into(), &1.into()), "{while_open}");
+    assert_eq!((&after["isListOpen"], &after["stepCount"]), (&false.into(), &1.into()), "{after}");
 }
 
 /// Covers UNDOREDO-010: a text field that has no step to take leaves the document alone.

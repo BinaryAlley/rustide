@@ -78,11 +78,13 @@ impl EditTarget {
         }
     }
 
-    /// Returns a number that differs when the steps do while there are as many as before. The others' steps never change that way.
+    /// Returns a number that differs when the steps do while there are as many as before, as when typing goes on.
     pub(crate) fn step_version(&self, app: &App) -> u64 {
         match self {
-            Self::TextField(_) | Self::ToolWindow(_) | Self::ToolWindowHistory(_) => 0,
+            Self::TextField(field) => field.read(app).step_version(),
             Self::Document(entry) => entry.step_version(app),
+            Self::ToolWindowHistory(history) => history.read(app).version(),
+            Self::ToolWindow(_) => 0,
         }
     }
 

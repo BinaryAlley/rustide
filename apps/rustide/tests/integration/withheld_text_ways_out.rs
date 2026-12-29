@@ -492,7 +492,7 @@ fn states_when_a_change_back_to_a_changed_form_is_taken_should_withhold_that_aga
     private.shell.settle();
 
     // Act
-    private.press("ctrl-a delete ctrl-z ctrl-z ctrl-z ctrl-z ctrl-z ctrl-z");
+    private.press("ctrl-a delete ctrl-z ctrl-z ctrl-z");
     let boxes = private.shell.state("quick-find.boxes").to_string();
     private.press("enter escape");
 

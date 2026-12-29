@@ -202,7 +202,7 @@ fn commands_when_an_agent_runs_them_in_a_field_with_the_text_should_be_refused_a
         for shell in [&mut untouched, &mut changed] {
             shell.shell.copy_to_clipboard("pasted");
         }
-        changed.press("end x y ctrl-z");
+        changed.press("end x left right y ctrl-z");
 
         for (id, pairs) in COMMANDS {
             // Act
@@ -328,7 +328,7 @@ fn changes_when_an_agent_makes_them_in_a_box_of_find_in_files_should_be_refused_
         opened.press("ctrl-a");
         opened.shell.window.simulate_input("kept");
         // One step can be taken back and another one made again, and there is a text to cut.
-        opened.press("x ctrl-z ctrl-a");
+        opened.press("left right x ctrl-z ctrl-a");
         opened.shell.copy_to_clipboard("pasted");
         let before = opened.texts_of_find_in_files();
         assert!(before.contains(&"kept".into()), "{control}: {before:?}");
@@ -370,7 +370,7 @@ fn find_all_when_an_agent_was_refused_every_change_should_look_for_the_text_of_t
     // Arrange
     let mut opened = BoxShell::with_other_word(SearchBox::FindInFiles).expect("the workbench opens");
     opened.shell.copy_to_clipboard("pasted");
-    opened.press("x ctrl-z ctrl-a");
+    opened.press("left right x ctrl-z ctrl-a");
     let outcomes = CHANGES.map(|id| opened.run_as_agent(&[READ_PROGRAM_OUTPUT.name, READ_THE_CLIPBOARD.name], id, &[]));
 
     // Act
@@ -443,7 +443,7 @@ fn states_when_the_person_has_changed_the_withheld_text_should_not_tell_an_agent
         let mut changed = BoxShell::new(SECRET, search_box).expect("the workbench opens");
 
         // Act
-        changed.press("end x y ctrl-z");
+        changed.press("end x left right y ctrl-z");
 
         // Assert
         let pairs = untouched.read_as_agent().into_iter().zip(changed.read_as_agent());

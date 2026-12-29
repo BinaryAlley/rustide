@@ -211,6 +211,27 @@ fn expression_when_something_is_selected_should_take_its_place() {
     }
 }
 
+/// Covers FINDFILES-075 with UNDOREDO-012 and UNDOREDO-030: an expression of one character is a step of its own, and no part of what is typed before or after.
+#[test]
+fn expression_when_typing_goes_on_behind_it_should_stay_a_step_of_its_own() {
+    // Arrange
+    let (windows, mut find_window, _files) = opened(SHOW_REPLACE).expect("the shell can be set up");
+    write(&mut find_window, TEXT_BOX, "ab", "end");
+    click(&mut find_window, TEXT_BUTTON);
+    click(&mut find_window, list_row(0));
+    type_text(&mut find_window, "xy");
+    let typed = windows.find_window("text");
+
+    // Act
+    let undone = [(); 2].map(|()| {
+        press(&mut find_window, "ctrl-z");
+        windows.find_window("text")
+    });
+
+    // Assert
+    assert_eq!((typed, undone), (Value::from("ab.xy"), [Value::from("ab."), Value::from("ab")]));
+}
+
 /// Covers FINDFILES-015 and FINDFILES-075: Find in Files understands each expression that it offers. Only a `\` alone waits for what comes next.
 #[test]
 fn expression_when_it_stands_alone_should_be_valid() {

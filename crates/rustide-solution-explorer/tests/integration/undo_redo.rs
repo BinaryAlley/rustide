@@ -30,7 +30,7 @@ fn simulate_keystrokes_when_undoing_in_the_search_box_should_search_for_the_text
     let searched = search(&shell);
 
     // Act
-    window.simulate_input("x");
+    window.simulate_keystrokes("left right x");
     window.run_until_parked();
     let longer = search(&shell);
     window.simulate_keystrokes("ctrl-z");
@@ -49,20 +49,22 @@ fn simulate_keystrokes_when_undoing_in_the_search_box_should_search_for_the_text
 /// Covers UNDOREDO-012 and SESEARCH-030: after an undo to a shorter text, the search waits as it does after typing that text.
 #[test]
 fn simulate_keystrokes_when_undoing_to_a_shorter_text_should_wait_as_after_typing_it() {
-    let cases = [(1, "sampl", true), (3, "sam", false)];
+    let cases = [("sampl", "e", true), ("sam", "ple", false)];
 
-    for (count, text, starts_by_itself) in cases {
+    for (text, rest, starts_by_itself) in cases {
         // Arrange
         let mut shell = SearchShell::with_solution().expect("the shell can be set up");
         let mut window = shell.open_window();
         window.update(|opened, _| opened.activate_window());
         window.run_until_parked();
         shell.run(FOCUS_SEARCH, &[]);
-        window.simulate_input("sample");
+        window.simulate_input(text);
+        window.simulate_keystrokes("left right");
+        window.simulate_input(rest);
         window.run_until_parked();
 
         // Act
-        let outcome = shell.run("edit.undo-steps", &[("count", &count.to_string())]);
+        let outcome = shell.run("edit.undo-steps", &[("count", "1")]);
         let at_once = search(&shell);
         wait(&window, LONG_PAUSE);
 
@@ -87,7 +89,7 @@ fn run_when_every_change_of_the_search_text_is_undone_should_clear_the_search() 
     window.run_until_parked();
 
     // Act
-    let outcome = shell.run("edit.undo-steps", &[("count", "6")]);
+    let outcome = shell.run("edit.undo-steps", &[("count", "1")]);
     wait(&window, LONG_PAUSE);
 
     // Assert
@@ -105,7 +107,8 @@ fn simulate_click_when_undo_is_clicked_on_the_toolbar_should_act_on_the_search_b
     window.update(|opened, _| opened.activate_window());
     window.run_until_parked();
     shell.run(FOCUS_SEARCH, &[]);
-    window.simulate_input("sam");
+    window.simulate_input("sa");
+    window.simulate_keystrokes("left right m");
 
     // Act
     click(&mut window, "edit.undo-list-drop-down");

@@ -96,7 +96,10 @@ of which can be undone and some redone. A **global action** is one action that c
 - **UNDOREDO-012** — In a text field the commands do for its text, one line or several, what they do for a document: Undo takes
   back the last change and restores the selection there was before it, and Redo, with all its keys, makes the change
   again (inferred). The drop-down lists show the field's steps. Undoing in the search box is a change of its text, so
-  the search follows it (SESEARCH-030) (inferred).
+  the search follows it (SESEARCH-030) (inferred). *Revised (decision, 2026-12-30):* a run of typing is one step, as in
+  a document (EDITOR-069), and not one for each character. The run ends when the caret moves other than by typing or
+  something is selected, when anything else changes the text, and with Undo and Redo. Enter in a field with several
+  lines, a text that arrives at once, and what an input method composes are steps of their own.
 - **UNDOREDO-013** — **Enabled**: Undo when the history in use has at least one step to undo, Redo when it has at least
   one to redo; otherwise disabled (capture: both disabled with no document open; Undo enabled and Redo disabled after an
   edit; the rule is inferred). The buttons and rows follow at once:
@@ -186,6 +189,7 @@ of which can be undone and some redone. A **global action** is one action that c
   | Cut and Paste, with the keyboard, a menu or automation | Cut, Paste |
   | Text moved or copied by dragging it | Move Text, Copy Text |
   | An entry chosen from the completion list, with the `using` it adds (COMPLETION-023) | Completion |
+  | An expression chosen from the list beside a search box (FINDFILES-075) | Expression |
   | Collapsing or expanding a region (EDITOR-019) | Collapse, Expand |
   | The formatting that follows typing or a paste (FORMAT-013) | Automatic Formatting |
   | Any other command that changes the text, such as Duplicate, Make Uppercase or Format Document | the command's label |

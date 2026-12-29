@@ -138,9 +138,14 @@ impl ImmediateService {
         self.reading = self.reading.caught_up(&self.sheet, viewport);
     }
 
-    /// Changes where the caret is, what is selected or what is on the screen.
+    /// Changes where the caret is, what is selected or what is on the screen. What is typed after the caret was moved is a step of its own (IMMEDIATE-029).
     pub(crate) fn change_reading(&mut self, change: impl FnOnce(&mut OutputReading, &Sheet), context: &mut Context<'_, Self>) {
+        let place = |service: &Self| (service.reading.caret(&service.sheet), service.reading.selection(&service.sheet));
+        let before = place(self);
         change(&mut self.reading, &self.sheet);
+        if place(self) != before {
+            self.line_history.end_typing();
+        }
         self.follow_word(context);
         context.notify();
     }
@@ -446,7 +451,12 @@ impl ImmediateService {
         if let Some((replaced, inserted)) = changed_part(line, &text, offset) {
             let (anchor, head) = self.selection_ends();
             let removed = line.get(replaced.clone()).unwrap_or_default().to_owned();
-            self.line_history.record(HistoryStep { name, start: replaced.start, removed, inserted: inserted.to_owned(), anchor, head });
+            let step = HistoryStep { name, start: replaced.start, removed, inserted: inserted.to_owned(), anchor, head };
+            if name == TYPING {
+                self.line_history.record_typing(step);
+            } else {
+                self.line_history.record(step);
+            }
         }
         self.sheet.set_last_line(text);
         self.place_in_last_line(offset, offset);
