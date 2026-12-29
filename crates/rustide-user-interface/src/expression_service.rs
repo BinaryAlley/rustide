@@ -45,6 +45,9 @@ pub enum EffectsRule {
     Run,
     /// It is not, and ends as [`ExpressionEnd::SkippedForEffects`].
     Skip,
+    /// No expression is evaluated, with effects or without: it is only read, and ends as [`ExpressionEnd::OnlyRead`]. That is how to find out whether
+    /// something can be set (EXPREAD-012).
+    OnlyRead,
 }
 
 /// What a user wants to know or to set.
@@ -204,9 +207,19 @@ impl ExpressionService {
     /// reads expressions or the pause of `call` is over. That is how to tell whether one that the compiler finds wrong could change the program
     /// (VARIABLES-115).
     pub fn plain_syntax(&self, call: PausedCall, expression: &str, app: &App) -> PlainSyntax {
-        let statement = self.debug.read(app).statement_of(call).ok().flatten();
-        let reader = statement.and_then(|(path, ..)| ExpressionReaders::reader_for(app, &path));
-        reader.map_or(PlainSyntax::Other, |known| known.plain_syntax(expression))
+        self.reader_of(call, app).map_or(PlainSyntax::Other, |known| known.plain_syntax(expression))
+    }
+
+    /// Returns whether `expression` looks in the language of `call` like something that has a place for a value, without the language service: a name, a member
+    /// or an element (VARIABLES-118). It is `false` where no language reads expressions or the pause of `call` is over.
+    pub fn looks_settable(&self, call: PausedCall, expression: &str, app: &App) -> bool {
+        self.reader_of(call, app).is_some_and(|known| known.looks_settable(expression))
+    }
+
+    /// Returns what reads the expressions of `call`, unless its pause is over.
+    fn reader_of(&self, call: PausedCall, app: &App) -> Option<Arc<dyn ExpressionReader>> {
+        let (path, ..) = self.debug.read(app).statement_of(call).ok().flatten()?;
+        ExpressionReaders::reader_for(app, &path)
     }
 
     /// Says that a window with expressions is open, as long as what this returns is kept: at the first pause of each session the language service is made ready
@@ -309,6 +322,9 @@ impl ExpressionService {
         };
         let (symbol, type_name, has_effects, can_be_set) = facts;
         open.facts = Some(ExpressionFacts { symbol, type_name: type_name.clone(), has_effects, can_be_set });
+        if open.request.effects == EffectsRule::OnlyRead {
+            return self.end(number, ExpressionEnd::OnlyRead, context);
+        }
         let is_skipped = has_effects && open.request.value.is_none() && open.request.effects == EffectsRule::Skip;
         match plan {
             Some(_) if is_skipped => self.end(number, ExpressionEnd::SkippedForEffects, context),
@@ -318,10 +334,10 @@ impl ExpressionService {
     }
 
     /// Has the debugger evaluate the expression `number` as it was typed, provided that its syntax allows it (EXPREAD-004). A value is never set that way: the
-    /// debugger would convert it in its own manner.
+    /// debugger would convert it in its own manner. Nor does it say anything of an expression that is only to be read.
     fn fall_back(&mut self, number: u64, context: &mut Context<'_, Self>) {
         let Some(open) = self.open.get(&number) else { return };
-        let reader = open.reader.as_ref().filter(|_| open.request.value.is_none());
+        let reader = open.reader.as_ref().filter(|_| open.request.value.is_none() && open.request.effects != EffectsRule::OnlyRead);
         let syntax = reader.map_or(PlainSyntax::Other, |reader| reader.plain_syntax(&open.request.expression));
         if syntax == PlainSyntax::Other {
             return self.end(number, ExpressionEnd::NeedsLanguageService, context);

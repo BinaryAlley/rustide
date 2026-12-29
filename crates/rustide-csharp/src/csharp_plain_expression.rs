@@ -54,12 +54,27 @@ const LITERAL_KINDS: &[&str] = &[
 /// The kinds of the literals that the debugger does not compare as C# does: it takes an empty text and `null` for equal.
 const INCOMPARABLE_KINDS: &[&str] = &["null_literal", "string_literal", "verbatim_string_literal", "raw_string_literal"];
 
+/// The kinds of the expressions that a value can be assigned to, whatever they are made of (VARIABLES-118).
+const SETTABLE_KINDS: &[&str] = &["identifier", "member_access_expression", "element_access_expression"];
+
+/// Returns whether `expression` is a name, a member or an element, so that its syntax allows a value to be assigned to it (VARIABLES-118).
+pub(crate) fn looks_settable(expression: &str) -> bool {
+    let expression = expression.trim();
+    let tree = tree_of(expression);
+    tree.is_some_and(|read| whole_expression(&read, expression.len()).is_some_and(|whole| SETTABLE_KINDS.contains(&whole.kind())))
+}
+
+/// Returns the syntax of a statement with `expression` in it.
+fn tree_of(expression: &str) -> Option<Tree> {
+    // The line break ends a comment that would hide the semicolon.
+    let snapshot = TextBuffer::new(&format!("{BEFORE}{expression}\n;")).snapshot();
+    parse_text(tree_sitter_c_sharp::LANGUAGE, &CSharpSyntaxExtension, &snapshot)
+}
+
 /// Returns what the syntax of `expression` shows.
 pub(crate) fn plain_syntax(expression: &str) -> PlainSyntax {
     let expression = expression.trim();
-    // The line break ends a comment that would hide the semicolon.
-    let snapshot = TextBuffer::new(&format!("{BEFORE}{expression}\n;")).snapshot();
-    let Some(tree) = parse_text(tree_sitter_c_sharp::LANGUAGE, &CSharpSyntaxExtension, &snapshot) else { return PlainSyntax::Other };
+    let Some(tree) = tree_of(expression) else { return PlainSyntax::Other };
     match whole_expression(&tree, expression.len()) {
         Some(whole) if whole.kind() == "identifier" => PlainSyntax::Name,
         Some(whole) if is_plain(whole) => PlainSyntax::Compound,

@@ -58,6 +58,8 @@ pub enum ExpressionEnd {
     NeedsLanguageService,
     /// It has effects, and [`crate::EffectsRule::Skip`] was asked for. Nothing was asked.
     SkippedForEffects,
+    /// It was only read, because [`crate::EffectsRule::OnlyRead`] was asked for: the facts say all that is wanted. Nothing was asked.
+    OnlyRead,
     /// It was evaluated without a value: it has thrown, took too long, broke the session, or the debugger refused.
     Failed(ExpressionFailure),
     /// It was withdrawn before anything of it had run.
@@ -72,7 +74,7 @@ impl ExpressionEnd {
     /// Returns why there is no value, as a sentence for the user; `None` when there is one, and when the pause was over or nobody wanted it any more.
     pub fn sentence(&self) -> Option<String> {
         let sentence = match self {
-            Self::Value(_) | Self::Withdrawn | Self::RanOn | Self::SessionEnded => return None,
+            Self::Value(_) | Self::OnlyRead | Self::Withdrawn | Self::RanOn | Self::SessionEnded => return None,
             Self::Wrong { message, .. } => message,
             Self::Failed(failure) => return Some(failure.sentence()),
             Self::NoValue => "This has run and has no value.",

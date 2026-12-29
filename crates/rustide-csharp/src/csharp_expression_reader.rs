@@ -6,7 +6,7 @@ use rustide_host_protocol::{MessageFromHost, MessageToHost, ReadExpressionReques
 use rustide_user_interface::{ExpressionReader, ExpressionToRead, PendingExpressionReading, PlainSyntax};
 use rustide_workspace::LanguageHostClient;
 
-use crate::{csharp_language::is_csharp_file, csharp_language_service::answer, csharp_plain_expression::plain_syntax};
+use crate::{csharp_language::is_csharp_file, csharp_language_service::answer, csharp_plain_expression::{looks_settable, plain_syntax}};
 
 /// Has the language host read what a user typed for the debugger in a C# program (specs/debugger/reading-expressions.md).
 #[derive(Debug, Clone)]
@@ -42,6 +42,10 @@ impl ExpressionReader for CSharpExpressionReader {
 
     fn plain_syntax(&self, expression: &str) -> PlainSyntax {
         plain_syntax(expression)
+    }
+
+    fn looks_settable(&self, expression: &str) -> bool {
+        looks_settable(expression)
     }
 }
 

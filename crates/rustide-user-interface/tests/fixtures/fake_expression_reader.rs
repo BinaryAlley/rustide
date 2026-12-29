@@ -1,6 +1,10 @@
 //! The [`FakeExpressionReader`] type.
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+};
 
 use futures_channel::oneshot;
 use parking_lot::Mutex;
@@ -24,6 +28,10 @@ pub struct FakeExpressionReader {
 struct Behavior {
     /// The answers by the text of their expression.
     answers: HashMap<String, Answer>,
+    /// The answers for setting an expression, by its text. One without such an answer gets that for the expression.
+    setting_answers: HashMap<String, Answer>,
+    /// The expressions that do not look as if they could be set.
+    unsettable: HashSet<String>,
     /// What the syntax of an expression shows; [`PlainSyntax::Other`] for every other one.
     syntaxes: HashMap<String, PlainSyntax>,
     /// The version of the text of every file.
@@ -38,6 +46,16 @@ impl FakeExpressionReader {
     /// Makes the reader answer `answer` at once each time that it is asked for `expression` from now on.
     pub fn set_answer(&self, expression: &str, answer: Answer) {
         self.behavior.lock().answers.insert(expression.to_owned(), answer);
+    }
+
+    /// Makes the reader answer `answer` at once each time that it is asked for a new value of `expression` from now on.
+    pub fn set_setting_answer(&self, expression: &str, answer: Answer) {
+        self.behavior.lock().setting_answers.insert(expression.to_owned(), answer);
+    }
+
+    /// Makes `expression` look like something without a place for a value, which every other one looks to have.
+    pub fn set_unsettable(&self, expression: &str) {
+        self.behavior.lock().unsettable.insert(expression.to_owned());
     }
 
     /// Makes the syntax of `expression` show `syntax`.
@@ -76,7 +94,8 @@ impl ExpressionReader for FakeExpressionReader {
     fn read(&self, asked: ExpressionToRead) -> PendingExpressionReading {
         let mut behavior = self.behavior.lock();
         behavior.asked.push(asked.clone());
-        if let Some(answer) = behavior.answers.get(&asked.expression) {
+        let for_setting = behavior.setting_answers.get(&asked.expression).filter(|_| asked.value.is_some());
+        if let Some(answer) = for_setting.or_else(|| behavior.answers.get(&asked.expression)) {
             let answer = answer.clone();
             return Box::pin(async move { answer });
         }
@@ -87,5 +106,9 @@ impl ExpressionReader for FakeExpressionReader {
 
     fn plain_syntax(&self, expression: &str) -> PlainSyntax {
         self.behavior.lock().syntaxes.get(expression).copied().unwrap_or(PlainSyntax::Other)
+    }
+
+    fn looks_settable(&self, expression: &str) -> bool {
+        !self.behavior.lock().unsettable.contains(expression)
     }
 }

@@ -65,6 +65,9 @@ pub trait ExpressionReader: fmt::Debug + Send + Sync {
 
     /// Returns what the syntax of `expression` shows, for when the language service does not answer. It goes by a list of what is allowed.
     fn plain_syntax(&self, expression: &str) -> PlainSyntax;
+
+    /// Returns whether `expression` is a name, a member or an element as far as the syntax shows, so that a value could be assigned to it (VARIABLES-118).
+    fn looks_settable(&self, expression: &str) -> bool;
 }
 
 /// The registered [`ExpressionReader`]s.

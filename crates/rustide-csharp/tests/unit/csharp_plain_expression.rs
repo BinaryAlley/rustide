@@ -2,7 +2,7 @@
 
 use rustide_user_interface::PlainSyntax;
 
-use super::plain_syntax;
+use super::{looks_settable, plain_syntax};
 
 /// Texts that are more or less than one expression, and expressions with something that is not on the list.
 const NOT_PLAIN: &[&str] = &[
@@ -159,4 +159,18 @@ fn plain_syntax_when_the_expression_is_nested_deeply_should_not_end_the_program(
 
     // Assert
     assert!(syntaxes.iter().all(|syntax| *syntax != PlainSyntax::Name), "{syntaxes:?}");
+}
+
+/// Covers VARIABLES-118: names, members and elements look as if they could be set, whatever is in them, and nothing else does.
+#[test]
+fn looks_settable_when_it_is_no_name_member_or_element_should_be_false() {
+    // Arrange
+    let settable = ["total", " total ", "@class", "basket.Label", "this.total", "prices[0]", "names[\"a\"].Length", "Make().Label", "prices[Next()]"];
+    let others = ["", "total + 1", "5", "\"a\"", "Make()", "basket?.Label", "-total", "total = 1", "total; other", "total // a", "this", "(int)total"];
+
+    // Act
+    let looks = [settable.as_slice(), others.as_slice()].map(|expressions| expressions.iter().map(|text| looks_settable(text)).collect::<Vec<bool>>());
+
+    // Assert
+    assert_eq!(looks, [vec![true; settable.len()], vec![false; others.len()]]);
 }

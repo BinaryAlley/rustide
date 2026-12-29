@@ -529,3 +529,50 @@ fn keep_ready_when_a_program_pauses_should_read_something_once_in_each_session()
     assert_eq!([without_a_window, with_a_window, at_the_next_pause, in_the_next_session, after_the_windows], [0, 1, 1, 2, 2]);
     assert_eq!(shell.told(), []);
 }
+
+/// Covers EXPREAD-012: an expression that is only to be read tells what it is, and the debugger is asked nothing, whether the language service answers or not.
+#[test]
+fn evaluate_when_an_expression_is_only_read_should_ask_the_debugger_nothing() {
+    // Arrange
+    let shell = ExpressionShell::new().expect("the shell can be set up");
+    let (program, call) = shell.pause(1).expect("the program pauses");
+    let plan = EvaluationStep::Ask { parts: vec![EvaluationPart::Text("Next()".to_owned())], may_be_exception: false };
+    let read = ReadExpressionOutcome::Readable {
+        symbol: ExpressionSymbol::Method,
+        type_name: Some("int".to_owned()),
+        has_effects: true,
+        can_be_set: true,
+        plan,
+    };
+    shell.reader.set_answer("Next()", Ok(read));
+    shell.reader.set_answer("depth", Err(LanguageServiceError::Unavailable { reason: "gone".to_owned() }));
+    shell.reader.set_syntax("depth", PlainSyntax::Name);
+    let only_read = |expression: &str| ExpressionRequest { effects: EffectsRule::OnlyRead, ..wanted(expression) };
+
+    // Act
+    let known = shell.outcome(call, only_read("Next()")).expect("it ends");
+    let unknown = shell.outcome(call, only_read("depth")).expect("it ends");
+
+    // Assert
+    assert_eq!((known.end, known.facts.map(|facts| facts.can_be_set)), (ExpressionEnd::OnlyRead, Some(true)));
+    assert_eq!((unknown.end, unknown.facts), (ExpressionEnd::NeedsLanguageService, None));
+    assert!(!program.requests().iter().any(|request| matches!(request, AdapterRequest::Evaluate { .. })));
+}
+
+/// Covers VARIABLES-118: whether something looks settable is up to the language, and is known only in the pause.
+#[test]
+fn looks_settable_when_the_pause_is_over_should_be_false() {
+    // Arrange
+    let shell = ExpressionShell::new().expect("the shell can be set up");
+    let (program, call) = shell.pause(1).expect("the program pauses");
+    shell.reader.set_unsettable("depth + 1");
+    let looks = |expression: &str| shell.debugged.shell.context.read(|app| shell.service.read(app).looks_settable(call, expression, app));
+
+    // Act
+    let in_the_pause = ["depth", "depth + 1"].map(looks);
+    program.report("continued", json!({"threadId": 1, "allThreadsContinued": true}));
+    let is_over = shell.debugged.wait_until(|_| !looks("depth"));
+
+    // Assert
+    assert_eq!((in_the_pause, is_over), ([true, false], true));
+}
