@@ -26,6 +26,9 @@ pub(crate) const PROFILER: &str = "debug.memory-profiler";
 /// The state with the rows of the present table.
 pub(crate) const ROWS: &str = "memory-profiler.rows";
 
+/// The state with the graph of the memory over the time.
+pub(crate) const GRAPH: &str = "memory-profiler.graph";
+
 /// The number of the process of the program with secrets, as an argument and as the states would tell it.
 pub(crate) const SECRET_PROCESS: &str = "47113";
 
@@ -38,7 +41,7 @@ const SECRETS: [&str; 9] = ["wombat", "numbat", "quoll", "echidna", "dunnart", S
 pub(crate) type Arguments<'text> = &'text [(&'text str, &'text str)];
 
 /// The commands that need Read Program Output (MEMPROF-147), each with arguments that name something which there can be.
-pub(crate) const READING: [(&str, Arguments<'static>); 45] = [
+pub(crate) const READING: [(&str, Arguments<'static>); 53] = [
     ("memory-profiler.begin-rename", &[("snapshot", "1")]),
     ("memory-profiler.cancel-rename", &[]),
     ("memory-profiler.choose-snapshot", &[("snapshot", "1")]),
@@ -78,6 +81,14 @@ pub(crate) const READING: [(&str, Arguments<'static>); 45] = [
     ("memory-profiler.open-grouping-menu", &[]),
     ("memory-profiler.open-kinds-menu", &[]),
     ("memory-profiler.close-menu", &[]),
+    ("memory-profiler.show-session", &[]),
+    ("memory-profiler.zoom-in-graph", &[("time", "10")]),
+    ("memory-profiler.zoom-out-graph", &[("time", "10")]),
+    ("memory-profiler.show-stretch", &[("start", "0"), ("end", "10")]),
+    ("memory-profiler.follow-graph", &[]),
+    ("memory-profiler.show-whole-time", &[]),
+    ("memory-profiler.point-in-graph", &[("time", "10")]),
+    ("memory-profiler.toggle-unmanaged-memory", &[]),
     // The same commands with arguments that name nothing which there is.
     ("memory-profiler.open-block", &[("block", "424242")]),
     ("memory-profiler.open-retained", &[("row", "object-424242")]),
@@ -88,10 +99,12 @@ pub(crate) const READING: [(&str, Arguments<'static>); 45] = [
 ];
 
 /// The commands that need Run Programs (MEMPROF-147), each with arguments that name something which there can be.
-pub(crate) const RUNNING: [(&str, Arguments<'static>); 4] = [
+pub(crate) const RUNNING: [(&str, Arguments<'static>); 6] = [
     ("memory-profiler.attach", &[("process", SECRET_PROCESS)]),
     ("memory-profiler.cancel-snapshot", &[("snapshot", "1")]),
+    ("memory-profiler.collect-garbage", &[]),
     ("memory-profiler.detach", &[]),
+    ("memory-profiler.end-program", &[]),
     ("memory-profiler.take-snapshot", &[]),
 ];
 
@@ -219,9 +232,9 @@ impl ProfilerShell {
     }
 
     /// Returns what tells an agent for whom exactly `permissions` are on, without Read Program Output, something of a program or a snapshot: a state with one
-    /// of [`SECRETS`], and each of the two states of the feature that is not withheld as a whole.
+    /// of [`SECRETS`], and each of the three states of the feature that is not withheld as a whole.
     pub(crate) fn what_tells(&self, permissions: &[&'static str]) -> Vec<String> {
-        let is_telling = |id: &str, state: &Value| tells_a_secret(&state.to_string()) || ([PROFILER, ROWS].contains(&id) && !is_withheld(state));
+        let is_telling = |id: &str, state: &Value| tells_a_secret(&state.to_string()) || ([PROFILER, ROWS, GRAPH].contains(&id) && !is_withheld(state));
         let states = self.states_for_an_agent(permissions).into_iter().filter(|(id, state)| is_telling(id, state));
         states.map(|(id, _)| format!("{id} with {} permissions", permissions.len())).collect()
     }

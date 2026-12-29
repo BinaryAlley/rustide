@@ -14,6 +14,7 @@ mod profiler_limits_shell;
 mod profiler_shell;
 mod profiler_window;
 mod programs;
+mod session_page;
 mod shop_language;
 mod similar_retention;
 mod snapshot_files;

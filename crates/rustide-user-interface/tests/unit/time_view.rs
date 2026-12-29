@@ -236,3 +236,35 @@ proptest! {
         prop_assert!((view.x_of(view.time_at(x)) - x).abs() < 0.01);
     }
 }
+
+/// Covers MEMPROF-018: what is below the pointer stays there, and the part in view is as much longer or shorter as was asked for.
+#[test]
+fn zoom_around_when_a_time_is_in_view_should_keep_its_place() {
+    // Arrange
+    let mut view = TimeView::default();
+    view.set_width(1_000.0, SessionTime::default());
+    view.show(TimeSpan::new(SessionTime::from_milliseconds(10_000.0), SessionTime::from_milliseconds(20_000.0)));
+    let time = SessionTime::from_milliseconds(17_500.0);
+    let before = view.x_of(time);
+
+    // Act
+    view.zoom_around(time, 0.5);
+
+    // Assert
+    assert!((view.x_of(time) - before).abs() < 1e-6 && (view.length() - 5_000.0).abs() < 1e-6, "{view:?}");
+    assert!(!view.is_following());
+}
+
+/// Covers MEMPROF-018: nothing before the session comes into view.
+#[test]
+fn zoom_around_when_the_view_would_begin_before_the_session_should_begin_with_it() {
+    // Arrange
+    let mut view = TimeView::default();
+    view.show(TimeSpan::new(SessionTime::from_milliseconds(1_000.0), SessionTime::from_milliseconds(2_000.0)));
+
+    // Act
+    view.zoom_around(SessionTime::from_milliseconds(1_900.0), 100.0);
+
+    // Assert
+    assert_eq!(view.start(), SessionTime::default());
+}

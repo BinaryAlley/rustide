@@ -20,6 +20,7 @@ use rustide_workspace::{MemoryProfiler, MemorySessionError, ProfiledProgram, Sto
 use serde_json::{Value, json};
 
 use crate::{
+    graph_commands::register_graph_commands,
     memory_analysis::MemoryAnalysis,
     profiled_session::{SessionOrigin, sentence},
     profiler_columns::register_profiler_columns,
@@ -35,6 +36,9 @@ use crate::{
 const PROFILER_STATE: &str = "debug.memory-profiler";
 /// The state with the rows of its table (MEMPROF-141).
 const ROWS_STATE: &str = "memory-profiler.rows";
+
+/// The state with the graph of the memory over the time (MEMPROF-141).
+const GRAPH_STATE: &str = "memory-profiler.graph";
 
 /// Why there is no snapshot of the debugged program: there is none.
 const NOT_DEBUGGED: &str = "No program is being debugged.";
@@ -97,6 +101,7 @@ pub fn register_memory_profiler(
     let service = app.new(|context| MemoryProfilerService::new(solution.clone(), documents.clone(), Box::new(start), context));
     register_commands(app, &service)?;
     register_snapshot_commands(app, &service)?;
+    register_graph_commands(app, &service)?;
     register_profiler_columns(app)?;
     register_storage_settings(app)?;
     register_snapshot_files(app, &service)?;
@@ -105,7 +110,7 @@ pub fn register_memory_profiler(
     StateRegistry::register(
         app,
         PROFILER_STATE,
-        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows, and the snapshots kept from earlier sessions, each with the name by which memory-profiler.open-kept opens it and when it was taken, in seconds since 1970; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is and why one has failed; the comparison; the trail of what was opened from what, with the number by which the commands know each block, its size, and which is the present one; which view is shown, of what, and which others there are; whether objects are being looked for that will be opened then, and why none were; the open menu; in the overview what is largest, what waits for a finalizer and how full each part of the heap is; which path to a root is shown and how many there are; its table with the filter, the columns in the order shown and how wide each is in pixels, with null for the one that takes the rest, what it is sorted by and the text in place of rows; and, while that is the view, what holds an object: whether that is known, the stretch that all paths share and the ways to the roots with the numbers of their objects and of those that the drawing leaves out, and the selected object.",
+        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows, and the snapshots kept from earlier sessions, each with the name by which memory-profiler.open-kept opens it and when it was taken, in seconds since 1970; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is and why one has failed; the comparison; the trail of what was opened from what, with the number by which the commands know each block, its size, and which is the present one, none of them while the page of the session is shown; which view is shown, of what, and which others there are; whether objects are being looked for that will be opened then, and why none were; the open menu; in the overview what is largest, what waits for a finalizer and how full each part of the heap is; which path to a root is shown and how many there are; its table with the filter, the columns in the order shown and how wide each is in pixels, with null for the one that takes the rest, what it is sorted by and the text in place of rows; and, while that is the view, what holds an object: whether that is known, the stretch that all paths share and the ways to the roots with the numbers of their objects and of those that the drawing leaves out, and the selected object.",
         Rc::new(move |reader_app| read.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -115,6 +120,14 @@ pub fn register_memory_profiler(
         ROWS_STATE,
         "The rows of the table that the Memory Profiler shows, in the order and with the filter that the user chose: programs, types, objects, comparison, generations, refers-to, referred-to-by, paths or merged-paths. In a tree a row has its level and whether it is open, or null when nothing is below it. Each row has the name by which the commands call it and a value for each column; a number that is not known yet is null. In the view what-holds-it the rows are the paths that hold the object: first the stretch shared by all, from the object itself on, each held by the next; then each way from the end of that stretch, with its root in the last row.",
         Rc::new(move |reader_app, part| listed.read(reader_app).rows_state(part, reader_app)),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })?;
+    let drawn = service.clone();
+    StateRegistry::register_long(
+        app,
+        GRAPH_STATE,
+        "The memory of the profiled program over the time, as the page of the session shows it, or null without a session. Times are in milliseconds since the session began and sizes in bytes. It has the message in place of the graph or about what is missing in it, why the last request to the program failed, whether the program can be asked to collect its garbage and be ended and why not, the stretch in view, the last time of which anything is known, whether more is to come, whether the graph follows that or shows the whole time, whether unmanaged memory is shown, the present sizes and those at the pointer, how many collections there were and those in view with when each began and how many milliseconds it took, what stands out with its stretch, and the snapshots in view. The rows are the points of the graph as it is drawn, so no more than twice as many as it has columns of pixels, each with the size of every area.",
+        Rc::new(move |reader_app, part| drawn.read(reader_app).graph_state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     let ending = service.clone();
@@ -467,6 +480,14 @@ impl MemoryProfilerService {
             return json!({ "withheld": withheld });
         }
         self.current().map_or(Value::Null, |analysis| analysis.read(app).rows_state(part))
+    }
+
+    /// Returns the graph with `part` of its points (MEMPROF-141), or for an agent that may not read it what [`Self::state`] returns then.
+    fn graph_state(&self, part: StatePart, app: &App) -> Value {
+        if let Err(withheld) = AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT) {
+            return json!({ "withheld": withheld });
+        }
+        self.current().map_or(Value::Null, |analysis| analysis.read(app).graph_state(part))
     }
 }
 

@@ -173,8 +173,8 @@ Each stage is useful by itself.
   whole width with its legend at the right; the strip with the whole time (MEMPROF-018); the heading "Memory Snapshots" with
   the box Show Unmanaged Memory; the snapshots as tiles (MEMPROF-019); and "Snapshot Comparison" (MEMPROF-046). The first
   block of the trail, with the name and number of the program, is always there and leads to the page from every view
-  (`memory-profiler.show-session`). The blocks below it stay while the page is shown. Back and Forward go through the page
-  like through any view once a snapshot was opened. When what is shown goes away, because its snapshot is deleted, the page
+  (`memory-profiler.show-session`). The blocks below it stay while the page is shown. Whoever has gone to the page
+  comes back to it with Back and Forward like to any view. When what is shown goes away, because its snapshot is deleted, the page
   is shown if there is no earlier view that is left. A session with a snapshot from a file and without a program has no
   graph, and says so in its place (decisions).
 - **MEMPROF-018** (stage 3) — **The part of the time in view** (decision). Below the graph stand its ruler and a strip with the memory
@@ -227,7 +227,9 @@ Each stage is useful by itself.
   Growth is counted from the last snapshot, or from the start of the condition. No condition takes one within 10 seconds after the last (decision).
 - **MEMPROF-027** (stage 3) — **Findings while it runs** (documented P16), as a line of small marks above the graph; a click on one selects its stretch. Garbage
   collection took more than 30% of the time; large objects grow fast; pinned objects in generation 0. The product does not
-  say when growth is fast: Rustide takes it as twice the size within 10 seconds and at least 50 MB (decision).
+  say when growth is fast: Rustide takes it as twice the size within 10 seconds and at least 50 MB (decision). The share of the
+  time is that of the last 10 seconds, without the collections during which the program runs on, and what goes on is one finding
+  (decision). Pinned objects in generation 0 are left out, because the runtime does not tell in which generation they are (N2).
 - **MEMPROF-028** (stage 1) — **After the end** of the program its snapshots stay and can be looked at (documented P1).
   Whether a program that Rustide only attached to has ended is looked up every 2 seconds in the background (decision).
 

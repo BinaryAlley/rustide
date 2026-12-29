@@ -53,3 +53,18 @@ fn nearest_when_the_pointer_is_near_a_mark_should_find_it() {
     assert_eq!(marks.nearest(at(1_020.0), 200.0).map(|mark| mark.generation), Some(0));
     assert_eq!(marks.nearest(at(5_000.0), 200.0), None);
 }
+
+/// Covers MEMPROF-021: how long a collection took is kept.
+#[test]
+fn push_lasting_when_a_collection_took_long_should_tell_how_long() {
+    // Arrange
+    let mut marks = CollectionMarks::default();
+
+    // Act
+    marks.push_lasting(SessionTime::from_milliseconds(5.0), 2, 40.0);
+    marks.push(SessionTime::from_milliseconds(3_000.0), 0);
+
+    // Assert
+    let drawn = marks.drawn(&TimeView::default());
+    assert_eq!(drawn.iter().map(|mark| mark.took).collect::<Vec<_>>(), [40.0, 0.0]);
+}

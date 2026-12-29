@@ -1,8 +1,11 @@
 //! The [`ProfiledSession`] type.
 
 use gpui::Task;
+use rustide_process_diagnostics::ProcessDiagnostics;
 use rustide_workspace::{MemorySession, MemorySessionError};
 use serde_json::{Value, json};
+
+use crate::memory_graph::MemoryGraph;
 
 /// How the program of a session came to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +29,15 @@ pub(crate) enum SessionConnection {
     Ended,
 }
 
+/// What measures the memory of the program of a session as long as it is kept (MEMPROF-023).
+#[derive(Debug)]
+pub(crate) struct SessionMeasuring {
+    /// What asks the program.
+    pub(crate) _collection: ProcessDiagnostics,
+    /// The task that takes what it finds out.
+    pub(crate) _task: Task<()>,
+}
+
 /// The memory session of a document with what keeps it up to date.
 #[derive(Debug)]
 pub(crate) struct ProfiledSession {
@@ -37,6 +49,10 @@ pub(crate) struct ProfiledSession {
     pub(crate) _news: Task<()>,
     /// The task that looks whether the program has ended, when no debugger tells it (MEMPROF-028).
     pub(crate) watching: Option<Task<()>>,
+    /// The graph of its memory, unless the session has no program (MEMPROF-021).
+    pub(crate) graph: Option<MemoryGraph>,
+    /// What measures the memory while the program can be asked.
+    pub(crate) measuring: Option<SessionMeasuring>,
 }
 
 impl ProfiledSession {
@@ -46,6 +62,14 @@ impl ProfiledSession {
             Err(MemorySessionError::ProgramEnded | MemorySessionError::FromFile) => SessionConnection::Ended,
             Err(MemorySessionError::Detached) => SessionConnection::Detached,
             _ => SessionConnection::Attached,
+        }
+    }
+
+    /// Ends measuring the memory. What was measured stays.
+    pub(crate) fn stop_measuring(&mut self) {
+        self.measuring = None;
+        if let Some(graph) = &mut self.graph {
+            graph.stop();
         }
     }
 

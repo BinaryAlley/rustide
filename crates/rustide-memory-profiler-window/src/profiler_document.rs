@@ -17,27 +17,29 @@ use serde_json::{Map, Value, json};
 use crate::{
     command_link::command_link,
     dominator_view::DominatorView,
+    graph_commands::{COLLECT_GARBAGE, END_PROGRAM},
     holding_view::{DrawnObject, HoldingView},
     memory_analysis::{MemoryAnalysis, NO_SESSION, TITLE},
     overview_view::OverviewView,
-    profiled_session::{ProfiledSession, SessionConnection, SessionOrigin},
+    profiled_session::{ProfiledSession, SessionConnection, SessionOrigin, sentence},
     profiler_commands::{DETACH, MOVE_SPLITTER, PROFILER_ICON},
     profiler_view::ProfilerView,
     program_list::{NOT_LISTED, ProgramList},
+    session_page::SessionPage,
     similar_view::SimilarView,
     snapshot_commands::{SHOW_COMPARISON, SHOW_OBJECTS, SHOW_TYPES, SHOW_WHAT_HOLDS_IT, TAKE_SNAPSHOT, TAKE_SNAPSHOT_ICON},
     snapshot_files::{ADD_FILE, OPEN_FILE, OPEN_KEPT, kept_name},
-    snapshot_list::SnapshotList,
     table_kind::TableKind,
     table_view::TableView,
     trail_block::Subject,
+    trail_view::render_trail,
     view_commands::{
         SHOW_DOMINATORS, SHOW_GENERATIONS, SHOW_MERGED_PATHS, SHOW_OVERVIEW, SHOW_PATHS, SHOW_REFERRED_TO_BY, SHOW_REFERS_TO, SHOW_SIMILAR_RETENTION,
     },
 };
 
-/// How the snapshots and the view beside them divide the width of the document (MEMPROF-003).
-const SNAPSHOTS_SPLIT: ViewSplitStyle = ViewSplitStyle {
+/// How the trail and the view beside it divide the width of the document (MEMPROF-003).
+const TRAIL_SPLIT: ViewSplitStyle = ViewSplitStyle {
     selector: "memory-profiler-splitter",
     command: MOVE_SPLITTER,
     layout: ViewSplitLayout::Fixed(SplitAxis::Row),
@@ -62,9 +64,9 @@ pub(crate) struct ProfilerDocument {
     dominators: Entity<DominatorView>,
     /// The groups of similar objects.
     similar: Entity<SimilarView>,
-    /// The list of the snapshots at the left.
-    snapshots: Entity<SnapshotList>,
-    /// The border between both. The share that it has is the one of the analysis.
+    /// The page of the session, which is shown while nothing of a snapshot is.
+    page: Entity<SessionPage>,
+    /// The border between the trail and the view. The share that it has is the one of the analysis.
     split: ViewSplit,
     /// The subscription that draws the document again when the analysis changes.
     _observation: Subscription,
@@ -84,16 +86,17 @@ impl ProfilerDocument {
         let holding = context.new(|view_context| HoldingView::new(analysis, DrawnObject::Present, view_context));
         let dominators = context.new(|view_context| DominatorView::new(analysis, &table, view_context));
         let similar = context.new(|view_context| SimilarView::new(analysis, &table, view_context));
-        let snapshots = context.new(|list_context| SnapshotList::new(analysis, list_context));
+        let page = context.new(|page_context| SessionPage::new(analysis, page_context));
         let shown = analysis.read(context);
-        let (path, title, split) = (shown.path().to_path_buf(), shown.title().into(), ViewSplit::new(SNAPSHOTS_SPLIT, shown.snapshots_share()));
-        Self { path, title, analysis: analysis.clone(), table, overview, holding, dominators, similar, snapshots, split, _observation: observation }
+        let (path, title, split) = (shown.path().to_path_buf(), shown.title().into(), ViewSplit::new(TRAIL_SPLIT, shown.snapshots_share()));
+        Self { path, title, analysis: analysis.clone(), table, overview, holding, dominators, similar, page, split, _observation: observation }
     }
 
     /// Gives the keyboard to the view that is shown now when it was in one that has gone (MEMPROF-069).
     fn keep_focus(&self, window: &mut Window, context: &mut Context<'_, Self>) {
         let shown = self.focus_handle(context);
-        let views = [self.table.focus_handle(context), self.overview.focus_handle(context), self.holding.focus_handle(context)];
+        let pages = [self.page.focus_handle(context), self.overview.focus_handle(context)];
+        let views = pages.into_iter().chain([self.table.focus_handle(context), self.holding.focus_handle(context)]).collect::<Vec<_>>();
         // The paths beside the groups can have the keyboard as long as they are shown.
         let is_similar = self.analysis.read(context).view() == Some(ProfilerView::Table(TableKind::Similar));
         let paths = if is_similar { Vec::new() } else { self.similar.read(context).path_focus(context) };
@@ -110,7 +113,7 @@ impl ProfilerDocument {
             return;
         }
         let analysis = self.analysis.read(context);
-        let snapshots = analysis.session().map(|_| self.snapshots.focus_handle(context));
+        let snapshots = analysis.is_page_shown().then(|| self.page.focus_handle(context));
         let filter = analysis.table().map(|_| self.table.read(context).filter_focus(context));
         let view = analysis.view().map(|_| self.focus_handle(context));
         let mut parts: Vec<FocusHandle> = [snapshots.clone(), filter, view].into_iter().flatten().collect();
@@ -121,7 +124,7 @@ impl ProfilerDocument {
         let Some(next) = parts.iter().cycle().nth(present.saturating_add(1)) else { return };
         window.focus(next, context);
         if snapshots.as_ref() == Some(next) {
-            self.snapshots.update(context, |list, list_context| list.select_any(list_context));
+            self.page.update(context, |page, page_context| page.select_any(page_context));
         }
         context.stop_propagation();
     }
@@ -131,9 +134,23 @@ impl ProfilerDocument {
         self.table.read(app).columns_state(app)
     }
 
-    /// Returns the snapshots and the view beside them (MEMPROF-003).
-    fn render_session(&self, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
+    /// Returns the trail of `session` and beside it its page or the view of what was opened (MEMPROF-003, MEMPROF-017).
+    fn render_session(&self, session: &ProfiledSession, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let analysis = self.analysis.read(context);
+        let view = if analysis.is_page_shown() { self.render_page(context) } else { self.render_view(theme, context) };
+        self.split.render((render_trail(analysis, session, theme, context), view), |this: &mut Self| &mut this.split, theme, context)
+    }
+
+    /// Returns the page of the session, below the button that leads to a comparison while there is one.
+    fn render_page(&self, app: &App) -> AnyElement {
+        let tabs = view_tabs(self.analysis.read(app));
+        let bar = (!tabs.is_empty()).then(|| tool_window_tabs(tabs, app));
+        div().size_full().flex().flex_col().children(bar).child(div().flex_1().min_h_0().child(self.page.clone())).into_any_element()
+    }
+
+    /// Returns the view of the present subject, below its buttons and what it says about itself.
+    fn render_view(&self, theme: &Theme, app: &App) -> AnyElement {
+        let analysis = self.analysis.read(app);
         let line = analysis.line().map(|text| {
             let line = div().debug_selector(|| "memory-profiler-line".to_owned()).flex_none().p(to_pixels(theme.metrics.list_cell_inset));
             line.child(text)
@@ -153,9 +170,8 @@ impl ProfilerDocument {
             None => None,
         };
         let part = shown.map(|element| div().flex_1().min_h_0().child(element));
-        let view = div().size_full().flex().flex_col().child(tool_window_tabs(view_tabs(analysis), context)).children(line).children(news).children(part);
-        let parts = (self.snapshots.clone().into_any_element(), view.into_any_element());
-        self.split.render(parts, |this: &mut Self| &mut this.split, theme, context)
+        let view = div().size_full().flex().flex_col().child(tool_window_tabs(view_tabs(analysis), app));
+        view.children(line).children(news).children(part).into_any_element()
     }
 
     /// Returns the choice of a program: what this is for, the list, and what is not in it (MEMPROF-004, MEMPROF-011, MEMPROF-012).
@@ -225,14 +241,21 @@ fn render_session_bar(session: &ProfiledSession, theme: &Theme, app: &App) -> An
 const TAKE_SNAPSHOT_TOOLTIP: &str =
     "Take a snapshot of all objects of the program. The program collects its garbage first and stands still until it has told all of them.";
 
+/// What the button that lets the program collect its garbage says about it (MEMPROF-024).
+const COLLECT_GARBAGE_TOOLTIP: &str = "Let the program collect the garbage of all generations. It stands still until that is done.";
+
 /// Returns the buttons of the bar of `session`.
 fn session_items(session: &ProfiledSession, app: &App) -> Vec<ToolbarItem> {
     // Why it is dimmed takes the place of what it does (MEMPROF-037).
     let tooltip = session.take_refusal().unwrap_or_else(|| TAKE_SNAPSHOT_TOOLTIP.to_owned());
     let take = ToolbarButton::new(TAKE_SNAPSHOT, TAKE_SNAPSHOT_ICON, tooltip).with_text("Take Snapshot");
+    let collect = session.memory.check_can_collect().map_or_else(|error| sentence(&error), |()| COLLECT_GARBAGE_TOOLTIP.to_owned());
+    let collect = ToolbarButton::without_icon(COLLECT_GARBAGE, "Collect Garbage", collect);
+    let can_end = session.memory.check_can_end().is_ok();
+    let end = can_end.then(|| ToolbarButton::new(END_PROGRAM, "stop-debugging", command_tooltip(END_PROGRAM, app)).with_text("End Program"));
     let detach = session.can_detach().then(|| ToolbarButton::new(DETACH, "detach-all", command_tooltip(DETACH, app)).with_text("Detach"));
     let add = ToolbarButton::new(ADD_FILE, "compare", command_tooltip(ADD_FILE, app)).with_text("Add from File");
-    [Some(take), Some(add), detach].into_iter().flatten().map(ToolbarItem::Button).collect()
+    [Some(take), Some(collect), Some(add), detach, end].into_iter().flatten().map(ToolbarItem::Button).collect()
 }
 
 /// Returns the views that the present subject of `analysis` can have, and the comparison at the end while there is one
@@ -275,7 +298,7 @@ impl Focusable for ProfilerDocument {
             Some(ProfilerView::Overview) => self.overview.focus_handle(app),
             Some(ProfilerView::WhatHoldsIt) => self.holding.focus_handle(app),
             Some(ProfilerView::Table(_)) => self.table.focus_handle(app),
-            None => self.snapshots.focus_handle(app),
+            None => self.page.focus_handle(app),
         }
     }
 }
@@ -325,7 +348,7 @@ impl Render for ProfilerDocument {
         let analysis = self.analysis.read(context);
         let bar = analysis.session().map(|session| render_session_bar(session, &theme, context));
         let programs = analysis.programs().map(|programs| self.render_programs(programs, &theme, context));
-        let session = analysis.session().map(|_| self.render_session(&theme, context));
+        let session = analysis.session().map(|shown| self.render_session(shown, &theme, context));
         let file_text = analysis.file_text.clone().map(|text| {
             let line = div().debug_selector(|| "memory-profiler-file".to_owned()).p(to_pixels(theme.metrics.list_cell_inset));
             line.child(text)

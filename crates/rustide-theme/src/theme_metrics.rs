@@ -1767,6 +1767,22 @@ pub struct ThemeMetrics {
     pub memory_profiler_ring_gap: LogicalPixels,
     /// How large the mark is that shows the color of a part beside its name.
     pub memory_profiler_mark_size: LogicalPixels,
+    /// How high the memory over the time is in the Memory Profiler (MEMPROF-021).
+    pub memory_profiler_graph_height: LogicalPixels,
+    /// How wide the legend beside it is (MEMPROF-022).
+    pub memory_profiler_legend_width: LogicalPixels,
+    /// How high the marks of the garbage collections below it are.
+    pub memory_profiler_collection_height: LogicalPixels,
+    /// How high the strip with the whole time below it is (MEMPROF-018).
+    pub memory_profiler_strip_height: LogicalPixels,
+    /// How wide the two ends of the frame in this strip are, at which it can be pulled.
+    pub memory_profiler_strip_handle: LogicalPixels,
+    /// How wide the tile of a snapshot is (MEMPROF-019).
+    pub memory_profiler_tile_width: LogicalPixels,
+    /// How strong the color of a snapshot is for its objects, for the rest of its heap and for the rest of its process (MEMPROF-019).
+    pub memory_profiler_tile_shades: [f32; 3],
+    /// How high a bar in the comparison of two snapshots is (MEMPROF-046).
+    pub memory_profiler_comparison_height: LogicalPixels,
     /// How high the bar is that shows how full a part of the heap is (MEMPROF-068).
     pub memory_profiler_fill_height: LogicalPixels,
     /// The part of the width of a NuGet window that its list has at first (NUGET-006).

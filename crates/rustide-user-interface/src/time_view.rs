@@ -119,6 +119,16 @@ impl TimeView {
         self.advance(now);
     }
 
+    /// Makes the view `factor` times as long, within its limits, so that `time` stays where it is on the screen. A view that would begin before the session
+    /// begins with it.
+    pub fn zoom_around(&mut self, time: SessionTime, factor: f64) {
+        let share = (time.milliseconds() - self.start) / self.length();
+        let limited = (self.length() * factor).clamp(SHORTEST, LONGEST);
+        self.start = share.mul_add(-limited, time.milliseconds()).max(0.0);
+        self.scale = limited / self.width;
+        self.mode = ViewMode::Standing;
+    }
+
     /// Stays where it is from now on (DIAGTOOLS-032).
     pub const fn stand_still(&mut self) {
         self.mode = ViewMode::Standing;

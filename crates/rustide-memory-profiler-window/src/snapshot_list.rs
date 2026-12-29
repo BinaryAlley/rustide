@@ -1,15 +1,15 @@
 //! The [`SnapshotList`] type.
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
     Window, div, point, prelude::FluentBuilder as _, relative,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, MenuPopup, MenuPopupEvent, TextField, TextFieldEvent, ToolbarButton, ToolbarItem, check_box, command_tooltip, dialog_text_field_style,
-    group_digits, icon, is_context_menu_key, to_color, to_pixels, tool_window_toolbar,
+    ActiveTheme, MenuPopup, MenuPopupEvent, TextField, TextFieldEvent, check_box, dialog_text_field_style, group_digits, icon, is_context_menu_key, to_color,
+    to_pixels,
 };
 use rustide_workspace::{MemorySnapshot, MemorySnapshotId, MemorySnapshotState};
 
@@ -18,16 +18,17 @@ use crate::{
     memory_analysis::MemoryAnalysis,
     numbers::share_of,
     profiler_commands::run_later,
+    snapshot_color::snapshot_color,
     snapshot_commands::{
-        BEGIN_RENAME, CANCEL_RENAME, CANCEL_SNAPSHOT, CHOOSE_SNAPSHOT, CLEAR_COMPARISON, COMPARE, DELETE_SNAPSHOT, OPEN_SNAPSHOT, RENAME_SNAPSHOT,
-        SELECT_SNAPSHOT, TAKE_SNAPSHOT, WORK_OUT_RETAINED_SIZES,
+        BEGIN_RENAME, CANCEL_RENAME, CANCEL_SNAPSHOT, CHOOSE_SNAPSHOT, DELETE_SNAPSHOT, OPEN_SNAPSHOT, RENAME_SNAPSHOT, SELECT_SNAPSHOT, TAKE_SNAPSHOT,
+        WORK_OUT_RETAINED_SIZES,
     },
     snapshot_facts::{SnapshotSizes, left_out_text, problem_text, progress_text, sizes_before, standstill_text},
     snapshot_files::SAVE_SNAPSHOT,
-    trail_view::render_trail,
+    tile_places::tile_beside,
 };
 
-/// The list of the snapshots at the left of a document: a tile for each, and below them the two that are chosen for a comparison (MEMPROF-030, MEMPROF-040).
+/// The snapshots on the page of a session: a tile for each, side by side in the order of time (MEMPROF-019, MEMPROF-030).
 /// What it lists belongs to the [`MemoryAnalysis`].
 pub(crate) struct SnapshotList {
     /// What the document shows.
@@ -62,6 +63,8 @@ struct NameBox {
 struct SizeLine {
     /// What it is.
     label: &'static str,
+    /// The color of its mark.
+    color: Hsla,
     /// The size, if it is known.
     value: Option<u64>,
     /// By how much it has changed since the snapshot before.
@@ -114,9 +117,15 @@ impl SnapshotList {
         } else if !keystroke.modifiers.modified() {
             let snapshots = self.analysis.read(context).snapshots();
             let last = snapshots.len().saturating_sub(1);
+            let tiles: Vec<_> = (0..snapshots.len()).map_while(|tile| self.scroll.bounds_for_item(tile)).collect();
+            let before = place.map_or(0, |selected| selected.saturating_sub(1));
+            let behind = place.map_or(0, |selected| selected.saturating_add(1).min(last));
+            let beside = |is_down: bool| place.and_then(|selected| tile_beside(&tiles, selected, is_down));
             let (command, target) = match keystroke.key.as_str() {
-                "up" => (SELECT_SNAPSHOT, Some(place.map_or(0, |selected| selected.saturating_sub(1)))),
-                "down" => (SELECT_SNAPSHOT, Some(place.map_or(0, |selected| selected.saturating_add(1).min(last)))),
+                "left" => (SELECT_SNAPSHOT, Some(before)),
+                "right" => (SELECT_SNAPSHOT, Some(behind)),
+                "up" => (SELECT_SNAPSHOT, beside(false).or(Some(before))),
+                "down" => (SELECT_SNAPSHOT, beside(true).or(Some(behind))),
                 "home" => (SELECT_SNAPSHOT, Some(0)),
                 "end" => (SELECT_SNAPSHOT, Some(last)),
                 "enter" => (OPEN_SNAPSHOT, place),
@@ -193,30 +202,41 @@ impl SnapshotList {
         self.renaming = Some(NameBox { snapshot, field, _subscriptions: [events, left] });
     }
 
-    /// Returns the tile of `snapshot`, compared with the sizes `before` it.
-    fn render_tile(&self, snapshot: &MemorySnapshot, before: Option<SnapshotSizes>, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
-        let app: &App = context;
+    /// Returns the tile of `snapshot`, compared with the sizes `before` it, where the largest snapshot has `largest` bytes (MEMPROF-019).
+    fn render_tile(
+        &self,
+        snapshot: &MemorySnapshot,
+        (before, largest): (Option<SnapshotSizes>, u64),
+        theme: &Theme,
+        window: &Window,
+        context: &Context<'_, Self>,
+    ) -> AnyElement {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let id = snapshot.id();
-        let analysis = self.analysis.read(app);
-        let is_open = analysis.opened() == Some(id);
+        let analysis = self.analysis.read(context);
         let is_selected = analysis.selected_snapshot() == Some(id);
         let fill = if self.focus_handle.is_focused(window) { colors.highlight_fill } else { colors.unfocused_selection_fill };
+        let border = if analysis.opened() == Some(id) { colors.tool_window_tab_frame } else { colors.pane_border };
         let sizes = SnapshotSizes::of(snapshot);
         let gap = to_pixels(metrics.list_cell_inset);
-        let dim_line = |text: String| div().text_color(to_color(colors.text_secondary)).child(text);
-        let left_out = left_out_text(snapshot).map(dim_line);
-        let standstill = standstill_text(snapshot).map(dim_line);
-        div()
-            .debug_selector(move || format!("memory-snapshot-{}", id.get()))
-            .flex_none()
+        let texts = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(gap)
+            .child(self.render_heading(snapshot, sizes.is_some(), theme, window, context))
+            .children(sizes.map(|known| render_sizes(id, known, before, theme)))
+            .children(render_progress(snapshot, theme, context));
+        div()
+            .debug_selector(move || format!("memory-snapshot-{}", id.get()))
+            .flex_none()
+            .w(to_pixels(metrics.memory_profiler_tile_width))
+            .flex()
+            .gap(gap)
             .p(gap)
-            .border_b_1()
-            .border_color(to_color(colors.pane_border))
-            .when(is_open, |tile| tile.border_l_2().border_color(to_color(colors.tool_window_tab_frame)))
+            .border_1()
+            .border_color(to_color(border))
             .when(is_selected, |tile| tile.bg(to_color(fill)))
             .on_mouse_down(MouseButton::Left, move |_, _, press_app| run_later(SELECT_SNAPSHOT, of(id), press_app))
             .on_mouse_down(
@@ -227,22 +247,8 @@ impl SnapshotList {
                     press_context.notify();
                 }),
             )
-            .child(self.render_heading(snapshot, sizes.is_some(), theme, window, app))
-            .children(sizes.map(|known| render_sizes(id, known, before, theme)))
-            .children(snapshot.progress().map(|progress| {
-                let text = div().flex_1().min_w_0().child(progress_text(&progress));
-                div().flex().items_center().gap(gap).child(text).child(link(CANCEL_SNAPSHOT, "Cancel", of(id), theme, app))
-            }))
-            .children(problem_text(snapshot).map(|text| {
-                let again = if matches!(snapshot.state(), MemorySnapshotState::Failed(_)) {
-                    link(TAKE_SNAPSHOT, "Try Again", CommandArguments::default(), theme, app)
-                } else {
-                    link(WORK_OUT_RETAINED_SIZES, "Work Out Anyway", of(id), theme, app)
-                };
-                div().flex().flex_col().child(text).child(div().flex().child(again))
-            }))
-            .children(standstill)
-            .children(left_out)
+            .child(texts)
+            .children(sizes.map(|known| render_bar(id, known, largest, theme)))
             .into_any_element()
     }
 
@@ -276,25 +282,6 @@ impl SnapshotList {
             .child(name)
             .child(icon_button(BEGIN_RENAME, "pencil", id, window))
             .child(icon_button(DELETE_SNAPSHOT, "remove", id, window))
-    }
-
-    /// Returns the row below the list with the two chosen snapshots, the older one first (MEMPROF-040).
-    fn render_choice(&self, theme: &Theme, app: &App) -> Option<AnyElement> {
-        let analysis = self.analysis.read(app);
-        let chosen = analysis.chosen_pair()?;
-        let largest = chosen.iter().filter_map(|snapshot| Some(SnapshotSizes::of(snapshot)?.object_bytes)).max().unwrap_or_default();
-        let gap = to_pixels(theme.metrics.list_cell_inset);
-        let rows = chosen.map(|snapshot| {
-            let bytes = SnapshotSizes::of(snapshot).map_or_default(|sizes| sizes.object_bytes);
-            let bar = div().h(to_pixels(theme.metrics.memory_profiler_bar_width)).w(relative(share_of(bytes, largest))).bg(to_color(theme.colors.link_text));
-            div().flex().flex_col().child(format!("{}: {} bytes", snapshot.name(), group_digits(&bytes.to_string()))).child(bar)
-        });
-        let button = |command: CommandId, icon_name: &'static str, text: &'static str| {
-            ToolbarItem::Button(ToolbarButton::new(command, icon_name, command_tooltip(command, app)).with_text(text))
-        };
-        let buttons = tool_window_toolbar(vec![button(COMPARE, "compare", "Compare"), button(CLEAR_COMPARISON, "close", "Clear")], app);
-        let row = div().debug_selector(|| "memory-profiler-choice".to_owned()).flex_none().flex().flex_col().gap(gap).p(gap);
-        Some(row.border_t_1().border_color(to_color(theme.colors.pane_border)).children(rows).child(buttons).into_any_element())
     }
 }
 
@@ -345,26 +332,26 @@ fn icon_button(command: CommandId, name: &'static str, id: MemorySnapshotId, win
         .into_any_element()
 }
 
-/// Returns the sizes of a snapshot with the bars that show them in proportion (MEMPROF-030).
+/// Returns the colors of the three pieces of the bar of the snapshot `id` and of their marks: objects, the rest of the heap, and the rest of the process.
+fn piece_colors(id: MemorySnapshotId, theme: &Theme) -> [Hsla; 3] {
+    theme.metrics.memory_profiler_tile_shades.map(|shade| to_color(snapshot_color(id, &theme.colors)).opacity(shade))
+}
+
+/// Returns the three sizes of a snapshot, each with the mark of its piece in the bar, and the number of its objects (MEMPROF-019, MEMPROF-030).
 fn render_sizes(id: MemorySnapshotId, sizes: SnapshotSizes, before: Option<SnapshotSizes>, theme: &Theme) -> Div {
     let (colors, metrics) = (&theme.colors, &theme.metrics);
     let changes = before.map(|then| sizes.since(then));
+    let [objects, heap, process] = piece_colors(id, theme);
     let lines = [
-        SizeLine { label: "Process", value: sizes.process_bytes, change: changes.and_then(|known| known.process_bytes) },
-        SizeLine { label: "Heap", value: Some(sizes.heap_bytes), change: changes.map(|known| known.heap_bytes) },
-        SizeLine { label: "Objects", value: Some(sizes.object_bytes), change: changes.map(|known| known.object_bytes) },
+        SizeLine { label: "Process", color: process, value: sizes.process_bytes, change: changes.and_then(|known| known.process_bytes) },
+        SizeLine { label: "Heap", color: heap, value: Some(sizes.heap_bytes), change: changes.map(|known| known.heap_bytes) },
+        SizeLine { label: "Objects", color: objects, value: Some(sizes.object_bytes), change: changes.map(|known| known.object_bytes) },
     ];
-    let largest = lines.iter().filter_map(|line| line.value).max().unwrap_or_default();
-    let height = to_pixels(metrics.memory_profiler_bar_height);
-    let bars = lines.iter().map(|line| {
-        let bar = div().w(to_pixels(metrics.memory_profiler_bar_width)).h(relative(share_of(line.value.unwrap_or_default(), largest)));
-        bar.bg(to_color(colors.link_text))
-    });
     let gap = to_pixels(metrics.list_cell_inset);
-    let bars = div().flex_none().flex().items_end().gap_px().h(height).children(bars);
     let texts = lines.iter().map(|line| {
         let bytes = line.value.map_or_else(|| "unknown".to_owned(), |value| format!("{} bytes", group_digits(&value.to_string())));
-        div().flex().gap(gap).child(format!("{}: {bytes}", line.label)).children(render_change(line.change, theme))
+        let mark = div().flex_none().size(to_pixels(metrics.memory_profiler_mark_size)).bg(line.color);
+        div().flex().items_center().gap(gap).child(mark).child(format!("{}: {bytes}", line.label)).children(render_change(line.change, theme))
     });
     let open = div()
         .id(SharedString::from(format!("memory-snapshot-{}-objects", id.get())))
@@ -373,8 +360,46 @@ fn render_sizes(id: MemorySnapshotId, sizes: SnapshotSizes, before: Option<Snaps
         .on_click(move |_, _, click_app| run_later(OPEN_SNAPSHOT, of(id), click_app))
         .child(format!("{} objects", group_digits(&sizes.objects.to_string())));
     let count = div().flex().gap(gap).child(open).children(render_change(changes.map(|known| known.objects), theme));
-    let texts = div().flex_1().min_w_0().flex().flex_col().children(texts).child(count);
-    div().flex().gap(gap).child(bars).child(texts)
+    div().flex().flex_col().children(texts).child(count)
+}
+
+/// Returns how many bytes the whole snapshot has: those of the process, or of the heap when that is not known.
+fn whole_bytes(sizes: SnapshotSizes) -> u64 {
+    sizes.process_bytes.unwrap_or_default().max(sizes.heap_bytes).max(sizes.object_bytes)
+}
+
+/// Returns the upright bar of the snapshot `id`, as high as its share of the `largest` one, with a piece for each of its sizes (MEMPROF-019).
+fn render_bar(id: MemorySnapshotId, sizes: SnapshotSizes, largest: u64, theme: &Theme) -> Div {
+    let metrics = &theme.metrics;
+    let [objects, heap, process] = piece_colors(id, theme);
+    let pieces = [
+        (process, whole_bytes(sizes).saturating_sub(sizes.heap_bytes.max(sizes.object_bytes))),
+        (heap, sizes.heap_bytes.saturating_sub(sizes.object_bytes)),
+        (objects, sizes.object_bytes),
+    ];
+    let pieces = pieces.map(|(color, bytes)| div().flex_none().w_full().h(relative(share_of(bytes, largest))).bg(color));
+    let bar = div().debug_selector(move || format!("memory-snapshot-{}-bar", id.get())).flex_none().w(to_pixels(metrics.memory_profiler_bar_width));
+    bar.h(to_pixels(metrics.memory_profiler_bar_height)).flex().flex_col().justify_end().children(pieces)
+}
+
+/// Returns the lines of the tile of `snapshot` about the work on it: how far it is, what went wrong, how long the program stood still and what was left out.
+fn render_progress(snapshot: &MemorySnapshot, theme: &Theme, app: &App) -> Vec<Div> {
+    let id = snapshot.id();
+    let dim_line = |text: String| div().text_color(to_color(theme.colors.text_secondary)).child(text);
+    let progress = snapshot.progress().map(|progress| {
+        let text = div().flex_1().min_w_0().child(progress_text(&progress));
+        let row = div().flex().items_center().gap(to_pixels(theme.metrics.list_cell_inset));
+        row.child(text).child(link(CANCEL_SNAPSHOT, "Cancel", of(id), theme, app))
+    });
+    let problem = problem_text(snapshot).map(|text| {
+        let again = if matches!(snapshot.state(), MemorySnapshotState::Failed(_)) {
+            link(TAKE_SNAPSHOT, "Try Again", CommandArguments::default(), theme, app)
+        } else {
+            link(WORK_OUT_RETAINED_SIZES, "Work Out Anyway", of(id), theme, app)
+        };
+        div().flex().flex_col().child(text).child(div().flex().child(again))
+    });
+    [progress, problem, standstill_text(snapshot).map(dim_line), left_out_text(snapshot).map(dim_line)].into_iter().flatten().collect()
 }
 
 /// Returns the small triangle that says whether a number has grown or shrunk by `change`, in the colors of the events with the same meaning (DIAGTOOLS-082).
@@ -398,21 +423,21 @@ impl Render for SnapshotList {
             self.open_menu(position, window, context);
         }
         let theme = ActiveTheme::of(context);
-        let snapshots = self.analysis.read(context).snapshots();
-        let tiles: Vec<AnyElement> =
-            snapshots.iter().enumerate().map(|(place, snapshot)| self.render_tile(snapshot, sizes_before(snapshots, place), &theme, window, context)).collect();
-        let hint = tiles.is_empty().then(|| div().p(to_pixels(theme.metrics.list_cell_inset)).child("No snapshot was taken yet."));
-        let list = div().id("memory-snapshots").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).children(hint).children(tiles);
+        let gap = to_pixels(theme.metrics.list_cell_inset);
+        let analysis = self.analysis.read(context);
+        let snapshots = analysis.snapshots();
+        let largest = snapshots.iter().filter_map(SnapshotSizes::of).map(whole_bytes).max().unwrap_or_default();
+        let tile = |(place, snapshot)| self.render_tile(snapshot, (sizes_before(snapshots, place), largest), &theme, window, context);
+        let tiles: Vec<AnyElement> = snapshots.iter().enumerate().map(tile).collect();
+        let hint = analysis.line().filter(|_| tiles.is_empty()).map(|text| div().child(text));
+        let list = div().id("memory-snapshots").size_full().overflow_y_scroll().track_scroll(&self.scroll);
+        let list = list.flex().flex_wrap().content_start().gap(gap).p(gap).children(hint).children(tiles);
         div()
             .id("memory-snapshots-page")
             .track_focus(&self.focus_handle)
             .on_key_down(context.listener(Self::key_down))
             .size_full()
-            .flex()
-            .flex_col()
             .child(list)
-            .children(render_trail(self.analysis.read(context), &theme, context))
-            .children(self.render_choice(&theme, context))
             .children(self.menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 }

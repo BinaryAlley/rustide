@@ -131,7 +131,7 @@ impl MemoryAnalysis {
                 "view": block.view.name(),
                 "isPresent": present == Some(id),
                 // The blocks are numbered in the order in which they were opened.
-                "isBelowPresent": present.is_some_and(|other| id > other),
+                "isBelowPresent": present.is_none_or(|other| id > other),
             })
         });
         blocks.collect()
@@ -175,6 +175,7 @@ impl MemoryAnalysis {
             "trail": self.trail_state(),
             "canGoBack": self.session.is_some() && self.trail.can_move(TrailDirection::Back),
             "canGoForward": self.session.is_some() && self.trail.can_move(TrailDirection::Forward),
+            "isPageShown": self.is_page_shown(),
             "view": self.view().map(ProfilerView::name),
             "subject": self.subject_state(),
             "line": self.line(),

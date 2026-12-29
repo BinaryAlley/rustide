@@ -20,10 +20,12 @@ use crate::{
     analysis_views::comparison_block,
     background_work::BackgroundWork,
     dominator_chart::ChartForm,
+    memory_graph::MemoryGraph,
     profiled_session::{ProfiledSession, SessionConnection, SessionOrigin, sentence},
     profiler_view::ProfilerView,
     program_list::ProgramList,
     shown_table::ShownTable,
+    snapshot_comparison::SurvivalSizes,
     storage_settings::apply_storage,
     table_content::TableContent,
     table_kind::TableKind,
@@ -66,6 +68,8 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) session: Option<ProfiledSession>,
     /// The snapshots that are chosen for a comparison, at most two, the one that was chosen first at the beginning (MEMPROF-040).
     pub(crate) chosen: Vec<MemorySnapshotId>,
+    /// How much survived from one of the two chosen snapshots to the other, once somebody has followed the objects (MEMPROF-046).
+    pub(crate) survival: Option<SurvivalSizes>,
     /// The snapshot whose name is being changed.
     pub(crate) renaming: Option<MemorySnapshotId>,
     /// The snapshot whose tile is selected (MEMPROF-049).
@@ -84,7 +88,7 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) no_selection: ListSelection<TableRows>,
     /// The number of the rows that were worked out last.
     pub(crate) last_revision: u64,
-    /// The snapshots' part of the width that they share with the view beside them (MEMPROF-003).
+    /// The trail's part of the width that it shares with the view beside it (MEMPROF-003).
     pub(crate) snapshots_share: f32,
     /// How the chart of the dominators is drawn (MEMPROF-071).
     pub(crate) chart_form: ChartForm,
@@ -115,6 +119,7 @@ impl MemoryAnalysis {
             programs: Some(programs),
             session: None,
             chosen: Vec::new(),
+            survival: None,
             renaming: None,
             selected: None,
             opened: None,
@@ -226,7 +231,9 @@ impl MemoryAnalysis {
                 }
             }
         });
-        self.session = Some(ProfiledSession { memory, origin, _news: news, watching });
+        let measuring = Self::measure(&memory, context);
+        let graph = measuring.is_some().then(MemoryGraph::new);
+        self.session = Some(ProfiledSession { memory, origin, _news: news, watching, graph, measuring });
         self.programs = None;
         self.release_tables(context);
         context.notify();
@@ -253,6 +260,7 @@ impl MemoryAnalysis {
     pub(crate) fn end_program(&mut self, context: &mut Context<'_, Self>) {
         if let Some(session) = &mut self.session {
             session.memory.end_program();
+            session.stop_measuring();
             context.notify();
         }
     }
@@ -267,6 +275,7 @@ impl MemoryAnalysis {
         if let Some(session) = &mut self.session {
             session.memory.detach();
             session.watching = None;
+            session.stop_measuring();
             context.notify();
         }
         Ok(())
@@ -424,7 +433,7 @@ impl MemoryAnalysis {
         self.renaming
     }
 
-    /// Lets the user change the name of the snapshot `id` in its tile (MEMPROF-031).
+    /// Lets the user change the name of the snapshot `id` in its tile, which is on the page of the session (MEMPROF-017, MEMPROF-031).
     ///
     /// # Errors
     ///
@@ -432,6 +441,9 @@ impl MemoryAnalysis {
     pub(crate) fn begin_rename(&mut self, id: MemorySnapshotId, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.snapshot(id)?;
         self.renaming = Some(id);
+        if !self.is_page_shown() {
+            self.show_session(context)?;
+        }
         context.notify();
         Ok(())
     }
@@ -501,6 +513,7 @@ impl MemoryAnalysis {
             }
             self.chosen.push(id);
         }
+        self.survival = None;
         context.notify();
         Ok(())
     }
@@ -532,6 +545,7 @@ impl MemoryAnalysis {
     pub(crate) fn clear_comparison(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_can_clear()?;
         self.chosen.clear();
+        self.survival = None;
         self.session_to_change()?.clear_comparison();
         self.follow_session(context);
         Ok(())
@@ -556,12 +570,12 @@ impl MemoryAnalysis {
         Ok(())
     }
 
-    /// Returns the snapshots' part of the width that they share with the view beside them.
+    /// Returns the trail's part of the width that it shares with the view beside it.
     pub(crate) const fn snapshots_share(&self) -> f32 {
         self.snapshots_share
     }
 
-    /// Gives the snapshots `share` of that width (MEMPROF-003).
+    /// Gives the trail `share` of that width (MEMPROF-003).
     pub(crate) fn set_snapshots_share(&mut self, share: f32, context: &mut Context<'_, Self>) {
         self.snapshots_share = share;
         context.notify();

@@ -17,7 +17,7 @@ pub(crate) struct Trail {
     blocks: BTreeMap<BlockId, TrailBlock>,
     /// The blocks from top to bottom.
     order: Vec<BlockId>,
-    /// The present one, which is in the trail.
+    /// The present one, which is in the trail, or none while the page of the session is shown (MEMPROF-017).
     present: Option<BlockId>,
     /// The views that were shown, the oldest first.
     places: Vec<TrailPlace>,
@@ -27,15 +27,13 @@ pub(crate) struct Trail {
     last_id: BlockId,
 }
 
-/// A view that was shown.
+/// A view that was shown, or the page of the session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TrailPlace {
     /// The trail at that time.
     order: Vec<BlockId>,
-    /// The present block.
-    block: BlockId,
-    /// The view of it.
-    view: ProfilerView,
+    /// The present block and the view of it, or none for the page.
+    shown: Option<(BlockId, ProfilerView)>,
 }
 
 /// A direction through the views that were shown.
@@ -108,11 +106,18 @@ impl Trail {
         Ok(())
     }
 
+    /// Shows the page of the session. The blocks stay.
+    pub(crate) fn show_page(&mut self) {
+        self.present = None;
+        self.note_place();
+    }
+
     /// Returns the block that is meant when `view` is asked for: the present one if it has that, or else the nearest above it, or else the nearest below.
+    /// From the page of the session it is the lowest.
     pub(crate) fn with_view(&self, view: ProfilerView) -> Option<BlockId> {
-        let place = self.order.iter().position(|id| Some(*id) == self.present)?;
-        let above = self.order.iter().take(place.saturating_add(1)).rev();
-        let mut nearest = above.chain(self.order.iter().skip(place.saturating_add(1)));
+        let below = self.order.iter().position(|id| Some(*id) == self.present).map_or(self.order.len(), |place| place.saturating_add(1));
+        let above = self.order.iter().take(below).rev();
+        let mut nearest = above.chain(self.order.iter().skip(below));
         nearest.find(|id| self.blocks.get(id).is_some_and(|block| block.subject.views().contains(&view))).copied()
     }
 
@@ -138,20 +143,17 @@ impl Trail {
     fn show_place(&mut self, place: usize) -> bool {
         let Some(found) = self.places.get(place).cloned() else { return false };
         self.place = place;
-        if let Some(block) = self.blocks.get_mut(&found.block) {
-            block.view = found.view;
+        if let Some((block, view)) = found.shown.and_then(|(id, view)| Some((self.blocks.get_mut(&id)?, view))) {
+            block.view = view;
         }
-        (self.order, self.present) = (found.order, Some(found.block));
+        (self.order, self.present) = (found.order, found.shown.map(|(id, _)| id));
         true
     }
 
-    /// Takes note of the present view, behind which there is no other now.
+    /// Takes note of the present view, behind which there is no other now. The page is none before anything was opened.
     fn note_place(&mut self) {
-        let Some(place) = self.present().map(|block| block.view).zip(self.present).map(|(view, block)| TrailPlace { order: self.order.clone(), block, view })
-        else {
-            return;
-        };
-        if self.places.get(self.place) == Some(&place) {
+        let place = TrailPlace { order: self.order.clone(), shown: self.present.zip(self.present().map(|block| block.view)) };
+        if self.places.get(self.place) == Some(&place) || (place.shown.is_none() && self.places.is_empty()) {
             return;
         }
         self.places.truncate(self.place.saturating_add(1));
@@ -163,7 +165,7 @@ impl Trail {
     }
 
     /// Removes the blocks for which `is_valid` does not hold, with all views of them. When the present one goes, the view before it that is left is shown,
-    /// or none.
+    /// or the page.
     pub(crate) fn retain(&mut self, is_valid: impl Fn(&TrailBlock) -> bool) {
         let gone: Vec<BlockId> = self.blocks.iter().filter(|(_, block)| !is_valid(block)).map(|(id, _)| *id).collect();
         if gone.is_empty() {
@@ -173,7 +175,7 @@ impl Trail {
         for (number, mut place) in places.into_iter().enumerate() {
             let end = place.order.iter().position(|id| gone.contains(id)).unwrap_or(place.order.len());
             place.order.truncate(end);
-            if place.order.contains(&place.block) && self.places.last() != Some(&place) {
+            if place.shown.is_none_or(|(id, _)| place.order.contains(&id)) && self.places.last() != Some(&place) {
                 self.places.push(place);
             }
             if number == shown {

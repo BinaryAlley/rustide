@@ -12,6 +12,8 @@ pub struct CollectionMark {
     pub time: SessionTime,
     /// Its generation.
     pub generation: u8,
+    /// How many milliseconds it took, or 0 when that is not known.
+    pub took: f64,
 }
 
 /// The collections in the order of their times.
@@ -29,11 +31,16 @@ impl CollectionMarks {
 
     /// Adds a collection of `generation` at `time`.
     pub fn push(&mut self, time: SessionTime, generation: u8) {
+        self.push_lasting(time, generation, 0.0);
+    }
+
+    /// Adds a collection of `generation` that began at `time` and took `took` milliseconds. One before the last counts as at the same time.
+    pub fn push_lasting(&mut self, time: SessionTime, generation: u8, took: f64) {
         if self.marks.len() >= Self::CAPACITY {
             self.join_old_marks();
         }
         let time = self.marks.last().map_or(time, |last| last.time.later_of(time));
-        self.marks.push(CollectionMark { time, generation });
+        self.marks.push(CollectionMark { time, generation, took });
         self.count = self.count.saturating_add(1);
     }
 
@@ -79,6 +86,7 @@ impl CollectionMarks {
             let is_near = later.time.milliseconds() - kept.time.milliseconds() <= distance;
             if is_near {
                 kept.generation = kept.generation.max(later.generation);
+                kept.took = kept.took.max(later.took);
             }
             is_near
         });

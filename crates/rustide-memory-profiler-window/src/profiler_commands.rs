@@ -67,7 +67,7 @@ const SORT_PARAMETERS: &[CommandParameter] = &[
 const ROW_PARAMETERS: &[CommandParameter] = &[parameter("row", "The name of the row, as the state memory-profiler.rows has it. It has to be given.")];
 
 /// The input of [`MOVE_SPLITTER`].
-const SHARE_PARAMETERS: &[CommandParameter] = &[parameter("share", "The part of the width that the snapshots get, between 0.05 and 0.95. It has to be given.")];
+const SHARE_PARAMETERS: &[CommandParameter] = &[parameter("share", "The part of the width that the trail gets, between 0.05 and 0.95. It has to be given.")];
 
 /// Tells whether a command can run now, by what the document in front shows, and why it cannot.
 type Check = fn(&MemoryAnalysis) -> Result<(), String>;
