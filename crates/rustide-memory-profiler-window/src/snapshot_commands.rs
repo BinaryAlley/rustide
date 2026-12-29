@@ -7,7 +7,7 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, Com
 use rustide_heap_snapshot::ObjectChange;
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DELETE_FILES, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, READ_PROGRAM_OUTPUT,
-    RegistrationError, group_digits,
+    RegistrationError,
 };
 use rustide_workspace::MemorySnapshotId;
 
@@ -15,6 +15,7 @@ use crate::{
     comparison_side::{CHANGES, ComparisonSide},
     memory_analysis::MemoryAnalysis,
     memory_profiler_service::MemoryProfilerService,
+    numbers::size_text,
     profiler_commands::{ACTS_ON_PROGRAMS, NOT_OPEN, acting, argument, check_current, enable, parameter, register_reading},
     profiler_view::ProfilerView,
     table_kind::TableKind,
@@ -345,7 +346,7 @@ pub(crate) fn snapshot_argument(arguments: &CommandArguments) -> Result<MemorySn
 fn ask_and_delete(analysis: &Entity<MemoryAnalysis>, id: MemorySnapshotId, app: &mut App) -> Result<(), String> {
     let snapshot = analysis.read(app).snapshot(id)?;
     let Some(heap) = snapshot.heap() else { return analysis.update(app, |this, context| this.delete_snapshot(id, context)) };
-    let size = format!("{} bytes of objects", group_digits(&heap.total().bytes.to_string()));
+    let size = format!("{} of objects", size_text(heap.total().bytes));
     let item = QuestionItem::new(snapshot.name().to_owned()).with_detail(size);
     let question = Question {
         kind: DELETE_QUESTION.id,

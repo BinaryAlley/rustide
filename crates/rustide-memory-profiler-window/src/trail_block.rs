@@ -116,15 +116,15 @@ impl TrailBlock {
         Self { subject, text, total, view, tables: BTreeMap::new(), object: None, overview: None, examples: None }
     }
 
-    /// Returns the line with the number of its objects and their size; for one object that is what it retains.
-    pub(crate) fn size_text(&self) -> Option<String> {
+    /// Returns the line with the number of its objects and their size, which `write` writes; for one object that is what it retains.
+    pub(crate) fn size_line(&self, write: fn(u64) -> String) -> Option<String> {
         if let Some(object) = &self.object {
             let retained = object.heap().retained_size_of(object.object())?;
-            return Some(format!("{} bytes retained", group_digits(&retained.to_string())));
+            return Some(format!("{} retained", write(retained)));
         }
         let total = self.total?;
         let objects = if total.object_count == 1 { "object" } else { "objects" };
-        Some(format!("{} {objects}, {} bytes", group_digits(&total.object_count.to_string()), group_digits(&total.bytes.to_string())))
+        Some(format!("{} {objects}, {}", group_digits(&total.object_count.to_string()), write(total.bytes)))
     }
 
     /// Lets go of all rows and ends the work on it while the block is not in the trail.

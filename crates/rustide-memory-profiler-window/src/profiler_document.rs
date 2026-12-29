@@ -10,7 +10,7 @@ use rustide_commands::{CommandArguments, CommandId, Guarded};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DocumentView, READ_PROGRAM_OUTPUT, SplitAxis, ToolWindowTab, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout,
-    ViewSplitStyle, command_tooltip, group_digits, local_time_text, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
+    ViewSplitStyle, command_tooltip, local_time_text, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
 };
 use serde_json::{Map, Value, json};
 
@@ -28,6 +28,7 @@ use crate::{
     program_list::{NOT_LISTED, ProgramList},
     session_page::SessionPage,
     similar_view::SimilarView,
+    size_label::sizes_label,
     snapshot_commands::{SHOW_COMPARISON, SHOW_OBJECTS, SHOW_TYPES, SHOW_WHAT_HOLDS_IT, TAKE_SNAPSHOT, TAKE_SNAPSHOT_ICON},
     snapshot_files::{ADD_FILE, OPEN_FILE, OPEN_KEPT, kept_name},
     table_kind::TableKind,
@@ -205,9 +206,10 @@ impl ProfilerDocument {
         let rows = kept.iter().map(|stored| {
             let name = kept_name(stored);
             let link = command_link(OPEN_KEPT, &name, &stored.name, CommandArguments::default().with("kept", &name), theme, app);
-            let facts =
-                format!("{}, {}, {} bytes", stored.program, local_time_text(stored.taken_at).unwrap_or_default(), group_digits(&stored.bytes.to_string()));
-            div().flex().gap(gap).child(link).child(div().truncate().text_color(to_color(theme.colors.text_secondary)).child(facts))
+            let facts = sizes_label(format!("memory-profiler-kept-{name}-facts"), |write| {
+                format!("{}, {}, {}", stored.program, local_time_text(stored.taken_at).unwrap_or_default(), write(stored.bytes))
+            });
+            div().flex().gap(gap).child(link).child(facts.truncate().text_color(to_color(theme.colors.text_secondary)))
         });
         let list = div().id("memory-profiler-kept").debug_selector(|| "memory-profiler-kept".to_owned()).flex_1().min_h_0().overflow_y_scroll().px(gap);
         let heading = div().flex_none().p(gap).child("Snapshots of earlier sessions");

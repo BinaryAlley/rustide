@@ -9,8 +9,8 @@ use gpui::{
 use rustide_commands::CommandArguments;
 use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{
-    ActiveTheme, SplitAxis, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout, ViewSplitStyle, command_tooltip, group_digits, to_color,
-    to_pixels, tool_window_toolbar,
+    ActiveTheme, SplitAxis, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout, ViewSplitStyle, command_tooltip, to_color, to_pixels,
+    tool_window_toolbar,
 };
 
 use crate::{
@@ -20,6 +20,7 @@ use crate::{
     memory_analysis::MemoryAnalysis,
     profiler_commands::{SELECT_ROW, run_later},
     shown_table::ShownTable,
+    size_label::sizes_label,
     table_kind::TableKind,
     table_rows::RowKey,
     table_view::TableView,
@@ -124,15 +125,17 @@ impl DominatorView {
         ];
         let selected = analysis.table().and_then(ShownTable::selected).and_then(|key| if let RowKey::Node(number) = key { Some(number) } else { None });
         let told = self.hovered.or(selected).unwrap_or_else(|| rows.middle());
-        let line = div().debug_selector(|| "memory-profiler-chart-line".to_owned()).flex_none().truncate().p(to_pixels(theme.metrics.list_cell_inset));
-        let middle = group_digits(&rows.total(rows.middle()).bytes.to_string());
-        let middle = if form == ChartForm::Rings { middle } else { format!("{}: {middle} bytes", rows.text(rows.middle())) };
+        let line = sizes_label("memory-profiler-chart-line", |write| rows.description(told, write));
+        let line = line.flex_none().truncate().p(to_pixels(theme.metrics.list_cell_inset));
+        let middle = sizes_label("memory-profiler-chart-middle", |write| {
+            let size = write(rows.total(rows.middle()).bytes);
+            if form == ChartForm::Rings { size } else { format!("{}: {size}", rows.text(rows.middle())) }
+        });
         let level_count = rows.chart().level_count();
         let shape = chart_shape(self.bounds.get(), form, theme);
         let (left, top, width, height) = shape.middle_box(level_count);
         let label = div().absolute().left(px(left)).top(px(top)).w(px(width)).h(px(height)).flex().items_center().justify_center();
-        let bytes = (form == ChartForm::Rings).then(|| div().text_color(to_color(theme.colors.text_secondary)).child("bytes"));
-        let label = label.child(div().text_center().child(div().truncate().child(middle)).children(bytes));
+        let label = label.child(middle.min_w_0().text_center().truncate());
         let drawing = div()
             .id("memory-profiler-chart")
             .debug_selector(|| "memory-profiler-chart".to_owned())
@@ -149,9 +152,7 @@ impl DominatorView {
             .child(render_parts(rows.chart(), selected, (form, Rc::clone(&self.bounds), context.weak_entity()), theme))
             .child(label);
         let page = div().size_full().flex().flex_col().child(tool_window_toolbar(buttons.map(ToolbarItem::Button).into(), context));
-        page.child(div().flex_1().min_h_0().flex().flex_col().p(to_pixels(theme.metrics.list_cell_inset)).child(drawing))
-            .child(line.child(rows.description(told)))
-            .into_any_element()
+        page.child(div().flex_1().min_h_0().flex().flex_col().p(to_pixels(theme.metrics.list_cell_inset)).child(drawing)).child(line).into_any_element()
     }
 
     /// Returns the tree, with the line about what several objects hold together above it (MEMPROF-073).

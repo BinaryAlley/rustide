@@ -1829,6 +1829,10 @@ pub struct ThemeMetrics {
     pub memory_profiler_ring_thickness: LogicalPixels,
     /// How far the parts of such a ring are apart.
     pub memory_profiler_ring_gap: LogicalPixels,
+    /// How wide the list beside such a ring wants to be at least. With less room it, or the whole second ring, goes below.
+    pub memory_profiler_ring_list_width: LogicalPixels,
+    /// How wide the column with the sizes in that list is.
+    pub memory_profiler_size_column_width: LogicalPixels,
     /// How large the mark is that shows the color of a part beside its name.
     pub memory_profiler_mark_size: LogicalPixels,
     /// How high the memory over the time is in the Memory Profiler (MEMPROF-021).

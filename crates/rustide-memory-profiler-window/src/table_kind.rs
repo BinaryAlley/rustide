@@ -238,6 +238,24 @@ impl TableColumn {
         COLUMNS.iter().find(|(column, ..)| *column == self).map(|(_, change, is_bytes)| (*change, *is_bytes))
     }
 
+    /// Returns whether its numbers are bytes, which a person reads in the unit that fits (MEMPROF-008).
+    pub(crate) const fn is_size(self) -> bool {
+        matches!(
+            self,
+            Self::Bytes
+                | Self::RetainedBytes
+                | Self::BytesBefore
+                | Self::BytesAfter
+                | Self::BytesDifference
+                | Self::SurvivingBytes
+                | Self::NewBytes
+                | Self::DeadBytes
+                | Self::TotalBytes
+                | Self::UsedBytes
+                | Self::LargestFreePiece
+        )
+    }
+
     /// Returns what commands and states call it.
     pub(crate) const fn id(self) -> &'static str {
         match self {

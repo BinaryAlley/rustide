@@ -6,6 +6,7 @@ use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{CellTone, ColumnListContent, ListCell, ListRows as _};
 
 use crate::{
+    numbers::{exact_size_text, signed_text, size_text},
     table_content::TableContent,
     table_kind::{TableColumn, TableKind},
     table_rows::{CellValue, RowKey, TableRows},
@@ -37,10 +38,27 @@ fn chart_color(rows: &TableRows, position: usize) -> Option<usize> {
     tree.chart().color_of(number)
 }
 
-/// Returns the cell of the row at `position` in `column`.
+/// Returns what a person reads of `value` in `column`, where `write` writes a size (MEMPROF-008).
+fn value_text(value: &CellValue, column: TableColumn, write: fn(u64) -> String) -> String {
+    match value {
+        CellValue::Number(Some(bytes)) if column.is_size() => write(*bytes),
+        CellValue::Difference(bytes) if column.is_size() => signed_text(*bytes, &write(bytes.unsigned_abs())),
+        CellValue::Type(_) | CellValue::Text(_) | CellValue::Number(_) | CellValue::Difference(_) | CellValue::Share(_) => value.text(),
+    }
+}
+
+/// Returns the cell of the row at `position` in `column`. A size has its exact number as the tooltip.
 fn cell(rows: &TableRows, position: usize, column: TableColumn) -> ListCell {
     let Some(value) = rows.value_at(position, column) else { return ListCell::text("") };
-    let shown = ListCell::text(&value.text()).with_matches(rows.matches_at(position, column));
+    let shown = value_cell(rows, position, column, &value);
+    let is_known_size = column.is_size() && matches!(value, CellValue::Number(Some(_)) | CellValue::Difference(_));
+    if is_known_size { shown.explained(value_text(&value, column, exact_size_text)) } else { shown }
+}
+
+/// Returns the cell with `value`, which the row at `position` has in `column`.
+fn value_cell(rows: &TableRows, position: usize, column: TableColumn, value: &CellValue) -> ListCell {
+    let text = value_text(value, column, size_text);
+    let shown = ListCell::text(&text).with_matches(rows.matches_at(position, column));
     let shown = match rows.tree_place(position).filter(|_| column == TableColumn::Name) {
         Some((level, expansion)) => shown.at_level(level).in_tree(expansion),
         None => shown,
@@ -49,7 +67,7 @@ fn cell(rows: &TableRows, position: usize, column: TableColumn) -> ListCell {
         Some(place) => shown.with_chart_mark(place),
         None => shown,
     };
-    match &value {
+    match value {
         CellValue::Type(text) if !text.namespace.is_empty() => shown.with_faded_ending(text.namespace_start()),
         CellValue::Text(_) if matches!(column, TableColumn::Process | TableColumn::Address) => shown.aligned_right(),
         CellValue::Type(_) | CellValue::Text(_) => shown,
@@ -62,7 +80,11 @@ fn cell(rows: &TableRows, position: usize, column: TableColumn) -> ListCell {
                 Ordering::Equal => ("", CellTone::Usual),
                 Ordering::Greater => (" \u{2191}", CellTone::Grown),
             };
-            ListCell::text(&format!("{}{mark}", value.text())).aligned_right().with_tone(tone)
+            ListCell::text(&format!("{text}{mark}")).aligned_right().with_tone(tone)
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/table_cells.rs"]
+mod tests;

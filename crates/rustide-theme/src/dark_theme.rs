@@ -1451,6 +1451,8 @@ const fn dark_metrics() -> ThemeMetrics {
         memory_profiler_ring_size: LogicalPixels::new(180.0),
         memory_profiler_ring_thickness: LogicalPixels::new(26.0),
         memory_profiler_ring_gap: LogicalPixels::new(2.0),
+        memory_profiler_ring_list_width: LogicalPixels::new(240.0),
+        memory_profiler_size_column_width: LogicalPixels::new(76.0),
         memory_profiler_mark_size: LogicalPixels::new(10.0),
         memory_profiler_graph_height: LogicalPixels::new(180.0),
         memory_profiler_legend_width: LogicalPixels::new(240.0),

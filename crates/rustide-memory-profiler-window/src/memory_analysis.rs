@@ -10,7 +10,7 @@ use std::{
 use gpui::{App, Context, Task};
 use rustide_platform::ProcessTree;
 use rustide_process_diagnostics::SessionClock;
-use rustide_user_interface::{ActiveTheme, ListSelection, StatusMessage, group_digits};
+use rustide_user_interface::{ActiveTheme, ListSelection, StatusMessage};
 use rustide_workspace::{
     KeptHeap, MemoryComparison, MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySessionNews, MemorySnapshot,
     MemorySnapshotError, MemorySnapshotId, ObjectSums, ProfiledProgram, ProgramListingEvent, StoredSnapshot,
@@ -23,6 +23,7 @@ use crate::{
     dominator_chart::ChartForm,
     following_setting::apply_following,
     memory_graph::MemoryGraph,
+    numbers::size_text,
     profiled_session::{ProfiledSession, SessionConnection, SessionOrigin, sentence},
     profiler_view::ProfilerView,
     program_list::ProgramList,
@@ -329,11 +330,11 @@ impl MemoryAnalysis {
     pub(crate) fn kept_snapshots_text(&self) -> Option<String> {
         let sizes: Vec<u64> =
             self.snapshots().iter().filter(|snapshot| !snapshot.is_in_file()).filter_map(MemorySnapshot::heap).map(|heap| heap.total().bytes).collect();
-        let bytes = group_digits(&sizes.iter().fold(0, |sum: u64, size| sum.saturating_add(*size)).to_string());
+        let size = size_text(sizes.iter().fold(0, |sum: u64, size| sum.saturating_add(*size)));
         match sizes.len() {
             0 => None,
-            1 => Some(format!("1 snapshot, {bytes} bytes of objects")),
-            count => Some(format!("{count} snapshots, {bytes} bytes of objects")),
+            1 => Some(format!("1 snapshot, {size} of objects")),
+            count => Some(format!("{count} snapshots, {size} of objects")),
         }
     }
 

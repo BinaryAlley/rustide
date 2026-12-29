@@ -12,8 +12,10 @@ use crate::{
     command_link::command_link,
     graph_commands::SHOW_SESSION,
     memory_analysis::MemoryAnalysis,
+    numbers::size_text,
     profiled_session::ProfiledSession,
     profiler_commands::run_later,
+    size_label::sizes_label,
     trail::BlockId,
     trail_block::{Subject, TrailBlock},
     view_commands::{BACK, FORWARD, OPEN_BLOCK, OPEN_RETAINED},
@@ -70,7 +72,10 @@ fn render_block(analysis: &MemoryAnalysis, (id, block): (BlockId, &TrailBlock), 
         .when(is_present, |shown| shown.bg(to_color(colors.unfocused_selection_fill)))
         .on_click(move |_, _, click_app| run_later(OPEN_BLOCK, CommandArguments::default().with("block", id.to_string()), click_app))
         .child(div().truncate().child(analysis.block_name(block)))
-        .children(block.size_text().map(|text| div().truncate().text_color(to_color(colors.text_secondary)).child(text)))
+        .children(block.size_line(size_text).map(|_| {
+            let line = sizes_label(format!("memory-profiler-block-{id}-size"), |write| block.size_line(write).unwrap_or_default());
+            line.truncate().text_color(to_color(colors.text_secondary))
+        }))
         .children(retained)
         .into_any_element()
 }

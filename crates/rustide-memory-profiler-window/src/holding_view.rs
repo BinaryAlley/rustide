@@ -16,9 +16,11 @@ use crate::{
     holding_picture::{HoldingPicture, PictureItem, PictureSizes, PlacedItem},
     holding_spot::{HoldingDirection, HoldingSpot},
     memory_analysis::MemoryAnalysis,
+    numbers::size_text,
     profiler_commands::{SELECT_ROW, run_later},
     shown_examples::EXAMPLE_PREFIXES,
     shown_object::{FIELD_NOTE, ShownObject},
+    size_label::sizes_label,
     snapshot_commands::{OPEN_OBJECT, SHOW_LEFT_OUT},
 };
 
@@ -328,9 +330,9 @@ impl Render for HoldingView {
             Some(picture) => self.render_picture(object, &picture, &theme, window, context).into_any_element(),
             None => render_text("memory-profiler-holding-message", object.message().unwrap_or_default().to_owned(), &theme).flex_1().into_any_element(),
         };
-        let selected = object.selected_text().map(|text| {
-            let line = render_text("memory-profiler-selected-box", text, &theme);
-            line.border_t_1().border_color(to_color(theme.colors.pane_border))
+        let selected = object.selected_text(size_text).map(|_| {
+            let line = sizes_label("memory-profiler-selected-box", |write| object.selected_text(write).unwrap_or_default());
+            line.flex_none().p(to_pixels(theme.metrics.list_cell_inset)).border_t_1().border_color(to_color(theme.colors.pane_border))
         });
         let note = render_text("memory-profiler-field-note", FIELD_NOTE.to_owned(), &theme).text_color(to_color(theme.colors.text_secondary));
         page.child(drawing).children(selected).child(note)

@@ -3,13 +3,14 @@
 use gpui::{AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div, relative};
 use rustide_commands::CommandId;
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
-use rustide_user_interface::{ToolbarButton, ToolbarItem, command_tooltip, group_digits, to_color, to_pixels, tool_window_toolbar};
+use rustide_user_interface::{ToolbarButton, ToolbarItem, command_tooltip, to_color, to_pixels, tool_window_toolbar};
 use rustide_workspace::{MemorySnapshot, ObjectSums};
 use serde_json::{Value, json};
 
 use crate::{
     memory_analysis::MemoryAnalysis,
     numbers::share_of,
+    size_label::sizes_label,
     snapshot_color::snapshot_color,
     snapshot_commands::{CLEAR_COMPARISON, COMPARE},
     snapshot_facts::SnapshotSizes,
@@ -130,12 +131,15 @@ pub(crate) fn render_comparison(analysis: &MemoryAnalysis, theme: &Theme, app: &
 fn render_row(snapshot: &MemorySnapshot, pieces: &[(BarPiece, u64)], largest: u64, theme: &Theme) -> AnyElement {
     let (colors, metrics) = (&theme.colors, &theme.metrics);
     let gap = to_pixels(metrics.list_cell_inset);
-    let texts: Vec<String> = pieces.iter().map(|(piece, bytes)| format!("{}: {} bytes", piece.label(), group_digits(&bytes.to_string()))).collect();
+    let sizes = sizes_label(format!("memory-profiler-choice-{}-sizes", snapshot.id().get()), |write| {
+        let texts: Vec<String> = pieces.iter().map(|(piece, bytes)| format!("{}: {}", piece.label(), write(*bytes))).collect();
+        texts.join(", ")
+    });
     let shapes = pieces.iter().map(|(piece, bytes)| div().h_full().w(relative(share_of(*bytes, largest))).bg(to_color(piece.color(colors))));
     let mark = div().flex_none().size(to_pixels(metrics.memory_profiler_mark_size)).bg(to_color(snapshot_color(snapshot.id(), colors)));
     let name = div().flex_none().w(relative(0.2)).truncate().child(snapshot.name().to_owned());
     let bar = div().flex_1().min_w_0().h(to_pixels(metrics.memory_profiler_comparison_height)).flex().children(shapes);
-    let sizes = div().flex_none().text_color(to_color(colors.text_secondary)).child(texts.join(", "));
+    let sizes = sizes.flex_none().text_color(to_color(colors.text_secondary));
     div().flex().items_center().gap(gap).child(mark).child(name).child(bar).child(sizes).into_any_element()
 }
 

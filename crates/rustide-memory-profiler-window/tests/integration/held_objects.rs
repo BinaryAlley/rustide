@@ -113,6 +113,21 @@ fn run_when_an_object_is_opened_should_tell_the_ways_to_its_roots() {
     assert!(shell.state("/line").as_str().is_some_and(|line| line.contains("0x3000") && line.contains("Snapshot 1")), "{}", shell.state("/line"));
 }
 
+/// Covers MEMPROF-008 and MEMPROF-141: agents read exact numbers of bytes where a person reads rounded ones.
+#[test]
+fn state_when_a_person_reads_rounded_sizes_should_have_the_exact_ones() {
+    // Arrange
+    let shell = with_held_array();
+
+    // Act
+    shell.run("memory-profiler.select-row", &[("row", "shared-0")]);
+
+    // Assert
+    let sizes = [0, 1, 2].map(|place| shell.state(&format!("/trail/{place}/size")));
+    assert_eq!(sizes, ["4 objects, 201,056 bytes", "2 objects, 201,000 bytes", "200,000 bytes retained"]);
+    assert_eq!(shell.state("/holding/selected"), "Shop.Order[] at 0x3000, 200,000 bytes, 200,000 bytes retained");
+}
+
 /// Covers MEMPROF-058: what is in memory although no root holds it says so instead of a drawing.
 #[test]
 fn run_when_nothing_holds_the_object_should_say_so() {

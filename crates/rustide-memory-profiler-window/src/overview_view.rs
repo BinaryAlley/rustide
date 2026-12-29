@@ -17,7 +17,9 @@ use crate::{
     numbers::share_of,
     profiler_commands::run_later,
     ring_shape::ring_corners,
+    scrolled_page::ScrolledPage,
     shown_overview::{FillPiece, OverviewFigures, RingPart, ShownOverview, WaitingObjects, bar_pieces},
+    size_label::{size_label, sizes_label},
     snapshot_commands::{OPEN_OBJECT, OPEN_TYPE},
     table_rows::{RowKey, generation_name},
     type_text::TypeText,
@@ -32,6 +34,8 @@ const WAITING: &str = "This is shown as soon as the retained sizes of the snapsh
 pub(crate) struct OverviewView {
     /// What the document shows.
     analysis: Entity<MemoryAnalysis>,
+    /// How far it is scrolled.
+    page: ScrolledPage,
     /// The focus handle.
     focus_handle: FocusHandle,
     /// The subscription that draws it again when the analysis changes.
@@ -54,13 +58,8 @@ impl OverviewView {
     /// Creates the overview of what `analysis` shows.
     pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Self {
         let observation = context.observe(analysis, |_, _, observer_context| observer_context.notify());
-        Self { analysis: analysis.clone(), focus_handle: context.focus_handle(), _observation: observation }
+        Self { analysis: analysis.clone(), page: ScrolledPage::default(), focus_handle: context.focus_handle(), _observation: observation }
     }
-}
-
-/// Returns `bytes` as a person reads them.
-fn bytes_text(bytes: u64) -> String {
-    format!("{} bytes", group_digits(&bytes.to_string()))
 }
 
 /// Returns the corners of the part of a ring in `bounds` from the share `start` of the circle on up to `end`. The ring is `thickness` thick.
@@ -99,19 +98,32 @@ fn color_mark(color: ThemeColor, theme: &Theme) -> Div {
     div().flex_none().size(to_pixels(theme.metrics.memory_profiler_mark_size)).bg(to_color(color))
 }
 
-/// Returns the row of `part`, whose mark has `color`: its name as a link and its size.
+/// Returns a row of the list beside `ring`, which tests know by `row`: the mark in `color`, `bytes` in the column of the sizes, and `name` in all the room
+/// behind.
+fn render_ring_row(ring: &Ring<'_>, (row, color, bytes): (&str, ThemeColor, u64), name: Div, theme: &Theme) -> Div {
+    let metrics = &theme.metrics;
+    let size = size_label(format!("memory-profiler-size-{}-{row}", ring.ending), bytes).flex_none();
+    let size = size.w(to_pixels(metrics.memory_profiler_size_column_width)).whitespace_nowrap().text_right();
+    let selector = format!("memory-profiler-name-{}-{row}", ring.ending);
+    let name = name.debug_selector(move || selector).flex_1().min_w_0();
+    div().flex().items_center().gap(to_pixels(metrics.list_cell_inset)).child(color_mark(color, theme)).child(size).child(name)
+}
+
+/// Returns the row of `part`, whose mark has `color`: its size and its name as a link, before which Largest Retained has the number of its objects.
 fn render_part(ring: &Ring<'_>, part: &RingPart, color: ThemeColor, theme: &Theme, app: &App) -> Div {
     let row = RowKey::Type(part.number.get()).text();
     let ending = format!("{}-{row}", ring.ending);
-    let link = if ring.ending == "types" {
-        command_link(OPEN_TYPE, &ending, &part.name.name, CommandArguments::default().with("row", row), theme, app)
-    } else {
-        // It leads to the group among the dominators.
-        command_link(SHOW_DOMINATORS, &ending, &part.group_text(), CommandArguments::default().with("row", row), theme, app)
-    };
-    let gap = to_pixels(theme.metrics.list_cell_inset);
-    let name = div().flex_1().min_w_0().flex().child(link);
-    div().flex().items_center().gap(gap).child(color_mark(color, theme)).child(name).child(div().flex_none().child(bytes_text(part.bytes)))
+    // The link of what is retained leads to the group among the dominators.
+    let (command, count) = if ring.ending == "types" { (OPEN_TYPE, None) } else { (SHOW_DOMINATORS, Some(part.count_text())) };
+    let link = command_link(command, &ending, &part.name.name, CommandArguments::default().with("row", row.clone()), theme, app);
+    let name = div().flex().gap(to_pixels(theme.metrics.list_cell_inset)).children(count.map(|text| div().flex_none().child(text))).child(link);
+    render_ring_row(ring, (&row, color, part.bytes), name, theme)
+}
+
+/// Returns how wide a ring with its list beside it wants to be at least. Where two of them have no room side by side, they stand below each other.
+fn ring_width(theme: &Theme) -> Pixels {
+    let metrics = &theme.metrics;
+    to_pixels(metrics.memory_profiler_ring_size) + to_pixels(metrics.list_cell_inset) * 2.0 + to_pixels(metrics.memory_profiler_ring_list_width)
 }
 
 /// Returns `ring` with its heading, the size of the whole in the middle, and its parts beside it (MEMPROF-066).
@@ -124,24 +136,25 @@ fn render_ring(ring: &Ring<'_>, theme: &Theme, app: &App) -> AnyElement {
         ring.parts.iter().zip(colors.memory_profiler_chart).map(|(part, color)| (share_of(part.bytes, ring.whole), color)).collect();
     shares.push((share_of(rest, ring.whole), colors.memory_profiler_chart_rest));
     let rows = ring.parts.iter().zip(colors.memory_profiler_chart).map(|(part, color)| render_part(ring, part, color, theme, app));
-    let others = (rest > 0).then(|| {
-        let row = div().flex().items_center().gap(gap).child(color_mark(colors.memory_profiler_chart_rest, theme));
-        row.child(div().flex_1().child("Everything else")).child(div().flex_none().child(bytes_text(rest)))
-    });
-    let middle = div().text_center().child(group_digits(&ring.whole.to_string())).child(div().text_color(to_color(colors.text_secondary)).child("bytes"));
+    let others = (rest > 0)
+        .then(|| render_ring_row(ring, ("rest", colors.memory_profiler_chart_rest, rest), div().child(div().truncate().child("Everything else")), theme));
+    let middle = size_label(format!("memory-profiler-size-{}", ring.ending), ring.whole);
     let size = to_pixels(metrics.memory_profiler_ring_size);
     let circle = div().relative().flex_none().size(size).flex().items_center().justify_center().child(render_circle(shares, theme)).child(middle);
-    let list = div().flex_1().min_w_0().flex().flex_col().children(rows).children(others);
+    let list = div().flex_grow(1.0).flex_shrink(1.0).flex_basis(to_pixels(metrics.memory_profiler_ring_list_width)).min_w_0().overflow_hidden();
+    let list = list.flex().flex_col().children(rows).children(others);
     let selector = format!("memory-profiler-largest-{}", ring.ending);
     div()
         .debug_selector(move || selector)
-        .flex_1()
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
+        .flex_basis(ring_width(theme))
         .min_w_0()
         .flex()
         .flex_col()
         .gap(gap)
         .child(heading(ring.heading))
-        .child(div().flex().items_center().gap(gap + gap).child(circle).child(list))
+        .child(div().flex().flex_wrap().items_center().gap(gap + gap).child(circle).child(list))
         .into_any_element()
 }
 
@@ -155,19 +168,15 @@ fn render_object(overview: &ShownOverview, object: ObjectNumber) -> AnyElement {
     let heap = overview.heap();
     let name = heap.type_of(object).map_or_default(|kind| TypeText::of(heap, kind).name);
     let address = heap.address_of(object).map_or_default(|known| format!("0x{known:X}"));
-    let retained = bytes_text(heap.retained_size_of(object).unwrap_or_default());
+    let retained = heap.retained_size_of(object).unwrap_or_default();
     let row = RowKey::Object(object.get()).text();
-    let selector = format!("memory-profiler-waiting-{row}");
-    div()
-        .id(("memory-profiler-waiting", object.get()))
-        .debug_selector(move || selector)
+    sizes_label(format!("memory-profiler-waiting-{row}"), |write| format!("{name} at {address}, {} retained", write(retained)))
         .truncate()
         .on_click(move |event, _, click_app| {
             if event.click_count() >= 2 {
                 run_later(OPEN_OBJECT, CommandArguments::default().with("row", row.clone()), click_app);
             }
         })
-        .child(format!("{name} at {address}, {retained} retained"))
         .into_any_element()
 }
 
@@ -186,7 +195,7 @@ fn render_waiting(overview: &ShownOverview, waiting: Option<&WaitingObjects>, th
     let text = div().flex_1().min_w_0().flex().flex_col().child(heading("Waiting for a finalizer"));
     let text = text
         .child("These objects are in memory only because their finalizers have not run yet. Disposing of them in time frees them earlier.")
-        .child(div().flex().gap(gap).child(link).child(bytes_text(found.total.bytes)));
+        .child(div().flex().gap(gap).child(link).child(size_label("memory-profiler-waiting-size", found.total.bytes)));
     let largest = found.largest.iter().map(|object| render_object(overview, *object));
     page.child(div().flex().gap(gap + gap).child(text).child(div().flex_1().min_w_0().flex().flex_col().children(largest))).into_any_element()
 }
@@ -208,14 +217,11 @@ fn render_fill(fill: &GenerationFill, theme: &Theme) -> Div {
     let shown = pieces.iter().map(|(bytes, piece)| div().h_full().w(relative(share_of(*bytes, whole))).bg(to_color(piece_color(*piece, theme))));
     let bar = div().w_full().h(to_pixels(theme.metrics.memory_profiler_fill_height)).flex().overflow_hidden().children(shown);
     let stretches = if fill.stretch_count == 1 { "1 stretch".to_owned() } else { format!("{} stretches", group_digits(&fill.stretch_count.to_string())) };
-    let text = format!(
-        "{}: {stretches}, {} in total, {} pinned, {} used, {} free",
-        generation_name(fill.generation),
-        bytes_text(fill.total_bytes),
-        bytes_text(fill.pinned.bytes),
-        bytes_text(fill.used.bytes),
-        bytes_text(fill.free_bytes()),
-    );
+    let name = generation_name(fill.generation);
+    let text = sizes_label(format!("memory-profiler-fill-{name}"), |write| {
+        let [total, pinned, used, free] = [fill.total_bytes, fill.pinned.bytes, fill.used.bytes, fill.free_bytes()].map(write);
+        format!("{name}: {stretches}, {total} in total, {pinned} pinned, {used} used, {free} free")
+    });
     div().flex().flex_col().child(text).child(bar)
 }
 
@@ -246,10 +252,10 @@ fn render_figures(overview: &ShownOverview, figures: &OverviewFigures, theme: &T
     let gap = to_pixels(theme.metrics.list_cell_inset);
     let types = Ring { heading: "Largest Types", ending: "types", parts: &figures.largest_types, whole: figures.total.bytes };
     let retained = figures.largest_retained.as_ref().map_or_else(
-        || div().flex_1().min_w_0().child(heading("Largest Retained")).child(WAITING).into_any_element(),
+        || div().flex_grow(1.0).flex_shrink(1.0).flex_basis(ring_width(theme)).min_w_0().child(heading("Largest Retained")).child(WAITING).into_any_element(),
         |(parts, whole)| render_ring(&Ring { heading: "Largest Retained", ending: "retained", parts, whole: *whole }, theme, app),
     );
-    let rings = div().flex().gap(gap + gap).child(render_ring(&types, theme, app)).child(retained).into_any_element();
+    let rings = div().flex().flex_wrap().gap(gap + gap).child(render_ring(&types, theme, app)).child(retained).into_any_element();
     let missing = MISSING_FINDINGS.map(|(command, label)| div().flex().child(command_link(command, "found", label, CommandArguments::default(), theme, app)));
     let missing = div().flex().flex_col().children(missing).into_any_element();
     vec![rings, render_waiting(overview, figures.waiting.as_ref(), theme, app), missing, render_heap(figures, theme, app)]
@@ -269,17 +275,8 @@ impl Render for OverviewView {
         let overview = self.analysis.read(app).overview();
         let message = overview.and_then(ShownOverview::message).map(ToOwned::to_owned);
         let parts = overview.and_then(|shown| Some(render_figures(shown, shown.figures()?, &theme, app))).unwrap_or_default();
-        div()
-            .id("memory-profiler-overview")
-            .debug_selector(|| "memory-profiler-overview".to_owned())
-            .track_focus(&self.focus_handle)
-            .size_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(gap + gap)
-            .p(gap)
-            .children(message)
-            .children(parts)
+        let content = div().flex().flex_col().gap(gap + gap).p(gap).children(message).children(parts);
+        let page = self.page.render("memory-profiler-overview", content, |this: &mut Self| &mut this.page, &theme, context);
+        div().id("memory-profiler-overview-page").track_focus(&self.focus_handle).size_full().child(page)
     }
 }

@@ -3,8 +3,8 @@
 use std::io::ErrorKind;
 
 use gpui::{
-    Context, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Styled as _,
-    VisualTestContext, Window, div, point, px, size,
+    Context, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent,
+    Styled as _, VisualTestContext, Window, div, point, px, size,
 };
 use rustide_commands::CommandOutcome;
 use rustide_process_diagnostics::fixtures::{FakeHeapRuntime, FakeHeapStep};
@@ -46,6 +46,21 @@ pub(crate) fn draw(window: &mut VisualTestContext) {
     window.run_until_parked();
     window.update(|drawn, app| drawn.draw(app).clear(app));
     window.run_until_parked();
+}
+
+/// Makes the window `width` wide and `height` high. A scroll bar comes or goes only with the second drawing.
+pub(crate) fn resize(window: &mut VisualTestContext, width: f32, height: f32) {
+    window.simulate_resize(size(px(width), px(height)));
+    draw(window);
+    draw(window);
+}
+
+/// Turns the wheel by `distance` pixels over the middle of what tests call `name`. A negative one shows what is further down.
+pub(crate) fn turn_wheel(window: &mut VisualTestContext, name: &'static str, distance: f32) {
+    let position = middle_of(window, name);
+    window.simulate_mouse_move(position, None, Modifiers::none());
+    window.simulate_event(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(0.0), px(distance))), ..ScrollEvent::default() });
+    draw(window);
 }
 
 /// Returns the middle of what tests call `name`, or the corner of the window when that is not drawn.
@@ -270,7 +285,7 @@ fn close_document_when_there_are_snapshots_should_ask_first() {
     // Assert
     assert!(matches!(outcome, CommandOutcome::Asked { .. }), "{outcome:?}");
     let loss = asked.pointer("/items/0/detail").and_then(Value::as_str).map(str::to_owned);
-    assert_eq!((loss.as_deref(), left), (Some("1 snapshot, 200,056 bytes of objects"), 0), "{asked}");
+    assert_eq!((loss.as_deref(), left), (Some("1 snapshot, 195.4 KB of objects"), 0), "{asked}");
 }
 
 /// Covers MEMPROF-100: a document without a snapshot that could be opened closes at once.

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{
     memory_analysis::{MemoryAnalysis, NO_SESSION},
+    numbers::exact_size_text,
     profiled_session::{ProfiledSession, sentence},
     profiler_view::ProfilerView,
     program_list::ProgramList,
@@ -130,7 +131,7 @@ impl MemoryAnalysis {
             json!({
                 "block": id,
                 "name": self.block_name(block),
-                "size": block.size_text(),
+                "size": block.size_line(exact_size_text),
                 "objects": block.total.map(|total| total.object_count),
                 "bytes": block.total.map(|total| total.bytes),
                 "view": block.view.name(),

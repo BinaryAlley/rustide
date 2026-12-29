@@ -15,6 +15,7 @@ use crate::{
     memory_analysis::MemoryAnalysis,
     memory_graph::MemoryGraph,
     profiler_commands::run_later,
+    scrolled_page::ScrolledPage,
     snapshot_comparison::render_comparison,
     snapshot_list::SnapshotList,
 };
@@ -31,6 +32,8 @@ pub(crate) struct SessionPage {
     graph: Entity<GraphArea>,
     /// The tiles of the snapshots.
     snapshots: Entity<SnapshotList>,
+    /// How far the page is scrolled.
+    page: ScrolledPage,
     /// The subscription that draws the page again when the analysis changes.
     _observation: Subscription,
 }
@@ -40,8 +43,9 @@ impl SessionPage {
     pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Self {
         let observation = context.observe(analysis, |_, _, observer_context| observer_context.notify());
         let graph = context.new(|graph_context| GraphArea::new(analysis, graph_context));
-        let snapshots = context.new(|list_context| SnapshotList::new(analysis, list_context));
-        Self { analysis: analysis.clone(), graph, snapshots, _observation: observation }
+        let page = ScrolledPage::default();
+        let snapshots = context.new(|list_context| SnapshotList::new(analysis, page.scroll(), list_context));
+        Self { analysis: analysis.clone(), graph, snapshots, page, _observation: observation }
     }
 
     /// Selects a tile because the page gets the keyboard, unless one is selected (MEMPROF-049).
@@ -102,16 +106,16 @@ impl Render for SessionPage {
         let graph = analysis.graph().ok();
         let findings = graph.map(|shown| Self::render_findings(shown, &theme, context));
         let area = graph.map(|_| div().flex_none().child(self.graph.clone()));
-        div()
-            .debug_selector(|| "memory-profiler-page".to_owned())
-            .size_full()
+        // Every part keeps its height, and what has no room is reached by scrolling the page (MEMPROF-009).
+        let content = div()
             .flex()
             .flex_col()
             .children(messages)
             .children(findings)
             .children(area)
             .child(Self::render_heading(graph, &theme, window, context))
-            .child(div().flex_1().min_h_0().child(self.snapshots.clone()))
-            .child(render_comparison(analysis, &theme, context))
+            .child(div().flex_none().child(self.snapshots.clone()))
+            .child(render_comparison(analysis, &theme, context));
+        self.page.render("memory-profiler-page", content, |this: &mut Self| &mut this.page, &theme, context)
     }
 }

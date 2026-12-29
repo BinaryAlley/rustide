@@ -3,7 +3,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use rustide_heap_snapshot::{AnalysisProgress, DominatorBranch, HeapSnapshotError, TypeNumber, TypeTotal};
-use rustide_user_interface::{RowExpansion, group_digits};
+use rustide_user_interface::RowExpansion;
 use rustide_workspace::{DominatorGroups, HeapSet, KeptHeap, MemoryQueryError};
 
 use crate::{
@@ -157,13 +157,13 @@ impl DominatorRows {
         self.type_text(number).map_or_else(|| ALL_OBJECTS.to_owned(), |text| text.name)
     }
 
-    /// Returns what the row `number` is, how large it is and what part that is of the middle, for the line below the chart.
-    pub(crate) fn description(&self, number: u32) -> String {
+    /// Returns what the row `number` is, how large it is, which `write` writes, and what part that is of the middle, for the line below the chart.
+    pub(crate) fn description(&self, number: u32, write: fn(u64) -> String) -> String {
         let (bytes, whole) = (self.total(number).bytes, self.total(self.middle).bytes);
         let thousandths = u128::from(bytes).saturating_mul(1_000).checked_div(u128::from(whole)).unwrap_or_default();
         let share = f64::from(u32::try_from(thousandths).unwrap_or(u32::MAX)) / 10.0;
         let name = self.type_text(number).map_or_else(|| ALL_OBJECTS.to_owned(), |text| text.full_name);
-        format!("{name}: {} bytes retained, {share:.1} %", group_digits(&bytes.to_string()))
+        format!("{name}: {} retained, {share:.1} %", write(bytes))
     }
 
     /// Returns whether anything is below the row `number`.

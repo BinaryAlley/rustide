@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     dominator_rows::DominatorRows,
-    numbers::to_place,
+    numbers::{signed_text, to_place},
     reference_tree::{NodeKind, ReferenceTree},
     root_text::RootText,
     row_filter::RowFilter,
@@ -269,14 +269,7 @@ impl CellValue {
             Self::Type(text) => text.shown(),
             Self::Number(Some(number)) => group_digits(&number.to_string()),
             Self::Number(None) => "…".to_owned(),
-            Self::Difference(difference) => {
-                let digits = group_digits(&difference.unsigned_abs().to_string());
-                match difference.cmp(&0) {
-                    Ordering::Less => format!("-{digits}"),
-                    Ordering::Equal => digits,
-                    Ordering::Greater => format!("+{digits}"),
-                }
-            }
+            Self::Difference(difference) => signed_text(*difference, &group_digits(&difference.unsigned_abs().to_string())),
             Self::Share(thousandths) => format!("{:.1} %", f64::from(*thousandths) / 10.0),
         }
     }

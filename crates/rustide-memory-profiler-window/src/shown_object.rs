@@ -12,6 +12,7 @@ use crate::{
     holding_box::{HoldingBox, HoldingStretch},
     holding_picture::{HoldingPicture, OPENED_AT_ONCE, PictureSizes, StretchParts},
     holding_spot::HoldingSpot,
+    numbers::exact_size_text,
     profiled_session::sentence,
     profiler_view::ProfilerView,
     root_text::RootText,
@@ -267,8 +268,9 @@ impl ShownObject {
         self.heap.address_of(object).map_or_default(|address| format!("0x{address:X}"))
     }
 
-    /// Returns what the selected box is: the full name of its type, its address and its sizes (MEMPROF-059), or for the row in place of others how many.
-    pub(crate) fn selected_text(&self) -> Option<String> {
+    /// Returns what the selected box is: the full name of its type, its address and its sizes, which `write` writes (MEMPROF-059), or for the row in place of
+    /// others how many.
+    pub(crate) fn selected_text(&self, write: fn(u64) -> String) -> Option<String> {
         let object = match self.selected {
             HoldingSpot::Object(place) => self.object_in(place)?,
             HoldingSpot::LeftOut(stretch) => {
@@ -276,9 +278,8 @@ impl ShownObject {
             }
         };
         let (type_text, address) = (self.type_text(object)?, self.address_text(object));
-        let bytes = group_digits(&self.heap.size_of(object).to_string());
-        let retained = self.heap.retained_size_of(object).map_or_default(|size| format!(", Retained Bytes: {}", group_digits(&size.to_string())));
-        Some(format!("{} at {address}, Bytes: {bytes}{retained}", type_text.full_name))
+        let retained = self.heap.retained_size_of(object).map_or_default(|size| format!(", {} retained", write(size)));
+        Some(format!("{} at {address}, {}{retained}", type_text.full_name, write(self.heap.size_of(object))))
     }
 
     /// Returns how the root at the end of the way at `place` is written.
@@ -315,7 +316,7 @@ impl ShownObject {
             "ways": (0..way_count).filter_map(|place| stretch_state(HoldingStretch::Way(place))).collect::<Vec<_>>(),
             "waysText": self.ways_text(),
             "hasMoreWays": self.paths().is_some_and(|paths| paths.has_more),
-            "selected": self.selected_text(),
+            "selected": self.selected_text(exact_size_text),
             "note": FIELD_NOTE,
         })
     }

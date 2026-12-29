@@ -1,9 +1,11 @@
 //! The [`SnapshotList`] type.
 
+use std::mem;
+
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
-    Window, div, point, prelude::FluentBuilder as _, relative,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, relative,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
@@ -18,6 +20,8 @@ use crate::{
     memory_analysis::MemoryAnalysis,
     numbers::share_of,
     profiler_commands::run_later,
+    scrolled_page::bring_into_view,
+    size_label::sizes_label,
     snapshot_color::snapshot_color,
     snapshot_commands::{
         BEGIN_RENAME, CANCEL_RENAME, CANCEL_SNAPSHOT, CHOOSE_SNAPSHOT, DELETE_SNAPSHOT, OPEN_SNAPSHOT, RENAME_SNAPSHOT, SELECT_SNAPSHOT, TAKE_SNAPSHOT,
@@ -37,8 +41,10 @@ pub(crate) struct SnapshotList {
     renaming: Option<NameBox>,
     /// The snapshot that was selected when the list was drawn last, to bring the tile of another one into view.
     selected: Option<MemorySnapshotId>,
-    /// How far the list is scrolled.
-    scroll: ScrollHandle,
+    /// Where the tiles were drawn. The list itself does not scroll.
+    tiles: ScrollHandle,
+    /// What scrolls the page that the list is on.
+    page: ScrollHandle,
     /// The open menu of a tile and the subscription to its events.
     menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// Where the menu was asked for. It is opened at the next render, where a window is at hand.
@@ -72,14 +78,15 @@ struct SizeLine {
 }
 
 impl SnapshotList {
-    /// Creates the list of the snapshots of `analysis`.
-    pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, context: &mut Context<'_, Self>) -> Self {
+    /// Creates the list of the snapshots of `analysis` on the page that `page` scrolls.
+    pub(crate) fn new(analysis: &Entity<MemoryAnalysis>, page: &ScrollHandle, context: &mut Context<'_, Self>) -> Self {
         let observation = context.observe(analysis, |_, _, observer_context| observer_context.notify());
         Self {
             analysis: analysis.clone(),
             renaming: None,
             selected: None,
-            scroll: ScrollHandle::new(),
+            tiles: ScrollHandle::new(),
+            page: page.clone(),
             menu: None,
             pending_menu: None,
             focus_handle: context.focus_handle(),
@@ -111,13 +118,13 @@ impl SnapshotList {
         }
         let place = self.selected_place(context);
         if is_context_menu_key(keystroke) {
-            let tile = place.and_then(|selected| self.scroll.bounds_for_item(selected));
-            self.pending_menu = tile.map(|bounds| point(bounds.left(), bounds.bottom().min(self.scroll.bounds().bottom())));
+            let tile = place.and_then(|selected| self.tiles.bounds_for_item(selected));
+            self.pending_menu = tile.map(|bounds| point(bounds.left(), bounds.bottom().min(self.page.bounds().bottom())));
             context.notify();
         } else if !keystroke.modifiers.modified() {
             let snapshots = self.analysis.read(context).snapshots();
             let last = snapshots.len().saturating_sub(1);
-            let tiles: Vec<_> = (0..snapshots.len()).map_while(|tile| self.scroll.bounds_for_item(tile)).collect();
+            let tiles: Vec<_> = (0..snapshots.len()).map_while(|tile| self.tiles.bounds_for_item(tile)).collect();
             let before = place.map_or(0, |selected| selected.saturating_sub(1));
             let behind = place.map_or(0, |selected| selected.saturating_add(1).min(last));
             let beside = |is_down: bool| place.and_then(|selected| tile_beside(&tiles, selected, is_down));
@@ -157,15 +164,27 @@ impl SnapshotList {
         self.menu = Some((popup, subscription));
     }
 
-    /// Brings the tile of the selected snapshot into view when another one is selected than when the list was drawn last.
-    fn follow_selection(&mut self, app: &App) {
+    /// Returns the snapshot whose tile has to come into view, because another one is selected than when the list was drawn last.
+    fn follow_selection(&mut self, app: &App) -> Option<MemorySnapshotId> {
         let selected = self.analysis.read(app).selected_snapshot();
-        if self.selected != selected {
-            self.selected = selected;
-            if let Some(place) = self.selected_place(app) {
-                self.scroll.scroll_to_item(place);
+        let is_other = mem::replace(&mut self.selected, selected) != selected;
+        selected.filter(|_| is_other)
+    }
+
+    /// Returns an element that fills the tile around it and scrolls the page until that is in view. Only when it is laid out is it known where the tile is.
+    fn render_scrolling(&self, context: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let (page, list) = (self.page.clone(), context.weak_entity());
+        let check = move |bounds: Bounds<Pixels>, _: &mut Window, app: &mut App| {
+            if bring_into_view(&page, bounds) {
+                app.defer(move |later_app| {
+                    if list.update(later_app, |_, list_context| list_context.notify()).is_err() {
+                        tracing::debug!("the list of snapshots that was drawn is gone");
+                    }
+                });
             }
-        }
+        };
+        // Without its place it would begin behind the padding of the tile and end below it.
+        canvas(check, |_, (), _, _| {}).absolute().top_0().left_0().size_full()
     }
 
     /// Opens or closes the box for a name, as the analysis wants it (MEMPROF-031).
@@ -202,11 +221,12 @@ impl SnapshotList {
         self.renaming = Some(NameBox { snapshot, field, _subscriptions: [events, left] });
     }
 
-    /// Returns the tile of `snapshot`, compared with the sizes `before` it, where the largest snapshot has `largest` bytes (MEMPROF-019).
+    /// Returns the tile of `snapshot`, compared with the sizes `before` it, where the largest snapshot has `largest` bytes (MEMPROF-019). That of the snapshot
+    /// `shown_first` scrolls the page until it is in view.
     fn render_tile(
         &self,
         snapshot: &MemorySnapshot,
-        (before, largest): (Option<SnapshotSizes>, u64),
+        (before, largest, shown_first): (Option<SnapshotSizes>, u64, Option<MemorySnapshotId>),
         theme: &Theme,
         window: &Window,
         context: &Context<'_, Self>,
@@ -230,6 +250,7 @@ impl SnapshotList {
             .children(render_progress(snapshot, theme, context));
         div()
             .debug_selector(move || format!("memory-snapshot-{}", id.get()))
+            .relative()
             .flex_none()
             .w(to_pixels(metrics.memory_profiler_tile_width))
             .flex()
@@ -249,6 +270,7 @@ impl SnapshotList {
             )
             .child(texts)
             .children(sizes.map(|known| render_bar(id, known, largest, theme)))
+            .children((shown_first == Some(id)).then(|| self.render_scrolling(context)))
             .into_any_element()
     }
 
@@ -349,9 +371,13 @@ fn render_sizes(id: MemorySnapshotId, sizes: SnapshotSizes, before: Option<Snaps
     ];
     let gap = to_pixels(metrics.list_cell_inset);
     let texts = lines.iter().map(|line| {
-        let bytes = line.value.map_or_else(|| "unknown".to_owned(), |value| format!("{} bytes", group_digits(&value.to_string())));
+        let label = line.label;
+        let text = match line.value {
+            Some(bytes) => sizes_label(format!("memory-snapshot-{}-{label}", id.get()), |write| format!("{label}: {}", write(bytes))).into_any_element(),
+            None => div().child(format!("{label}: unknown")).into_any_element(),
+        };
         let mark = div().flex_none().size(to_pixels(metrics.memory_profiler_mark_size)).bg(line.color);
-        div().flex().items_center().gap(gap).child(mark).child(format!("{}: {bytes}", line.label)).children(render_change(line.change, theme))
+        div().flex().items_center().gap(gap).child(mark).child(text).children(render_change(line.change, theme))
     });
     let open = div()
         .id(SharedString::from(format!("memory-snapshot-{}-objects", id.get())))
@@ -418,7 +444,7 @@ impl Focusable for SnapshotList {
 impl Render for SnapshotList {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         self.follow_renaming(window, context);
-        self.follow_selection(context);
+        let shown_first = self.follow_selection(context);
         if let Some(position) = self.pending_menu.take() {
             self.open_menu(position, window, context);
         }
@@ -427,16 +453,16 @@ impl Render for SnapshotList {
         let analysis = self.analysis.read(context);
         let snapshots = analysis.snapshots();
         let largest = snapshots.iter().filter_map(SnapshotSizes::of).map(whole_bytes).max().unwrap_or_default();
-        let tile = |(place, snapshot)| self.render_tile(snapshot, (sizes_before(snapshots, place), largest), &theme, window, context);
+        let tile = |(place, snapshot)| self.render_tile(snapshot, (sizes_before(snapshots, place), largest, shown_first), &theme, window, context);
         let tiles: Vec<AnyElement> = snapshots.iter().enumerate().map(tile).collect();
         let hint = analysis.line().filter(|_| tiles.is_empty()).map(|text| div().child(text));
-        let list = div().id("memory-snapshots").size_full().overflow_y_scroll().track_scroll(&self.scroll);
+        let list = div().id("memory-snapshots").w_full().track_scroll(&self.tiles);
         let list = list.flex().flex_wrap().content_start().gap(gap).p(gap).children(hint).children(tiles);
         div()
             .id("memory-snapshots-page")
             .track_focus(&self.focus_handle)
             .on_key_down(context.listener(Self::key_down))
-            .size_full()
+            .w_full()
             .child(list)
             .children(self.menu.as_ref().map(|(popup, _)| popup.clone()))
     }

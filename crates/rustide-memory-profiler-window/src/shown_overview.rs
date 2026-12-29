@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use rustide_heap_snapshot::{AnalysisProgress, FillSlice, GenerationFill, HeapGeneration, ObjectNumber, TypeNumber, TypeTotal};
+use rustide_user_interface::group_digits;
 use rustide_workspace::{KeptHeap, MemoryQueryError, WantedSet};
 use serde_json::{Value, json};
 
@@ -66,12 +67,9 @@ pub(crate) struct WaitingObjects {
 }
 
 impl RingPart {
-    /// Returns its name, with the number of its objects when they stand for a group.
-    pub(crate) fn group_text(&self) -> String {
-        if self.object_count == 1 {
-            return self.name.name.clone();
-        }
-        self.name.clone().with_count(usize::try_from(self.object_count).unwrap_or(usize::MAX)).name
+    /// Returns the number of its objects as it stands before its name, such as "252 ×" (MEMPROF-066).
+    pub(crate) fn count_text(&self) -> String {
+        format!("{} \u{D7}", group_digits(&self.object_count.to_string()))
     }
 
     /// Returns it as state.

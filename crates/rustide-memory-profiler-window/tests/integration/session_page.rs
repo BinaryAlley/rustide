@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 use crate::{
     profiler_shell::{ProfilerShell, profiling},
-    profiler_window::{click, draw, middle_of, open_window},
+    profiler_window::{click, draw, middle_of, open_window, resize, turn_wheel},
 };
 
 /// The private bytes of the measured program.
@@ -354,4 +354,79 @@ fn run_when_the_dialog_for_a_condition_is_used_should_start_what_it_says() {
     assert!(wrong.0 && matches!(wrong.1, CommandOutcome::Failed { .. }), "{wrong:?}");
     assert_eq!((opened, started, active), (CommandOutcome::Completed, CommandOutcome::Completed, (json!(7), Value::Null)));
     assert_eq!((graph(&shell, "/condition"), graph(&shell, "/conditionDialog")), (Value::Null, Value::Null));
+}
+
+/// Covers MEMPROF-009: on a low page every part keeps its height and covers no other. The page scrolls up to its end, and the bar with the buttons stays.
+#[test]
+fn simulate_event_when_the_page_is_too_low_should_scroll_it_as_a_whole() {
+    // Arrange
+    let shell = measured();
+    take_snapshots(&shell, 2);
+    let mut window = open_window(&shell);
+    let names = ["memory-profiler-graph", "memory-snapshot-1", "memory-profiler-comparison"];
+    let tall = names.map(|name| window.debug_bounds(name).unwrap_or_default());
+    let bar_with_room = window.debug_bounds("memory-profiler-page-scroll-bar");
+
+    // Act
+    resize(&mut window, 1_400.0, 400.0);
+    let (low, bar) = (names.map(|name| window.debug_bounds(name).unwrap_or_default()), window.debug_bounds("memory-profiler-page-scroll-bar"));
+    let buttons = window.debug_bounds("memory-profiler-program");
+    turn_wheel(&mut window, "memory-profiler-legend", -10_000.0);
+    let scrolled = names.map(|name| window.debug_bounds(name).unwrap_or_default());
+
+    // Assert
+    let page = window.debug_bounds("memory-profiler-page").unwrap_or_default();
+    assert!(bar_with_room.is_none() && bar.is_some(), "{bar_with_room:?} {bar:?}");
+    for (case, places) in [("low", low), ("scrolled", scrolled)] {
+        assert_eq!(places.map(|place| place.size.height), tall.map(|place| place.size.height), "case: {case}");
+        assert!(places.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()), "case: {case}: {places:?}");
+    }
+    assert!(low[2].bottom() > page.bottom() && scrolled[2].bottom() <= page.bottom() + px(0.5), "{low:?} {scrolled:?} in {page:?}");
+    assert!(buttons.is_some() && window.debug_bounds("memory-profiler-program") == buttons, "the bar with the buttons stays: {buttons:?}");
+}
+
+/// Covers MEMPROF-009 and MEMPROF-018: over the graph the wheel changes the part in view and does not scroll the page.
+#[test]
+fn simulate_event_when_the_wheel_turns_over_the_graph_should_not_scroll_the_page() {
+    // Arrange
+    let shell = measured();
+    take_snapshots(&shell, 1);
+    let mut window = open_window(&shell);
+    resize(&mut window, 1_400.0, 400.0);
+    shell.run("memory-profiler.show-stretch", &[("start", "0"), ("end", "100")]);
+    draw(&mut window);
+    // Scrolled down a little, the page could go up again.
+    turn_wheel(&mut window, "memory-profiler-legend", -30.0);
+    let (before, place) = (stretch(&shell), window.debug_bounds("memory-profiler-graph"));
+
+    // Act
+    turn_wheel(&mut window, "memory-profiler-graph", 20.0);
+
+    // Assert
+    assert_ne!(stretch(&shell), before);
+    assert!(place.is_some() && window.debug_bounds("memory-profiler-graph") == place, "{place:?}");
+}
+
+/// Covers MEMPROF-009 and MEMPROF-049: the tile of a snapshot that is selected comes into view on a low page.
+#[test]
+fn render_when_another_snapshot_is_selected_should_bring_its_tile_into_view() {
+    // Arrange
+    let shell = measured();
+    take_snapshots(&shell, 5);
+    let mut window = open_window(&shell);
+    resize(&mut window, 1_400.0, 300.0);
+    let page = window.debug_bounds("memory-profiler-page").unwrap_or_default();
+    let before = window.debug_bounds("memory-snapshot-5").unwrap_or_default();
+
+    for (place, name) in [(4, "memory-snapshot-5"), (0, "memory-snapshot-1")] {
+        // Act
+        shell.run("memory-profiler.select-snapshot", &[("snapshot", &shell.snapshot_id(place))]);
+        draw(&mut window);
+        draw(&mut window);
+
+        // Assert
+        let tile = window.debug_bounds(name).unwrap_or_default();
+        assert!(tile.top() >= page.top() && tile.bottom() <= page.bottom(), "{name}: {tile:?} in {page:?}");
+    }
+    assert!(before.bottom() > page.bottom(), "the last tile was out of view: {before:?} in {page:?}");
 }
