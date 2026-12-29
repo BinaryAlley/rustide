@@ -5,6 +5,7 @@ use std::{collections::VecDeque, ops::Range};
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_editor::Movement;
+use rustide_editor_view::{CompletedInput as _, CurrentCall, InputCompletion, PausePlaces, PlaceInDocument};
 use rustide_user_interface::{
     AgentConnections, AgentPermissions, CommandDispatcher, DebugPhase, DebugService, DebugServiceError, DebuggedExpression, HistoryStep, OutputPlace,
     OutputReading, OutputViewport, PausedCall, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, TextHistory, UndoDirection, main_document_well, text_between,
@@ -15,9 +16,7 @@ use crate::{
     input_text::{changed_part, check_line, check_text, expression_of, has_line_break, runnable_lines},
     line_kind::LineKind,
     new_lines::NewLines,
-    pause_places::{CurrentCall, PausePlaces, PlaceInDocument},
     sheet::{InputMark, Sheet},
-    sheet_completion::SheetCompletion,
 };
 
 /// What a step made by typing is called (UNDOREDO-030).
@@ -56,7 +55,7 @@ pub(crate) struct ImmediateService {
     /// What is run now.
     running: Option<RunningInputs>,
     /// The completion list of the last line.
-    pub(crate) completion: SheetCompletion,
+    pub(crate) completion: InputCompletion,
     /// The debugging session.
     debugger: Entity<DebugService>,
     /// The call that the program was paused in when the session told of it last.
@@ -112,7 +111,7 @@ impl ImmediateService {
             line_history: TextHistory::default(),
             input_count: 0,
             running: None,
-            completion: SheetCompletion::default(),
+            completion: InputCompletion::default(),
             debugger,
             call: None,
             places: PausePlaces::default(),

@@ -9,7 +9,6 @@ mod input_history;
 mod input_text;
 mod line_kind;
 mod new_lines;
-mod pause_places;
 mod sheet;
 mod sheet_completion;
 mod sheet_pointer;
