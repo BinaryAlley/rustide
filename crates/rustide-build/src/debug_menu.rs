@@ -73,7 +73,7 @@ const ONLY_WITHOUT_A_SESSION: [CommandId; 2] = [START_WITHOUT_DEBUGGING, REATTAC
 /// cannot do (DEBUGRUN-034), and those of the Windows submenu (DEBUGRUN-010, DEBUGRUN-013, DEBUGRUN-014). The ones whose spec does not say yet what they
 /// will do are the user's alone until they are decided, at the latest when they are implemented (ADR 0006, point 8, MCPOPTIONS-064). A feature that
 /// brings the window of a row registers its command itself, which takes the place of the one here (DEBUGRUN-064).
-const LATER_COMMANDS: [Command; 38] = [
+const LATER_COMMANDS: [Command; 42] = [
     Command::new(DETACH_ALL, "Detach All").with_icon("detach-all").with_agent_access(RUNS_PROGRAMS),
     Command::new(TERMINATE_ALL, "Terminate All").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("debug.performance-profiler"), "Performance Profiler...")
@@ -118,6 +118,10 @@ const LATER_COMMANDS: [Command; 38] = [
     Command::new(CommandId::new("view.parallel-stacks"), "Parallel Stacks").with_icon("parallel-stacks").with_shortcut("Ctrl+D, S"),
     Command::new(CommandId::new("view.autos"), "Autos").with_icon("autos").with_shortcut("Ctrl+D, A"),
     Command::new(CommandId::new("view.locals"), "Locals").with_icon("locals").with_shortcut("Ctrl+D, L"),
+    Command::new(CommandId::new("view.watch-1"), "Watch 1").with_icon("quick-watch").with_shortcut("Ctrl+D, W"),
+    Command::new(CommandId::new("view.watch-2"), "Watch 2").with_icon("quick-watch").with_shortcut("Ctrl+Alt+W, 2"),
+    Command::new(CommandId::new("view.watch-3"), "Watch 3").with_icon("quick-watch").with_shortcut("Ctrl+Alt+W, 3"),
+    Command::new(CommandId::new("view.watch-4"), "Watch 4").with_icon("quick-watch").with_shortcut("Ctrl+Alt+W, 4"),
     Command::new(CommandId::new("view.immediate"), "Immediate").with_icon("immediate-window").with_shortcut("Ctrl+D, I"),
     Command::new(CommandId::new("view.call-stack"), "Call Stack").with_icon("call-stack").with_shortcut("Ctrl+D, C"),
     Command::new(CommandId::new("view.threads"), "Threads").with_icon("threads-window").with_shortcut("Ctrl+D, T"),
@@ -169,7 +173,7 @@ const WINDOWS: [Row; 23] = [
     Row::later("view.parallel-stacks"),
     Row::Submenu("Parallel Watch", &[]),
     Row::Line,
-    Row::Submenu("Watch", &[]),
+    Row::Submenu("Watch", &[Row::later("view.watch-1"), Row::later("view.watch-2"), Row::later("view.watch-3"), Row::later("view.watch-4")]),
     Row::later("view.autos"),
     Row::later("view.locals"),
     Row::later("view.immediate"),

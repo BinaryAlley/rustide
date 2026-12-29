@@ -816,6 +816,10 @@ const HARMLESS: &[&str] = &[
     "view.toolbar-standard",
     "view.toolbar-text-editor",
     "view.toolbox",
+    "view.watch-1",
+    "view.watch-2",
+    "view.watch-3",
+    "view.watch-4",
     "view.zoom-in",
     "view.zoom-out",
     "window.activate-document",
@@ -1078,6 +1082,11 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("variables.select-row", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("variables.toggle-row", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT), PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("view.terminal", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.add", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.change", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.evaluate", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("watch.move", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
+    ("watch.remove", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
 ];
 
 /// The commands whose danger depends on the state Rustide is in. What they need each time is decided in [`QUESTIONS`].

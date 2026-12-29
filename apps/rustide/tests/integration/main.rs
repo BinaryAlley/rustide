@@ -172,4 +172,5 @@ mod withheld_states_and_settings;
 mod withheld_text_in_fields;
 mod withheld_text_traces;
 mod withheld_text_ways_out;
+mod watches_and_agents;
 mod workbench;
