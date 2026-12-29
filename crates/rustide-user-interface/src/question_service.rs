@@ -235,13 +235,14 @@ impl QuestionService {
         Self::ask_prepared(app, PreparedQuestion { check: Some(Rc::new(check)), ..PreparedQuestion::new(question, answered) })
     }
 
-    /// Asks `prepared` at once, as [`Self::ask`] does, for a question with a text that is kept from some agents ([`PreparedQuestion::with_text_needs`]).
+    /// Asks `prepared` at once, as [`Self::ask`] does, for a question with a text that is kept from some agents
+    /// ([`PreparedQuestion::with_text_needs`]) or with a look of its own ([`PreparedQuestion::with_look`]).
     ///
     /// # Errors
     ///
     /// Returns what [`Self::ask`] returns.
     pub fn ask_prepared(app: &mut App, prepared: PreparedQuestion) -> Result<QuestionId, QuestionError> {
-        let PreparedQuestion { question, answered, check, comparison, text_needs, text_by_reader } = prepared;
+        let PreparedQuestion { question, answered, check, comparison, text_needs, text_by_reader, look } = prepared;
         let is_abandoned = AgentConnections::has_ended(app, question.origin);
         // Without this, the feature would get no answer when the operating system ends Rustide.
         watch_system_exit(app);
@@ -250,7 +251,7 @@ impl QuestionService {
         let service = app.default_global::<Self>();
         let kind = *service.kinds.iter().find(|kind| kind.id == question.kind).ok_or(QuestionError::UnknownKind { kind: question.kind })?;
         let id = QuestionId::new(service.last_number.saturating_add(1));
-        let asked = AskedQuestion::new(id, kind, question)?;
+        let asked = AskedQuestion { look, ..AskedQuestion::new(id, kind, question)? };
         if is_exiting {
             return Err(QuestionError::Exiting);
         }

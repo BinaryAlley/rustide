@@ -23,7 +23,7 @@ const TOLERANCE: f32 = 1.0;
 const SCROLLING: usize = 50;
 
 /// The shell with its main window, and what its features asked.
-struct QuestionShell {
+pub(crate) struct QuestionShell {
     /// The shell.
     shell: FileCommandShell,
     /// The main window.
@@ -38,7 +38,7 @@ impl QuestionShell {
     /// # Errors
     ///
     /// Returns why the shell could not be set up.
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let mut shell = FileCommandShell::new()?;
         let window = shell.open_window();
         let asked = AskedQuestions::with_kinds(&shell.context).map_err(|error| error.to_string())?;
@@ -46,7 +46,7 @@ impl QuestionShell {
     }
 
     /// Returns the app.
-    const fn context(&self) -> &TestAppContext {
+    pub(crate) const fn context(&self) -> &TestAppContext {
         &self.shell.context
     }
 
@@ -68,7 +68,7 @@ impl QuestionShell {
     }
 
     /// Returns the one window that is not among `known`, or `None` when there is none or more than one.
-    fn window_besides(&self, known: &[AnyWindowHandle]) -> Option<VisualTestContext> {
+    pub(crate) fn window_besides(&self, known: &[AnyWindowHandle]) -> Option<VisualTestContext> {
         let opened: Vec<AnyWindowHandle> = self.context().windows().into_iter().filter(|handle| !known.contains(handle)).collect();
         let [handle] = opened.as_slice() else { return None };
         let dialog = VisualTestContext::from_window(*handle, self.context());
@@ -89,17 +89,17 @@ fn with_items(kind: &QuestionKind, count: usize) -> Question {
 
 /// Returns where the element with the debug selector `selector` is drawn, if it is. gpui looks selectors up as static text, so the selector is leaked; a test
 /// leaks a few short strings.
-fn bounds_of(window: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
+pub(crate) fn bounds_of(window: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
     window.debug_bounds(Box::leak(selector.to_owned().into_boxed_str()))
 }
 
 /// Returns where the button of the answer `id` is drawn.
-fn button(dialog: &mut VisualTestContext, id: &str) -> Option<Bounds<Pixels>> {
+pub(crate) fn button(dialog: &mut VisualTestContext, id: &str) -> Option<Bounds<Pixels>> {
     bounds_of(dialog, &format!("dialog-button-{}", label_of(id)))
 }
 
 /// Returns the width and height of the whole dialog, its title bar included.
-fn dialog_size(dialog: &mut VisualTestContext) -> (f32, f32) {
+pub(crate) fn dialog_size(dialog: &mut VisualTestContext) -> (f32, f32) {
     let bounds = dialog.update(|window, _| window.bounds());
     (f32::from(bounds.size.width), f32::from(bounds.size.height))
 }
@@ -110,7 +110,7 @@ fn keystroke(key: &'static str) -> Keystroke {
 }
 
 /// Presses `key`, which was down before when `is_held`.
-fn press(dialog: &mut VisualTestContext, key: &'static str, is_held: bool) {
+pub(crate) fn press(dialog: &mut VisualTestContext, key: &'static str, is_held: bool) {
     dialog.simulate_event(KeyDownEvent { keystroke: keystroke(key), is_held, prefer_character_input: false });
 }
 

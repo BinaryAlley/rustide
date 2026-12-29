@@ -1,9 +1,10 @@
-//! The [`QuestionItem`] type.
+//! The [`QuestionItem`] and [`ItemEmphasis`] types.
 
 use std::{collections::HashMap, path::PathBuf};
 
-use gpui::{App, SharedString};
+use gpui::{App, FontWeight, SharedString};
 use rustide_commands::ReadingNeeds;
+use rustide_theme::Theme;
 use serde_json::{Value, json};
 
 use crate::{AgentPermissions, DocumentEntry, WebPages, asked_question::on_one_line};
@@ -21,12 +22,43 @@ pub struct QuestionItem {
     pub(crate) link: Option<SharedString>,
     /// What an agent needs to read it, and the text that every other agent reads in place of all of it.
     guard: Option<(ReadingNeeds, SharedString)>,
+    /// How its text stands out.
+    pub(crate) emphasis: ItemEmphasis,
+}
+
+/// How the text of an item stands out among the others (QUESTION-072).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ItemEmphasis {
+    /// It does not.
+    None,
+    /// It is bold, as the heading of a few items.
+    Bold,
+    /// It is large, as the heading of a part of the list.
+    Large,
+}
+
+impl ItemEmphasis {
+    /// Returns the weight of the text.
+    pub(crate) const fn weight(self) -> FontWeight {
+        match self {
+            Self::Bold => FontWeight::BOLD,
+            Self::None | Self::Large => FontWeight::NORMAL,
+        }
+    }
+
+    /// Returns the size of the text in `theme`.
+    pub(crate) const fn size(self, theme: &Theme) -> f32 {
+        match self {
+            Self::None | Self::Bold => theme.fonts.user_interface_size.get(),
+            Self::Large => theme.metrics.question_heading_size.get(),
+        }
+    }
 }
 
 impl QuestionItem {
     /// Creates the item shown as `text`, such as a file's name, on one line.
     pub fn new(text: impl Into<SharedString>) -> Self {
-        Self { text: text.into(), detail: None, path: None, link: None, guard: None }
+        Self { text: text.into(), detail: None, path: None, link: None, guard: None, emphasis: ItemEmphasis::None }
     }
 
     /// Returns the list of a question about open documents: the name of each of `entries`, marked when it has unsaved changes, with the folder of those whose
@@ -77,6 +109,20 @@ impl QuestionItem {
         self
     }
 
+    /// Returns the item with its text in bold, as the heading of the items below it (QUESTION-072).
+    #[must_use]
+    pub const fn bold(mut self) -> Self {
+        self.emphasis = ItemEmphasis::Bold;
+        self
+    }
+
+    /// Returns the item with its text in large letters, as the heading of a part of the list (QUESTION-072).
+    #[must_use]
+    pub const fn large(mut self) -> Self {
+        self.emphasis = ItemEmphasis::Large;
+        self
+    }
+
     /// Returns the item as one that an agent reads only with `needs`. Every other agent reads `told` in place of its text, which says what kind of thing it is
     /// and tells nothing of this one, and no detail and no path. The dialog shows the person the item as it is.
     #[must_use]
@@ -93,13 +139,27 @@ impl QuestionItem {
             path: self.path,
             link: self.link,
             guard: self.guard.map(|(needs, told)| (needs, on_one_line(&told))),
+            emphasis: self.emphasis,
         }
+    }
+
+    /// Returns the item as a line of text, for whoever asks right now.
+    pub(crate) fn line(&self, app: &App) -> String {
+        match (self.withheld(app), &self.detail) {
+            (Some(told), _) => told.to_string(),
+            (None, Some(detail)) => format!("{} {detail}", self.text),
+            (None, None) => self.text.to_string(),
+        }
+    }
+
+    /// Returns what whoever asks right now reads in place of the item, if they may not read it.
+    fn withheld(&self, app: &App) -> Option<&SharedString> {
+        self.guard.as_ref().filter(|(needs, _)| AgentPermissions::check_needs(app, needs).is_err()).map(|(_, told)| told)
     }
 
     /// Returns the item as state, for whoever asks right now.
     pub(crate) fn state(&self, app: &App) -> Value {
-        let withheld = self.guard.as_ref().filter(|(needs, _)| AgentPermissions::check_needs(app, needs).is_err());
-        if let Some((_, told)) = withheld {
+        if let Some(told) = self.withheld(app) {
             return json!({ "text": told.as_ref(), "detail": null, "path": null });
         }
         let mut state = json!({

@@ -573,6 +573,20 @@ pub struct ThemeMetrics {
     pub question_minimum_width: LogicalPixels,
     /// The width up to which the question dialog grows for its buttons and the longest row of its list (QUESTION-030).
     pub question_maximum_width: LogicalPixels,
+    /// The size of a heading in the list of the question dialog that stands in large text (QUESTION-072).
+    pub question_heading_size: LogicalPixels,
+    /// The width of the buttons of a question dialog with a size of its own (QUESTION-072).
+    pub question_wide_button_width: LogicalPixels,
+    /// The space between these buttons (QUESTION-072).
+    pub question_wide_button_gap: LogicalPixels,
+    /// The width of the dialog that shows what a change of packages does (NUGET-034).
+    pub packages_preview_width: LogicalPixels,
+    /// The height of that dialog, its title bar included (NUGET-034).
+    pub packages_preview_height: LogicalPixels,
+    /// The width of the dialog that has the licenses of packages accepted (NUGET-033).
+    pub packages_licenses_width: LogicalPixels,
+    /// The height of that dialog, its title bar included (NUGET-033).
+    pub packages_licenses_height: LogicalPixels,
     /// The width of the dialog that offers unsaved work after a crash (RECOVER-040).
     pub recovery_dialog_width: LogicalPixels,
     /// The width of the column with the names in that dialog's list (RECOVER-040).

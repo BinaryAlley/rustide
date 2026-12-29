@@ -6,7 +6,7 @@ use gpui::App;
 use rustide_commands::ReadingNeeds;
 
 use crate::{
-    Question, TextByReader, VersionComparison,
+    Question, QuestionLook, TextByReader, VersionComparison,
     question_service::{AnswerCheck, Answered},
 };
 
@@ -24,12 +24,14 @@ pub struct PreparedQuestion {
     pub(crate) text_needs: ReadingNeeds,
     /// The text of the question as each reader is told it, when that is not the same for everybody.
     pub(crate) text_by_reader: Option<TextByReader>,
+    /// How its dialog looks, when it is not one of the usual ones.
+    pub(crate) look: Option<QuestionLook>,
 }
 
 impl PreparedQuestion {
     /// Creates one that asks `question`; `answered` gets the identifier of the answer, as with [`crate::QuestionService::ask`].
     pub fn new(question: Question, answered: impl FnOnce(&'static str, &mut App) + 'static) -> Self {
-        Self { question, answered: Box::new(answered), check: None, comparison: None, text_needs: ReadingNeeds::default(), text_by_reader: None }
+        Self { question, answered: Box::new(answered), check: None, comparison: None, text_needs: ReadingNeeds::default(), text_by_reader: None, look: None }
     }
 
     /// Returns it with `needs` as what an agent needs to read the text of the question, for a text that repeats something which is kept from agents. An agent
@@ -50,6 +52,12 @@ impl PreparedQuestion {
     #[must_use]
     pub fn with_comparison(self, comparison: VersionComparison) -> Self {
         Self { comparison: Some(comparison), ..self }
+    }
+
+    /// Returns it with `look` in place of the usual one, for a dialog with a size of its own, a check box or a button that copies the list (QUESTION-072).
+    #[must_use]
+    pub fn with_look(self, look: QuestionLook) -> Self {
+        Self { look: Some(look), ..self }
     }
 }
 
