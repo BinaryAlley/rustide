@@ -188,7 +188,7 @@ impl PackagesService {
     /// Returns what is not so.
     pub(crate) fn check_usable(app: &App) -> Result<(), String> {
         if Self::check_open(app)?.is_changing() {
-            return Err("The packages of this project are being changed. This window can be used again when that has ended.".to_owned());
+            return Err("The packages are being changed. This window can be used again when that has ended.".to_owned());
         }
         Ok(())
     }
@@ -285,7 +285,7 @@ impl PackagesService {
             CommandDispatcher::run_for(app, origin, |origin_app| {
                 let begun = service.update(origin_app, |this, service_context| {
                     if window.read(service_context).is_changing() {
-                        return Err("The packages of this project are being changed.".to_owned());
+                        return Err("The packages are being changed.".to_owned());
                     }
                     this.change_in(&window, ChangeKind::Uninstall, &arguments, service_context)
                 });
