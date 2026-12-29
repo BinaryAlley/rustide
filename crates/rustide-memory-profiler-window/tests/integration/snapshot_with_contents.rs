@@ -189,6 +189,33 @@ fn open_equal_strings_when_an_agent_may_not_read_the_memory_should_be_refused() 
     assert!(refused.iter().all(|outcome| failure(outcome).contains(READ_PROGRAM_MEMORY.name)), "{refused:?}");
 }
 
+/// Covers MEMPROF-059, MEMPROF-081, MEMPROF-082 and MEMPROF-083: the names of the fields stand in each view of an object that has a place for them.
+#[test]
+fn show_refers_to_when_the_snapshot_has_contents_should_name_the_fields() {
+    // Arrange
+    let shell = shell_with_findings();
+    shell.run("memory-profiler.open-event-handlers", &[]);
+    shell.settle();
+    let names_in = |command: &'static str| {
+        shell.run(command, &[]);
+        shell.settle();
+        shell.column("field")
+    };
+
+    // Act
+    let refers_to = names_in("memory-profiler.show-refers-to");
+    let line = shell.state("/line");
+    let referred_to_by = names_in("memory-profiler.show-referred-to-by");
+    let path = names_in("memory-profiler.show-paths");
+    let holding = names_in("memory-profiler.show-what-holds-it");
+
+    // Assert
+    assert_eq!((refers_to, referred_to_by), (vec![json!("Title")], vec![json!("_target")]));
+    assert!(path.contains(&json!("_target")) && holding.contains(&json!("_target")), "{path:?} {holding:?}");
+    assert_eq!(shell.state("/holding/note"), json!(null));
+    assert!(!line.to_string().contains("missing"), "{line}");
+}
+
 /// Covers MEMPROF-106: the arrow at Take Snapshot opens a menu with both kinds of snapshots, and taking one closes it.
 #[test]
 fn open_taking_menu_when_a_program_is_attached_should_stay_open_until_a_snapshot_is_taken() {

@@ -18,7 +18,7 @@ use crate::{
     memory_analysis::MemoryAnalysis,
     profiler_commands::{SELECT_ROW, run_later},
     shown_examples::EXAMPLE_PREFIXES,
-    shown_object::{FIELD_NOTE, ShownObject},
+    shown_object::ShownObject,
     snapshot_commands::{OPEN_OBJECT, SHOW_LEFT_OUT},
 };
 
@@ -268,7 +268,13 @@ fn render_item(object: &ShownObject, placed: PlacedItem, prefix: &str, theme: &T
                 .child(div().truncate().child(text))
         }
     };
-    div().absolute().left(px(placed.left)).top(px(placed.top)).children(arrow).child(content)
+    // The name of the field stands beside the arrow, in the gap between the two boxes.
+    let field = if let PictureItem::Object(place) = placed.item { object.field_of(place).filter(|_| placed.has_arrow) } else { None };
+    let label = field.map(|name| {
+        let text = div().absolute().left(px(width / 2.0) + to_pixels(metrics.list_cell_inset)).top(px(-gap)).w(px(width / 2.0)).h(px(gap));
+        text.flex().items_center().whitespace_nowrap().text_color(to_color(theme.colors.text_secondary)).child(div().truncate().child(name.to_owned()))
+    });
+    div().absolute().left(px(placed.left)).top(px(placed.top)).children(arrow).children(label).child(content)
 }
 
 /// Returns an element of the size of a box that tests call `name`.
@@ -332,7 +338,8 @@ impl Render for HoldingView {
             let line = render_text("memory-profiler-selected-box", text, &theme);
             line.border_t_1().border_color(to_color(theme.colors.pane_border))
         });
-        let note = render_text("memory-profiler-field-note", FIELD_NOTE.to_owned(), &theme).text_color(to_color(theme.colors.text_secondary));
-        page.child(drawing).children(selected).child(note)
+        let dim = to_color(theme.colors.text_secondary);
+        let note = object.note().map(|text| render_text("memory-profiler-field-note", text.to_owned(), &theme).text_color(dim));
+        page.child(drawing).children(selected).children(note)
     }
 }

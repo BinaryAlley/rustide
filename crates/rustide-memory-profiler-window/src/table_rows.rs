@@ -484,6 +484,7 @@ fn node_value(tree: &ReferenceTree, number: u32, column: TableColumn) -> CellVal
     let Some(node) = tree.node(number) else { return CellValue::Text(String::new()) };
     let count = |value: usize| CellValue::Number(Some(u64::try_from(value).unwrap_or(u64::MAX)));
     match node.kind {
+        NodeKind::Object(_) if column == TableColumn::Field => CellValue::Text(node.field.clone().unwrap_or_default()),
         NodeKind::Object(object) if column == TableColumn::Roots => CellValue::Number(tree.root_count(object)),
         NodeKind::Object(_) | NodeKind::Group(..) if column == TableColumn::References => count(node.reference_count),
         NodeKind::Object(object) => object_value(tree.heap(), object, column),
@@ -496,6 +497,9 @@ fn node_value(tree: &ReferenceTree, number: u32, column: TableColumn) -> CellVal
 /// Returns what the row `number` of `path` says in `column`. The one behind the last object is the root.
 fn step_value(path: &PathSteps, number: u32, column: TableColumn) -> CellValue {
     if let Some(object) = numbered(&path.steps, number) {
+        if column == TableColumn::Field {
+            return CellValue::Text(numbered(&path.fields, number).cloned().flatten().unwrap_or_default());
+        }
         return object_value(&path.heap, *object, column);
     }
     let roots = path.steps.last().and_then(|object| path.heap.roots_of(*object)).unwrap_or_default();

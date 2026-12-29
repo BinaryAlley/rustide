@@ -405,6 +405,8 @@ Each stage is useful by itself.
   first the object itself is selected (decision). The wheel
   scrolls the drawing up and down, with Shift sideways (documented P13). In stage 1 the names of the fields along the
   arrows are missing, except for static fields, because the runtime does not tell them (MEMPROF-112); a line below the drawing says so.
+  In a snapshot with contents the name of the field stands beside each arrow, or the place in an array, such as `[3]`, and there
+  is no such line. The example paths of Similar Retention have no names and say where they are (decision, 2026-12-29).
 
 ### Moving through a snapshot
 
@@ -536,7 +538,8 @@ Each stage is useful by itself.
   Field, Type, Address, References, Bytes and Retained Bytes; above them its simple fields with their values, which can be
   copied. Rows can be opened like a tree (decision). An array shows its elements in groups of 1,000 (decision). So does any
   object with more references than that. Several references to one object are one row with their number. Type is the first
-  column, because it has the arrows of the tree. Until stage 4 the column Field is empty, and the text says why (decisions).
+  column, because it has the arrows of the tree. In a snapshot without contents the column Field is empty, and the text says why
+  (decisions). Of several fields that refer to the same object the first is named (decision, 2026-12-29).
 - **MEMPROF-082** (stage 2) — **Referred To By** (documented P12): the objects that point to it, with the same columns. More
   than 10,000 are cut off, with a line that says how many there are (decision).
 - **MEMPROF-083** (stage 2) — **Paths** has two forms (documented P13). One by One shows the shortest path from one root at a

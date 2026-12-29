@@ -19,6 +19,7 @@ use crate::{
     reference_tree::{NodeKind, ReferenceTree, TreeSource},
     row_filter::RowFilter,
     row_order::{RowOrder, TreeOrder},
+    shown_object::field_names,
     table_kind::{TableColumn, TableKind},
     table_rows::{RowKey, TableRows, in_direction},
     type_groups::{TypeGrouping, TypeGroups},
@@ -120,6 +121,8 @@ pub(crate) struct PathSteps {
     pub(crate) place: usize,
     /// The objects on that one.
     pub(crate) steps: Arc<[ObjectNumber]>,
+    /// For each of them the name of the field through which it refers to the one before, in a snapshot with contents.
+    pub(crate) fields: Arc<[Option<String>]>,
 }
 
 impl TypeList {
@@ -319,6 +322,7 @@ impl TableContent {
                     None => Arc::new(steps.heap.paths_to_roots(steps.object, progress)?),
                 };
                 steps.steps = paths.path(steps.place).unwrap_or_default().into();
+                steps.fields = field_names(&steps.heap, None, &steps.steps, progress)?.into();
                 steps.paths = Some(paths);
             }
         }

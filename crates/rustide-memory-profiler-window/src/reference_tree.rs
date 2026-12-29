@@ -51,6 +51,9 @@ pub(crate) struct ReferenceNode {
     parent: Option<u32>,
     /// How many references it stands for.
     pub(crate) reference_count: usize,
+    /// The name of the first field through which the row above refers to it, or it to the row above when the tree goes towards the roots. A snapshot
+    /// without contents has none (MEMPROF-081, MEMPROF-082).
+    pub(crate) field: Option<String>,
     /// The rows below it, once it was opened.
     children: Option<Vec<u32>>,
     /// Whether those are shown.
@@ -154,14 +157,14 @@ impl ReferenceTree {
         }
         if self.top.is_none() {
             let rows = if self.source == TreeSource::MergedPaths {
-                let first = self.add(None, vec![(NodeKind::Object(self.object), 0)]);
+                let first = self.add((None, None), vec![(NodeKind::Object(self.object), 0)], progress)?;
                 for number in &first {
-                    self.toggle(*number);
+                    self.toggle(*number, progress)?;
                 }
                 first
             } else {
                 let found = self.below(self.object);
-                self.add(None, found)
+                self.add((None, Some(self.object)), found, progress)?
             };
             self.top = Some(Arc::new(rows));
         }
@@ -169,43 +172,83 @@ impl ReferenceTree {
             if progress.is_canceled() {
                 return Err(HeapSnapshotError::Canceled.into());
             }
-            self.toggle(*number);
+            self.toggle(*number, progress)?;
         }
         Ok(())
     }
 
-    /// Adds rows below the row `parent` and returns their numbers.
-    fn add(&mut self, parent: Option<u32>, rows: Vec<(NodeKind, usize)>) -> Vec<u32> {
+    /// Adds rows below the row `parent` and returns their numbers. `above` is the object that they belong to, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// Returns that `progress` was canceled.
+    fn add(
+        &mut self,
+        (parent, above): (Option<u32>, Option<ObjectNumber>),
+        rows: Vec<(NodeKind, usize)>,
+        progress: &AnalysisProgress,
+    ) -> Result<Vec<u32>, MemoryQueryError> {
+        let fields = self.fields_of(above, &rows, progress)?;
         let nodes = Arc::make_mut(&mut self.nodes);
         let first = to_number(nodes.len());
-        nodes.extend(rows.into_iter().map(|(kind, reference_count)| ReferenceNode { kind, parent, reference_count, children: None, is_open: false }));
-        (first..to_number(nodes.len())).collect()
+        let added = rows.into_iter().zip(fields);
+        nodes.extend(added.map(|((kind, reference_count), field)| ReferenceNode { kind, parent, reference_count, field, children: None, is_open: false }));
+        Ok((first..to_number(nodes.len())).collect())
+    }
+
+    /// Returns the name of the field for each of `rows` around the object `above`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that `progress` was canceled.
+    fn fields_of(&self, above: Option<ObjectNumber>, rows: &[(NodeKind, usize)], progress: &AnalysisProgress) -> Result<Vec<Option<String>>, MemoryQueryError> {
+        let Some(above) = above.filter(|_| self.heap.has_contents()) else { return Ok(vec![None; rows.len()]) };
+        let object_in = |kind: NodeKind| if let NodeKind::Object(object) = kind { Some(object) } else { None };
+        if self.source == TreeSource::RefersTo {
+            let objects: Vec<ObjectNumber> = rows.iter().filter_map(|(kind, _)| object_in(*kind)).collect();
+            let mut names = self.heap.reference_names(above, &objects, progress)?.into_iter();
+            return Ok(rows.iter().map(|(kind, _)| object_in(*kind).and_then(|_| names.next().flatten())).collect());
+        }
+        let mut names = Vec::new();
+        for (kind, _) in rows {
+            if progress.is_canceled() {
+                return Err(HeapSnapshotError::Canceled.into());
+            }
+            names.push(object_in(*kind).and_then(|holder| self.heap.reference_name(holder, above)));
+        }
+        Ok(names)
     }
 
     /// Opens the row `number`, or closes it when it is open.
-    fn toggle(&mut self, number: u32) {
-        let Some(node) = self.node(number).cloned() else { return };
+    ///
+    /// # Errors
+    ///
+    /// Returns that `progress` was canceled.
+    fn toggle(&mut self, number: u32, progress: &AnalysisProgress) -> Result<(), MemoryQueryError> {
+        let Some(node) = self.node(number).cloned() else { return Ok(()) };
         let children = match (&node.children, node.kind) {
             (Some(known), _) => known.clone(),
             (None, NodeKind::Object(object)) => {
                 let found = self.below(object);
-                self.add(Some(number), found)
+                self.add((Some(number), Some(object)), found, progress)?
             }
             (None, NodeKind::Group(start, end)) => {
                 let around = node
                     .parent
                     .and_then(|parent| self.node(parent))
                     .and_then(|parent| if let NodeKind::Object(object) = parent.kind { Some(object) } else { None });
-                let targets = self.heap.references_of(around.unwrap_or(self.object)).and_then(|all| all.get(start..end)).unwrap_or_default();
+                let holder = around.unwrap_or(self.object);
+                let targets = self.heap.references_of(holder).and_then(|all| all.get(start..end)).unwrap_or_default();
                 let found = counted(targets);
-                self.add(Some(number), found)
+                self.add((Some(number), Some(holder)), found, progress)?
             }
-            (None, NodeKind::Root(_) | NodeKind::Cut(_)) => return,
+            (None, NodeKind::Root(_) | NodeKind::Cut(_)) => return Ok(()),
         };
         if let Some(opened) = Arc::make_mut(&mut self.nodes).get_mut(to_place(number)) {
             opened.children = Some(children);
             opened.is_open = !opened.is_open;
         }
+        Ok(())
     }
 
     /// Returns the rows below `object`.

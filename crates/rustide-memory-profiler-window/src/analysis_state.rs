@@ -24,8 +24,8 @@ use crate::{
     type_text::TypeText,
 };
 
-/// Why the column Field is empty (MEMPROF-112).
-const NO_FIELD_NAMES: &str = "The names of the fields are missing, because the runtime does not tell them.";
+/// Why the column Field is empty in a snapshot without contents (MEMPROF-112), behind another sentence.
+const NO_FIELD_NAMES: &str = " The names of the fields are missing, because the runtime does not tell them.";
 
 impl MemoryAnalysis {
     /// Returns the name of the snapshot `id`.
@@ -81,15 +81,16 @@ impl MemoryAnalysis {
         let shown = self.object()?;
         let type_name = shown.type_text(shown.object()).map_or_default(|text| text.full_name);
         let object = format!("the object {} of the type {type_name}", shown.address_text(shown.object()));
+        let missing = if shown.heap().has_contents() { "" } else { NO_FIELD_NAMES };
         Some(match view {
-            ProfilerView::Table(TableKind::RefersTo) => format!("What {object} refers to in {name}. {NO_FIELD_NAMES}"),
-            ProfilerView::Table(TableKind::ReferredToBy) => format!("What refers to {object} in {name}. {NO_FIELD_NAMES}"),
+            ProfilerView::Table(TableKind::RefersTo) => format!("What {object} refers to in {name}.{missing}"),
+            ProfilerView::Table(TableKind::ReferredToBy) => format!("What refers to {object} in {name}.{missing}"),
             ProfilerView::Table(TableKind::PathSteps) => {
                 let found = self.path_place().map_or_default(|(place, count)| {
                     let digits = |value: usize| group_digits(&value.to_string());
                     format!("Path {} of {}. ", digits(place.saturating_add(1)), digits(count))
                 });
-                format!("{found}A shortest way from {object} to a root in {name}, one for each object that a root holds. {NO_FIELD_NAMES}")
+                format!("{found}A shortest way from {object} to a root in {name}, one for each object that a root holds.{missing}")
             }
             ProfilerView::Table(TableKind::MergedPaths) => format!("All shortest ways from {object} to the roots in {name}, merged where they meet."),
             _ => format!("What holds {object} in {name}."),

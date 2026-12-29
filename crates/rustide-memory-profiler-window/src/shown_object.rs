@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use rustide_heap_snapshot::{AnalysisProgress, HoldingPaths, ObjectNumber};
+use rustide_heap_snapshot::{AnalysisProgress, HeapSnapshotError, HoldingPaths, ObjectNumber};
 use rustide_user_interface::{StatePart, group_digits};
 use rustide_workspace::{KeptHeap, MemoryQueryError};
 use serde_json::{Value, json};
@@ -18,8 +18,11 @@ use crate::{
     type_text::TypeText,
 };
 
-/// What stands below the drawing (MEMPROF-059, MEMPROF-112).
-pub(crate) const FIELD_NOTE: &str = "The names of the fields along the arrows are missing, because the runtime does not tell them.";
+/// What stands below the drawing of a snapshot without contents (MEMPROF-059, MEMPROF-112).
+const FIELD_NOTE: &str = "The names of the fields along the arrows are missing, because the runtime does not tell them.";
+
+/// What stands there when the names were not looked for, which they are only for the object that is open.
+const EXAMPLE_NOTE: &str = "The names of the fields along the arrows are in What Holds It of the object.";
 
 /// What stands in place of the drawing before the retained sizes are known (MEMPROF-034).
 const WAITING: &str = "What holds the object is shown as soon as the retained sizes of the snapshot are worked out.";
@@ -53,9 +56,46 @@ enum Holding {
     /// They are being searched.
     Searching(#[expect(dead_code, reason = "it is only held, and cancels the search when it is dropped")] BackgroundWork),
     /// They were found.
-    Found(HoldingPaths),
+    Found(NamedPaths),
     /// They could not be found, for this reason.
     Failed(String),
+}
+
+/// The paths to the roots of an object with the names of the fields along them.
+#[derive(Debug)]
+pub(crate) struct NamedPaths {
+    /// The paths.
+    paths: HoldingPaths,
+    /// For each object of the shared stretch and then of each way the name of the field through which it refers to the one before it. `None` when they were
+    /// not looked for.
+    fields: Option<Vec<Vec<Option<String>>>>,
+}
+
+/// Returns for each of `path` the name of the field through which it refers to the one before it, or the first one to `held`. A snapshot without contents has
+/// no names. This can take long.
+///
+/// # Errors
+///
+/// Returns that `progress` was canceled.
+pub(crate) fn field_names(
+    heap: &KeptHeap,
+    held: Option<ObjectNumber>,
+    path: &[ObjectNumber],
+    progress: &AnalysisProgress,
+) -> Result<Vec<Option<String>>, MemoryQueryError> {
+    if !heap.has_contents() {
+        return Ok(Vec::new());
+    }
+    let mut before = held;
+    let mut names = Vec::new();
+    for holder in path {
+        if progress.is_canceled() {
+            return Err(HeapSnapshotError::Canceled.into());
+        }
+        names.push(before.and_then(|object| heap.reference_name(*holder, object)));
+        before = Some(*holder);
+    }
+    Ok(names)
 }
 
 /// A search for the background.
@@ -75,8 +115,13 @@ impl HoldingRequest {
     /// # Errors
     ///
     /// Returns a [`MemoryQueryError`] when the search was canceled or the snapshot contradicts itself.
-    pub(crate) fn search(&self) -> Result<HoldingPaths, MemoryQueryError> {
-        self.heap.what_holds(self.object, &self.progress)
+    pub(crate) fn search(&self) -> Result<NamedPaths, MemoryQueryError> {
+        let paths = self.heap.what_holds(self.object, &self.progress)?;
+        let mut fields = vec![field_names(&self.heap, None, &paths.shared, &self.progress)?];
+        for way in &paths.ways {
+            fields.push(field_names(&self.heap, paths.shared.last().copied(), way, &self.progress)?);
+        }
+        Ok(NamedPaths { paths, fields: Some(fields) })
     }
 }
 
@@ -91,7 +136,8 @@ impl ShownObject {
         let is_held = path.last().and_then(|last| heap.roots_of(*last)).is_some_and(|roots| !roots.is_empty());
         // A way without objects leads from the end of the shared stretch to its root.
         let ways = if is_held { vec![Vec::new()] } else { Vec::new() };
-        Self { holding: Holding::Found(HoldingPaths { shared: path, ways, has_more: false }), ..Self::new(heap, object) }
+        let paths = HoldingPaths { shared: path, ways, has_more: false };
+        Self { holding: Holding::Found(NamedPaths { paths, fields: None }), ..Self::new(heap, object) }
     }
 
     /// Returns the object.
@@ -130,7 +176,7 @@ impl ShownObject {
     }
 
     /// Takes what the search has `found`.
-    pub(crate) fn finish(&mut self, found: Result<HoldingPaths, MemoryQueryError>) {
+    pub(crate) fn finish(&mut self, found: Result<NamedPaths, MemoryQueryError>) {
         self.holding = match found {
             Ok(paths) => Holding::Found(paths),
             Err(error) => Holding::Failed(sentence(&error)),
@@ -140,8 +186,27 @@ impl ShownObject {
     /// Returns the paths, once they are found.
     const fn paths(&self) -> Option<&HoldingPaths> {
         match &self.holding {
-            Holding::Found(paths) => Some(paths),
+            Holding::Found(found) => Some(&found.paths),
             Holding::Waiting | Holding::Searching(_) | Holding::Failed(_) => None,
+        }
+    }
+
+    /// Returns the name of the field through which the object in the box `place` refers to the one above it, if that is known (MEMPROF-059).
+    pub(crate) fn field_of(&self, place: HoldingBox) -> Option<&str> {
+        let Holding::Found(found) = &self.holding else { return None };
+        let stretch = match place.stretch {
+            HoldingStretch::Shared => 0,
+            HoldingStretch::Way(number) => number.saturating_add(1),
+        };
+        found.fields.as_ref()?.get(stretch)?.get(place.place)?.as_deref()
+    }
+
+    /// Returns what stands below the drawing: why the names of the fields are missing, if they are.
+    pub(crate) fn note(&self) -> Option<&'static str> {
+        match &self.holding {
+            _ if !self.heap.has_contents() => Some(FIELD_NOTE),
+            Holding::Found(NamedPaths { fields: None, .. }) => Some(EXAMPLE_NOTE),
+            Holding::Waiting | Holding::Searching(_) | Holding::Found(_) | Holding::Failed(_) => None,
         }
     }
 
@@ -252,7 +317,7 @@ impl ShownObject {
         match &self.holding {
             Holding::Waiting => Some(WAITING),
             Holding::Searching(_) => Some(WORKING),
-            Holding::Found(paths) => paths.ways.is_empty().then_some(NOT_HELD),
+            Holding::Found(found) => found.paths.ways.is_empty().then_some(NOT_HELD),
             Holding::Failed(reason) => Some(reason),
         }
     }
@@ -316,7 +381,7 @@ impl ShownObject {
             "waysText": self.ways_text(),
             "hasMoreWays": self.paths().is_some_and(|paths| paths.has_more),
             "selected": self.selected_text(),
-            "note": FIELD_NOTE,
+            "note": self.note(),
         })
     }
 
@@ -349,7 +414,7 @@ impl ShownObject {
         None
     }
 
-    /// Returns the object in the box `place` as state. The runtime does not tell through which field it holds the one before (MEMPROF-112).
+    /// Returns the object in the box `place` as state. Only a snapshot with contents knows through which field it holds the one before (MEMPROF-112).
     fn box_state(&self, place: HoldingBox) -> Option<Value> {
         let object = self.object_in(place)?;
         let text = self.type_text(object)?;
@@ -361,7 +426,7 @@ impl ShownObject {
             "address": self.address_text(object),
             "bytes": self.heap.size_of(object),
             "retained-bytes": self.heap.retained_size_of(object),
-            "field": null,
+            "field": self.field_of(place),
         }))
     }
 }

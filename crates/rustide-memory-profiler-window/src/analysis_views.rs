@@ -97,7 +97,7 @@ fn content_of(subject: &Subject, kind: TableKind, heap: KeptHeap) -> Option<Tabl
             TableContent::References(ReferenceTree::new(heap, TreeSource::MergedPaths, *object), Vec::new())
         }
         (Subject::Object { object, .. }, TableKind::PathSteps) => {
-            TableContent::Path(PathSteps { heap, object: *object, paths: None, place: 0, steps: Arc::default() })
+            TableContent::Path(PathSteps { heap, object: *object, paths: None, place: 0, steps: Arc::default(), fields: Arc::default() })
         }
         _ => return None,
     })
