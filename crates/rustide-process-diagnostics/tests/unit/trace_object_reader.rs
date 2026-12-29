@@ -43,7 +43,7 @@ fn next_object_when_the_stream_arrives_in_pieces_should_return_the_same_objects(
         TraceObject::Beginning { clock: TraceClock::new(5, 1_000).expect("the clock goes forward"), address_length: 4 },
         TraceObject::Descriptions(vec![1]),
         TraceObject::Events(large),
-        TraceObject::Stacks,
+        TraceObject::Stacks(vec![2, 3]),
         TraceObject::SequencePoint(vec![4, 5, 6]),
         TraceObject::Events(Vec::new()),
     ];

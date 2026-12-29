@@ -1,6 +1,6 @@
 //! The [`AddressLength`] type.
 
-use crate::trace_end::TraceEnd;
+use crate::{byte_cursor::ByteCursor, trace_end::TraceEnd};
 
 /// How many bytes an address has in a program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +22,18 @@ impl AddressLength {
             4 => Ok(Self::Four),
             8 => Ok(Self::Eight),
             _ => Err(TraceEnd::Unreadable("its addresses have an impossible length")),
+        }
+    }
+
+    /// Reads an address.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TraceEnd::Unreadable`] when there are fewer bytes.
+    pub(crate) fn read(self, fields: &mut ByteCursor<'_>) -> Result<u64, TraceEnd> {
+        match self {
+            Self::Four => fields.number().map(u64::from),
+            Self::Eight => fields.long(),
         }
     }
 

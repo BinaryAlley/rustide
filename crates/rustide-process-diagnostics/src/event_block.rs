@@ -39,6 +39,8 @@ pub(crate) struct TraceEvent<'block> {
     pub(crate) number: u32,
     /// The number of the thread that it is about; 0 when no event of the block has named one yet.
     pub(crate) thread_id: u64,
+    /// The number of the stack of calls that led to it; 0 when no event of the block has named one yet.
+    pub(crate) stack_id: u32,
     /// When it happened, in ticks of the runtime's clock.
     pub(crate) ticks: i64,
     /// Whether no event behind it in the stream has happened before it.
@@ -66,7 +68,7 @@ pub(crate) fn for_each_event<End: From<TraceEnd>>(block: &[u8], mut take: impl F
     let mut cursor = ByteCursor::new(block);
     cursor.bytes(header_length)?;
     let (mut kind, mut thread_id, mut ticks, mut length) = (0, 0, 0_i64, 0);
-    let (mut writer_id, mut number) = (0, 0_u32);
+    let (mut writer_id, mut number, mut stack_id) = (0, 0_u32, 0);
     while !cursor.is_at_end() {
         let flags = cursor.byte()?;
         if flags & HAS_KIND != 0 {
@@ -82,7 +84,7 @@ pub(crate) fn for_each_event<End: From<TraceEnd>>(block: &[u8], mut take: impl F
             thread_id = cursor.variable_long()?;
         }
         if flags & HAS_STACK != 0 {
-            cursor.variable_number()?;
+            stack_id = cursor.variable_number()?;
         }
         ticks = ticks.wrapping_add_unsigned(cursor.variable_long()?);
         for activity in [HAS_ACTIVITY, HAS_RELATED_ACTIVITY] {
@@ -93,7 +95,7 @@ pub(crate) fn for_each_event<End: From<TraceEnd>>(block: &[u8], mut take: impl F
         if flags & HAS_LENGTH != 0 {
             length = usize::try_from(cursor.variable_number()?).map_err(|_| TraceEnd::Unreadable("an event is too large"))?;
         }
-        take(TraceEvent { kind, writer_id, number, thread_id, ticks, is_sorted: flags & IS_SORTED != 0, payload: cursor.bytes(length)? })?;
+        take(TraceEvent { kind, writer_id, number, thread_id, stack_id, ticks, is_sorted: flags & IS_SORTED != 0, payload: cursor.bytes(length)? })?;
     }
     Ok(())
 }

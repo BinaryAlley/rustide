@@ -1,8 +1,12 @@
 //! The numbers of a running .NET program over time: its memory, its use of the processors, its garbage collections and the exceptions
 //! that it throws. A heap snapshot of such a program ([`HeapSnapshotCapture`]) is told by the same runtime, and so is which of its
-//! objects survive each collection ([`SurvivalWatch`]).
+//! objects survive each collection ([`SurvivalWatch`]) and what is allocated by which methods ([`AllocationWatch`]).
 
 mod address_length;
+mod allocation_event;
+mod allocation_limits;
+mod allocation_telling;
+mod allocation_watch;
 mod byte_cursor;
 mod collected_generation;
 mod collection_limits;
@@ -41,6 +45,7 @@ mod heap_snapshot_stage;
 mod heap_snapshot_taker;
 mod heap_telling;
 mod measured_process;
+mod method_telling;
 mod object_address;
 mod process_diagnostics;
 mod process_diagnostics_event;
@@ -66,8 +71,10 @@ mod survived_collection;
 mod survived_stretch;
 mod temporary_file;
 mod thrown_exception;
+mod told_allocations;
 mod told_generation;
 mod told_heap;
+mod told_methods;
 mod told_object;
 mod told_root;
 mod told_root_kind;
@@ -83,6 +90,8 @@ mod usage_calculator;
 mod usage_measurement;
 mod usage_watch;
 
+pub use allocation_event::AllocationEvent;
+pub use allocation_watch::AllocationWatch;
 pub use collected_generation::CollectedGeneration;
 pub use diagnostic_source::DiagnosticSource;
 pub use entry_assembly::entry_assembly_file;
@@ -115,8 +124,10 @@ pub use survival_watch::SurvivalWatch;
 pub use survived_collection::SurvivedCollection;
 pub use survived_stretch::SurvivedStretch;
 pub use thrown_exception::ThrownException;
+pub use told_allocations::{AllocatedType, AllocationSample, ToldAllocations};
 pub use told_generation::ToldGeneration;
 pub use told_heap::ToldHeap;
+pub use told_methods::{ToldMethod, ToldMethods, ToldModule};
 pub use told_object::ToldObject;
 pub use told_root::ToldRoot;
 pub use told_root_kind::ToldRootKind;

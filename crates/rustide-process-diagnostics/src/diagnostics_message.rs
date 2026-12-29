@@ -32,7 +32,7 @@ const PROCESS: u8 = 4;
 const PROCESS_DETAILS: u8 = 4;
 /// The command that stops a stream.
 const STOP_TRACING: u8 = 1;
-/// The command that starts a stream and says whether the runtime should describe all its code at the end, which Rustide does not need.
+/// The command that starts a stream and says whether the runtime should describe all its code at the end.
 const COLLECT_TRACING: u8 = 3;
 /// The command that starts a stream and says also what happens when the program is faster than the stream. A runtime knows it since .NET 11.
 const COLLECT_TRACING_WITH_WAITING: u8 = 7;
@@ -73,10 +73,30 @@ const SURVIVAL_KEYWORDS: u64 = 0x40_0001;
 /// How much memory the runtime may use for these, in megabytes. More than that are lost, and the program does not wait.
 const SURVIVAL_BUFFER_MEGABYTES: u32 = 64;
 
+/// The keywords of the events that tell of allocations (MEMPROF-097): those of the garbage collector, and samples that are chosen at random.
+const ALLOCATION_KEYWORDS: u64 = 0x800_0000_0001;
+/// How much memory the runtime may use for these, in megabytes. More than that are lost, and the program does not wait.
+const ALLOCATION_BUFFER_MEGABYTES: u32 = 64;
+/// The keywords of the events that name modules and compiled methods (MEMPROF-098): what is loaded, and what is compiled now or was before.
+const METHOD_KEYWORDS: u64 = 0x38;
+/// How much memory the runtime may use for these, in megabytes. It tells all methods at once, and does not wait until there is room.
+const METHOD_BUFFER_MEGABYTES: u32 = 256;
+/// The level that includes each allocation of which the runtime tells, and the names of methods.
+const VERBOSE_LEVEL: u32 = 5;
+
 /// The code of a runtime that does not know a command.
 pub(crate) const UNKNOWN_COMMAND: u32 = 0x8013_1385;
 /// The codes of a runtime that has not started far enough to answer.
 const NOT_READY_CODES: [u32; 2] = [0x8013_135B, 0x8013_1371];
+
+/// Whether the runtime describes all code that it has when a stream is stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CodeAtEnd {
+    /// It does not.
+    LeftOut,
+    /// It does, which takes a while.
+    Described,
+}
 
 /// What the runtime answers to the request for events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,6 +199,16 @@ pub(crate) fn survival_request() -> Vec<u8> {
     collect_message(SURVIVAL_BUFFER_MEGABYTES, SURVIVAL_KEYWORDS, INFORMATIONAL_LEVEL)
 }
 
+/// Returns the message that asks the runtime to tell of some of its allocations (MEMPROF-097).
+pub(crate) fn allocations_request() -> Vec<u8> {
+    collect_message(ALLOCATION_BUFFER_MEGABYTES, ALLOCATION_KEYWORDS, VERBOSE_LEVEL)
+}
+
+/// Returns the message that asks the runtime to name each method that it compiles, and all that it has when it is stopped (MEMPROF-098).
+pub(crate) fn methods_request() -> Vec<u8> {
+    collect_message_with_end(METHOD_BUFFER_MEGABYTES, METHOD_KEYWORDS, VERBOSE_LEVEL, CodeAtEnd::Described)
+}
+
 /// Returns the message that asks the runtime to send its own events with `keyword` up to `level`.
 fn request_for(keyword: u64, level: u32) -> Vec<u8> {
     collect_message(BUFFER_MEGABYTES, keyword, level)
@@ -186,10 +216,18 @@ fn request_for(keyword: u64, level: u32) -> Vec<u8> {
 
 /// Returns the message that asks the runtime to send its own events with `keywords` up to `level`, of which `megabytes` can wait.
 fn collect_message(megabytes: u32, keywords: u64, level: u32) -> Vec<u8> {
+    collect_message_with_end(megabytes, keywords, level, CodeAtEnd::LeftOut)
+}
+
+/// Returns the message of [`collect_message`], which also says whether the runtime describes its code when the stream is stopped.
+fn collect_message_with_end(megabytes: u32, keywords: u64, level: u32, code: CodeAtEnd) -> Vec<u8> {
     let mut payload = Vec::new();
     payload.extend(megabytes.to_le_bytes());
     payload.extend(NETTRACE_FORMAT.to_le_bytes());
-    payload.push(0);
+    payload.push(match code {
+        CodeAtEnd::LeftOut => 0,
+        CodeAtEnd::Described => 1,
+    });
     payload.extend(provider(keywords, level));
     message((EVENT_PIPE, COLLECT_TRACING), &payload)
 }

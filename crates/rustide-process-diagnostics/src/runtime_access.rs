@@ -43,7 +43,7 @@ pub(crate) struct TellingRuntime<'watch> {
     /// What it sends.
     pub(crate) stream: RuntimeStream<'watch>,
     /// The number by which it can be asked to stop.
-    session: u64,
+    pub(crate) session: u64,
     /// When it had begun. The times that it tells count from a moment just before this one.
     pub(crate) begin: Instant,
 }
@@ -82,10 +82,17 @@ impl<'watch> RuntimeAccess<'watch> {
     /// Asks `runtime` to stop, over a connection of its own as the protocol wants it, and gives it a moment to do so. A runtime that does not notices later
     /// that nobody listens.
     pub(crate) fn stop(self, mut runtime: TellingRuntime<'_>) {
-        let Some(mut request) = self.connect() else { return };
-        if request.send(&stop_request(runtime.session)).is_ok() {
+        let request = self.ask_to_stop(runtime.session);
+        if request.is_some() {
             runtime.stream.drain();
         }
+    }
+
+    /// Asks the runtime to stop the stream `session`, whose rest can still be read. Returns the connection over which it was asked, which has to stay open
+    /// until the stream has ended, or `None` when the runtime did not take the request.
+    pub(crate) fn ask_to_stop(self, session: u64) -> Option<RuntimeStream<'watch>> {
+        let mut request = self.connect()?;
+        request.send(&stop_request(session)).is_ok().then_some(request)
     }
 
     /// Returns whether the events are still wanted.

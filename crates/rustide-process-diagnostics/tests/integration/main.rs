@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-process-diagnostics`.
 
+mod allocation_watch;
 mod heap_snapshot_capture;
 mod hostile_input;
 mod managed_memory;

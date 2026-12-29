@@ -42,8 +42,9 @@ use parking_lot::{Condvar, Mutex};
 use rustide_platform::ProcessUsage;
 
 use crate::{
-    HeapSnapshotCapture, HeapSnapshotEvents, HeapSnapshotLimit, SessionClock, SurvivalEvent, SurvivalWatch,
-    fixtures::{FakeHeapStep, FakeHeapTrace, FakeTrace, FakeTraceEvent},
+    AllocationEvent, AllocationWatch, HeapSnapshotCapture, HeapSnapshotEvents, HeapSnapshotLimit, SessionClock, SurvivalEvent, SurvivalWatch,
+    allocation_limits::AllocationLimits,
+    fixtures::{FakeAllocationTrace, FakeHeapStep, FakeHeapTrace, FakeTrace, FakeTraceEvent},
     heap_snapshot_limits::HeapSnapshotLimits,
     measured_process::{MeasuredProcess, RuntimeConnection},
     survival_limits::SurvivalLimits,
@@ -59,6 +60,10 @@ const PATIENCE: Duration = Duration::from_secs(60);
 const COLLECT_NOW: u64 = 0x80_0000;
 /// The keyword that makes a runtime tell what survives a collection and is moved by it.
 const SURVIVORS: u64 = 0x40_0000;
+/// The keyword that makes a runtime tell of allocations that it chooses at random.
+const ALLOCATIONS: u64 = 0x800_0000_0000;
+/// The keywords that make a runtime name its modules and methods.
+const METHODS: u64 = 0x38;
 /// The code for a command that the runtime does not know.
 const UNKNOWN_COMMAND: u32 = 0x8013_1385;
 /// The code of a runtime that has not started far enough.
@@ -102,6 +107,16 @@ impl FakeHeapRequest {
     pub const fn is_for_survivors(&self) -> bool {
         matches!(self, Self::Collect { keywords, .. } if *keywords & SURVIVORS != 0 && *keywords & COLLECT_NOW == 0)
     }
+
+    /// Returns whether this asks for allocations.
+    pub const fn is_for_allocations(&self) -> bool {
+        matches!(self, Self::Collect { keywords, .. } if *keywords & ALLOCATIONS != 0)
+    }
+
+    /// Returns whether this asks for the names of methods.
+    pub const fn is_for_methods(&self) -> bool {
+        matches!(self, Self::Collect { keywords, .. } if *keywords == METHODS)
+    }
 }
 
 /// What a [`FakeHeapRuntime`] does when it is asked for a heap snapshot.
@@ -125,6 +140,10 @@ pub struct FakeHeapRuntime {
     answer: SnapshotAnswer,
     /// What it sends when it is asked for the survivors of its collections, if it does.
     survivors: Option<Vec<u8>>,
+    /// What it sends when it is asked for its allocations, if it does.
+    allocations: Option<Vec<u8>>,
+    /// What it sends when it is asked for its methods, and what then when it is asked to stop that.
+    methods: (Vec<u8>, Vec<u8>),
     /// Whether anybody listens.
     is_listening: bool,
     /// Whether it ever answers.
@@ -202,6 +221,41 @@ impl FakeHeapRuntime {
             let _is_heard: bool = sender.send(event).is_ok();
         };
         (SurvivalWatch::start_with(clock, limits, tell, move || Some(Arc::new(runtime))), receiver)
+    }
+
+    /// Lets it send `trace` when it is asked for its allocations, after which it is quiet.
+    #[must_use]
+    pub fn with_allocations(self, trace: FakeTrace) -> Self {
+        Self { allocations: Some(trace.into_bytes()), ..self }
+    }
+
+    /// Lets it tell `present` whenever it is asked for its methods, and `end` when it is asked to stop that.
+    #[must_use]
+    pub fn with_methods(self, present: &[FakeTraceEvent], end: &[FakeTraceEvent]) -> Self {
+        let begun = FakeAllocationTrace::begin().with_events(present);
+        let length = begun.clone().into_bytes().len();
+        let mut present = begun.with_events(end).into_bytes();
+        let end = present.split_off(length);
+        Self { methods: (present, end), ..self }
+    }
+
+    /// Starts to listen to its allocations, with short waits. Each event is answered with `has_unknown_methods`. Returns what ends it and what it tells.
+    pub fn watch_allocations(&self, clock: &SessionClock, has_unknown_methods: bool) -> (AllocationWatch, Receiver<AllocationEvent>) {
+        let (sender, receiver) = mpsc::channel();
+        let limits = AllocationLimits {
+            access: self.limits.access(),
+            begin_limit: self.limits.begin_limit,
+            first_pause: SHORT_WAIT,
+            longest_pause: SHORT_WAIT,
+            ..AllocationLimits::default()
+        };
+        let runtime = self.clone();
+        let tell = move |event| {
+            // A test that has seen enough does not listen any more.
+            let _is_heard: bool = sender.send(event).is_ok();
+            has_unknown_methods
+        };
+        (AllocationWatch::start_with(clock, limits, tell, move || Some(Arc::new(runtime))), receiver)
     }
 
     /// Makes it a runtime from before .NET 11.
@@ -319,7 +373,18 @@ impl FakeHeapRuntime {
             silence_limit: hour,
             ..HeapSnapshotLimits::default()
         };
-        Self { state: Arc::default(), answer, survivors: None, is_listening: true, is_answering: true, knows_newest_form: true, limits }
+        let methods = (FakeAllocationTrace::begin().into_bytes(), Vec::new());
+        Self {
+            state: Arc::default(),
+            answer,
+            survivors: None,
+            allocations: None,
+            methods,
+            is_listening: true,
+            is_answering: true,
+            knows_newest_form: true,
+            limits,
+        }
     }
 }
 
@@ -333,7 +398,14 @@ impl MeasuredProcess for FakeHeapRuntime {
         if !self.is_listening || self.state.lock().has_ended {
             return Err(io::ErrorKind::NotFound.into());
         }
-        Ok(Box::new(FakeHeapConnection { runtime: self.clone(), rest: VecDeque::new(), session: None, closes: false, has_ended_stream: false }))
+        Ok(Box::new(FakeHeapConnection {
+            runtime: self.clone(),
+            rest: VecDeque::new(),
+            session: None,
+            end: Vec::new(),
+            closes: false,
+            has_ended_stream: false,
+        }))
     }
 }
 
@@ -346,6 +418,8 @@ struct FakeHeapConnection {
     rest: VecDeque<u8>,
     /// The stream that it sends, if that ends when the runtime is asked to stop it.
     session: Option<u64>,
+    /// What it sends when the runtime is asked to stop that.
+    end: Vec<u8>,
     /// Whether it closes the connection when everything was sent.
     closes: bool,
     /// Whether it has sent the end of the stream.
@@ -359,7 +433,16 @@ impl FakeHeapConnection {
         let mut state = self.runtime.state.lock();
         let number = 100 + u64::try_from(state.requests.len()).unwrap_or(u64::MAX);
         let is_for_snapshot = parsed.is_for_snapshot();
-        let survivors = self.runtime.survivors.as_ref().filter(|_| parsed.is_for_survivors());
+        let told = if parsed.is_for_survivors() {
+            self.runtime.survivors.as_ref()
+        } else if parsed.is_for_allocations() {
+            self.runtime.allocations.as_ref()
+        } else if parsed.is_for_methods() {
+            self.end.clone_from(&self.runtime.methods.1);
+            Some(&self.runtime.methods.0)
+        } else {
+            None
+        };
         let (bytes, given_session) = match &mut parsed {
             FakeHeapRequest::Nonsense(_) => (refusal(0x8013_1384), None),
             FakeHeapRequest::Stop(stopped) => {
@@ -373,7 +456,7 @@ impl FakeHeapConnection {
             FakeHeapRequest::Collect { command: 7, .. } if !self.runtime.knows_newest_form => (refusal(UNKNOWN_COMMAND), None),
             FakeHeapRequest::Collect { session, .. } if !is_for_snapshot => {
                 *session = Some(number);
-                ([success(number), survivors.cloned().unwrap_or_else(short_stream)].concat(), Some(number))
+                ([success(number), told.cloned().unwrap_or_else(short_stream)].concat(), Some(number))
             }
             FakeHeapRequest::Collect { session, .. } => match &self.runtime.answer {
                 SnapshotAnswer::Refuses(code) => (refusal(*code), None),
@@ -396,6 +479,7 @@ impl FakeHeapConnection {
         if !self.has_ended_stream && self.session.is_some_and(|session| self.runtime.state.lock().stopped.contains(&session)) {
             self.has_ended_stream = true;
             self.closes = true;
+            self.rest.extend(self.end.drain(..));
             self.rest.push_back(1);
         }
     }
