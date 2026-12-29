@@ -1339,6 +1339,12 @@ arrangement of windows during the session was the operator's. The captures named
     **Observed 2026-12-29:**
     - **Continue** lets all programs run.
     - **Step Over** lets all programs run until the step of the current one is done, and then all are paused again. When another
-      program comes to a breakpoint in the meantime, the session stops there, that program becomes the current one, and the
-      step is lost: a step at the end of a method in North ended at the breakpoint in South, and the next Step Over stepped
-      in South (2026-12-29-13-06-36.png, 2026-12-29-13-06-39.png, 2026-12-29-13-06-43.png).
+      program comes to a breakpoint in the meantime, the session stops there and that program becomes the current one: a step
+      at the end of a method in North ended at the breakpoint in South, and the next Step Over stepped in South
+      (2026-12-29-13-06-36.png, 2026-12-29-13-06-39.png, 2026-12-29-13-06-43.png). The interrupted step may still be carried
+      out: after such a step in South, and with the breakpoint removed, Continue stopped again where that step ended, once
+      (2026-12-29-13-07-26.png). In North the interrupted step was not seen again.
+    - **Run To Cursor** in South's source while North was the current program let all run, and stopped with South as the current
+      program at that line (2026-12-29-13-08-19.png, 2026-12-29-13-08-26.png).
+    - **Break All** pauses all programs. The current one is then the program that was started first, also when the other one was
+      chosen in the box Process while they ran (tried twice; 2026-12-29-13-08-11.png, 2026-12-29-13-08-16.png).

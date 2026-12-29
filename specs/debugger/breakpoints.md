@@ -573,5 +573,6 @@ THEMEDARK-309, THEMEDARK-310 and THEMEDARK-680 to THEMEDARK-685.
      the yellow fill and without an arrow (2026-12-29-13-02-21.png).
    - **A second look of the statement:** when North became the current program again, and at every stop that changed from one program
      to the other, the statement's fill was a light brown (#AFA380) in place of the yellow (#C0CA86), and the arrow in the margin had
-     a small blue mark at its lower right (2026-12-29-13-04-52.png). What it says is not explained by the product: the tip
-     of the margin is the ordinary one of a breakpoint.
+     a small blue mark at its lower right (2026-12-29-13-04-52.png). The tip of that arrow says that the program or the
+     thread is another one than at the last step (2026-12-29-13-07-45.png). The next step in the same program has the
+     yellow again (2026-12-29-13-08-30.png).
