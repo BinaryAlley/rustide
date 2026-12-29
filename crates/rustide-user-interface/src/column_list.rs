@@ -1618,7 +1618,7 @@ impl<R: ListRows> ColumnList<R> {
     /// Returns the text of `cell` of the row `key` at `position` in `column`, with a fill behind the parts that a search found and its code in the colors of
     /// the editor, cut off where it does not fit, with a tooltip that shows all of it then if the column has one. The tone of the cell can have another color
     /// when the row `is_selected`. A cell with an explanation has that as its tooltip instead. An open context menu is at the pointer, where the tooltip would
-    /// cover it, so there is none then. A text at the right of its column is neither cut off nor has it a tooltip.
+    /// cover it, so there is none then. A text at the right of its column is not cut off, and it and a link have a tooltip only when they are explained.
     fn render_text(
         &self,
         entity: &Entity<Self>,
@@ -1631,8 +1631,9 @@ impl<R: ListRows> ColumnList<R> {
         let styled = styled_text(cell, is_selected, theme);
         let selector = move || format!("{name}-row-{position}-{id}-text");
         if cell.is_link() {
-            return Self::render_link(entity, (key, id), div().debug_selector(selector).child(styled), cell, theme);
+            return self.render_link(entity, (key, id), div().debug_selector(selector).child(styled), cell, theme);
         }
+        let explanation = cell.explanation().filter(|_| !self.is_context_menu_open).cloned();
         let layout = styled.layout().clone();
         let shown = div().id(id).flex_1().min_w_0().overflow_hidden().whitespace_nowrap();
         let behind_groups = if cell.is_under_group() { theme.metrics.list_group_indent.get() } else { 0.0 };
@@ -1641,11 +1642,12 @@ impl<R: ListRows> ColumnList<R> {
         let shown = shown.ml(indent).when(cell.is_bold(), |text_box| text_box.font_weight(FontWeight::BOLD)).when(cell.is_italic(), Styled::italic);
         let shown = shown.when_some(cell.tone().color(is_selected, &theme.colors), |text_box, color| text_box.text_color(to_color(color)));
         if cell.is_aligned_right() {
-            return shown.flex().justify_end().child(div().debug_selector(selector).flex_none().child(styled)).into_any_element();
+            let at_right = shown.flex().justify_end().child(div().debug_selector(selector).flex_none().child(styled));
+            return at_right.when_some(explanation, |text_box, words| text_box.tooltip(TooltipView::builder(words))).into_any_element();
         }
         let shown = shown.debug_selector(selector).text_overflow(TextOverflow::Truncate(CUT_OFF_MARK.into()));
-        if let Some(explanation) = cell.explanation().filter(|_| !self.is_context_menu_open) {
-            return shown.child(styled).tooltip(TooltipView::builder(explanation.clone())).into_any_element();
+        if let Some(words) = explanation {
+            return shown.child(styled).tooltip(TooltipView::builder(words)).into_any_element();
         }
         let has_tooltip = column.has_tooltip || cell.is_across_the_columns();
         if text.is_empty() || !has_tooltip || self.is_context_menu_open {
@@ -1661,7 +1663,7 @@ impl<R: ListRows> ColumnList<R> {
 
     /// Returns the text `shown` of `cell` in the row and column `place` as a link, which is only as wide as its text. A click on it tells the owner, and the
     /// row around it does not hear of it.
-    fn render_link(entity: &Entity<Self>, (key, column): (R::Key, &'static str), shown: Div, cell: &ListCell, theme: &Theme) -> AnyElement {
+    fn render_link(&self, entity: &Entity<Self>, (key, column): (R::Key, &'static str), shown: Div, cell: &ListCell, theme: &Theme) -> AnyElement {
         let clicked = entity.clone();
         let link = shown
             .flex_none()
@@ -1678,6 +1680,8 @@ impl<R: ListRows> ColumnList<R> {
                 });
             });
         let place = div().id(column).flex_1().min_w_0().flex().overflow_hidden().whitespace_nowrap().text_color(to_color(theme.colors.link_text));
+        let explanation = cell.explanation().filter(|_| !self.is_context_menu_open).cloned();
+        let place = place.when_some(explanation, |text_box, words| text_box.tooltip(TooltipView::builder(words)));
         place.when(cell.is_aligned_right(), Styled::justify_end).child(link).into_any_element()
     }
 

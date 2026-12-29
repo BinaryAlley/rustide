@@ -98,3 +98,34 @@ fn cell_when_it_is_explained_should_have_the_explanation_as_its_tooltip() {
         assert_eq!(window.debug_bounds("tooltip").is_some(), is_explained, "case: {row}");
     }
 }
+
+/// Covers MEMPROF-008: a number at the right of its column and a link can be explained too, and have no tooltip otherwise.
+#[test]
+fn cell_when_it_is_at_the_right_or_a_link_should_have_its_explanation_as_its_tooltip() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (list, window) = open_with(&mut context, false, |list| list);
+    let cells: fn(&Lines, usize) -> Vec<ListCell> = |_, position| {
+        let cell = ListCell::text("1.5 KB").aligned_right();
+        vec![if position == 0 { cell.explained("1,536 bytes") } else { cell }]
+    };
+    let links: fn(&Lines, usize) -> Vec<ListCell> = |_, position| {
+        let cell = ListCell::text("1.5 KB").aligned_right().linked();
+        vec![if position == 0 { cell.explained("1,536 bytes") } else { cell }]
+    };
+
+    for (kind, shown_cells) in [("text", cells), ("link", links)] {
+        window.update(|_, app| list.update(app, |shown, list_context| shown.set_content(content(shown_cells), ColumnListLook::Table, list_context)));
+        window.run_until_parked();
+        for (row, is_explained) in [("lines-row-0-name-text", true), ("lines-row-1-name-text", false)] {
+            // Act
+            let place = window.debug_bounds(row).expect("the text is drawn").center();
+            window.simulate_mouse_move(place, None, Modifiers::none());
+            window.executor().advance_clock(Duration::from_secs(1));
+            window.run_until_parked();
+
+            // Assert
+            assert_eq!(window.debug_bounds("tooltip").is_some(), is_explained, "case: {kind} in {row}");
+        }
+    }
+}
