@@ -559,20 +559,20 @@ THEMEDARK-309, THEMEDARK-310 and THEMEDARK-680 to THEMEDARK-685.
    not-implemented red until BREAKPOINT-006 is built.
 6. What happens at a breakpoint when several programs are debugged in one session?
    **Observed 2026-12-29**, with North and South running and a breakpoint in the source of North only:
-   - **All debugged programs stop**: the window Processes says "Break" for both, though South met no breakpoint. The program
-     without the debugger is not part of the session (`running-and-stepping.md`, question 17).
-   - **The program that met the breakpoint becomes the current one**, whatever was chosen in the box Process before: that box,
-     Thread and Stack Frame, the arrow in the window Processes, the document and the yellow statement are of North
-     (2026-12-29-13-01-15.png).
-   - **A breakpoint in the library that both use** stops the session once for each program that comes to it, one after the
-     other: Continue four times gave South, North, South, North (2026-12-29-13-05-47.png, 2026-12-29-13-05-53.png). At such a
-     stop the other program stands wherever it was, for example in the middle of a wait.
-   - **The window Breakpoints** has one row for a breakpoint, whichever program is chosen, and names no program; two files
-     with the same name in two projects cannot be told apart there (2026-12-29-13-02-08.png).
-   - **When South is the current program**, the statement at which North stopped has only the red of its breakpoint, without
-     the yellow fill and without an arrow (2026-12-29-13-02-21.png).
-   - **A second look of the statement:** when North became the current program again, and at every stop that changed from one program
-     to the other, the statement's fill was a light brown (#AFA380) in place of the yellow (#C0CA86), and the arrow in the margin had
-     a small blue mark at its lower right (2026-12-29-13-04-52.png). The tip of that arrow says that the program or the
-     thread is another one than at the last step (2026-12-29-13-07-45.png). The next step in the same program has the
-     yellow again (2026-12-29-13-08-30.png).
+   - **All debugged programs stop**: the window Processes says "Break" for both, though South met no breakpoint. The
+     program without the debugger is not part of the session (`running-and-stepping.md`, question 17).
+   - **The program that met the breakpoint becomes the current one**, whatever was chosen in the box Process before:
+     that box, Thread and Stack Frame, the arrow in the window Processes, the document and the yellow statement are of
+     North (2026-12-29-13-01-15.png).
+   - **A breakpoint in the library that both use** stops the session once for each program that comes to it, one after
+     the other: Continue four times gave South, North, South, North (2026-12-29-13-05-47.png, 2026-12-29-13-05-53.png).
+     At such a stop the other program stands wherever it was, for example in the middle of a wait.
+   - **The window Breakpoints** has one row for a breakpoint, whichever program is chosen, and names no program; two
+     files with the same name in two projects cannot be told apart there (2026-12-29-13-02-08.png).
+   - **When South is the current program**, the statement at which North stopped has only the red of its breakpoint,
+     without the yellow fill and without an arrow (2026-12-29-13-02-21.png).
+   - **A second look of the statement:** when North became the current program again, and at every stop that changed
+     from one program to the other, the statement's fill was a light brown (#AFA380) in place of the yellow (#C0CA86),
+     and the arrow in the margin had a small blue mark at its lower right (2026-12-29-13-04-52.png). The tip of that
+     arrow says that the program or the thread is another one than at the last step (2026-12-29-13-07-45.png). The next
+     step in the same program has the yellow again (2026-12-29-13-08-30.png).

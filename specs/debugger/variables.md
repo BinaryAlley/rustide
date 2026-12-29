@@ -614,15 +614,15 @@ Sizes are screen pixels at 100%, measured on captures.
 9. Of which program are the values when several are debugged in one session?
    **Observed 2026-12-29**, with North stopped at a breakpoint and South stopped with it:
    - **Everything follows the current program** (`running-and-stepping.md`, question 19). Locals and Autos show the
-     variables of its current frame (2026-12-29-13-01-46.png, 2026-12-29-13-02-04.png). A watch is evaluated anew when another
-     program is chosen, and shows that program's value (2026-12-29-13-24-32.png).
-   - **The Immediate window** evaluates there too: with South chosen, a name that only North has gives the compiler's error
-     that it does not exist in this context (2026-12-29-13-02-18.png).
-   - **The value at the pointer:** over a variable in North's source the tip has the value only while North is the current
-     program (2026-12-29-13-04-56.png). While South is, the tip is the one of the time without a session, with the kind and
-     the type of the variable (2026-12-29-13-04-36.png).
+     variables of its current frame (2026-12-29-13-01-46.png, 2026-12-29-13-02-04.png). A watch is evaluated anew when
+     another program is chosen, and shows that program's value (2026-12-29-13-24-32.png).
+   - **The Immediate window** evaluates there too: with South chosen, a name that only North has gives the compiler's
+     error that it does not exist in this context (2026-12-29-13-02-18.png).
+   - **The value at the pointer:** over a variable in North's source the tip has the value only while North is the
+     current program (2026-12-29-13-04-56.png). While South is, the tip is the one of the time without a session, with
+     the kind and the type of the variable (2026-12-29-13-04-36.png).
 10. What stands in Watch when rows copied in Locals are pasted there?
-    **Observed 2026-12-29**, with two rows copied by Ctrl+C (name, value and type, question 3) and Ctrl+V on the selected empty row of
-    Watch 1: **each row became a watch of its name alone**, with the value and type of the program; nothing of the copied
-    value or type, and no tab, came into the name (2026-12-29-13-24-13.png). While the text box of the empty row was open,
-    Ctrl+V showed no text in it (2026-12-29-13-23-49.png, once).
+    **Observed 2026-12-29**, with two rows copied by Ctrl+C (name, value and type, question 3) and Ctrl+V on the
+    selected empty row of Watch 1: **each row became a watch of its name alone**, with the value and type of the
+    program; nothing of the copied value or type, and no tab, came into the name (2026-12-29-13-24-13.png). While the
+    text box of the empty row was open, Ctrl+V showed no text in it (2026-12-29-13-23-49.png, once).

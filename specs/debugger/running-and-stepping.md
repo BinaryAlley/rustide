@@ -1274,9 +1274,10 @@ arrangement of windows during the session was the operator's. The captures named
     it the focus (2026-12-23-23-11-49.png). This confirms the reading above that Ctrl+D is not Duplicate there.
 14. What does New Profile ▸ in the Debug menu hold (DEBUGRUN-013)? Default: the row is there, red and without rows, until a
     capture shows the submenu.
-    **Observed 2026-12-29**: the submenu has the rows of the box beside the start button: the launch profiles, the one in use
-    with a check mark, a line, and the projects that can be started (2026-12-29-13-00-08.png). The row of the menu Debug has the
-    name of the profile in use, here "New Profile", which is the name of the first profile and no command.
+    **Observed 2026-12-29**: the submenu has the rows of the box beside the start button: the launch profiles, the one
+    in use with a check mark, a line, and the projects that can be started (2026-12-29-13-00-08.png). The row of the
+    menu Debug has the name of the profile in use, here "New Profile", which is the name of the first profile and no
+    command.
 15. Two differences between DEBUGRUN-013 and the operator's captures of 2026-12-24: Step Over is enabled there without a
     session, while DEBUGRUN-075 enabled it only while the program is paused; and the row of the debug properties, which
     was observed on 2026-12-19, is in neither capture. *Decided (2026-12-24):* Step Over follows the capture and starts
@@ -1304,11 +1305,11 @@ arrangement of windows during the session was the operator's. The captures named
 17. How does a session look in which several programs are debugged (REFS-046)?
     **Observed 2026-12-29**, with a profile of three console programs: North and South with "Start", West with "Start
     without debugging".
-    - **Order:** the programs started in the order of the table, one after the other, the one without the debugger in its
-      place among them.
-    - **Toolbar:** one start button, dimmed with "Continue", and one each of Break All, Stop and Restart for all. The box
-      Process shows the program that was started first, as its process number in brackets and its file name; its list has
-      the debugged programs in the order of their start and **not** the one without the debugger
+    - **Order:** the programs started in the order of the table, one after the other, the one without the debugger in
+      its place among them.
+    - **Toolbar:** one start button, dimmed with "Continue", and one each of Break All, Stop and Restart for all. The
+      box Process shows the program that was started first, as its process number in brackets and its file name; its
+      list has the debugged programs in the order of their start and **not** the one without the debugger
       (2026-12-29-12-58-17.png). While all run, the boxes Thread and Stack Frame are empty and dimmed.
     - **Status bar** in the color of a session, with the ordinary text; no program is named there or in the title bar.
     - **Output** has one text "Debug" for all, with the lines of the programs mixed as they come. The lines about loaded
@@ -1320,65 +1321,70 @@ arrangement of windows during the session was the operator's. The captures named
     - **Choosing another program in the box Process while all run** changes only the box
       (2026-12-29-12-58-59.png).
 18. What does the window Diagnostic Tools show with several debugged programs?
-    **Observed 2026-12-29:** only the program that was started first, also after another one was chosen in the box Process.
-    From that choice on, and also from the first stop in another program on, a yellow-brown bar above the window's toolbar says so and names the program with its number; it has a cross
-    (2026-12-29-12-58-59.png). *Differs from the edge case "Several programs in one session" of `diagnostic-tools.md`*,
-    where the data follows the box Process.
+    **Observed 2026-12-29:** only the program that was started first, also after another one was chosen in the box
+    Process. From that choice on, and also from the first stop in another program on, a yellow-brown bar above the
+    window's toolbar says so and names the program with its number; it has a cross (2026-12-29-12-58-59.png). *Differs
+    from the edge case "Several programs in one session" of `diagnostic-tools.md`*, where the data follows the box
+    Process.
 19. What changes when another program is chosen while the session is paused?
     **Observed 2026-12-29:**
-    - **In the box Process** the choice makes that program the current one: Thread and Stack Frame, Call Stack, Locals, Autos and
-      the Immediate window are of it, and **its place in the source is opened**, the file too when it was not open.
-      A program that was stopped in the middle of a call of the framework shows the nearest frame with source, with the bent
-      arrow in the Call Stack and "[External Code]" above it (2026-12-29-13-01-43.png, 2026-12-29-13-01-50.png).
-    - **In the window Processes** a double click on a row does the same; a single click only selects the row. A white arrow with an
-      empty middle at the left of a row marks the current program (2026-12-29-13-04-47.png, 2026-12-29-13-04-52.png).
-    - **Thread** lists the threads of the current program only (2026-12-29-13-01-26.png). The window Threads has those of all
-      programs, grouped by the process number with the count of threads (2026-12-29-13-04-32.png).
+    - **In the box Process** the choice makes that program the current one: Thread and Stack Frame, Call Stack, Locals,
+      Autos and the Immediate window are of it, and **its place in the source is opened**, the file too when it was not
+      open. A program that was stopped in the middle of a call of the framework shows the nearest frame with source,
+      with the bent arrow in the Call Stack and "[External Code]" above it (2026-12-29-13-01-43.png,
+      2026-12-29-13-01-50.png).
+    - **In the window Processes** a double click on a row does the same; a single click only selects the row. A white
+      arrow with an empty middle at the left of a row marks the current program (2026-12-29-13-04-47.png,
+      2026-12-29-13-04-52.png).
+    - **Thread** lists the threads of the current program only (2026-12-29-13-01-26.png). The window Threads has those
+      of all programs, grouped by the process number with the count of threads (2026-12-29-13-04-32.png).
     - The Call Stack shows one program's stack and names no program, except in the module name of its frames.
 20. What do the commands do that let a program run, when several are paused?
     **Observed 2026-12-29:**
     - **Continue** lets all programs run.
-    - **Step Over** lets all programs run until the step of the current one is done, and then all are paused again. When another
-      program comes to a breakpoint in the meantime, the session stops there and that program becomes the current one: a step
-      at the end of a method in North ended at the breakpoint in South, and the next Step Over stepped in South
-      (2026-12-29-13-06-36.png, 2026-12-29-13-06-39.png, 2026-12-29-13-06-43.png). The interrupted step may still be carried
-      out: after such a step in South, and with the breakpoint removed, Continue stopped again where that step ended, once
-      (2026-12-29-13-07-26.png). In North the interrupted step was not seen again.
-    - **Run To Cursor** in South's source while North was the current program let all run, and stopped with South as the current
-      program at that line (2026-12-29-13-08-19.png, 2026-12-29-13-08-26.png).
-    - **Break All** pauses all programs. The current one is then the program that was started first, also when the other one was
-      chosen in the box Process while they ran (tried twice; 2026-12-29-13-08-11.png, 2026-12-29-13-08-16.png).
+    - **Step Over** lets all programs run until the step of the current one is done, and then all are paused again. When
+      another program comes to a breakpoint in the meantime, the session stops there and that program becomes the
+      current one: a step at the end of a method in North ended at the breakpoint in South, and the next Step Over
+      stepped in South (2026-12-29-13-06-36.png, 2026-12-29-13-06-39.png, 2026-12-29-13-06-43.png). The interrupted step
+      may still be carried out: after such a step in South, and with the breakpoint removed, Continue stopped again
+      where that step ended, once (2026-12-29-13-07-26.png). In North the interrupted step was not seen again.
+    - **Run To Cursor** in South's source while North was the current program let all run, and stopped with South as the
+      current program at that line (2026-12-29-13-08-19.png, 2026-12-29-13-08-26.png).
+    - **Break All** pauses all programs. The current one is then the program that was started first, also when the other
+      one was chosen in the box Process while they ran (tried twice; 2026-12-29-13-08-11.png, 2026-12-29-13-08-16.png).
 21. What ends, and what goes on, when one of several programs ends or the session is stopped?
     **Observed 2026-12-29:**
     - **One program ends by itself:** the session goes on with the other. Output has the line about the end with the
       program's number, file name and exit code, and the row in the window Processes goes away (2026-12-29-13-09-02.png,
-      2026-12-29-13-09-11.png). The box Process still showed the ended program at first and the remaining one some seconds
-      later.
-    - **Stop Debugging** ends the debugged programs. The program that was started without the debugger **goes on running**.
-    - **Restart**, also after one of the two had ended, starts the whole profile anew: both debugged programs, and one more
-      copy of the program without the debugger, while the copy of the first start went on running.
-    - **Detach or terminate one program:** in the window Processes, by the first two buttons of its toolbar ("Detach Process",
-      "Terminate Process") for the selected row, or in the menu of the row: Copy, Select All — Detach Process, Terminate
-      Process — Detach when debugging stopped — Attach to Process... (2026-12-29-13-00-12.png, 2026-12-29-13-10-58.png,
-      2026-12-29-13-11-00.png). South, detached, went on running, the session stayed with North, and Stop then ended North
-      only (2026-12-29-13-11-08.png). North, terminated while both were paused, ended at once and without a question; South
-      stayed paused (2026-12-29-13-25-00.png).
+      2026-12-29-13-09-11.png). The box Process still showed the ended program at first and the remaining one some
+      seconds later.
+    - **Stop Debugging** ends the debugged programs. The program that was started without the debugger **goes on
+      running**.
+    - **Restart**, also after one of the two had ended, starts the whole profile anew: both debugged programs, and one
+      more copy of the program without the debugger, while the copy of the first start went on running.
+    - **Detach or terminate one program:** in the window Processes, by the first two buttons of its toolbar ("Detach
+      Process", "Terminate Process") for the selected row, or in the menu of the row: Copy, Select All — Detach Process,
+      Terminate Process — Detach when debugging stopped — Attach to Process... (2026-12-29-13-00-12.png,
+      2026-12-29-13-10-58.png, 2026-12-29-13-11-00.png). South, detached, went on running, the session stayed with
+      North, and Stop then ended North only (2026-12-29-13-11-08.png). North, terminated while both were paused, ended
+      at once and without a question; South stayed paused (2026-12-29-13-25-00.png).
 22. What does an exception in one of several programs do to the others?
     **Observed 2026-12-29**, with South throwing an exception that nothing catches:
-    - **All debugged programs are paused**, and South becomes the current one, with the yellow statement, the red mark behind it
-      and the box about the exception (2026-12-29-13-12-51.png). The box does not say in which program it happened.
+    - **All debugged programs are paused**, and South becomes the current one, with the yellow statement, the red mark
+      behind it and the box about the exception (2026-12-29-13-12-51.png). The box does not say in which program it
+      happened.
     - **Choosing North** hides mark and box and shows where North stands; choosing South again shows both again
       (2026-12-29-13-13-05.png, 2026-12-29-13-13-11.png).
     - **Continue** lets South end from its exception, and North goes on in the session (2026-12-29-13-13-20.png,
       2026-12-29-13-13-24.png).
 23. How is a profile built and started without the debugger, and what do code changes do in such a session (REFS-046)?
     **Observed 2026-12-29:**
-    - **A failed build starts none of the programs**, with no question asked: with an error in the library, and also with an error
-      in South alone, while North and West could be built. The Error List comes into view (2026-12-29-13-16-39.png,
-      2026-12-29-13-17-31.png). This confirms the decision in REFS-046. Whether a question appears elsewhere may depend
-      on the operator's options.
+    - **A failed build starts none of the programs**, with no question asked: with an error in the library, and also
+      with an error in South alone, while North and West could be built. The Error List comes into view
+      (2026-12-29-13-16-39.png, 2026-12-29-13-17-31.png). This confirms the decision in REFS-046. Whether a question
+      appears elsewhere may depend on the operator's options.
     - **Start Without Debugging** (Ctrl+F5) starts all programs of the profile in their order, all without the debugger.
       There is no session: the toolbar and the status bar stay as they are (2026-12-29-13-18-38.png).
-    - **Apply Code Changes** (one button with a flame for all) sends a change in the library to all programs. The text "Hot Reload" of the
-      Output window has a line for the start of each program, with its project's name, also for the one without the
-      debugger, and one line for the success of all (2026-12-29-13-14-51.png, 2026-12-29-13-15-10.png).
+    - **Apply Code Changes** (one button with a flame for all) sends a change in the library to all programs. The text
+      "Hot Reload" of the Output window has a line for the start of each program, with its project's name, also for the
+      one without the debugger, and one line for the success of all (2026-12-29-13-14-51.png, 2026-12-29-13-15-10.png).

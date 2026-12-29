@@ -380,13 +380,13 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-31-19.png, 2
 
 1. Should Stop Debugging also end the programs that were started beside the debugged one (REFS-064)? Default: no, until
    several programs can be debugged at once.
-   **Observed 2026-12-29:** in the product it does not: the program with "Start without debugging" goes on running after Stop
-   Debugging, and Restart starts one more copy of it (`../debugger/running-and-stepping.md`, question 21).
+   **Observed 2026-12-29:** in the product it does not: the program with "Start without debugging" goes on running after
+   Stop Debugging, and Restart starts one more copy of it (`../debugger/running-and-stepping.md`, question 21).
 2. The public documentation does not show in which field of a profile "Debug Target" (REFS-043) is kept. Rustide keeps
    such a field like everything that it does not know, and neither reads nor writes it, until an allowed source shows it.
-   **Observed 2026-12-29:** a profile holds the field `DebugTarget` in the entry of a project, beside `Path` and `Action`,
-   with the name that was chosen in the list. A project whose "Debug Target" was left empty has no such field; nor has it
-   an entry when its action is "None" (REFS-044).
+   **Observed 2026-12-29:** a profile holds the field `DebugTarget` in the entry of a project, beside `Path` and
+   `Action`, with the name that was chosen in the list. A project whose "Debug Target" was left empty has no such field;
+   nor has it an entry when its action is "None" (REFS-044).
 3. What does the page show beyond REFS-040 to REFS-045?
    **Observed 2026-12-29**, with a library and three console programs that have no launch profiles of their own:
    - **"Debug Target"** is empty and dimmed while the action is "None". With an action it can be opened, and holds the
@@ -396,14 +396,14 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-31-19.png, 2
    - **The rows** are in the order of the solution file, not in that of the tree. The library is in the table and can be
      given the same three actions. Choosing "Multiple startup projects" selected no row; a click into a box selects its
      row. The arrows stand to the right of the table, one above the other (2026-12-29-12-55-23.png).
-   - **After OK** the solution's row in the tree is bold and no project is (REFS-045). The toolbar has, left of the start
-     button, a box of its own with a gear: it shows "New Profile", and before that the single startup project. Its list
-     has the profiles first, the one in use with a check mark, then a line, then the projects that can be started, without
-     the library (2026-12-29-12-56-12.png). The start button itself says "Start", and its list has "Start", a line and
-     "Configure Startup Projects..." (2026-12-29-12-56-00.png).
-   - **Order:** the page opened again shows the projects with an action first, in the order of the profile, and those with
-     "None" below. The arrow down moves the selected project one place, also past one with "None". After OK the file had
-     the new order, and the programs started in it, the one without the debugger between the two others
+   - **After OK** the solution's row in the tree is bold and no project is (REFS-045). The toolbar has, left of the
+     start button, a box of its own with a gear: it shows "New Profile", and before that the single startup project. Its
+     list has the profiles first, the one in use with a check mark, then a line, then the projects that can be started,
+     without the library (2026-12-29-12-56-12.png). The start button itself says "Start", and its list has "Start", a
+     line and "Configure Startup Projects..." (2026-12-29-12-56-00.png).
+   - **Order:** the page opened again shows the projects with an action first, in the order of the profile, and those
+     with "None" below. The arrow down moves the selected project one place, also past one with "None". After OK the
+     file had the new order, and the programs started in it, the one without the debugger between the two others
      (2026-12-29-13-19-24.png).
-   - **"Share profile"** checked and OK: the profile went to `Quay.slnLaunch`, with the same fields, and `Quay.slnLaunch.user`,
-     which held no other profile, was gone.
+   - **"Share profile"** checked and OK: the profile went to `Quay.slnLaunch`, with the same fields, and
+     `Quay.slnLaunch.user`, which held no other profile, was gone.
