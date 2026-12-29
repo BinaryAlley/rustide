@@ -152,12 +152,13 @@ impl ProfilerShell {
         self.wait_until(|shell| shell.rows(0, 1).get("rowCount") == Some(&count.into()));
     }
 
-    /// Waits until nothing is being worked on in the document in front any more: neither a snapshot, nor a comparison, nor the rows of the table.
+    /// Waits until nothing is being worked on in the document in front any more: neither a snapshot, nor a comparison, nor what is in view.
     pub(crate) fn settle(&self) {
         self.wait_until(|shell| {
             let snapshots = shell.state("/snapshots").as_array().cloned().unwrap_or_default();
             let is_working = snapshots.iter().any(|snapshot| snapshot.get("state") == Some(&"working".into()));
-            !is_working && shell.state("/comparison/state") != "working" && shell.state("/table/isArranging") != true
+            let is_quiet = ["/table/isArranging", "/isOpening", "/overview/isWorking"].iter().all(|pointer| shell.state(pointer) != true);
+            !is_working && is_quiet && shell.state("/comparison/state") != "working"
         });
     }
 
@@ -166,9 +167,10 @@ impl ProfilerShell {
         self.state(&format!("/snapshots/{place}/snapshot")).to_string()
     }
 
-    /// Opens the snapshot at `place` of the list.
+    /// Opens the snapshot at `place` of the list and shows its types.
     pub(crate) fn open_snapshot(&self, place: usize) {
         self.run("memory-profiler.open-snapshot", &[("snapshot", &self.snapshot_id(place))]);
+        self.run("memory-profiler.show-types", &[]);
         self.wait_until(|shell| shell.state("/table/isArranging") == false);
     }
 

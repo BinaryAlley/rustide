@@ -40,7 +40,7 @@ pub(crate) const ACTS_ON_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&
 
 /// What an agent needs for everything that shows, searches, chooses or names something of a program, because what comes of it tells what there is
 /// (MEMPROF-147).
-const READS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]);
+pub(crate) const READS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]);
 
 /// Returns an argument of a command.
 pub(crate) const fn parameter(name: &'static str, description: &'static str) -> CommandParameter {

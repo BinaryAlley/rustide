@@ -290,181 +290,190 @@ const fn dark_colors() -> ThemeColors {
         options_group_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                // THEMEDARK-242
         link_text: ThemeColor::rgb(0x83, 0xBE, 0xEB),                           // THEMEDARK-177
         link_disabled_text: ThemeColor::rgb(0x80, 0x80, 0x80),                  // THEMEDARK-177
-        not_implemented_text: ThemeColor::rgb(0xF2, 0x5C, 0x5C),                // THEMEDARK-108
-        not_implemented_icon_wash: ThemeColor::rgba(0xF2, 0x5C, 0x5C, 0x8C),    // THEMEDARK-109
-        toolbar_split_button_divider: ThemeColor::rgb(0x66, 0x66, 0x66),        // THEMEDARK-103
-        tooltip_fill: ThemeColor::rgb(0xF1, 0xF2, 0xF7),                        // THEMEDARK-105
-        tooltip_border: ThemeColor::rgb(0x76, 0x76, 0x76),                      // THEMEDARK-105
-        tooltip_text: ThemeColor::rgb(0x57, 0x57, 0x57),                        // THEMEDARK-105
-        tooltip_dark_fill: ThemeColor::rgb(0x42, 0x42, 0x42),                   // THEMEDARK-340
-        tooltip_dark_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                 // THEMEDARK-340
-        tooltip_dark_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                   // THEMEDARK-340
-        column_heading_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                 // THEMEDARK-215
-        column_heading_line: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                 // THEMEDARK-215
-        list_guide: ThemeColor::rgb(0x66, 0x66, 0x66),                          // THEMEDARK-337
-        find_results_progress_rest: ThemeColor::rgb(0x70, 0x70, 0x70),          // FINDFILES-031
-        toolbar_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),                    // THEMEDARK-042
-        toolbar_box_hover_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),              // THEMEDARK-200
-        toolbar_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),                  // THEMEDARK-042
-        toolbar_box_empty_fill: ThemeColor::rgb(0x33, 0x33, 0x33),              // THEMEDARK-042
-        toolbar_box_empty_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),            // THEMEDARK-042
-        toolbar_box_open_border: ThemeColor::rgb(0x70, 0x70, 0x70),             // THEMEDARK-201
-        grid_fill: ThemeColor::rgb(0x24, 0x24, 0x24),                           // THEMEDARK-204
-        grid_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),                         // THEMEDARK-204
-        grid_line: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                           // THEMEDARK-204
-        grid_heading_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),                   // THEMEDARK-204
-        grid_heading_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                   // THEMEDARK-204
-        grid_cell_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                      // THEMEDARK-204
-        dialog_check_box_disabled: ThemeColor::rgb(0x5C, 0x5C, 0x5C),           // THEMEDARK-206
-        output_fill: ThemeColor::rgb(0x25, 0x25, 0x26),                         // THEMEDARK-210
-        output_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                         // THEMEDARK-210
-        output_opened_line_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),             // THEMEDARK-212
-        output_opened_line_border: ThemeColor::rgb(0x70, 0x70, 0x70),           // THEMEDARK-212
-        output_build_message: ThemeColor::rgb(0x7E, 0xE0, 0x7E),                // THEMEDARK-220
-        output_build_text: ThemeColor::rgb(0x99, 0x99, 0x99),                   // THEMEDARK-220
-        output_error: ThemeColor::rgb(0xF9, 0x73, 0x7B),                        // THEMEDARK-220
-        output_warning: ThemeColor::rgb(0xFF, 0xDE, 0x91),                      // THEMEDARK-220
-        output_information: ThemeColor::rgb(0x51, 0xB4, 0xFF),                  // THEMEDARK-220
-        output_first_custom: ThemeColor::rgb(0xFF, 0x8C, 0x00),                 // THEMEDARK-220
-        output_second_custom: ThemeColor::rgb(0xE9, 0x96, 0x7A),                // THEMEDARK-220
-        output_third_custom: ThemeColor::rgb(0xC7, 0x7D, 0xDB),                 // THEMEDARK-220
-        output_fourth_custom: ThemeColor::rgb(0xB5, 0x83, 0x5A),                // THEMEDARK-220
-        output_time_stamp: ThemeColor::rgb(0x64, 0x95, 0xED),                   // THEMEDARK-221
-        find_result_file_name: ThemeColor::rgb(0x99, 0x99, 0x99),               // THEMEDARK-222
-        find_result_found_text: ThemeColor::rgb(0x7E, 0xE0, 0x7E),              // THEMEDARK-222
-        git_box_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),                      // THEMEDARK-160
-        git_box_fill: ThemeColor::rgb(0x33, 0x33, 0x33),                        // THEMEDARK-160
-        git_message_box_line: ThemeColor::rgb(0x6A, 0x6A, 0x75),                // THEMEDARK-160
-        git_box_placeholder: ThemeColor::rgb(0x99, 0x99, 0x99),                 // THEMEDARK-161
-        git_box_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                        // THEMEDARK-161
-        git_button_fill: ThemeColor::rgb(0x3F, 0x3F, 0x46),                     // THEMEDARK-162
-        git_button_border: ThemeColor::rgb(0x54, 0x54, 0x5C),                   // THEMEDARK-162
-        git_button_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                     // THEMEDARK-162
-        git_button_disabled_fill: ThemeColor::rgb(0x25, 0x25, 0x26),            // THEMEDARK-162
-        git_button_disabled_border: ThemeColor::rgb(0x3F, 0x3F, 0x42),          // THEMEDARK-162
-        git_branch_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),                 // THEMEDARK-163
-        git_branch_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),               // THEMEDARK-163
-        git_branch_box_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                 // THEMEDARK-163
-        git_branch_box_open_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),            // THEMEDARK-163
-        git_operation_glyph: ThemeColor::rgb(0xE2, 0xE2, 0xE2),                 // THEMEDARK-164
-        git_operation_glyph_highlighted: ThemeColor::rgb(0xE6, 0xE6, 0xE6),     // THEMEDARK-164
-        git_operation_glyph_disabled: ThemeColor::rgb(0x4F, 0x4F, 0x4F),        // THEMEDARK-164
-        git_section_name: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                    // THEMEDARK-165
-        git_commits_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                    // THEMEDARK-165
-        git_commits_link: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                    // THEMEDARK-165
-        git_empty_section_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),              // THEMEDARK-165
-        git_tree_file_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                  // THEMEDARK-166
-        git_tree_dim_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                   // THEMEDARK-166
-        git_tree_row_hover_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),             // THEMEDARK-167
-        git_header_button_hover_fill: ThemeColor::rgb(0x54, 0x54, 0x5C),        // THEMEDARK-168
-        git_header_button_hover_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),      // THEMEDARK-168
-        git_header_button_hover_glyph: ThemeColor::rgb(0xE9, 0xE9, 0xE9),       // THEMEDARK-168
-        git_amend_box_outline: ThemeColor::rgb(0xFA, 0xFA, 0xFA),               // THEMEDARK-169
-        git_amend_label: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                     // THEMEDARK-169
-        git_section_hover_line: ThemeColor::rgb(0x83, 0xBE, 0xEB),              // THEMEDARK-170
-        git_message_bar_fill: ThemeColor::rgb(0x43, 0x35, 0x19),                // THEMEDARK-184
-        git_message_bar_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                // THEMEDARK-184
-        git_branch_picker_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),              // THEMEDARK-172
-        git_branch_picker_border: ThemeColor::rgb(0x42, 0x42, 0x42),            // THEMEDARK-172
-        git_branch_picker_list_line: ThemeColor::rgb(0x3D, 0x3D, 0x3D),         // THEMEDARK-172
-        git_branch_picker_tab_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),          // THEMEDARK-172
-        git_branch_picker_branch_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),       // THEMEDARK-172
-        git_branch_picker_tab_hover_text: ThemeColor::rgb(0x99, 0x99, 0x99),    // THEMEDARK-172
-        git_branch_picker_tab_line: ThemeColor::rgb(0x99, 0x99, 0x99),          // THEMEDARK-172
-        git_branch_picker_row_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),          // THEMEDARK-172
-        git_branch_picker_row_border: ThemeColor::rgb(0x70, 0x70, 0x70),        // THEMEDARK-172
-        git_branch_glyph: ThemeColor::rgb(0xE2, 0xE2, 0xE2),                    // THEMEDARK-173
-        git_branch_glyph_dark: ThemeColor::rgb(0xB8, 0xB8, 0xB8),               // THEMEDARK-173
-        git_branch_badge_remote: ThemeColor::rgb(0x51, 0xB4, 0xFF),             // THEMEDARK-173
-        git_branch_badge_remote_menu: ThemeColor::rgb(0x5D, 0xB9, 0xFF),        // THEMEDARK-173
-        git_branch_badge_following: ThemeColor::rgb(0x7E, 0xE0, 0x7E),          // THEMEDARK-173
-        git_accent_on_menu: ThemeColor::rgb(0xEE, 0x38, 0x18),                  // THEMEDARK-175
-        git_accent_on_tool_window: ThemeColor::rgb(0xE3, 0x31, 0x11),           // THEMEDARK-175
-        git_history_divider: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                 // THEMEDARK-176
-        git_history_band: ThemeColor::rgb(0x38, 0x38, 0x38),                    // THEMEDARK-176
-        git_history_heading_line: ThemeColor::rgb(0x38, 0x38, 0x38),            // THEMEDARK-176
-        git_history_heading_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),            // THEMEDARK-176
-        git_history_band_name: ThemeColor::rgb(0xFA, 0xFA, 0xFA),               // THEMEDARK-176
-        git_history_tree_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),               // THEMEDARK-176
-        git_history_tree_dim_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),           // THEMEDARK-176
-        git_history_link_separator: ThemeColor::rgb(0xD6, 0xD6, 0xD6),          // THEMEDARK-177
-        git_graph_first_line: ThemeColor::rgb(0x5C, 0xAA, 0xE5),                // THEMEDARK-178
-        git_graph_selected: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                  // THEMEDARK-178
-        git_graph_violet_line: ThemeColor::rgb(0xB1, 0x80, 0xD7),               // THEMEDARK-178, not captured
-        git_graph_green_line: ThemeColor::rgb(0x6A, 0xAB, 0x73),                // THEMEDARK-178, not captured
-        git_graph_orange_line: ThemeColor::rgb(0xD1, 0x86, 0x16),               // THEMEDARK-178, not captured
-        git_label_text: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                      // THEMEDARK-179
-        git_label_muted_fill: ThemeColor::rgb(0x9A, 0x9A, 0x9A),                // GITHISTORY-033
-        git_label_remote_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),               // GITHISTORY-033
-        git_history_message_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),            // THEMEDARK-180
-        git_history_meta_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),               // THEMEDARK-180
-        git_history_outgoing_arrow: ThemeColor::rgb(0xE2, 0xE2, 0xE2),          // THEMEDARK-180
-        git_history_selected_fill: ThemeColor::rgb(0x38, 0x38, 0x38),           // THEMEDARK-180
-        git_history_toolbar_blue: ThemeColor::rgb(0x51, 0xB4, 0xFF),            // THEMEDARK-181
-        git_history_toolbar_stroke: ThemeColor::rgb(0xE2, 0xE2, 0xE2),          // THEMEDARK-181
-        git_history_toolbar_dim_stroke: ThemeColor::rgb(0xB2, 0xB2, 0xB2),      // THEMEDARK-181
-        git_history_toolbar_disabled: ThemeColor::rgb(0x4E, 0x4E, 0x4E),        // THEMEDARK-181
-        git_filter_history_fill: ThemeColor::rgb(0x38, 0x38, 0x38),             // THEMEDARK-183
-        git_filter_history_border: ThemeColor::rgb(0x42, 0x42, 0x42),           // THEMEDARK-183
-        git_filter_history_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),             // THEMEDARK-183
-        navigation_bar_background: ThemeColor::rgb(0x42, 0x42, 0x42),           // THEMEDARK-062
-        navigation_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),                 // THEMEDARK-062
-        navigation_box_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                 // THEMEDARK-062
-        navigation_box_arrow: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                // THEMEDARK-062
-        navigation_box_open_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),            // THEMEDARK-335
-        navigation_box_open_border: ThemeColor::rgb(0x70, 0x70, 0x70),          // THEMEDARK-335
-        navigation_list_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),                // THEMEDARK-335
-        navigation_list_border: ThemeColor::rgb(0x42, 0x42, 0x42),              // THEMEDARK-335
-        navigation_list_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                // THEMEDARK-335
-        navigation_list_highlight_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),      // THEMEDARK-335
-        navigation_list_highlight_border: ThemeColor::rgb(0x80, 0x80, 0x80),    // THEMEDARK-335
-        navigation_list_highlight_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),      // THEMEDARK-335
-        navigation_scroll_arrow: ThemeColor::rgb(0x99, 0x99, 0x99),             // THEMEDARK-335, THEMEDARK-017
-        embedded_editor_surface: ThemeColor::rgb(0x00, 0x1F, 0x33),             // THEMEDARK-400
-        embedded_editor_frame: ThemeColor::rgb(0x00, 0x7A, 0xCC),               // THEMEDARK-401
-        sticky_lines_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                 // THEMEDARK-560
-        peek_tab_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                       // THEMEDARK-402
-        peek_tab_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                       // THEMEDARK-402
-        peek_dot: ThemeColor::rgb(0x66, 0x66, 0x66),                            // THEMEDARK-403
-        peek_current_dot: ThemeColor::rgb(0x00, 0x7A, 0xCC),                    // THEMEDARK-403
-        peek_definition_bar: ThemeColor::rgb(0x33, 0x99, 0xFF),                 // THEMEDARK-404
-        status_bar_debugging_fill: ThemeColor::rgb(0x86, 0x1B, 0x2D),           // THEMEDARK-308
-        next_statement_fill: ThemeColor::rgb(0xC5, 0xC8, 0x70),                 // THEMEDARK-312
-        next_statement_text: ThemeColor::rgb(0x00, 0x00, 0x00),                 // THEMEDARK-312
-        other_call_fill: ThemeColor::rgb(0x4E, 0x4E, 0x4E),                     // THEMEDARK-312
-        current_call_fill: ThemeColor::rgb(0x71, 0x92, 0x8E),                   // THEMEDARK-720
-        current_call_text: ThemeColor::rgb(0x00, 0x00, 0x00),                   // THEMEDARK-720
-        breakpoint_fill: ThemeColor::rgb(0x76, 0x2C, 0x2C),                     // THEMEDARK-309
-        breakpoint_text: ThemeColor::rgb(0xFF, 0xFF, 0xFF),                     // THEMEDARK-309
-        breakpoint_caret_fill: ThemeColor::rgb(0x7C, 0x3B, 0x3B),               // THEMEDARK-309
-        breakpoint_caret_border: ThemeColor::rgb(0xC3, 0x51, 0x5C),             // THEMEDARK-611
-        breakpoint_no_fill: ThemeColor::rgba(0x00, 0x00, 0x00, 0x00),           // THEMEDARK-309
-        breakpoint_disabled_border: ThemeColor::rgb(0x8A, 0x8A, 0x8A),          // THEMEDARK-611
-        breakpoint_scroll_bar: ThemeColor::rgb(0x9B, 0x3B, 0x45),               // THEMEDARK-611
-        breakpoint_box_focused_fill: ThemeColor::rgb(0x00, 0x1F, 0x33),         // THEMEDARK-310
-        breakpoint_box_fill: ThemeColor::rgb(0x25, 0x25, 0x25),                 // THEMEDARK-310
-        line_note_text: ThemeColor::rgb(0x96, 0x96, 0x96),                      // THEMEDARK-620
-        note_window_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                    // THEMEDARK-760
-        note_window_border: ThemeColor::rgb(0x70, 0x70, 0x70),                  // THEMEDARK-760
-        list_faded_text: ThemeColor::rgb(0x7B, 0x7B, 0x7B),                     // THEMEDARK-420
-        list_warning_text: ThemeColor::rgb(0xFF, 0xDE, 0x91),                   // THEMEDARK-421
-        changed_value_text: ThemeColor::rgb(0xF7, 0xA1, 0xA1),                  // THEMEDARK-311
-        tool_window_tab_frame: ThemeColor::rgb(0x99, 0x99, 0x99),               // THEMEDARK-501
-        diagnostic_line: ThemeColor::rgb(0x55, 0x55, 0x55),                     // THEMEDARK-730
-        diagnostic_ruler_mark: ThemeColor::rgb(0x47, 0x47, 0x47),               // THEMEDARK-730
-        diagnostic_handle: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                   // THEMEDARK-731
-        diagnostic_cover: ThemeColor::rgba(0xC7, 0xC7, 0xC7, 0x80),             // THEMEDARK-732
-        diagnostic_grid: ThemeColor::rgb(0x33, 0x33, 0x37),                     // THEMEDARK-733
-        diagnostic_grid_over_area: ThemeColor::rgb(0x5E, 0x82, 0x95),           // THEMEDARK-733
-        diagnostic_area: ThemeColor::rgb(0x57, 0x7B, 0x8C),                     // THEMEDARK-734
-        diagnostic_graph: ThemeColor::rgb(0x70, 0xA4, 0xBD),                    // THEMEDARK-734
-        diagnostic_collection: ThemeColor::rgb(0xFC, 0xCB, 0x58),               // THEMEDARK-735
-        diagnostic_bar: ThemeColor::rgb(0x71, 0x71, 0x71),                      // THEMEDARK-736
-        diagnostic_break_all: ThemeColor::rgb(0x11, 0x7A, 0xD1),                // THEMEDARK-737
-        diagnostic_step: ThemeColor::rgb(0xFC, 0xB7, 0x14),                     // THEMEDARK-737
-        diagnostic_breakpoint: ThemeColor::rgb(0xBF, 0x3F, 0x00),               // THEMEDARK-737
-        diagnostic_pointer_line: ThemeColor::rgb(0x70, 0x70, 0x70),             // THEMEDARK-738
-        diagnostic_splitter: ThemeColor::rgb(0x42, 0x42, 0x42),                 // THEMEDARK-739
+        // Our own, chosen so that neighbors can be told apart also by whoever sees fewer colors.
+        memory_profiler_chart: [
+            ThemeColor::rgb(0x33, 0x8C, 0xED),
+            ThemeColor::rgb(0xE7, 0x66, 0x24),
+            ThemeColor::rgb(0x00, 0xA8, 0x88),
+            ThemeColor::rgb(0xD2, 0x8E, 0x05),
+            ThemeColor::rgb(0xE2, 0x4D, 0x8B),
+        ],
+        memory_profiler_chart_rest: ThemeColor::rgb(0x47, 0x47, 0x47),
+        not_implemented_text: ThemeColor::rgb(0xF2, 0x5C, 0x5C),             // THEMEDARK-108
+        not_implemented_icon_wash: ThemeColor::rgba(0xF2, 0x5C, 0x5C, 0x8C), // THEMEDARK-109
+        toolbar_split_button_divider: ThemeColor::rgb(0x66, 0x66, 0x66),     // THEMEDARK-103
+        tooltip_fill: ThemeColor::rgb(0xF1, 0xF2, 0xF7),                     // THEMEDARK-105
+        tooltip_border: ThemeColor::rgb(0x76, 0x76, 0x76),                   // THEMEDARK-105
+        tooltip_text: ThemeColor::rgb(0x57, 0x57, 0x57),                     // THEMEDARK-105
+        tooltip_dark_fill: ThemeColor::rgb(0x42, 0x42, 0x42),                // THEMEDARK-340
+        tooltip_dark_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),              // THEMEDARK-340
+        tooltip_dark_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                // THEMEDARK-340
+        column_heading_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),              // THEMEDARK-215
+        column_heading_line: ThemeColor::rgb(0x3D, 0x3D, 0x3D),              // THEMEDARK-215
+        list_guide: ThemeColor::rgb(0x66, 0x66, 0x66),                       // THEMEDARK-337
+        find_results_progress_rest: ThemeColor::rgb(0x70, 0x70, 0x70),       // FINDFILES-031
+        toolbar_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),                 // THEMEDARK-042
+        toolbar_box_hover_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),           // THEMEDARK-200
+        toolbar_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),               // THEMEDARK-042
+        toolbar_box_empty_fill: ThemeColor::rgb(0x33, 0x33, 0x33),           // THEMEDARK-042
+        toolbar_box_empty_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),         // THEMEDARK-042
+        toolbar_box_open_border: ThemeColor::rgb(0x70, 0x70, 0x70),          // THEMEDARK-201
+        grid_fill: ThemeColor::rgb(0x24, 0x24, 0x24),                        // THEMEDARK-204
+        grid_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),                      // THEMEDARK-204
+        grid_line: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                        // THEMEDARK-204
+        grid_heading_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),                // THEMEDARK-204
+        grid_heading_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                // THEMEDARK-204
+        grid_cell_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                   // THEMEDARK-204
+        dialog_check_box_disabled: ThemeColor::rgb(0x5C, 0x5C, 0x5C),        // THEMEDARK-206
+        output_fill: ThemeColor::rgb(0x25, 0x25, 0x26),                      // THEMEDARK-210
+        output_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                      // THEMEDARK-210
+        output_opened_line_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),          // THEMEDARK-212
+        output_opened_line_border: ThemeColor::rgb(0x70, 0x70, 0x70),        // THEMEDARK-212
+        output_build_message: ThemeColor::rgb(0x7E, 0xE0, 0x7E),             // THEMEDARK-220
+        output_build_text: ThemeColor::rgb(0x99, 0x99, 0x99),                // THEMEDARK-220
+        output_error: ThemeColor::rgb(0xF9, 0x73, 0x7B),                     // THEMEDARK-220
+        output_warning: ThemeColor::rgb(0xFF, 0xDE, 0x91),                   // THEMEDARK-220
+        output_information: ThemeColor::rgb(0x51, 0xB4, 0xFF),               // THEMEDARK-220
+        output_first_custom: ThemeColor::rgb(0xFF, 0x8C, 0x00),              // THEMEDARK-220
+        output_second_custom: ThemeColor::rgb(0xE9, 0x96, 0x7A),             // THEMEDARK-220
+        output_third_custom: ThemeColor::rgb(0xC7, 0x7D, 0xDB),              // THEMEDARK-220
+        output_fourth_custom: ThemeColor::rgb(0xB5, 0x83, 0x5A),             // THEMEDARK-220
+        output_time_stamp: ThemeColor::rgb(0x64, 0x95, 0xED),                // THEMEDARK-221
+        find_result_file_name: ThemeColor::rgb(0x99, 0x99, 0x99),            // THEMEDARK-222
+        find_result_found_text: ThemeColor::rgb(0x7E, 0xE0, 0x7E),           // THEMEDARK-222
+        git_box_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),                   // THEMEDARK-160
+        git_box_fill: ThemeColor::rgb(0x33, 0x33, 0x33),                     // THEMEDARK-160
+        git_message_box_line: ThemeColor::rgb(0x6A, 0x6A, 0x75),             // THEMEDARK-160
+        git_box_placeholder: ThemeColor::rgb(0x99, 0x99, 0x99),              // THEMEDARK-161
+        git_box_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                     // THEMEDARK-161
+        git_button_fill: ThemeColor::rgb(0x3F, 0x3F, 0x46),                  // THEMEDARK-162
+        git_button_border: ThemeColor::rgb(0x54, 0x54, 0x5C),                // THEMEDARK-162
+        git_button_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                  // THEMEDARK-162
+        git_button_disabled_fill: ThemeColor::rgb(0x25, 0x25, 0x26),         // THEMEDARK-162
+        git_button_disabled_border: ThemeColor::rgb(0x3F, 0x3F, 0x42),       // THEMEDARK-162
+        git_branch_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),              // THEMEDARK-163
+        git_branch_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),            // THEMEDARK-163
+        git_branch_box_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),              // THEMEDARK-163
+        git_branch_box_open_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),         // THEMEDARK-163
+        git_operation_glyph: ThemeColor::rgb(0xE2, 0xE2, 0xE2),              // THEMEDARK-164
+        git_operation_glyph_highlighted: ThemeColor::rgb(0xE6, 0xE6, 0xE6),  // THEMEDARK-164
+        git_operation_glyph_disabled: ThemeColor::rgb(0x4F, 0x4F, 0x4F),     // THEMEDARK-164
+        git_section_name: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                 // THEMEDARK-165
+        git_commits_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                 // THEMEDARK-165
+        git_commits_link: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                 // THEMEDARK-165
+        git_empty_section_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),           // THEMEDARK-165
+        git_tree_file_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),               // THEMEDARK-166
+        git_tree_dim_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                // THEMEDARK-166
+        git_tree_row_hover_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),          // THEMEDARK-167
+        git_header_button_hover_fill: ThemeColor::rgb(0x54, 0x54, 0x5C),     // THEMEDARK-168
+        git_header_button_hover_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),   // THEMEDARK-168
+        git_header_button_hover_glyph: ThemeColor::rgb(0xE9, 0xE9, 0xE9),    // THEMEDARK-168
+        git_amend_box_outline: ThemeColor::rgb(0xFA, 0xFA, 0xFA),            // THEMEDARK-169
+        git_amend_label: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                  // THEMEDARK-169
+        git_section_hover_line: ThemeColor::rgb(0x83, 0xBE, 0xEB),           // THEMEDARK-170
+        git_message_bar_fill: ThemeColor::rgb(0x43, 0x35, 0x19),             // THEMEDARK-184
+        git_message_bar_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),             // THEMEDARK-184
+        git_branch_picker_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),           // THEMEDARK-172
+        git_branch_picker_border: ThemeColor::rgb(0x42, 0x42, 0x42),         // THEMEDARK-172
+        git_branch_picker_list_line: ThemeColor::rgb(0x3D, 0x3D, 0x3D),      // THEMEDARK-172
+        git_branch_picker_tab_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),       // THEMEDARK-172
+        git_branch_picker_branch_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),    // THEMEDARK-172
+        git_branch_picker_tab_hover_text: ThemeColor::rgb(0x99, 0x99, 0x99), // THEMEDARK-172
+        git_branch_picker_tab_line: ThemeColor::rgb(0x99, 0x99, 0x99),       // THEMEDARK-172
+        git_branch_picker_row_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),       // THEMEDARK-172
+        git_branch_picker_row_border: ThemeColor::rgb(0x70, 0x70, 0x70),     // THEMEDARK-172
+        git_branch_glyph: ThemeColor::rgb(0xE2, 0xE2, 0xE2),                 // THEMEDARK-173
+        git_branch_glyph_dark: ThemeColor::rgb(0xB8, 0xB8, 0xB8),            // THEMEDARK-173
+        git_branch_badge_remote: ThemeColor::rgb(0x51, 0xB4, 0xFF),          // THEMEDARK-173
+        git_branch_badge_remote_menu: ThemeColor::rgb(0x5D, 0xB9, 0xFF),     // THEMEDARK-173
+        git_branch_badge_following: ThemeColor::rgb(0x7E, 0xE0, 0x7E),       // THEMEDARK-173
+        git_accent_on_menu: ThemeColor::rgb(0xEE, 0x38, 0x18),               // THEMEDARK-175
+        git_accent_on_tool_window: ThemeColor::rgb(0xE3, 0x31, 0x11),        // THEMEDARK-175
+        git_history_divider: ThemeColor::rgb(0x3D, 0x3D, 0x3D),              // THEMEDARK-176
+        git_history_band: ThemeColor::rgb(0x38, 0x38, 0x38),                 // THEMEDARK-176
+        git_history_heading_line: ThemeColor::rgb(0x38, 0x38, 0x38),         // THEMEDARK-176
+        git_history_heading_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),         // THEMEDARK-176
+        git_history_band_name: ThemeColor::rgb(0xFA, 0xFA, 0xFA),            // THEMEDARK-176
+        git_history_tree_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),            // THEMEDARK-176
+        git_history_tree_dim_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),        // THEMEDARK-176
+        git_history_link_separator: ThemeColor::rgb(0xD6, 0xD6, 0xD6),       // THEMEDARK-177
+        git_graph_first_line: ThemeColor::rgb(0x5C, 0xAA, 0xE5),             // THEMEDARK-178
+        git_graph_selected: ThemeColor::rgb(0xFA, 0xFA, 0xFA),               // THEMEDARK-178
+        git_graph_violet_line: ThemeColor::rgb(0xB1, 0x80, 0xD7),            // THEMEDARK-178, not captured
+        git_graph_green_line: ThemeColor::rgb(0x6A, 0xAB, 0x73),             // THEMEDARK-178, not captured
+        git_graph_orange_line: ThemeColor::rgb(0xD1, 0x86, 0x16),            // THEMEDARK-178, not captured
+        git_label_text: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                   // THEMEDARK-179
+        git_label_muted_fill: ThemeColor::rgb(0x9A, 0x9A, 0x9A),             // GITHISTORY-033
+        git_label_remote_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),            // GITHISTORY-033
+        git_history_message_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),         // THEMEDARK-180
+        git_history_meta_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),            // THEMEDARK-180
+        git_history_outgoing_arrow: ThemeColor::rgb(0xE2, 0xE2, 0xE2),       // THEMEDARK-180
+        git_history_selected_fill: ThemeColor::rgb(0x38, 0x38, 0x38),        // THEMEDARK-180
+        git_history_toolbar_blue: ThemeColor::rgb(0x51, 0xB4, 0xFF),         // THEMEDARK-181
+        git_history_toolbar_stroke: ThemeColor::rgb(0xE2, 0xE2, 0xE2),       // THEMEDARK-181
+        git_history_toolbar_dim_stroke: ThemeColor::rgb(0xB2, 0xB2, 0xB2),   // THEMEDARK-181
+        git_history_toolbar_disabled: ThemeColor::rgb(0x4E, 0x4E, 0x4E),     // THEMEDARK-181
+        git_filter_history_fill: ThemeColor::rgb(0x38, 0x38, 0x38),          // THEMEDARK-183
+        git_filter_history_border: ThemeColor::rgb(0x42, 0x42, 0x42),        // THEMEDARK-183
+        git_filter_history_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),          // THEMEDARK-183
+        navigation_bar_background: ThemeColor::rgb(0x42, 0x42, 0x42),        // THEMEDARK-062
+        navigation_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),              // THEMEDARK-062
+        navigation_box_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),              // THEMEDARK-062
+        navigation_box_arrow: ThemeColor::rgb(0xD6, 0xD6, 0xD6),             // THEMEDARK-062
+        navigation_box_open_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),         // THEMEDARK-335
+        navigation_box_open_border: ThemeColor::rgb(0x70, 0x70, 0x70),       // THEMEDARK-335
+        navigation_list_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),             // THEMEDARK-335
+        navigation_list_border: ThemeColor::rgb(0x42, 0x42, 0x42),           // THEMEDARK-335
+        navigation_list_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),             // THEMEDARK-335
+        navigation_list_highlight_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),   // THEMEDARK-335
+        navigation_list_highlight_border: ThemeColor::rgb(0x80, 0x80, 0x80), // THEMEDARK-335
+        navigation_list_highlight_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),   // THEMEDARK-335
+        navigation_scroll_arrow: ThemeColor::rgb(0x99, 0x99, 0x99),          // THEMEDARK-335, THEMEDARK-017
+        embedded_editor_surface: ThemeColor::rgb(0x00, 0x1F, 0x33),          // THEMEDARK-400
+        embedded_editor_frame: ThemeColor::rgb(0x00, 0x7A, 0xCC),            // THEMEDARK-401
+        sticky_lines_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),              // THEMEDARK-560
+        peek_tab_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                    // THEMEDARK-402
+        peek_tab_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                    // THEMEDARK-402
+        peek_dot: ThemeColor::rgb(0x66, 0x66, 0x66),                         // THEMEDARK-403
+        peek_current_dot: ThemeColor::rgb(0x00, 0x7A, 0xCC),                 // THEMEDARK-403
+        peek_definition_bar: ThemeColor::rgb(0x33, 0x99, 0xFF),              // THEMEDARK-404
+        status_bar_debugging_fill: ThemeColor::rgb(0x86, 0x1B, 0x2D),        // THEMEDARK-308
+        next_statement_fill: ThemeColor::rgb(0xC5, 0xC8, 0x70),              // THEMEDARK-312
+        next_statement_text: ThemeColor::rgb(0x00, 0x00, 0x00),              // THEMEDARK-312
+        other_call_fill: ThemeColor::rgb(0x4E, 0x4E, 0x4E),                  // THEMEDARK-312
+        current_call_fill: ThemeColor::rgb(0x71, 0x92, 0x8E),                // THEMEDARK-720
+        current_call_text: ThemeColor::rgb(0x00, 0x00, 0x00),                // THEMEDARK-720
+        breakpoint_fill: ThemeColor::rgb(0x76, 0x2C, 0x2C),                  // THEMEDARK-309
+        breakpoint_text: ThemeColor::rgb(0xFF, 0xFF, 0xFF),                  // THEMEDARK-309
+        breakpoint_caret_fill: ThemeColor::rgb(0x7C, 0x3B, 0x3B),            // THEMEDARK-309
+        breakpoint_caret_border: ThemeColor::rgb(0xC3, 0x51, 0x5C),          // THEMEDARK-611
+        breakpoint_no_fill: ThemeColor::rgba(0x00, 0x00, 0x00, 0x00),        // THEMEDARK-309
+        breakpoint_disabled_border: ThemeColor::rgb(0x8A, 0x8A, 0x8A),       // THEMEDARK-611
+        breakpoint_scroll_bar: ThemeColor::rgb(0x9B, 0x3B, 0x45),            // THEMEDARK-611
+        breakpoint_box_focused_fill: ThemeColor::rgb(0x00, 0x1F, 0x33),      // THEMEDARK-310
+        breakpoint_box_fill: ThemeColor::rgb(0x25, 0x25, 0x25),              // THEMEDARK-310
+        line_note_text: ThemeColor::rgb(0x96, 0x96, 0x96),                   // THEMEDARK-620
+        note_window_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                 // THEMEDARK-760
+        note_window_border: ThemeColor::rgb(0x70, 0x70, 0x70),               // THEMEDARK-760
+        list_faded_text: ThemeColor::rgb(0x7B, 0x7B, 0x7B),                  // THEMEDARK-420
+        list_warning_text: ThemeColor::rgb(0xFF, 0xDE, 0x91),                // THEMEDARK-421
+        changed_value_text: ThemeColor::rgb(0xF7, 0xA1, 0xA1),               // THEMEDARK-311
+        tool_window_tab_frame: ThemeColor::rgb(0x99, 0x99, 0x99),            // THEMEDARK-501
+        diagnostic_line: ThemeColor::rgb(0x55, 0x55, 0x55),                  // THEMEDARK-730
+        diagnostic_ruler_mark: ThemeColor::rgb(0x47, 0x47, 0x47),            // THEMEDARK-730
+        diagnostic_handle: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                // THEMEDARK-731
+        diagnostic_cover: ThemeColor::rgba(0xC7, 0xC7, 0xC7, 0x80),          // THEMEDARK-732
+        diagnostic_grid: ThemeColor::rgb(0x33, 0x33, 0x37),                  // THEMEDARK-733
+        diagnostic_grid_over_area: ThemeColor::rgb(0x5E, 0x82, 0x95),        // THEMEDARK-733
+        diagnostic_area: ThemeColor::rgb(0x57, 0x7B, 0x8C),                  // THEMEDARK-734
+        diagnostic_graph: ThemeColor::rgb(0x70, 0xA4, 0xBD),                 // THEMEDARK-734
+        diagnostic_collection: ThemeColor::rgb(0xFC, 0xCB, 0x58),            // THEMEDARK-735
+        diagnostic_bar: ThemeColor::rgb(0x71, 0x71, 0x71),                   // THEMEDARK-736
+        diagnostic_break_all: ThemeColor::rgb(0x11, 0x7A, 0xD1),             // THEMEDARK-737
+        diagnostic_step: ThemeColor::rgb(0xFC, 0xB7, 0x14),                  // THEMEDARK-737
+        diagnostic_breakpoint: ThemeColor::rgb(0xBF, 0x3F, 0x00),            // THEMEDARK-737
+        diagnostic_pointer_line: ThemeColor::rgb(0x70, 0x70, 0x70),          // THEMEDARK-738
+        diagnostic_splitter: ThemeColor::rgb(0x42, 0x42, 0x42),              // THEMEDARK-739
         project_properties_search_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),
         project_properties_chosen_section_fill: ThemeColor::rgb(0x66, 0x66, 0x66),
         project_properties_line: ThemeColor::rgb(0xDA, 0xDA, 0xDA),
@@ -1362,6 +1371,11 @@ const fn dark_metrics() -> ThemeMetrics {
         memory_profiler_box_height: LogicalPixels::new(24.0),
         memory_profiler_box_gap: LogicalPixels::new(20.0),
         memory_profiler_arrow_size: LogicalPixels::new(8.0),
+        memory_profiler_ring_size: LogicalPixels::new(180.0),
+        memory_profiler_ring_thickness: LogicalPixels::new(26.0),
+        memory_profiler_ring_gap: LogicalPixels::new(2.0),
+        memory_profiler_mark_size: LogicalPixels::new(10.0),
+        memory_profiler_fill_height: LogicalPixels::new(14.0),
         packages_list_fraction: 0.65,
         packages_page_name_size: LogicalPixels::new(15.0),
         packages_heading_size: LogicalPixels::new(18.0),

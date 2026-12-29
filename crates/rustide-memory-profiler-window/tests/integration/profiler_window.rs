@@ -124,8 +124,8 @@ fn simulate_click_when_a_tile_is_used_should_run_its_commands() {
 
     // Assert
     assert_eq!((renamed, kept), (json!("At rest"), (json!("At rest"), json!(false))));
-    assert_eq!(shell.state("/view"), "types");
-    assert!(window.debug_bounds("memory-profiler-rows-row-0-name-text").is_some(), "the types are drawn");
+    assert_eq!(shell.state("/view"), "overview");
+    assert!(window.debug_bounds("memory-profiler-overview").is_some(), "the first view of the snapshot is drawn");
     assert!(window.debug_bounds("memory-profiler.show-what-holds-it-tab").is_none(), "without an opened object there is nothing that holds it");
 }
 

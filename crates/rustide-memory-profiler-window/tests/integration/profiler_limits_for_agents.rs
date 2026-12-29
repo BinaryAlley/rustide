@@ -38,7 +38,11 @@ fn walk(shell: &ProfilerShell, process: &str, mut look: impl FnMut(&str)) {
     step("attached", "memory-profiler.attach", &[("process", process)]);
     step("a snapshot", "memory-profiler.take-snapshot", &[]);
     let first = shell.snapshot_id(0);
-    step("its types", "memory-profiler.open-snapshot", &[("snapshot", &first)]);
+    step("its overview", "memory-profiler.open-snapshot", &[("snapshot", &first)]);
+    step("its generations", "memory-profiler.show-generations", &[]);
+    step("its types", "memory-profiler.show-types", &[]);
+    step("grouped types", "memory-profiler.group-types", &[("grouping", "namespace")]);
+    step("a plain list", "memory-profiler.group-types", &[("grouping", "plain-list")]);
     step("searched types", "memory-profiler.filter", &[("text", "numb")]);
     step("all types", "memory-profiler.filter", &[("text", "")]);
     step("a selected type", "memory-profiler.select-row", &[("row", "type-2")]);
@@ -47,6 +51,11 @@ fn walk(shell: &ProfilerShell, process: &str, mut look: impl FnMut(&str)) {
     step("what holds an object", "memory-profiler.open-object", &[("row", &row)]);
     shell.wait_until(|waiting| waiting.state("/holding/state") == "found");
     step("a selected box", "memory-profiler.select-row", &[("row", "shared-0")]);
+    step("what it refers to", "memory-profiler.show-refers-to", &[]);
+    step("what refers to it", "memory-profiler.show-referred-to-by", &[]);
+    step("its paths", "memory-profiler.show-paths", &[]);
+    step("its merged paths", "memory-profiler.show-merged-paths", &[]);
+    step("what it retains", "memory-profiler.open-retained", &[]);
     step("a renamed snapshot", "memory-profiler.rename-snapshot", &[("snapshot", &first), ("name", "Dunnart")]);
     step("a second snapshot", "memory-profiler.take-snapshot", &[]);
     let second = shell.snapshot_id(1);
@@ -389,6 +398,7 @@ fn reading_commands_when_an_agent_may_read_should_work_as_for_a_person() {
 
     // Act
     run("memory-profiler.open-snapshot", &[("snapshot", &shell.snapshot_id(0))]);
+    run("memory-profiler.show-types", &[]);
     run("memory-profiler.filter", &[("text", "numbat")]);
     run("memory-profiler.select-row", &[("row", "type-2")]);
     run("memory-profiler.open-type", &[]);

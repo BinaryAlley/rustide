@@ -272,6 +272,8 @@ pub struct ColumnList<R: ListRows> {
     hovered_row: Option<R::Key>,
     /// Whether the owner is told which cell the user double-clicks.
     tells_opened_cells: bool,
+    /// Whether the owner is told of a click on the arrow of a row of a tree by an event of its own.
+    tells_folds: bool,
     /// The row that the user drags or has just pressed.
     row_drag: Option<RowDrag<R::Key>>,
     /// The text box in place of the text of a cell, while there is one.
@@ -347,6 +349,7 @@ impl<R: ListRows> ColumnList<R> {
             tells_hovered_rows: false,
             hovered_row: None,
             tells_opened_cells: false,
+            tells_folds: false,
             row_drag: None,
             text_box: None,
             group_levels: 0,
@@ -403,6 +406,14 @@ impl<R: ListRows> ColumnList<R> {
     #[must_use]
     pub const fn with_opened_cells(mut self) -> Self {
         self.tells_opened_cells = true;
+        self
+    }
+
+    /// Returns the list as one that tells its owner a click on the arrow of a row of a tree by [`ColumnListPointerEvent::ExpanderClicked`] and not as opening
+    /// the row, for a tree whose rows do something else when they are opened.
+    #[must_use]
+    pub const fn with_told_folds(mut self) -> Self {
+        self.tells_folds = true;
         self
     }
 
@@ -1455,7 +1466,11 @@ impl<R: ListRows> ColumnList<R> {
                 app.stop_propagation();
                 clicked.update(app, |list, context| {
                     list.focus_heading(None, context);
-                    context.emit(ColumnListEvent::Activated(key));
+                    if list.tells_folds {
+                        context.emit(ColumnListPointerEvent::ExpanderClicked(key));
+                    } else {
+                        context.emit(ColumnListEvent::Activated(key));
+                    }
                 });
             },
         )

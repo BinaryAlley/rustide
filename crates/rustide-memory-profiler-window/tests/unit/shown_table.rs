@@ -6,7 +6,7 @@ use gpui::TestAppContext;
 use rustide_heap_snapshot::HeapSnapshotError;
 use rustide_workspace::{MemoryQueryError, ProfiledProgram};
 
-use crate::{shown_table::ShownTable, table_rows::TableContent};
+use crate::{shown_table::ShownTable, table_content::TableContent};
 
 /// Covers MEMPROF-125 and MEMPROF-130: rows that got no memory do not look as if they were still being worked out.
 #[test]

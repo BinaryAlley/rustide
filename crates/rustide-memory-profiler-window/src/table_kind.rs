@@ -8,18 +8,28 @@ use rustide_user_interface::{ColumnSorting, ColumnWidth, ListColumn, SortDirecti
 pub(crate) enum TableKind {
     /// The running programs (MEMPROF-011).
     Programs,
-    /// The types of a snapshot (MEMPROF-050).
+    /// The types of a set (MEMPROF-050).
     Types,
-    /// The objects of a type (MEMPROF-055).
+    /// The objects of a set (MEMPROF-055).
     Objects,
     /// The types of two snapshots (MEMPROF-041).
     Comparison,
+    /// The parts of the heap (MEMPROF-077).
+    Generations,
+    /// What an object refers to (MEMPROF-081).
+    RefersTo,
+    /// What refers to an object (MEMPROF-082).
+    ReferredToBy,
+    /// One path to a root (MEMPROF-083).
+    PathSteps,
+    /// All paths to the roots, merged (MEMPROF-083).
+    MergedPaths,
 }
 
 /// A column of a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TableColumn {
-    /// The name of a program or a type.
+    /// The name of a program, a type or a part of the heap.
     Name,
     /// The number of a process.
     Process,
@@ -45,11 +55,37 @@ pub(crate) enum TableColumn {
     BytesAfter,
     /// By how many they differ.
     BytesDifference,
+    /// How many bytes a part of the heap has.
+    TotalBytes,
+    /// How much of them objects have.
+    ShareUsed,
+    /// How many bytes that is.
+    UsedBytes,
+    /// Into how many pieces the free memory is split.
+    FreePieces,
+    /// How large the largest of them is.
+    LargestFreePiece,
+    /// The field that refers to an object.
+    Field,
+    /// How many references there are to it.
+    References,
+    /// How many roots are reached through an object.
+    Roots,
 }
 
 impl TableKind {
     /// Every kind.
-    pub(crate) const ALL: [Self; 4] = [Self::Programs, Self::Types, Self::Objects, Self::Comparison];
+    pub(crate) const ALL: [Self; 9] = [
+        Self::Programs,
+        Self::Types,
+        Self::Objects,
+        Self::Comparison,
+        Self::Generations,
+        Self::RefersTo,
+        Self::ReferredToBy,
+        Self::PathSteps,
+        Self::MergedPaths,
+    ];
 
     /// Returns what the state calls it.
     pub(crate) const fn name(self) -> &'static str {
@@ -58,6 +94,11 @@ impl TableKind {
             Self::Types => "types",
             Self::Objects => "objects",
             Self::Comparison => "comparison",
+            Self::Generations => "generations",
+            Self::RefersTo => "refers-to",
+            Self::ReferredToBy => "referred-to-by",
+            Self::PathSteps => "paths",
+            Self::MergedPaths => "merged-paths",
         }
     }
 
@@ -76,6 +117,20 @@ impl TableKind {
                 TableColumn::BytesAfter,
                 TableColumn::BytesDifference,
             ],
+            Self::Generations => &[
+                TableColumn::Name,
+                TableColumn::TotalBytes,
+                TableColumn::ShareUsed,
+                TableColumn::Objects,
+                TableColumn::UsedBytes,
+                TableColumn::FreePieces,
+                TableColumn::LargestFreePiece,
+            ],
+            Self::RefersTo | Self::ReferredToBy => {
+                &[TableColumn::Name, TableColumn::Field, TableColumn::Address, TableColumn::References, TableColumn::Bytes, TableColumn::RetainedBytes]
+            }
+            Self::PathSteps => &[TableColumn::Name, TableColumn::Field, TableColumn::Address, TableColumn::Bytes],
+            Self::MergedPaths => &[TableColumn::Name, TableColumn::Roots, TableColumn::Bytes],
         }
     }
 
@@ -84,35 +139,43 @@ impl TableKind {
         self.columns().iter().copied().find(|column| column.id() == id)
     }
 
+    /// Returns whether the user can sort the rows. Those of a path and the parts of the heap have an order of their own.
+    pub(crate) const fn is_sortable(self) -> bool {
+        !matches!(self, Self::Generations | Self::PathSteps)
+    }
+
     /// Returns what the table is sorted by until the user sorts it.
     pub(crate) const fn first_sorting(self) -> ColumnSorting {
         let (column, direction) = match self {
-            Self::Programs => (TableColumn::Name, SortDirection::Up),
-            Self::Types | Self::Objects => (TableColumn::RetainedBytes, SortDirection::Down),
+            Self::Programs | Self::Generations | Self::PathSteps => (TableColumn::Name, SortDirection::Up),
+            Self::Types | Self::Objects | Self::RefersTo | Self::ReferredToBy => (TableColumn::RetainedBytes, SortDirection::Down),
             Self::Comparison => (TableColumn::BytesDifference, SortDirection::Down),
+            Self::MergedPaths => (TableColumn::Roots, SortDirection::Down),
         };
         ColumnSorting { column: column.id(), direction }
+    }
+
+    /// Returns what stands over `column`.
+    pub(crate) fn heading(self, column: TableColumn) -> &'static str {
+        match self {
+            Self::Programs => column.heading(),
+            Self::Generations if column == TableColumn::Name => "Generation",
+            _ if column == TableColumn::Name => "Type",
+            _ => column.heading(),
+        }
     }
 
     /// Returns the columns for a list, as wide as `metrics` say.
     pub(crate) fn list_columns(self, metrics: &ThemeMetrics) -> Vec<ListColumn> {
         let list_column = |column: &TableColumn| ListColumn {
             id: column.id(),
-            heading: if *column == TableColumn::Name && self != Self::Programs { "Type" } else { column.heading() },
-            width: match column {
-                TableColumn::Name => ColumnWidth::Rest,
-                TableColumn::Start => ColumnWidth::Fixed(metrics.memory_profiler_time_column_width),
-                TableColumn::Process
-                | TableColumn::Address
-                | TableColumn::Objects
-                | TableColumn::Bytes
-                | TableColumn::RetainedBytes
-                | TableColumn::ObjectsBefore
-                | TableColumn::ObjectsAfter
-                | TableColumn::ObjectsDifference
-                | TableColumn::BytesBefore
-                | TableColumn::BytesAfter
-                | TableColumn::BytesDifference => ColumnWidth::Fixed(metrics.memory_profiler_number_column_width),
+            heading: self.heading(*column),
+            width: if *column == TableColumn::Name {
+                ColumnWidth::Rest
+            } else if *column == TableColumn::Start {
+                ColumnWidth::Fixed(metrics.memory_profiler_time_column_width)
+            } else {
+                ColumnWidth::Fixed(metrics.memory_profiler_number_column_width)
             },
             has_tooltip: *column == TableColumn::Name,
         };
@@ -137,6 +200,14 @@ impl TableColumn {
             Self::BytesBefore => "bytes-before",
             Self::BytesAfter => "bytes-after",
             Self::BytesDifference => "bytes-difference",
+            Self::TotalBytes => "total-bytes",
+            Self::ShareUsed => "share-used",
+            Self::UsedBytes => "used-bytes",
+            Self::FreePieces => "free-pieces",
+            Self::LargestFreePiece => "largest-free-piece",
+            Self::Field => "field",
+            Self::References => "references",
+            Self::Roots => "roots",
         }
     }
 
@@ -156,6 +227,14 @@ impl TableColumn {
             Self::BytesBefore => "Bytes before",
             Self::BytesAfter => "Bytes after",
             Self::BytesDifference => "Bytes difference",
+            Self::TotalBytes => "Total Bytes",
+            Self::ShareUsed => "Share Used",
+            Self::UsedBytes => "Used Bytes",
+            Self::FreePieces => "Free Pieces",
+            Self::LargestFreePiece => "Largest Free",
+            Self::Field => "Field",
+            Self::References => "References",
+            Self::Roots => "Roots",
         }
     }
 }

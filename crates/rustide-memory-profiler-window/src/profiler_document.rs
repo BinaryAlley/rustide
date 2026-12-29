@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
     SharedString, Styled as _, Subscription, Task, Window, div,
 };
-use rustide_commands::Guarded;
+use rustide_commands::{CommandId, Guarded};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DocumentView, READ_PROGRAM_OUTPUT, SplitAxis, ToolWindowTab, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout,
@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     holding_view::HoldingView,
     memory_analysis::{MemoryAnalysis, NO_SESSION, TITLE},
+    overview_view::OverviewView,
     profiled_session::{ProfiledSession, SessionConnection},
     profiler_commands::{DETACH, MOVE_SPLITTER, PROFILER_ICON},
     profiler_view::ProfilerView,
@@ -25,6 +26,10 @@ use crate::{
     snapshot_list::SnapshotList,
     table_kind::TableKind,
     table_view::TableView,
+    trail_block::Subject,
+    view_commands::{
+        SHOW_DOMINATORS, SHOW_GENERATIONS, SHOW_MERGED_PATHS, SHOW_OVERVIEW, SHOW_PATHS, SHOW_REFERRED_TO_BY, SHOW_REFERS_TO, SHOW_SIMILAR_RETENTION,
+    },
 };
 
 /// How the snapshots and the view beside them divide the width of the document (MEMPROF-003).
@@ -45,6 +50,8 @@ pub(crate) struct ProfilerDocument {
     analysis: Entity<MemoryAnalysis>,
     /// The table in view.
     table: Entity<TableView>,
+    /// The first view of a snapshot.
+    overview: Entity<OverviewView>,
     /// The drawing of what holds an object.
     holding: Entity<HoldingView>,
     /// The list of the snapshots at the left.
@@ -65,17 +72,18 @@ impl ProfilerDocument {
             observer_context.notify();
         });
         let table = context.new(|table_context| TableView::new(analysis, table_context));
+        let overview = context.new(|view_context| OverviewView::new(analysis, view_context));
         let holding = context.new(|view_context| HoldingView::new(analysis, view_context));
         let snapshots = context.new(|list_context| SnapshotList::new(analysis, list_context));
         let shown = analysis.read(context);
         let (path, title, split) = (shown.path().to_path_buf(), shown.title().into(), ViewSplit::new(SNAPSHOTS_SPLIT, shown.snapshots_share()));
-        Self { path, title, analysis: analysis.clone(), table, holding, snapshots, split, _observation: observation }
+        Self { path, title, analysis: analysis.clone(), table, overview, holding, snapshots, split, _observation: observation }
     }
 
     /// Gives the keyboard to the view that is shown now when it was in one that has gone (MEMPROF-069).
     fn keep_focus(&self, window: &mut Window, context: &mut Context<'_, Self>) {
         let shown = self.focus_handle(context);
-        let views = [self.table.focus_handle(context), self.holding.focus_handle(context)];
+        let views = [self.table.focus_handle(context), self.overview.focus_handle(context), self.holding.focus_handle(context)];
         if views.iter().any(|view| *view != shown && view.contains_focused(window, context)) {
             window.focus(&shown, context);
         }
@@ -117,13 +125,20 @@ impl ProfilerDocument {
             let line = div().debug_selector(|| "memory-profiler-line".to_owned()).flex_none().p(to_pixels(theme.metrics.list_cell_inset));
             line.child(text)
         });
+        // What is being looked for, or why it was not opened, stands below the line (MEMPROF-063).
+        let news = if analysis.opening.is_some() { Some("The objects are being looked for...".to_owned()) } else { analysis.notice.clone() };
+        let news = news.map(|text| {
+            let line = div().debug_selector(|| "memory-profiler-notice".to_owned()).flex_none().px(to_pixels(theme.metrics.list_cell_inset));
+            line.text_color(to_color(theme.colors.text_secondary)).child(text)
+        });
         let shown = match analysis.view() {
+            Some(ProfilerView::Overview) => Some(self.overview.clone().into_any_element()),
             Some(ProfilerView::WhatHoldsIt) => Some(self.holding.clone().into_any_element()),
             Some(ProfilerView::Table(_)) => analysis.table().map(|_| self.table.clone().into_any_element()),
             None => None,
         };
         let part = shown.map(|element| div().flex_1().min_h_0().child(element));
-        let view = div().size_full().flex().flex_col().child(tool_window_tabs(view_tabs(analysis), context)).children(line).children(part);
+        let view = div().size_full().flex().flex_col().child(tool_window_tabs(view_tabs(analysis), context)).children(line).children(news).children(part);
         let parts = (self.snapshots.clone().into_any_element(), view.into_any_element());
         self.split.render(parts, |this: &mut Self| &mut this.split, theme, context)
     }
@@ -180,21 +195,44 @@ fn session_items(session: &ProfiledSession, app: &App) -> Vec<ToolbarItem> {
     [Some(take), detach].into_iter().flatten().map(ToolbarItem::Button).collect()
 }
 
-/// Returns the views that `analysis` has: those of the open snapshot and of the opened object, and the comparison (MEMPROF-003).
+/// Returns the views that the present subject of `analysis` can have, also those that are not built yet, and the comparison at the end while there is one
+/// (MEMPROF-003, MEMPROF-064, MEMPROF-080).
 pub(crate) fn view_tabs(analysis: &MemoryAnalysis) -> Vec<ToolWindowTab> {
-    let views = [
-        (SHOW_TYPES, "Types", ProfilerView::Table(TableKind::Types)),
-        (SHOW_OBJECTS, "Objects", ProfilerView::Table(TableKind::Objects)),
-        (SHOW_WHAT_HOLDS_IT, "What Holds It", ProfilerView::WhatHoldsIt),
-        (SHOW_COMPARISON, "Comparison", ProfilerView::Table(TableKind::Comparison)),
-    ];
-    let shown = views.into_iter().filter(|(.., view)| analysis.check_can_show(*view).is_ok());
-    shown.map(|(command, label, view)| ToolWindowTab::new(command, label).selected(analysis.view() == Some(view))).collect()
+    let table = ProfilerView::Table;
+    let mut views: Vec<(CommandId, &'static str, Option<ProfilerView>)> = match analysis.trail.present().map(|block| &block.subject) {
+        Some(Subject::Set { set, kind, .. }) => {
+            let first = set.is_all().then_some((SHOW_OVERVIEW, "Overview", Some(ProfilerView::Overview)));
+            let types = kind.is_none().then_some((SHOW_TYPES, "Types", Some(table(TableKind::Types))));
+            let others = [
+                (SHOW_DOMINATORS, "Dominators", None),
+                (SHOW_SIMILAR_RETENTION, "Similar Retention", None),
+                (SHOW_OBJECTS, "Objects", Some(table(TableKind::Objects))),
+                (SHOW_GENERATIONS, "Generations", Some(table(TableKind::Generations))),
+            ];
+            first.into_iter().chain(types).chain(others).collect()
+        }
+        Some(Subject::Object { .. }) => {
+            let is_merged = analysis.view() == Some(table(TableKind::MergedPaths));
+            let paths = if is_merged { (SHOW_MERGED_PATHS, TableKind::MergedPaths) } else { (SHOW_PATHS, TableKind::PathSteps) };
+            vec![
+                (SHOW_WHAT_HOLDS_IT, "What Holds It", Some(ProfilerView::WhatHoldsIt)),
+                (SHOW_REFERS_TO, "Refers To", Some(table(TableKind::RefersTo))),
+                (SHOW_REFERRED_TO_BY, "Referred To By", Some(table(TableKind::ReferredToBy))),
+                (paths.0, "Paths", Some(table(paths.1))),
+            ]
+        }
+        Some(Subject::Programs | Subject::Comparison(_)) | None => Vec::new(),
+    };
+    if analysis.comparison().is_some() {
+        views.push((SHOW_COMPARISON, "Comparison", Some(table(TableKind::Comparison))));
+    }
+    let present = analysis.view();
+    views.into_iter().map(|(command, label, view)| ToolWindowTab::new(command, label).selected(view.is_some() && view == present)).collect()
 }
-
 impl Focusable for ProfilerDocument {
     fn focus_handle(&self, app: &App) -> FocusHandle {
         match self.analysis.read(app).view() {
+            Some(ProfilerView::Overview) => self.overview.focus_handle(app),
             Some(ProfilerView::WhatHoldsIt) => self.holding.focus_handle(app),
             Some(ProfilerView::Table(_)) => self.table.focus_handle(app),
             None => self.snapshots.focus_handle(app),

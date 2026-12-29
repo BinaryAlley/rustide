@@ -3,6 +3,11 @@
 //! What a document shows is in an analysis, which knows nothing of windows, so that everything works headless. The [`MemoryProfilerService`] has the open ones
 //! and knows on which of them the commands act. The behavior is specified in `specs/debugger/memory-profiler.md`.
 
+mod analysis_state;
+mod analysis_table;
+mod analysis_views;
+mod background_work;
+mod command_link;
 mod comparison_side;
 mod holding_box;
 mod holding_picture;
@@ -13,23 +18,35 @@ mod memory_profiler_service;
 mod name_filter;
 mod numbers;
 mod ordered_keys;
+mod overview_view;
 mod profiled_session;
 mod profiler_columns;
 mod profiler_commands;
 mod profiler_document;
 mod profiler_view;
 mod program_list;
+mod reference_tree;
 mod root_text;
+mod row_filter;
+mod row_order;
 mod shown_object;
+mod shown_overview;
 mod shown_table;
 mod snapshot_commands;
 mod snapshot_facts;
 mod snapshot_list;
 mod source_search;
 mod table_cells;
+mod table_content;
 mod table_kind;
+mod table_menu;
 mod table_rows;
 mod table_view;
+mod trail;
+mod trail_block;
+mod trail_view;
+mod type_groups;
 mod type_text;
+mod view_commands;
 
 pub use memory_profiler_service::{MemoryProfilerService, register_memory_profiler};

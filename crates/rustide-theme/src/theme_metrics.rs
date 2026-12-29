@@ -1755,6 +1755,16 @@ pub struct ThemeMetrics {
     pub memory_profiler_box_gap: LogicalPixels,
     /// How large the head of an arrow between them is.
     pub memory_profiler_arrow_size: LogicalPixels,
+    /// How wide and high a ring of the overview of a snapshot is (MEMPROF-066).
+    pub memory_profiler_ring_size: LogicalPixels,
+    /// How thick such a ring is.
+    pub memory_profiler_ring_thickness: LogicalPixels,
+    /// How far the parts of such a ring are apart.
+    pub memory_profiler_ring_gap: LogicalPixels,
+    /// How large the mark is that shows the color of a part beside its name.
+    pub memory_profiler_mark_size: LogicalPixels,
+    /// How high the bar is that shows how full a part of the heap is (MEMPROF-068).
+    pub memory_profiler_fill_height: LogicalPixels,
     /// The part of the width of a NuGet window that its list has at first (NUGET-006).
     pub packages_list_fraction: f32,
     /// The size of the text of the page names in a NuGet window (NUGET-003).

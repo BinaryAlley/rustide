@@ -88,7 +88,7 @@ fn run_when_a_type_is_opened_should_list_its_objects_sorted_by_what_they_retain(
     assert_eq!((first.get("address"), first.get("bytes"), first.get("retained-bytes")), (Some(&json!("0x3000")), Some(&json!(200_000)), Some(&json!(200_000))));
     assert_eq!((smallest_first, found), (vec![json!("0x50000"), json!("0x3000")], vec![json!("0x3000")]));
     assert_eq!((shell.state("/view"), shell.rows(0, 1).get("selectedRow").cloned()), (json!("types"), Some(json!("type-2"))));
-    shell.run("memory-profiler.show-objects", &[]);
+    shell.run("memory-profiler.back", &[]);
     assert_eq!((shell.state("/view"), shell.state("/table/filter")), (json!("objects"), json!("0x3")));
 }
 
