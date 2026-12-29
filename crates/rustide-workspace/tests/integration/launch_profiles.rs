@@ -501,3 +501,160 @@ fn apply_when_the_file_cannot_be_written_should_fail_and_leave_it() {
     // Assert
     assert!(matches!(applied, Err(LaunchProfilesError::Unwritable { .. } | LaunchProfilesError::Unreadable { .. })), "unexpected result: {applied:?}");
 }
+
+/// Covers REFS-067: changes that build on one another, in both files, are made together.
+#[test]
+fn apply_all_when_the_changes_build_on_one_another_should_make_all_of_them() {
+    // Arrange
+    let solution = Solution::with_own(RICH).expect("the folder can be made");
+    let new = own_key("New");
+    let changes = [
+        LaunchProfileChange::Create { name: Some("New".to_owned()), is_shared: false },
+        LaunchProfileChange::SetAction { profile: new.clone(), project: solution.project("Api"), action: Some(LaunchAction::Start) },
+        LaunchProfileChange::Delete { profile: own_key("Empty") },
+        LaunchProfileChange::Rename { profile: new, new_name: "Empty".to_owned() },
+        LaunchProfileChange::Share { profile: own_key("Empty"), is_shared: true },
+        LaunchProfileChange::Copy { profile: own_key("Both"), name: Some("Third".to_owned()) },
+    ];
+
+    // Act
+    let applied = solution.profiles.apply_all(&changes, &SolutionSaves::default(), &|_| Ok(()));
+
+    // Assert
+    let shared_key = LaunchProfileKey { name: "Empty".to_owned(), is_shared: true };
+    assert_eq!(applied, Ok(vec![own_key("New"), own_key("New"), own_key("Empty"), own_key("Empty"), shared_key.clone(), own_key("Third")]));
+    assert_eq!(solution.own_names(), ["Both", "Third"]);
+    let shared = solution.profiles.read().shared.expect("the shared file can be read");
+    assert_eq!(shared.iter().map(|profile| (&profile.key, profile.projects.len())).collect::<Vec<_>>(), [(&shared_key, 1)]);
+}
+
+/// Covers REFS-067: when one change does not fit any more, neither file is written.
+#[test]
+fn apply_all_when_one_change_does_not_fit_should_write_nothing() {
+    // Arrange
+    let solution = Solution::with_own(RICH).expect("the folder can be made");
+    let changes = [
+        LaunchProfileChange::Create { name: Some("New".to_owned()), is_shared: true },
+        LaunchProfileChange::Delete { profile: own_key("Both") },
+        LaunchProfileChange::Rename { profile: own_key("Gone"), new_name: "Other".to_owned() },
+    ];
+
+    // Act
+    let applied = solution.profiles.apply_all(&changes, &SolutionSaves::default(), &|_| Ok(()));
+
+    // Assert
+    assert_eq!(applied, Err(LaunchProfilesError::NoProfile { name: "Gone".to_owned() }));
+    assert_eq!((solution.text(false).as_str(), solution.path(true).exists()), (RICH, false));
+}
+
+/// Covers REFS-067: when the second file cannot be written, the first holds again what it held.
+#[test]
+fn apply_all_when_the_second_file_cannot_be_written_should_put_the_first_back() {
+    for is_shared in [true, false] {
+        // Arrange
+        let solution = Solution::with_own(RICH).expect("the folder can be made");
+        let before = "\r\n [ {\"Name\":\"Team\",\"Projects\":[]} ]";
+        solution.write(true, before).expect("the file can be written");
+        let source = LaunchProfileKey { name: if is_shared { "Both" } else { "Team" }.to_owned(), is_shared: !is_shared };
+        let source_path = solution.path(!is_shared);
+        let check = |path: &Path| if path == source_path { Err("no".to_owned()) } else { Ok(()) };
+
+        // Act
+        let applied = solution.profiles.apply_all(&[LaunchProfileChange::Share { profile: source, is_shared }], &SolutionSaves::default(), &check);
+
+        // Assert
+        assert!(matches!(applied, Err(LaunchProfilesError::Unwritable { .. })), "case: {is_shared}: {applied:?}");
+        assert_eq!((solution.text(false).as_str(), solution.text(true).as_str()), (RICH, before), "case: {is_shared}");
+    }
+}
+
+/// Covers REFS-062 and REFS-067: what another program writes between the two files is kept, and the changes are made to it.
+#[test]
+fn apply_all_when_another_program_writes_between_the_files_should_make_the_changes_to_that() {
+    // Arrange
+    let solution = Solution::with_own(r#"[{"Name":"Mine","Projects":[]}]"#).expect("the folder can be made");
+    let has_written = Cell::new(false);
+    let write_first = |_: &Path| {
+        if !has_written.replace(true) {
+            solution.write(false, r#"[{"Name":"Mine","Projects":[]},{"Name":"Theirs","Projects":[]}]"#).expect("the file can be written");
+        }
+        Ok(())
+    };
+
+    // Act
+    let applied =
+        solution.profiles.apply_all(&[LaunchProfileChange::Share { profile: own_key("Mine"), is_shared: true }], &SolutionSaves::default(), &write_first);
+
+    // Assert
+    assert_eq!(applied, Ok(vec![LaunchProfileKey { name: "Mine".to_owned(), is_shared: true }]));
+    let shared = solution.profiles.read().shared.expect("the shared file can be read");
+    assert_eq!((solution.own_names(), shared.len()), (vec!["Theirs".to_owned()], 1));
+}
+
+/// Covers REFS-061 and REFS-067: a broken file only stops the changes that are about it.
+#[test]
+fn apply_all_when_the_other_file_is_broken_should_change_the_one_that_is_not() {
+    // Arrange
+    let solution = Solution::with_own(RICH).expect("the folder can be made");
+    solution.write(true, "{").expect("the file can be written");
+    let create = |is_shared| LaunchProfileChange::Create { name: Some("New".to_owned()), is_shared };
+
+    // Act
+    let results = [false, true].map(|is_shared| solution.profiles.apply_all(&[create(is_shared)], &SolutionSaves::default(), &|_| Ok(())));
+
+    // Assert
+    assert!(matches!(results, [Ok(_), Err(LaunchProfilesError::NotProfiles { .. })]), "unexpected results: {results:?}");
+    assert_eq!((solution.own_names().last().map(String::as_str), solution.text(true).as_str()), (Some("New"), "{"));
+}
+
+/// Covers REFS-068: the named projects are put in order, and everything else in the list keeps its place.
+#[test]
+fn apply_when_projects_are_ordered_should_leave_the_places_of_all_others() {
+    // Arrange
+    let entry = |name: &str| format!(r#"{{"Path":"{name}\\{name}.csproj","Action":"Start"}}"#);
+    let text = format!(r#"[{{"Name":"P","Projects":[5,{},{},{},{}]}}]"#, entry("A"), entry("Gone"), entry("B"), entry("C"));
+    let solution = Solution::with_own(&text).expect("the folder can be made");
+    let projects = ["C", "Unknown", "A", "B"].map(|name| solution.project(name)).to_vec();
+
+    // Act
+    let ordered = solution.apply(&LaunchProfileChange::Order { profile: own_key("P"), projects });
+
+    // Assert
+    assert_eq!(ordered, Ok(own_key("P")));
+    let order: Vec<PathBuf> = solution.own()[0].projects.iter().map(|started| started.path.clone()).collect();
+    assert_eq!(order, ["C", "Gone", "A", "B"].map(|name| solution.project(name)));
+}
+
+/// Covers REFS-063: what the page asks of a name before it is written.
+#[test]
+fn check_name_when_the_name_is_taken_or_wrong_should_say_which() {
+    // Arrange
+    let taken = ["Both".to_owned()];
+    let cases = [
+        ("free", "Other", Ok(())),
+        ("taken but for the letter case", "BOTH", Err(LaunchProfilesError::NameTaken { name: "BOTH".to_owned() })),
+        ("empty", "", Err(LaunchProfilesError::BadName)),
+        ("a space at the end", "Other ", Err(LaunchProfilesError::BadName)),
+    ];
+
+    for (case, name, expected) in cases {
+        // Act
+        let checked = LaunchProfiles::check_name(name, &taken);
+
+        // Assert
+        assert_eq!(checked, expected, "case: {case}");
+    }
+}
+
+/// Covers REFS-043 and REFS-059: the names that a new profile and a copy get.
+#[test]
+fn free_name_when_names_are_taken_should_number_them() {
+    // Arrange
+    let taken = ["New Profile".to_owned(), "Both".to_owned(), "both (1)".to_owned()];
+
+    // Act
+    let names = [LaunchProfiles::free_name(None, &[]), LaunchProfiles::free_name(None, &taken), LaunchProfiles::free_name(Some("Both"), &taken)];
+
+    // Assert
+    assert_eq!(names, ["New Profile", "New Profile (1)", "Both (2)"]);
+}

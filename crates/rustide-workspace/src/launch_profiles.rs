@@ -1,12 +1,16 @@
 //! The [`LaunchProfiles`] type.
 
-use std::{iter, path::Path};
+use std::{
+    collections::HashMap,
+    iter,
+    path::{Path, PathBuf},
+};
 
 use rustide_platform::is_same_path;
 
 use crate::{
-    LaunchAction, LaunchProfile, LaunchProfileChange, LaunchProfileKey, LaunchProfilesError, SolutionSaves,
-    launch_profiles_file::{ACTION, LONGEST_NAME, LaunchProfilesFile, NAME, PATH, PROJECTS, WriteCheck, is_name, name_of},
+    FileSave, LaunchAction, LaunchProfile, LaunchProfileChange, LaunchProfileKey, LaunchProfilesError, SolutionSaves,
+    launch_profiles_file::{ACTION, Content, LONGEST_NAME, LaunchProfilesFile, MOST_ATTEMPTS, NAME, PATH, PROJECTS, WriteCheck, is_name, key_of, name_of},
     ordered_json::OrderedJson,
     project_references::path_between,
 };
@@ -69,8 +73,7 @@ impl LaunchProfiles {
             LaunchProfileChange::Copy { profile, name } => self.copy(profile, name.as_deref(), saves, check),
             LaunchProfileChange::Rename { profile, new_name } => self.rename(profile, new_name, saves, check),
             LaunchProfileChange::Delete { profile } => {
-                let take_out = |entries: &mut Vec<OrderedJson>| find(entries, profile).map(|place| drop(entries.remove(place)));
-                self.file(profile.is_shared).change(saves, check, take_out).map(|()| profile.clone())
+                self.file(profile.is_shared).change(saves, check, |entries| take_out(entries, profile).map(drop)).map(|()| profile.clone())
             }
             LaunchProfileChange::Share { profile, is_shared } => self.share(profile, *is_shared, saves, check),
             LaunchProfileChange::SetAction { profile, project, action } => {
@@ -79,7 +82,120 @@ impl LaunchProfiles {
             LaunchProfileChange::Move { profile, project, position } => {
                 self.change_profile(profile, saves, check, |file, entry| move_project(file, entry, project, *position))
             }
+            LaunchProfileChange::Order { profile, projects } => self.change_profile(profile, saves, check, |file, entry| order_projects(file, entry, projects)),
         }
+    }
+
+    /// Makes all of `changes`, each to what those before it have made, to the files as they are now, or none of them, and returns for each the key of its
+    /// profile afterwards. It writes with `saves` what `check` allows right before, each file in one piece (REFS-067).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LaunchProfilesError`] with why they cannot be made. The files hold what they held then, except for [`LaunchProfilesError::HalfWritten`].
+    pub fn apply_all(
+        &self,
+        changes: &[LaunchProfileChange],
+        saves: &SolutionSaves,
+        check: &dyn Fn(&Path) -> Result<(), String>,
+    ) -> Result<Vec<LaunchProfileKey>, LaunchProfilesError> {
+        // A profile that moves is in the file that it moves to before it is out of the other one, so that it is never lost.
+        let is_shared_first = changes.iter().any(|change| matches!(change, LaunchProfileChange::Share { is_shared: true, .. }));
+        for _ in 0..MOST_ATTEMPTS {
+            let mut both = BothContents { shared: self.shared.content(), own: self.own.content() };
+            let before = [true, false].map(|is_shared| both.entries(is_shared).cloned().ok());
+            let keys = changes.iter().map(|change| self.change_contents(&mut both, change)).collect::<Result<Vec<LaunchProfileKey>, _>>()?;
+            let [shared_before, own_before] = before;
+            let files = [(true, &both.shared, shared_before), (false, &both.own, own_before)];
+            let mut to_write: Vec<(&LaunchProfilesFile, &Content)> = files
+                .into_iter()
+                .filter_map(|(is_shared, content, entries_before)| {
+                    let read = content.as_ref().ok()?;
+                    (Some(read.entries()) != entries_before.as_ref()).then(|| (self.file(is_shared), read))
+                })
+                .collect();
+            if !is_shared_first {
+                to_write.reverse();
+            }
+            if write_together(&to_write, saves, check)? {
+                return Ok(keys);
+            }
+        }
+        Err(LaunchProfilesError::KeepsChanging { file: self.file(is_shared_first).name() })
+    }
+
+    /// Checks that a profile can have the name `name` while others have the names `taken` (REFS-063).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LaunchProfilesError::BadName`] and [`LaunchProfilesError::NameTaken`].
+    pub fn check_name(name: &str, taken: &[String]) -> Result<(), LaunchProfilesError> {
+        usable_name(name, taken).map(drop)
+    }
+
+    /// Returns the name that a copy of the profile called `original` gets, or a new profile when it is `None`, while others have the names `taken` (REFS-043,
+    /// REFS-059).
+    pub fn free_name(original: Option<&str>, taken: &[String]) -> String {
+        free_name(original.unwrap_or(NEW_NAME), original.is_none(), taken)
+    }
+
+    /// Makes `change` to what the files hold in `both`, without writing, and returns the key of its profile afterwards.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the change does not fit, or why a file that it is about cannot be read.
+    fn change_contents(&self, both: &mut BothContents, change: &LaunchProfileChange) -> Result<LaunchProfileKey, LaunchProfilesError> {
+        match change {
+            LaunchProfileChange::Create { name, is_shared } => {
+                let others = both.names(!is_shared);
+                let given = add_new(both.entries(*is_shared)?, name.as_deref(), &others)?;
+                Ok(LaunchProfileKey { name: given, is_shared: *is_shared })
+            }
+            LaunchProfileChange::Copy { profile, name } => {
+                let others = both.names(!profile.is_shared);
+                let given = add_copy(both.entries(profile.is_shared)?, profile, name.as_deref(), &others)?;
+                Ok(LaunchProfileKey { name: given, is_shared: profile.is_shared })
+            }
+            LaunchProfileChange::Rename { profile, new_name } => {
+                let others = both.names(!profile.is_shared);
+                let renamed = give_name(both.entries(profile.is_shared)?, profile, new_name, &others);
+                renamed.map(|name| LaunchProfileKey { name, is_shared: profile.is_shared })
+            }
+            LaunchProfileChange::Delete { profile } => take_out(both.entries(profile.is_shared)?, profile).map(|_| profile.clone()),
+            LaunchProfileChange::Share { profile, is_shared } => {
+                find(both.entries(profile.is_shared)?, profile)?;
+                if profile.is_shared != *is_shared {
+                    let taken = names_of(both.entries(*is_shared)?, &[]);
+                    usable_name(&profile.name, &taken)?;
+                    let moved = take_out(both.entries(profile.is_shared)?, profile)?;
+                    both.entries(*is_shared)?.push(moved);
+                }
+                Ok(LaunchProfileKey { name: profile.name.clone(), is_shared: *is_shared })
+            }
+            LaunchProfileChange::SetAction { profile, project, action } => {
+                self.change_entry(both, profile, |file, entry| set_action(file, entry, project, *action))
+            }
+            LaunchProfileChange::Move { profile, project, position } => {
+                self.change_entry(both, profile, |file, entry| move_project(file, entry, project, *position))
+            }
+            LaunchProfileChange::Order { profile, projects } => self.change_entry(both, profile, |file, entry| order_projects(file, entry, projects)),
+        }
+    }
+
+    /// Makes `change` to the entry of `profile` in `both`, without writing.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::change_contents`] returns.
+    fn change_entry(
+        &self,
+        both: &mut BothContents,
+        profile: &LaunchProfileKey,
+        change: impl Fn(&LaunchProfilesFile, &mut OrderedJson) -> Result<(), LaunchProfilesError>,
+    ) -> Result<LaunchProfileKey, LaunchProfilesError> {
+        let entries = both.entries(profile.is_shared)?;
+        let place = find(entries, profile)?;
+        entries.get_mut(place).map_or(Ok(()), |entry| change(self.file(profile.is_shared), entry))?;
+        Ok(profile.clone())
     }
 
     /// Returns the file that is shared, or the user's own.
@@ -99,12 +215,7 @@ impl LaunchProfiles {
     /// Returns what [`Self::apply`] returns.
     fn create(&self, name: Option<&str>, is_shared: bool, saves: &SolutionSaves, check: WriteCheck<'_>) -> Result<LaunchProfileKey, LaunchProfilesError> {
         let others = self.names_in(!is_shared);
-        let name = self.file(is_shared).change(saves, check, |entries| {
-            let taken = names_of(entries, &others);
-            let name = name.map_or_else(|| Ok(free_name(NEW_NAME, true, &taken)), |given| usable_name(given, &taken))?;
-            entries.push(OrderedJson::Object(vec![(NAME.to_owned(), OrderedJson::text(&name)), (PROJECTS.to_owned(), OrderedJson::List(Vec::new()))]));
-            Ok(name)
-        })?;
+        let name = self.file(is_shared).change(saves, check, |entries| add_new(entries, name, &others))?;
         Ok(LaunchProfileKey { name, is_shared })
     }
 
@@ -121,16 +232,7 @@ impl LaunchProfiles {
         check: WriteCheck<'_>,
     ) -> Result<LaunchProfileKey, LaunchProfilesError> {
         let others = self.names_in(!profile.is_shared);
-        let name = self.file(profile.is_shared).change(saves, check, |entries| {
-            let place = find(entries, profile)?;
-            let taken = names_of(entries, &others);
-            let name = name.map_or_else(|| Ok(free_name(&profile.name, false, &taken)), |given| usable_name(given, &taken))?;
-            if let Some(mut copied) = entries.get(place).cloned() {
-                copied.set_field(NAME, OrderedJson::text(&name));
-                entries.push(copied);
-            }
-            Ok(name)
-        })?;
+        let name = self.file(profile.is_shared).change(saves, check, |entries| add_copy(entries, profile, name, &others))?;
         Ok(LaunchProfileKey { name, is_shared: profile.is_shared })
     }
 
@@ -147,19 +249,7 @@ impl LaunchProfiles {
         check: WriteCheck<'_>,
     ) -> Result<LaunchProfileKey, LaunchProfilesError> {
         let others = self.names_in(!profile.is_shared);
-        let name = self.file(profile.is_shared).change(saves, check, |entries| {
-            let place = find(entries, profile)?;
-            let mut taken = names_of(entries, &others);
-            // The profile's own name is free for it, once.
-            if let Some(own) = taken.iter().position(|known| *known == profile.name) {
-                taken.remove(own);
-            }
-            let name = usable_name(new_name, &taken)?;
-            if let Some(entry) = entries.get_mut(place) {
-                entry.set_field(NAME, OrderedJson::text(&name));
-            }
-            Ok(name)
-        })?;
+        let name = self.file(profile.is_shared).change(saves, check, |entries| give_name(entries, profile, new_name, &others))?;
         Ok(LaunchProfileKey { name, is_shared: profile.is_shared })
     }
 
@@ -220,6 +310,115 @@ impl LaunchProfiles {
         })?;
         Ok(profile.clone())
     }
+}
+
+/// What the two files hold while changes are made to it, or why one cannot be read, which only matters to changes that are about it.
+struct BothContents {
+    /// The file that is shared.
+    shared: Result<Content, LaunchProfilesError>,
+    /// The user's own file.
+    own: Result<Content, LaunchProfilesError>,
+}
+
+impl BothContents {
+    /// Returns the entries of the file that is shared, or of the user's own.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file cannot be read.
+    fn entries(&mut self, is_shared: bool) -> Result<&mut Vec<OrderedJson>, LaunchProfilesError> {
+        let content = if is_shared { &mut self.shared } else { &mut self.own };
+        content.as_mut().map(Content::entries_mut).map_err(|error| error.clone())
+    }
+
+    /// Returns the names in the file that is shared, or in the user's own. One that cannot be read has none that count.
+    fn names(&mut self, is_shared: bool) -> Vec<String> {
+        self.entries(is_shared).map_or_default(|entries| names_of(entries, &[]))
+    }
+}
+
+/// Writes each of the files `changed` with its content, or none of them, and returns whether they are written. They are not when another program has written
+/// one of them meanwhile.
+///
+/// # Errors
+///
+/// Returns why a file cannot be written. One that was written before it holds again what it held, unless it is [`LaunchProfilesError::HalfWritten`].
+fn write_together(changed: &[(&LaunchProfilesFile, &Content)], saves: &SolutionSaves, check: WriteCheck<'_>) -> Result<bool, LaunchProfilesError> {
+    let mut written = Vec::new();
+    for (file, content) in changed {
+        let failure = match file.write(content, saves, check) {
+            Ok(FileSave::Saved(fingerprint)) => {
+                written.push((file, content, fingerprint));
+                continue;
+            }
+            Ok(FileSave::Changed(_)) => None,
+            Err(error) => Some(error),
+        };
+        for (earlier, held, fingerprint) in written {
+            if !earlier.put_back(held, fingerprint, saves) {
+                let reason = failure.map_or_else(|| "another program has changed the other one".to_owned(), |error| error.to_string());
+                return Err(LaunchProfilesError::HalfWritten { file: earlier.name(), reason });
+            }
+        }
+        return failure.map_or(Ok(false), Err);
+    }
+    Ok(true)
+}
+
+/// Adds a profile that starts nothing to `entries`, while the other file has the names `others`, and returns its name.
+///
+/// # Errors
+///
+/// Returns why it cannot have the name `name`.
+fn add_new(entries: &mut Vec<OrderedJson>, name: Option<&str>, others: &[String]) -> Result<String, LaunchProfilesError> {
+    let taken = names_of(entries, others);
+    let name = name.map_or_else(|| Ok(free_name(NEW_NAME, true, &taken)), |given| usable_name(given, &taken))?;
+    entries.push(OrderedJson::Object(vec![(NAME.to_owned(), OrderedJson::text(&name)), (PROJECTS.to_owned(), OrderedJson::List(Vec::new()))]));
+    Ok(name)
+}
+
+/// Adds a copy of `profile`, with everything that is in it, to `entries`, while the other file has the names `others`, and returns its name.
+///
+/// # Errors
+///
+/// Returns that `profile` is not there, or why the copy cannot have the name `name`.
+fn add_copy(entries: &mut Vec<OrderedJson>, profile: &LaunchProfileKey, name: Option<&str>, others: &[String]) -> Result<String, LaunchProfilesError> {
+    let place = find(entries, profile)?;
+    let taken = names_of(entries, others);
+    let name = name.map_or_else(|| Ok(free_name(&profile.name, false, &taken)), |given| usable_name(given, &taken))?;
+    if let Some(mut copied) = entries.get(place).cloned() {
+        copied.set_field(NAME, OrderedJson::text(&name));
+        entries.push(copied);
+    }
+    Ok(name)
+}
+
+/// Gives `profile` among `entries` the name `new_name`, while the other file has the names `others`, and returns it.
+///
+/// # Errors
+///
+/// Returns that `profile` is not there, or why it cannot have the name.
+fn give_name(entries: &mut [OrderedJson], profile: &LaunchProfileKey, new_name: &str, others: &[String]) -> Result<String, LaunchProfilesError> {
+    let place = find(entries, profile)?;
+    let mut taken = names_of(entries, others);
+    // The profile's own name is free for it, once.
+    if let Some(own) = taken.iter().position(|known| *known == profile.name) {
+        taken.remove(own);
+    }
+    let name = usable_name(new_name, &taken)?;
+    if let Some(entry) = entries.get_mut(place) {
+        entry.set_field(NAME, OrderedJson::text(&name));
+    }
+    Ok(name)
+}
+
+/// Takes `profile` out of `entries` and returns it.
+///
+/// # Errors
+///
+/// Returns that it is not there.
+fn take_out(entries: &mut Vec<OrderedJson>, profile: &LaunchProfileKey) -> Result<OrderedJson, LaunchProfilesError> {
+    find(entries, profile).map(|place| entries.remove(place))
 }
 
 /// Returns the place of `profile` among `entries`, those of its file: the first with its name.
@@ -301,6 +500,27 @@ fn move_project(file: &LaunchProfilesFile, entry: &mut OrderedJson, project: &Pa
         // Taking it out moves those behind it up, so that it ends behind the one at the place when it moves down, and before it when it moves up.
         let moved = projects.remove(*from);
         projects.insert(*to, moved);
+    }
+    Ok(())
+}
+
+/// Puts those of `projects` that the profile `entry` of `file` starts in their order there, into the places that they have among them (REFS-068).
+///
+/// # Errors
+///
+/// Returns [`LaunchProfilesError::NotUnderstood`].
+fn order_projects(file: &LaunchProfilesFile, entry: &mut OrderedJson, projects: &[PathBuf]) -> Result<(), LaunchProfilesError> {
+    let ranks: HashMap<Vec<String>, usize> = projects.iter().enumerate().map(|(rank, path)| (key_of(path), rank)).collect();
+    let started = file.projects_of(entry).into_iter();
+    let mut ranked: Vec<(usize, usize)> = started.filter_map(|(place, project)| ranks.get(&key_of(&project.path)).map(|rank| (*rank, place))).collect();
+    let places: Vec<usize> = ranked.iter().map(|(_, place)| *place).collect();
+    ranked.sort_unstable();
+    let listed = entry.field_mut(PROJECTS).and_then(OrderedJson::as_list_mut).ok_or(LaunchProfilesError::NotUnderstood)?;
+    let ordered: Vec<OrderedJson> = ranked.iter().filter_map(|(_, place)| listed.get(*place).cloned()).collect();
+    for (place, value) in places.into_iter().zip(ordered) {
+        if let Some(slot) = listed.get_mut(place) {
+            *slot = value;
+        }
     }
     Ok(())
 }

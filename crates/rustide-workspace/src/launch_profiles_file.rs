@@ -31,7 +31,7 @@ const LONGEST_PATH: usize = 4_096;
 /// The most characters that the name of a profile has.
 pub(crate) const LONGEST_NAME: usize = 200;
 /// How often a change is made anew because another program has written the file meanwhile.
-const MOST_ATTEMPTS: usize = 5;
+pub(crate) const MOST_ATTEMPTS: usize = 5;
 
 /// Says whether a file may be written, right before it is.
 pub(crate) type WriteCheck<'check> = &'check dyn Fn(&Path) -> Result<(), String>;
@@ -49,15 +49,29 @@ pub(crate) struct LaunchProfilesFile {
 }
 
 /// What a file holds.
-struct Content {
+pub(crate) struct Content {
     /// The entries of its list.
     entries: Vec<OrderedJson>,
+    /// Its text as it was read, empty when there is no file.
+    text: String,
     /// Its encoding.
     encoding: TextEncoding,
     /// Its line breaks.
     line_ending: LineEnding,
     /// What tells whether another program has changed it since, or `None` when there is no file.
     fingerprint: Option<FileFingerprint>,
+}
+
+impl Content {
+    /// Returns the entries of the list.
+    pub(crate) const fn entries(&self) -> &Vec<OrderedJson> {
+        &self.entries
+    }
+
+    /// Returns the entries of the list, for changing them.
+    pub(crate) const fn entries_mut(&mut self) -> &mut Vec<OrderedJson> {
+        &mut self.entries
+    }
 }
 
 impl LaunchProfilesFile {
@@ -131,17 +145,39 @@ impl LaunchProfilesFile {
             if content.entries == before {
                 return Ok(changed);
             }
-            let text = self.text_of(&content)?;
-            let known: Vec<FileFingerprint> = content.fingerprint.into_iter().collect();
-            let outcome = saves
-                .save_if_allowed(&self.path, (&text, content.encoding), &known, &|_| check(&self.path))
-                .map_err(|source| LaunchProfilesError::Unwritable { file: self.name(), source })?;
-            match outcome {
+            match self.write(&content, saves, check)? {
                 FileSave::Saved(_) => return Ok(changed),
                 FileSave::Changed(_) => {}
             }
         }
         Err(LaunchProfilesError::KeepsChanging { file: self.name() })
+    }
+
+    /// Writes the entries of `content` with `saves` once `check` allows that, provided that no other program has written the file since `content` was read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LaunchProfilesError::TooLarge`] and [`LaunchProfilesError::Unwritable`]. The file is as it was then.
+    pub(crate) fn write(&self, content: &Content, saves: &SolutionSaves, check: WriteCheck<'_>) -> Result<FileSave, LaunchProfilesError> {
+        let text = self.text_of(content)?;
+        let known: Vec<FileFingerprint> = content.fingerprint.into_iter().collect();
+        saves
+            .save_if_allowed(&self.path, (&text, content.encoding), &known, &|_| check(&self.path))
+            .map_err(|source| LaunchProfilesError::Unwritable { file: self.name(), source })
+    }
+
+    /// Puts back the text of `content` as it was read, provided that the file still holds what was `written` since, and returns whether it did. A file that
+    /// was not there gets an empty list.
+    pub(crate) fn put_back(&self, content: &Content, written: FileFingerprint, saves: &SolutionSaves) -> bool {
+        let text = if content.fingerprint.is_none() { "[]" } else { content.text.as_str() };
+        match saves.save(&self.path, (text, content.encoding), &[written]) {
+            Ok(FileSave::Saved(_)) => true,
+            Ok(FileSave::Changed(_)) => false,
+            Err(error) => {
+                tracing::warn!(%error, "a file with launch profiles could not be put back");
+                false
+            }
+        }
     }
 
     /// Returns the entries of the file, those that make no sense too.
@@ -158,9 +194,10 @@ impl LaunchProfilesFile {
     /// # Errors
     ///
     /// Returns what [`Self::read`] returns.
-    fn content(&self) -> Result<Content, LaunchProfilesError> {
+    pub(crate) fn content(&self) -> Result<Content, LaunchProfilesError> {
         let Some(bytes) = self.bytes()? else {
-            return Ok(Content { entries: Vec::new(), encoding: TextEncoding::Utf8, line_ending: LineEnding::of_system(), fingerprint: None });
+            let (text, line_ending) = (String::new(), LineEnding::of_system());
+            return Ok(Content { entries: Vec::new(), text, encoding: TextEncoding::Utf8, line_ending, fingerprint: None });
         };
         let file = TextFile::decode(&self.path, &bytes, EncodingDetection::default())
             .map_err(|error| LaunchProfilesError::NotProfiles { file: self.name(), reason: error.reason() })?;
@@ -170,7 +207,7 @@ impl LaunchProfilesFile {
             serde_json::from_str(&file.text).map_err(|error| LaunchProfilesError::NotProfiles { file: self.name(), reason: error.to_string() })?
         };
         let line_ending = file.line_ending.unwrap_or_else(LineEnding::of_system);
-        Ok(Content { entries, encoding: file.encoding, line_ending, fingerprint: Some(FileFingerprint::of(&bytes)) })
+        Ok(Content { entries, text: file.text, encoding: file.encoding, line_ending, fingerprint: Some(FileFingerprint::of(&bytes)) })
     }
 
     /// Returns the bytes of the file, or `None` when there is none.
@@ -209,7 +246,7 @@ impl LaunchProfilesFile {
     }
 
     /// Returns the name of the file, for a message.
-    fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         self.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
     }
 }
@@ -225,7 +262,7 @@ pub(crate) fn is_name(name: &str) -> bool {
 }
 
 /// Returns what two paths have in common when they are the same one, for looking one up among many.
-fn key_of(path: &Path) -> Vec<String> {
+pub(crate) fn key_of(path: &Path) -> Vec<String> {
     path.components().map(part_key).collect()
 }
 

@@ -721,6 +721,14 @@ pub enum LaunchProfilesError {
         /// Why it could not be taken out.
         reason: String,
     },
+    /// One of two files was written and could not be put back when the other one could not be written.
+    #[error("only a part of the changes was made, and {file} could not be put back: {reason}")]
+    HalfWritten {
+        /// The name of the file that holds its part of the changes.
+        file: String,
+        /// Why the other one was not written.
+        reason: String,
+    },
 }
 
 /// Why breakpoints could not be exported or imported. No message repeats what is in the file.

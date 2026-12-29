@@ -58,4 +58,11 @@ pub enum LaunchProfileChange {
         /// The place, the first being 1.
         position: usize,
     },
+    /// Puts projects in an order of starting among themselves. All others that the profile has keep their places (REFS-068).
+    Order {
+        /// The profile.
+        profile: LaunchProfileKey,
+        /// The absolute paths of the project files, in the order. One that the profile does not start changes nothing.
+        projects: Vec<PathBuf>,
+    },
 }
