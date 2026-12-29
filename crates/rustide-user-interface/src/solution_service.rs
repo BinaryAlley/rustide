@@ -112,7 +112,7 @@ pub struct SolutionService {
     /// The projects that are to be read again once a person goes on.
     put_off_projects: HashSet<PathBuf>,
     /// The files that are still to be compared with the projects, as they were handed over (OUTSIDE-066).
-    unfollowed_files: Vec<Arc<[PathBuf]>>,
+    unfollowed_files: Vec<UnfollowedFiles>,
     /// The comparison of files with the projects, while one runs; dropping it drops what it finds.
     follow_task: Option<Task<()>>,
     /// The projects that are read again as soon as [`Self::reading_delay`] ends, because something else changed what they are made from (OUTSIDE-070).
@@ -137,6 +137,17 @@ pub struct SolutionService {
 }
 
 impl EventEmitter<SolutionEvent> for SolutionService {}
+
+/// Paths that wait to be compared with the projects.
+#[derive(Debug, Clone)]
+struct UnfollowedFiles {
+    /// The files.
+    files: Arc<[PathBuf]>,
+    /// Folders without files.
+    folders: Arc<[PathBuf]>,
+    /// The files and folders among them that Rustide has given another name, each with the path that it had and the one that it has.
+    renames: Arc<[(PathBuf, PathBuf)]>,
+}
 
 impl SolutionService {
     /// Creates a service with no solution open, that starts the language host with `host_options`.
@@ -695,10 +706,22 @@ impl SolutionService {
     /// (OUTSIDE-070). When the solution file is among them, its projects come and go with it, and what is known of the others stays (OUTSIDE-073). Tell the
     /// language host of changed files by [`LanguageHost::tell_of_changed_files`]; this does not.
     pub fn follow_files(&mut self, paths: Arc<[PathBuf]>, context: &mut Context<'_, Self>) {
-        if paths.is_empty() || (self.session.is_none() && self.load.is_none()) {
+        self.follow_renamed_files(paths, Arc::default(), Arc::default(), context);
+    }
+
+    /// Does what [`Self::follow_files`] does, for the empty folders at `folders` too, which the projects show by themselves (FILEOP-012). Those of `renames`,
+    /// each given with the path that it had and the one that it has, stay in the projects that name them in entries, which have been changed (FILEOP-091).
+    pub(crate) fn follow_renamed_files(
+        &mut self,
+        files: Arc<[PathBuf]>,
+        folders: Arc<[PathBuf]>,
+        renames: Arc<[(PathBuf, PathBuf)]>,
+        context: &mut Context<'_, Self>,
+    ) {
+        if (files.is_empty() && folders.is_empty()) || (self.session.is_none() && self.load.is_none()) {
             return;
         }
-        self.unfollowed_files.push(paths);
+        self.unfollowed_files.push(UnfollowedFiles { files, folders, renames });
         self.compare_files(context);
     }
 
@@ -710,7 +733,9 @@ impl SolutionService {
         let files = mem::take(&mut self.unfollowed_files);
         let Some(session) = self.session.clone() else { return };
         let compared = context.background_spawn(async move {
-            let changed = ChangedFiles::on_disk(files.iter().flat_map(|paths| paths.iter()).map(PathBuf::as_path));
+            let changed = ChangedFiles::on_disk(files.iter().flat_map(|unfollowed| unfollowed.files.iter()).map(PathBuf::as_path));
+            let changed = changed.with_folders_on_disk(files.iter().flat_map(|unfollowed| unfollowed.folders.iter()).map(PathBuf::as_path));
+            let changed = changed.with_renames_on_disk(files.iter().flat_map(|unfollowed| unfollowed.renames.iter()));
             (OutsideChange::find(&session, &changed), session, files)
         });
         self.follow_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
@@ -724,7 +749,7 @@ impl SolutionService {
     /// Takes over the `change` that comparing `files` with `compared`, the session as it was then, gave, and has those projects read again that changed. When
     /// one of them was read again meanwhile, or Rustide itself changed the solution file, the files are compared once more, which finds nothing new for the
     /// others.
-    fn take_over(&mut self, change: OutsideChange, compared: SolutionSession, files: Vec<Arc<[PathBuf]>>, context: &mut Context<'_, Self>) {
+    fn take_over(&mut self, change: OutsideChange, compared: SolutionSession, files: Vec<UnfollowedFiles>, context: &mut Context<'_, Self>) {
         self.follow_task = None;
         let OutsideChange { revisions, remade_projects, solution } = change;
         let is_same_solution = self.session.as_ref().is_some_and(|session| session.has_solution_of(&compared));

@@ -1,11 +1,11 @@
-//! Giving a file another name in its folder without ever replacing what has that name (RENAME-037).
+//! Giving a file or a folder another name in its folder without ever replacing what has that name (RENAME-037, FILEOP-074).
 
 use std::{ffi::OsStr, fs, io, path::Path};
 
 use crate::path_spelling::small_letter;
 
-/// Gives the file at `from` the path `to` in the same folder. Whatever has that name already stays, however late it appeared: the operating system looks and
-/// renames in one step. Only the letter case may change, also on a disk where both names mean the same file (FILEOP-076).
+/// Gives the file or folder at `from` the path `to` in the same folder. Whatever has that name already stays, however late it appeared: the operating system
+/// looks and renames in one step. Only the letter case may change, also on a disk where both names mean the same file (FILEOP-076).
 ///
 /// On Windows a path of more than 260 characters has to begin with `\\?\`, as [`fs::canonicalize`] returns it.
 ///
@@ -29,8 +29,8 @@ pub fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
     if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
-/// Gives the file at `from` the path `to` in the same folder. Whatever has that name already stays, however late it appeared: the operating system looks and
-/// renames in one step. Only the letter case may change, also on a disk where both names mean the same file (FILEOP-076).
+/// Gives the file or folder at `from` the path `to` in the same folder. Whatever has that name already stays, however late it appeared: the operating system
+/// looks and renames in one step. Only the letter case may change, also on a disk where both names mean the same file (FILEOP-076).
 ///
 /// # Errors
 ///
@@ -52,6 +52,9 @@ pub fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
             if fs::symlink_metadata(to).is_ok() && !is_name_taken(from, to)? {
                 return fs::rename(from, to);
             }
+            if fs::symlink_metadata(from)?.is_dir() {
+                return rename_folder_over_own(from, to);
+            }
             fs::hard_link(from, to)?;
             fs::remove_file(from).inspect_err(|_| {
                 if let Err(error) = fs::remove_file(to) {
@@ -61,6 +64,23 @@ pub fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
         }
         Err(error) => Err(error.into()),
     }
+}
+
+/// Gives the folder at `from` the path `to` on a disk that cannot look and rename in one step, and where a folder can have no second name. An empty folder
+/// takes the new name first, which works only when nothing has it, and the rename may replace that one as long as it is empty.
+///
+/// # Errors
+///
+/// Returns the error of the operating system. Nothing is changed then.
+#[cfg(unix)]
+fn rename_folder_over_own(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir(to)?;
+    fs::rename(from, to).inspect_err(|_| {
+        // It stays when somebody has put something in it.
+        if let Err(error) = fs::remove_dir(to) {
+            tracing::warn!(path = %to.display(), %error, "an empty folder with the new name stays");
+        }
+    })
 }
 
 /// Returns whether something else than the file at `from` has the path `to`, which lies in the same folder: a file, a folder, or a link wherever it leads.

@@ -34,7 +34,7 @@ pub(crate) async fn change_failure(beginning: &str, error: FileChangesError, con
         FileChangesError::NotPutBack { .. } => text.or_for_agents(format!("{beginning}, and some files could not be put back.")),
         // It can name any file of an answer that is wrong as a whole.
         FileChangesError::Unusable(_) => text.or_for_agents(format!("{beginning}: the answer of the language service cannot be used.")),
-        FileChangesError::File { path, .. } => naming_file(text, path, beginning, context).await,
+        FileChangesError::File { path, .. } | FileChangesError::Outdated { path } => naming_file(text, path, beginning, context).await,
         FileChangesError::Rename(error) => match error.path() {
             Some(path) => naming_file(text, path.to_path_buf(), beginning, context).await,
             None => text,

@@ -102,3 +102,44 @@ fn is_name_taken_when_asked_should_tell_other_entries_from_the_file_itself() {
         assert_eq!(is_taken.ok(), Some(expected), "case: {name}");
     }
 }
+
+/// Covers FILEOP-074, FILEOP-076 and FILEOP-078: a folder gets another name with everything in it, also one that differs in its letter case only.
+#[test]
+fn rename_without_replacing_when_a_folder_is_renamed_should_keep_what_is_in_it() {
+    for new_name in ["Entities", "models"] {
+        // Arrange
+        let folder = TempDir::new().expect("a temporary folder can be made");
+        let (from, to) = (folder.path().join("Models"), folder.path().join(new_name));
+        fs::create_dir_all(from.join("Deep")).expect("the folder can be made");
+        fs::write(from.join("Deep").join("Order.cs"), "order").expect("the file can be written");
+
+        // Act
+        let result = rename_without_replacing(&from, &to);
+
+        // Assert
+        assert!(result.is_ok(), "unexpected result for {new_name}: {result:?}");
+        assert_eq!(names_in(folder.path()), [new_name]);
+        assert_eq!(fs::read_to_string(to.join("Deep").join("Order.cs")).ok().as_deref(), Some("order"), "case: {new_name}");
+    }
+}
+
+/// Covers FILEOP-003 and FILEOP-074: a folder never replaces another one, not even an empty one, nor a file.
+#[test]
+fn rename_without_replacing_when_a_folder_would_replace_something_should_change_nothing() {
+    for is_folder in [false, true] {
+        // Arrange
+        let folder = TempDir::new().expect("a temporary folder can be made");
+        let (from, to) = (folder.path().join("Entities"), folder.path().join("Models"));
+        fs::create_dir_all(&from).expect("the folder can be made");
+        fs::write(from.join("Order.cs"), "order").expect("the file can be written");
+        if is_folder { fs::create_dir_all(&to) } else { fs::write(&to, "") }.expect("the other entry can be made");
+
+        // Act
+        let result = rename_without_replacing(&from, &to);
+
+        // Assert
+        assert_eq!(result.map_err(|error| error.kind()), Err(ErrorKind::AlreadyExists), "is a folder: {is_folder}");
+        assert_eq!(names_in(folder.path()), ["Entities", "Models"], "is a folder: {is_folder}");
+        assert_eq!((names_in(&from), to.is_dir()), (vec!["Order.cs".to_owned()], is_folder));
+    }
+}

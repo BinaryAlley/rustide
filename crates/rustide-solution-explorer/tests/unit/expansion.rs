@@ -70,3 +70,20 @@ fn listed_count_when_nodes_were_expanded_should_be_how_many_the_expansion_names(
     // Assert
     assert_eq!(counts, [0, 0, 1]);
 }
+
+/// Covers FILEOP-080: what is expanded at and below a renamed node is expanded under the new key too, and nothing else is.
+#[test]
+fn follow_rename_when_a_folder_is_renamed_should_expand_the_new_keys_as_the_old_ones() {
+    // Arrange
+    let key = |name: &str| NodeKey::from(format!("project|/shop/Shop.csproj/{name}").as_str());
+    let mut expansion = Expansion::none();
+    ["Old", "Old/Inner", "Older", "New/Gone"].iter().for_each(|name| expansion.set_expanded(&key(name), true));
+
+    // Act
+    let mut changed = expansion.follow_rename(&key("Old"), &key("New"));
+
+    // Assert
+    changed.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    assert_eq!(changed, [key("New"), key("New/Gone"), key("New/Inner")]);
+    assert_eq!(["New", "New/Inner", "New/Gone", "Newer", "Older"].map(|name| expansion.is_expanded(&key(name))), [true, true, false, false, true]);
+}

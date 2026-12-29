@@ -1,15 +1,8 @@
 //! The [`ExplorerTree`] type.
 
-use std::{
-    collections::HashSet,
-    iter, mem,
-    ops::Range,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::HashSet, iter, mem, ops::Range, path::Path, sync::Arc};
 
 use gpui::SharedString;
-use rustide_platform::is_same_path;
 use rustide_user_interface::{RowExpansion, StatePart, TreeRow, TreeStatus};
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SearchedTree, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -19,7 +12,7 @@ use crate::{
     filtered_tree::FilteredTree,
     node_icon::{LINKED_FILE_ARROW, node_icon},
     shown_tree::ShownTree,
-    tree_paths::file_in,
+    tree_paths::keys_at,
     visible_rows::{VisibleNode, VisibleRows},
 };
 
@@ -33,8 +26,8 @@ pub(crate) struct ExplorerTree {
     expansion: Expansion,
     /// The key of the selected node, which stays while the node's project is not loaded (OUTSIDE-062).
     selected: Option<NodeKey>,
-    /// The new path of the file of the selected node, which was renamed in Rustide, until a later snapshot has it.
-    renamed_to: Option<PathBuf>,
+    /// The key that the selected node gets, because it or a folder above it was renamed in Rustide, until a later snapshot has it.
+    renamed_to: Option<NodeKey>,
     /// What is expanded and collapsed while something is worked out for this tree elsewhere.
     changed_meanwhile: ChangedMeanwhile,
 }
@@ -123,30 +116,34 @@ impl ExplorerTree {
         replaced
     }
 
-    /// Notes that the file at `old` was renamed to `new` in Rustide, so that it stays selected when it is (RENAME-037).
+    /// Notes that the file or folder at `old` was renamed to `new` in Rustide, so that it and everything below it stays selected and expanded as it is
+    /// (RENAME-037, FILEOP-080). It can be renamed again before a snapshot has the first new name.
     pub(crate) fn note_renamed(&mut self, old: &Path, new: &Path) {
-        let selected = self.selected().and_then(|node_id| self.node(node_id)).and_then(SolutionNode::path);
-        // It can be renamed again before a snapshot has the first new name.
-        if self.renamed_to.as_ref().or(selected).is_some_and(|path| is_same_path(path, old)) {
-            self.renamed_to = Some(new.to_path_buf());
+        let Some(new_name) = new.file_name().map(|name| name.to_string_lossy()) else { return };
+        for old_key in keys_at(self.solution_tree(), old) {
+            // The name is the last part of the key, whatever is in the names before it.
+            let Some((parent, _)) = old_key.as_str().rsplit_once('/') else { continue };
+            let new_key = NodeKey::from(format!("{parent}/{new_name}").as_str());
+            if old_key == new_key {
+                continue;
+            }
+            for key in self.expansion.follow_rename(&old_key, &new_key) {
+                self.changed_meanwhile.note(key);
+            }
+            if let Some(renamed) = self.renamed_to.as_ref().or(self.selected.as_ref()).and_then(|key| key.after_rename(&old_key, &new_key)) {
+                self.renamed_to = Some(renamed);
+            }
         }
     }
 
-    /// Returns the key of the file that the selected node `gone` of the earlier tree `tree` stood for, where that was renamed and this tree has its new name.
-    fn key_of_renamed(&mut self, tree: &ShownTree, gone: NodeId) -> Option<NodeKey> {
-        let path = self.renamed_to.take()?;
-        let before = tree.solution_tree();
-        let mut above = iter::successors(tree.parent(gone), |parent| tree.parent(*parent)).filter_map(|parent| before.node(parent));
-        // The file can be shown under another one, or no longer be.
-        let folder = above.find(|node| !matches!(node.kind(), NodeKind::File(_)))?;
-        let now = self.solution_tree();
-        let file = file_in(now, now.find(folder.key())?, &path)?;
-        now.node(file).map(SolutionNode::key).filter(|key| self.find(key).is_some()).cloned()
+    /// Returns the key that the selected node has now, when it or a folder above it was renamed and this tree has the new name.
+    fn key_of_renamed(&mut self) -> Option<NodeKey> {
+        self.renamed_to.take().filter(|key| self.find(key).is_some())
     }
 
     /// Selects what was beside the selected node in `before`, the rows shown until now, when that node is known to be gone: the file itself if it was renamed
-    /// in Rustide (RENAME-037), its next sibling that is left, else the previous one, else its parent, and beside the parent when that is gone too. Nothing is
-    /// expanded for it. A node of a project that is not loaded now is only remembered (OUTSIDE-062, OUTSIDE-064).
+    /// in Rustide (RENAME-037, FILEOP-080), its next sibling that is left, else the previous one, else its parent, and beside the parent when that is gone too.
+    /// Nothing is expanded for it. A node of a project that is not loaded now is only remembered (OUTSIDE-062, OUTSIDE-064).
     pub(crate) fn select_beside_gone(&mut self, before: &VisibleRows) {
         let tree = before.tree();
         let Some(key) = self.selected.as_ref().filter(|key| self.find(key).is_none()) else { return };
@@ -154,7 +151,7 @@ impl ExplorerTree {
         if self.is_in_unloaded_project(tree, gone) {
             return;
         }
-        if let Some(renamed) = self.key_of_renamed(tree, gone) {
+        if let Some(renamed) = self.key_of_renamed() {
             self.selected = Some(renamed);
             return;
         }

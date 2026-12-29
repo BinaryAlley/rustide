@@ -47,3 +47,20 @@ fn below_when_other_folders_begin_with_the_same_letters_should_return_only_what_
         assert_eq!(paths(found), expected.iter().map(PathBuf::from).collect::<Vec<_>>(), "case: {folder}");
     }
 }
+
+/// Covers FILEOP-091: only what is there under its new name counts as renamed, a file as well as a folder.
+#[test]
+fn with_renames_on_disk_when_a_new_name_is_not_there_should_leave_it_out() {
+    // Arrange
+    let folder = TempDir::new().expect("a temporary folder can be made");
+    let [old, new, new_folder, missing] = ["Old.cs", "New.cs", "Data", "Missing.cs"].map(|name| folder.path().join(name));
+    fs::write(&new, "").expect("the file can be written");
+    fs::create_dir_all(&new_folder).expect("the folder can be made");
+    let renames = [(old.clone(), new), (old.clone(), new_folder), (old, missing)];
+
+    // Act
+    let files = ChangedFiles::new([], []).with_renames_on_disk(&renames);
+
+    // Assert
+    assert_eq!(files.renames(), &renames[..2]);
+}

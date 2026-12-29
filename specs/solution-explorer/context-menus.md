@@ -82,7 +82,6 @@ text a semicolon stands for a separator.
   | Build Dependencies ▸ | a project | Project Dependencies..., Project Build Order... |
   | Debug ▸ | a project | Start New Instance (icon: start), Start Without Debugging (icon: start without debugging), Step Into New Instance (icon: step into) |
   | View ▸ | a web project | View in Browser, with the default browser's name in parentheses once it works |
-  | View ▸ | a test project | none yet, so it is red: not observed |
   | Analyze and Code Cleanup ▸, Code Cleanup ▸ | as listed | none yet, so they are red: not observed |
   | Git ▸ | as listed | GITLINK-025 |
 
@@ -240,8 +239,9 @@ text a semicolon stands for a separator.
   *Revised (observed 2026-12-23):* this is the menu of a project of the .NET SDK style. The group of Run Tests is there as
   SECTX-026 says, and Paste as SECTX-004 says. While a project is still loading, its menu is this one, since what kind it is
   is not known yet (decision).
-- **SECTX-013** — A C# test project's menu is the class library's menu (SECTX-012) with one extra item, **View ▸**,
-  directly after **Clean**.
+- **SECTX-013** — A C# test project's menu is the class library's menu (SECTX-012), without **View ▸**. *Revised
+  (observed 2026-12-28, answer 6):* only a project with the web SDK has that submenu (SECTX-014). That the product keeps
+  it in every project's menu once the solution has had a web project is not repeated (decision).
 - **SECTX-014** — A web project's menu is the class library's menu (SECTX-012) with one extra item, **View ▸**, directly after
   **Clean**. *Revised (2026-12-24):* Overview and Manage Client-Side Libraries... are left out (SECTX-009).
 - **SECTX-030** — **A project of the older format** has the menu of its kind (SECTX-012 to SECTX-014) without Pack, Publish...,

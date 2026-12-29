@@ -7,6 +7,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::{Arc, atomic::AtomicBool},
 };
 
 use gpui::{
@@ -22,9 +23,9 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ChangedFile, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentSaveAs, DocumentView, DocumentWell,
     FileChangesError, FileRename, GlobalActions, NavigationService, SaveTarget, SolutionService, StateRegistry, StatusMessage, TextStep, UndoDirection,
-    register_docking_commands, register_document_editor, register_shell_commands, register_shell_states,
+    register_docking_commands, register_document_editor, register_shell_commands, register_shell_states, rename_items,
 };
-use rustide_workspace::{HostLaunchOptions, KnownText, TextFile};
+use rustide_workspace::{HostLaunchOptions, KnownText, RenamePlan, TextFile};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
@@ -430,6 +431,11 @@ impl GlobalShell {
     /// Starts to do what [`Self::change_files_and_rename`] does, on behalf of `origin`. What that does in the background has not run yet.
     pub(crate) fn start_renaming_for(&self, origin: CommandOrigin, title: &'static str, files: Vec<FileEdits>, rename: FileRename) -> StartedChange {
         self.start(origin, |run_app| GlobalActions::change_files_and_rename(run_app, title.into(), files, rename))
+    }
+
+    /// Starts the rename that `plan` says, on behalf of `origin`, until `stop` is set.
+    pub(crate) fn start_renaming_items(&self, origin: CommandOrigin, plan: RenamePlan, stop: Arc<AtomicBool>) -> StartedChange {
+        self.start(origin, |run_app| rename_items(run_app, plan, stop))
     }
 
     /// Starts the change that `change` begins, on behalf of `origin`.

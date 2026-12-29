@@ -12,8 +12,10 @@ type RenameFollower = Rc<dyn Fn(&Path, &Path, &mut App)>;
 ///
 /// Its contract:
 ///
-/// - Code that renames a file in Rustide, such as a file operation of the Solution Explorer, calls [`RenamedFiles::report`] once with the old and the new path.
-/// - Features that care call [`RenamedFiles::follow`] once. They are told with the old and the new path on whose behalf the rename happened.
+/// - Code that renames a file or a folder in Rustide, such as a file operation of the Solution Explorer, calls [`RenamedFiles::report`] once with the old and
+///   the new path.
+/// - Features that care call [`RenamedFiles::follow`] once. They are told with the old and the new path on whose behalf the rename happened. When these are the
+///   paths of a folder, everything below it has gone along, and nobody is told of that one by one ([`rustide_platform::path_after_rename`]).
 #[derive(Default)]
 pub struct RenamedFiles {
     /// Who is told, in the order in which they asked.
@@ -34,7 +36,7 @@ impl RenamedFiles {
         app.default_global::<Self>().followers.push(Rc::new(follower));
     }
 
-    /// Reports that the file at `old` was renamed to `new` inside Rustide.
+    /// Reports that the file or folder at `old` was renamed to `new` inside Rustide.
     pub fn report(app: &mut App, old: &Path, new: &Path) {
         let followers = app.try_global::<Self>().map_or_default(|renamed| renamed.followers.clone());
         for follower in followers {

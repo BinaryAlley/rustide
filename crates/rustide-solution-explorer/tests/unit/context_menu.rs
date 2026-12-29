@@ -2,13 +2,13 @@
 
 use std::collections::HashSet;
 
-use rustide_commands::{CommandId, MenuItem};
+use rustide_commands::{CommandAvailability, CommandId, MenuItem};
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 
 use crate::{
     context_menu::context_menu,
     explorer_commands::{COLLAPSE_ALL_DESCENDANTS, CONFIGURE_STARTUP_PROJECTS, PROPERTIES, command_id, explorer_commands},
-    menu_facts::MenuFacts,
+    menu_facts::{MenuFacts, NodeOwner},
 };
 
 /// Every kind of node that has a menu.
@@ -122,6 +122,17 @@ fn context_menu_when_node_is_a_reference_to_a_project_should_offer_remove() {
     assert!(items.contains(&MenuItem::Command(command_id("remove"))));
 }
 
+/// Covers REFS-023: a package can be removed.
+#[test]
+fn context_menu_when_node_is_a_package_should_offer_remove() {
+    // Act
+    let items = context_menu(MenuFacts::new(NodeKind::Dependency(DependencyGroupKind::Packages), false));
+
+    // Assert
+    assert_eq!(row_names(&items), ["update-packages", "remove", "collapse-all-descendants", "scope-to-this", "new-view", "properties"]);
+    assert!(items.contains(&MenuItem::Command(command_id("remove"))));
+}
+
 /// Covers REFS-023: only references can be removed so far, so Remove cannot be chosen for a project or a solution folder, and a project that is not loaded gets
 /// no references.
 #[test]
@@ -162,19 +173,21 @@ fn context_menu_when_node_is_the_solution_should_start_with_build_and_end_with_p
     assert!(names.iter().any(|name| name == "new-view"));
 }
 
+/// Covers SECTX-013 and SECTX-014: the submenu View is for projects with the web SDK alone.
 #[test]
-fn context_menu_when_project_is_a_web_or_test_project_should_add_view_after_clean() {
+fn context_menu_when_node_is_a_project_should_have_view_after_clean_only_for_the_web() {
     // Arrange
-    let mut expected = row_names(&context_menu(MenuFacts::new(NodeKind::Project(ProjectKind::CSharp), true)));
-    let after_clean = expected.iter().position(|name| name == "clean").map_or(0, |index| index + 1);
-    expected.insert(after_clean, "View".to_owned());
+    let of_a_library = row_names(&context_menu(MenuFacts::new(NodeKind::Project(ProjectKind::CSharp), true)));
+    let after_clean = of_a_library.iter().position(|name| name == "clean").map_or(0, |index| index + 1);
+    let mut of_the_web = of_a_library.clone();
+    of_the_web.insert(after_clean, "View".to_owned());
 
-    for kind in [ProjectKind::Test, ProjectKind::Web] {
+    for (kind, expected) in [(ProjectKind::Test, &of_a_library), (ProjectKind::Other, &of_a_library), (ProjectKind::Web, &of_the_web)] {
         // Act
         let names = row_names(&context_menu(MenuFacts::new(NodeKind::Project(kind), true)));
 
         // Assert
-        assert_eq!(names, expected, "SECTX-013 and SECTX-014, case: {kind:?}");
+        assert_eq!(&names, expected, "case: {kind:?}");
     }
 }
 
@@ -279,6 +292,35 @@ fn context_menu_when_node_is_the_solution_or_a_solution_folder_should_list_what_
 
         // Assert
         assert_eq!(rows.as_deref(), Some(&expected[..]), "case: {kind:?}");
+    }
+}
+
+/// Covers FILEOP-082 and NOTDONE-001: Rename of what the solution file names is a command that is not implemented, so its row is red; for the files and folders
+/// of a project it works.
+#[test]
+fn context_menu_when_the_solution_file_names_the_node_should_have_the_rename_that_is_not_implemented() {
+    // Arrange
+    let of_solution = |kind| MenuFacts { owner: NodeOwner::Solution, ..MenuFacts::new(kind, true) };
+    let cases = [
+        (of_solution(NodeKind::Solution), "rename-in-solution"),
+        (of_solution(NodeKind::SolutionFolder), "rename-in-solution"),
+        (of_solution(NodeKind::File(FileKind::Yaml)), "rename-in-solution"),
+        (MenuFacts::new(NodeKind::Project(ProjectKind::CSharp), true), "rename-in-solution"),
+        (MenuFacts::new(NodeKind::Folder, true), "rename"),
+        (MenuFacts::new(NodeKind::File(FileKind::CSharp), true), "rename"),
+    ];
+    let commands = explorer_commands();
+
+    for (facts, expected) in cases {
+        // Act
+        let names = row_names(&context_menu(facts));
+
+        // Assert
+        let renaming: Vec<_> = names.iter().filter(|name| name.starts_with("rename")).collect();
+        assert_eq!(renaming, [expected], "case: {facts:?}");
+        let command = commands.iter().find(|command| command.id == command_id(expected)).expect("the command is there");
+        assert_eq!((command.label, command.shortcut), ("Rename", Some("F2")), "case: {facts:?}");
+        assert_eq!(command.availability == CommandAvailability::Available, expected == "rename", "case: {facts:?}");
     }
 }
 

@@ -8,18 +8,20 @@ use std::{
 };
 
 use rustide_host_protocol::{EvaluatedProject, ProjectItem};
-use rustide_platform::{PathMap, is_same_path, normalize_lexically};
+use rustide_platform::{PathMap, is_same_path, normalize_lexically, path_after_rename};
 
 use crate::{
     ChangedFiles, ProjectChange, ProjectContents, ProjectModel,
+    entry_rename::usual_kind,
+    file_nesting::file_name_of,
     project_patterns::ProjectPatterns,
     project_tree_builder::{ShownProject, project_files},
-    solution_file::file_stem_text,
+    solution_file::{file_stem_text, resolve_path},
     solution_tree::SharedFiles,
 };
 
 /// The type of the item that is an empty folder.
-const FOLDER_ITEM: &str = "Folder";
+pub(crate) const FOLDER_ITEM: &str = "Folder";
 
 /// A project as the language host evaluated it, with the items added since, which a session shares with its clones and reads like the evaluation.
 #[derive(Debug)]
@@ -86,8 +88,52 @@ impl LoadedProject {
 
     /// Returns the project as it is expected to be with those of `files` that are there and without those that are gone, as far as its patterns take them, and
     /// the new files that it compiles; or `None` when nothing changes (OUTSIDE-066). An item of another type than the pattern gives the file is one that the
-    /// project names itself, so it stays.
+    /// project names itself, so it stays, under its new name when it was renamed.
     pub(crate) fn following(&self, files: &ChangedFiles) -> Option<(Self, Vec<PathBuf>)> {
+        let Some((renamed, mut renamed_sources)) = self.with_renamed_entries(files.renames()) else { return self.following_patterns(files) };
+        let Some((followed, new_sources)) = renamed.following_patterns(files) else { return Some((renamed, renamed_sources)) };
+        renamed_sources.extend(new_sources);
+        Some((followed, renamed_sources))
+    }
+
+    /// Returns the project with the second path of each of `renames` for the items that it names itself and that had the first one, and those of them that it
+    /// compiles; or `None` when it names none. In a project that lists its files an item gets the kind of its new extension, as its entry does (FILEOP-091).
+    fn with_renamed_entries(&self, renames: &[(PathBuf, PathBuf)]) -> Option<(Self, Vec<PathBuf>)> {
+        if renames.is_empty() {
+            return None;
+        }
+        let mut new_paths = PathMap::default();
+        for (old, new) in renames {
+            new_paths.insert(old, new);
+        }
+        let patterns = ProjectPatterns::of(&self.path, self);
+        let is_listing = self.item_patterns.is_empty();
+        let mut new_sources = Vec::new();
+        let mut is_any_renamed = false;
+        let mut items: Vec<ProjectItem> = self.items.iter().cloned().collect();
+        for item in &mut items {
+            let old = PathBuf::from(&item.path);
+            let tied_to = item.dependent_upon.as_deref().zip(old.parent()).and_then(|(tie, folder)| new_paths.get(&resolve_path(folder, tie)));
+            if let Some((tie, owner)) = item.dependent_upon.as_mut().zip(tied_to) {
+                let start = tie.len() - file_name_of(tie).len();
+                tie.replace_range(start.., &owner.file_name().unwrap_or_default().to_string_lossy());
+                is_any_renamed = true;
+            }
+            let Some(new) = new_paths.get(&old).filter(|_| patterns.item_type_of(&old) != Some(item.item_type.as_str())) else { continue };
+            item.path = new.to_string_lossy().into_owned();
+            if is_listing && item.item_type == usual_kind(&old) {
+                usual_kind(new).clone_into(&mut item.item_type);
+            }
+            if item.item_type == Self::COMPILED_ITEM {
+                new_sources.push(new.to_path_buf());
+            }
+            is_any_renamed = true;
+        }
+        is_any_renamed.then(|| (Self::with_contents(self.path.clone(), self.contents.with_all_items(items)), new_sources))
+    }
+
+    /// Does what [`Self::following`] says for the files that a pattern takes.
+    fn following_patterns(&self, files: &ChangedFiles) -> Option<(Self, Vec<PathBuf>)> {
         if self.item_patterns.is_empty() {
             return None;
         }
@@ -96,9 +142,14 @@ impl LoadedProject {
         for (path, item_type) in patterns.take_from(files.gone()) {
             gone.insert(path, item_type);
         }
-        let is_gone = |item: &ProjectItem| gone.get(Path::new(&item.path)).is_some_and(|item_type| *item_type == item.item_type);
-        let new_items = self.unknown_items(patterns.take_from(files.present()).into_iter());
-        let is_any_gone = !gone.is_empty() && self.items.iter().any(is_gone);
+        let is_gone = |item: &ProjectItem| {
+            let path = Path::new(&item.path);
+            let is_gone_folder = item.item_type == FOLDER_ITEM && files.gone_folders().iter().any(|folder| is_same_path(folder, path));
+            is_gone_folder || gone.get(path).is_some_and(|item_type| *item_type == item.item_type)
+        };
+        let new_folders = files.present_folders().iter().filter(|path| patterns.take_files_in(path)).map(|path| (path.as_path(), FOLDER_ITEM));
+        let new_items = self.unknown_items(patterns.take_from(files.present()).into_iter().chain(new_folders));
+        let is_any_gone = !(gone.is_empty() && files.gone_folders().is_empty()) && self.items.iter().any(is_gone);
         if new_items.is_empty() && !is_any_gone {
             return None;
         }
@@ -114,6 +165,14 @@ impl LoadedProject {
     /// Returns whether the file at `path` is an item of the project that no pattern takes, so that an entry somewhere must name it.
     pub(crate) fn has_by_entry(&self, path: &Path) -> bool {
         self.items.contains(path) && ProjectPatterns::of(&self.path, self).item_type_of(path).is_none()
+    }
+
+    /// Returns whether a file below the folder at `folder` is an item of the project that no pattern takes, so that an entry somewhere must name it. A folder
+    /// without files is no such item: Rustide may have made it.
+    pub(crate) fn has_by_entry_below(&self, folder: &Path) -> bool {
+        let patterns = ProjectPatterns::of(&self.path, self);
+        let is_below = |item: &ProjectItem| path_after_rename(Path::new(&item.path), folder, folder).is_some();
+        self.items.iter().any(|item| item.item_type != FOLDER_ITEM && is_below(item) && patterns.item_type_of(Path::new(&item.path)).is_none())
     }
 
     /// Returns the items for those of `files`, each given with the type of its item, that the project does not have yet.

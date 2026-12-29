@@ -23,6 +23,14 @@ impl NodeKey {
         Self::new(format!("{}/{segment}", self.0))
     }
 
+    /// Returns the key that this node has once the node `old` has the key `new`: the same for `old` itself, and one below `new` for what is below `old`.
+    /// `None` when it is neither.
+    #[must_use]
+    pub fn after_rename(&self, old: &Self, new: &Self) -> Option<Self> {
+        let rest = self.0.strip_prefix(old.as_str())?;
+        (rest.is_empty() || rest.starts_with('/')).then(|| Self::new(format!("{}{rest}", new.0)))
+    }
+
     /// Returns the text of the key.
     pub fn as_str(&self) -> &str {
         &self.0

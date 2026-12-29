@@ -142,6 +142,11 @@ impl FileShell {
         fs::read_to_string(self.files.path(name)).ok()
     }
 
+    /// Returns whether the disk has the file or folder `name`, written with `/` relative to the solution's folder.
+    pub(crate) fn path_exists(&self, name: &str) -> bool {
+        self.files.path(name).exists()
+    }
+
     /// Returns every file and folder of the solution on disk, sorted, so that a test can see that nothing changed.
     pub(crate) fn everything_on_disk(&self) -> Vec<String> {
         let mut names = Vec::new();

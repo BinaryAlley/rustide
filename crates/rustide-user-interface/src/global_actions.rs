@@ -102,13 +102,20 @@ impl GlobalActions {
         drop_in_background(dropped, app);
     }
 
-    /// Lets every action find the file under its new name that `placed` has just renamed.
+    /// Lets every action find the file under its new name that `placed` has just renamed, or the files below the folder that it has.
     pub(crate) fn follow_rename(app: &mut App, placed: &PlacedRename) {
         let Some(actions) = Self::existing(app) else { return };
-        let (old_key, destination) = (placed.old_key(), placed.new_destination());
-        let files = actions.done.iter_mut().chain(&mut actions.undone).flat_map(|action| &mut action.files);
-        for file in files.filter(|file| *file.key() == old_key) {
-            file.follow_rename(placed.names().new_path(), &destination);
+        let old_key = placed.old_key();
+        for action in actions.done.iter_mut().chain(&mut actions.undone) {
+            // The key of a folder is what those of everything below it begin with.
+            for file in action.files.iter_mut().filter(|file| file.key().starts_with(old_key.as_ref())) {
+                if let Some((path, destination)) = placed.place_after(file.path(), file.real_path()) {
+                    file.follow_rename(&path, &destination);
+                }
+            }
+            if let Some(rename) = &mut action.rename {
+                rename.follow_folder(placed);
+            }
         }
     }
 

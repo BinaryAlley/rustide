@@ -59,8 +59,8 @@ registered as not implemented and red (NOTDONE-001).
 | 9 | Rename projects | rename a project and the solution | 4, 8 |
 | 10 | Later | the requirements marked so, each with what it waits for | |
 
-In stages 1 to 3 a project file is never written. An operation that would need it (FILEOP-091) does not run, and the
-status bar says "This would change Sample.Library.csproj, which Rustide cannot do yet." (AGENTS.md rule 30).
+Of stage 4, renaming is built: the entries of the project files follow. Adding a file or a folder still does not write a
+project file. Such an operation (FILEOP-091) does not run, and the status bar says "This would change Sample.Library.csproj, which Rustide cannot do yet." (AGENTS.md rule 30).
 
 ## Requirements
 
@@ -214,8 +214,9 @@ operations must look and work the same.
 - **FILEOP-030** (stage 1) — **Add > New Folder** on a project or folder makes a folder named `NewFolder1`, with the
   lowest free number, selects it in the tree and starts editing its name as FILEOP-070 says (observed; the product's
   first name is `NewFolder`, without a number). Esc while editing keeps the folder with that first name (observed).
-  Until stage 3 brings the editing of names, the folder keeps it; a folder with another name can be made with
-  FILEOP-023.
+  A folder with another name can be made at once with FILEOP-023, and a command that gives the name edits nothing
+  afterwards. Nor does a folder that an agent made: a new name needs a permission that New Folder does not (decision,
+  2026-12-29).
 - **FILEOP-031** (stage 1) — **Empty folders.** An SDK-style project includes files, not folders, so an empty folder is
   in none of its patterns. Rustide shows empty folders on disk inside such a project, except where the project leaves
   everything out, such as in the build output, and writes nothing into the project file for them. A folder that holds
@@ -286,7 +287,8 @@ operations must look and work the same.
 
 - **FILEOP-070** (stage 3) — **In place.** Rename (F2; capture) turns the node's name into a text field in its row, as
   wide as the text with some room, up to the tree's edge, with the colors of THEMEDARK-283. The icon stays (observed).
-  It is the same text field as elsewhere, with its own undo (UNDOREDO-012).
+  It is the same text field as elsewhere, with its own undo (UNDOREDO-012). The name in the field begins where the name in
+  the row began, with the frame of the field around it (decision, 2026-12-29).
 - **FILEOP-071** (stage 3) — **Selected at first** is the name without the extension; for a name that begins with its
   only dot, such as `.gitignore`, and for folders, projects and solution folders, the whole text (observed for a file, a
   folder, a project and the solution). A project is edited as the tree shows it, without the extension of its file; the
@@ -324,9 +326,38 @@ operations must look and work the same.
 - **FILEOP-079** (stage 3) — **Nested files.** Files the project itself ties to a renamed one and whose names begin with
   its name follow: renaming `Form1.cs` renames `Form1.Designer.cs` and `Form1.resx` (decision). If one of the new names
   exists, nothing is renamed. Files nested only by a rule keep their names, and move in the tree if the rule no longer
-  fits.
+  fits. A name begins with that of the renamed file when the name of that file without its last extension stands there
+  with a dot behind it, whatever the letter case; the rest of the name stays (decision, 2026-12-29). When that part does
+  not change, as with another extension only, the nested files keep their names.
 - **FILEOP-080** (stage 3) — The renamed item stays selected and expanded and moves to its place in the order
-  (SETREE-029; observed).
+  (SETREE-029; observed). So does everything below a renamed folder: what is expanded there stays expanded, and a
+  selected node there stays selected (decision, 2026-12-29).
+- **FILEOP-082** (stage 3) — **What cannot be renamed yet** (decision, 2026-12-29). Nothing is renamed that
+  the solution file names or that a project imports, or that has something like that below it; the message is the one
+  above the requirements, with the solution file or the project file that would have to change. What project files name
+  follows as FILEOP-090 to FILEOP-097 say, by what these files have on the disk when the rename begins. The solution, solution folders, the files in these and projects say "Rustide cannot rename <name>
+  yet." until their stages. A linked file says "<name> is a link, which has no name of its own.", and so does a file or
+  folder that is a link on the disk. Anything else in the tree says "<name> cannot be renamed.". In the menus of the
+  solution, solution folders, the files in these and projects, Rename is a command of its own that is not implemented, so
+  the row is red and not dimmed (NOTDONE-001; decision, 2026-12-29).
+- **FILEOP-083** (stage 3) — **What must be still while a name changes** (decision, 2026-12-29). A document that is being
+  saved is waited for, and one that somebody wants to save meanwhile is saved under the new name afterwards. When a
+  document of a file concerned opens, closes or gets another name between the check and the change, nothing is renamed, or
+  the names are put back, and the message says which one it was. A build or a restore does not stand in the way: what it
+  has open counts as used by another program (FILEOP-181).
+- **FILEOP-084** (stage 3) — **The tree while a name is edited** (decision, 2026-12-29). The field stays with its text,
+  its caret and the keyboard when the tree changes, is searched, or is scrolled so far that the row is out of view;
+  typing brings the row back into view. When the item is not in the tree any more, because it is gone, a filter leaves it
+  out, the folder it is in is collapsed or the solution is closed, the field closes and the old name stays. When a
+  command begins to edit another name, the field closes too, and the old name stays; a new folder that is ready while a
+  name is edited is only selected. The keys and menus of the tree do nothing in the field.
+- **FILEOP-085** (stage 3) — **After the field** (decision, 2026-12-29). Enter and Esc give the keyboard to the tree. When
+  the new name is good, the field closes before the disk is changed; if that fails, the old name stays and the status bar
+  says why, without a new field.
+- **FILEOP-086** (stage 3) — **A name edited by an agent** (decision, 2026-12-29). An agent that begins, changes or
+  cancels the editing of a name takes the keyboard from nobody. While a person has a field open, an agent cannot begin to
+  edit another name. A text that an agent put into the field last never renames by a person leaving the field: the old
+  name stays, because the agent may not be allowed to rename. The person can still confirm it with Enter.
 - **FILEOP-081** (stage 10) — **Renaming the class with its file.** The product renames the class of the same name and
   all its uses when a file is renamed, and can ask before (capture: "Enable symbolic renaming when renaming files" is
   on, "Prompt for symbolic renaming when renaming files" is off; public documentation; observed: no question, open
@@ -358,7 +389,8 @@ operations must look and work the same.
 
 - **FILEOP-092** (stage 4) — **Entries in other places.** An entry inside a condition is changed where it is. If the
   entry lies in a file that the project imports, which other projects may use too, nothing happens, and the status bar
-  names that file: "Customer.cs is named in Directory.Build.props. Change it there first." (decision).
+  names that file: "Customer.cs is named in Directory.Build.props. Change it there first." (decision). For a folder
+  it is the name of the folder.
 - **FILEOP-093** (stage 4) — Paths are written the way the file does already, with `\` or `/`, and with `\` where there
   is no example (decision). In a `.slnx` file it is `/` where there is no example, as the SDK writes it (decision, 2026-12-26).
 - **FILEOP-094** (stage 4) — **The project file is open with unsaved edits.** Rustide asks before anything happens:
@@ -366,8 +398,16 @@ operations must look and work the same.
   and "Cancel", the default (decision). Without unsaved edits the open document follows as OUTSIDE-011 says; one that is
   edited while the file is written is asked about as in OUTSIDE-020. The same holds for the solution file when a project
   is added to it (decision, 2026-12-26). If the operation does not change the project file, nobody is asked.
+  A rename finds that out while it runs, so it counts as running while the question is open; Cancel ends it as stopped, and
+  whoever answers is behind it from then on (decision, 2026-12-29).
 - **FILEOP-095** (stage 4) — **The project file changed on disk** since it was read: OUTSIDE-076. If it is
-  write-protected, the operation does not run, and the status bar says why (decision).
+  write-protected, the operation does not run, and the status bar says why (decision). A rename is worked out again from
+  what is in the file then, up to three times, before it gives up (decision, 2026-12-29).
+- **FILEOP-097** (stage 4) — **Names that only MSBuild can tell** (decision). When an entry seems to name the item, but a
+  property is in its path, such as `$(Shared)\Customer.cs`, nothing happens, and the status bar says "Sample.Library.csproj
+  names Customer.cs by a property, so it has to be changed there by hand first." The same holds for a project file that is
+  no valid XML, with the reason. Patterns do not count, as FILEOP-091 says. A project that has the item by an entry
+  that Rustide does not find is refused with the same message (decision, 2026-12-29).
 - **FILEOP-096** (stage 10) — **Exclude From Project** (capture, SECTX-018 and SECTX-020) takes a file or folder out of
   the project and leaves it on disk; **Include In Project** brings it back (public documentation). In an SDK-style
   project the first writes an entry that takes the file out of the pattern's result. Both come with Show All Files
@@ -506,7 +546,9 @@ operations must look and work the same.
   log (decision). Reasons with a text of their own: used by another program, no permission, write-protected, gone
   already, a path too long for the system, no space left, the drive cannot be reached.
 - **FILEOP-181** (stage 2) — **Used by another program**: Rustide tries again for one second before it gives up, since
-  virus scanners and indexers let go quickly (decision). Rustide itself never keeps a file open (OUTSIDE-006).
+  virus scanners and indexers let go quickly (decision). Rustide itself never keeps a file open (OUTSIDE-006). Windows
+  does not tell a folder with something in use from one that the user may not rename. So Rustide tries again there too,
+  and then says that something in the folder is in use, or that the user has no permission for it (decision, 2026-12-29).
 - **FILEOP-182** (stage 2) — **The file has gone meanwhile**: deleting it counts as done, with its entry in the project
   file (decision). Anything else fails.
 - **FILEOP-183** (stage 2) — **Write-protected files** can be renamed and moved. Before deleting one, the question marks
@@ -564,6 +606,7 @@ operations must look and work the same.
   | `solution-explorer.add-new-folder` | `node`, `name` | as above | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 1 |
   | `solution-explorer.delete` | `node`, `nodes` | FILEOP-007 | Delete Files | 2 |
   | `solution-explorer.rename` | `node`, `name`; with `name` no field opens | FILEOP-007 | Rename and Move Files | 3 |
+  | `solution-explorer.rename-in-solution` | | the solution, a solution folder, a file in one or a project is selected | Rename and Move Files | 8 and 9 |
   | `solution-explorer.set-rename-text`, `solution-explorer.confirm-rename`, `solution-explorer.cancel-rename` | `text` for the first | a name is being edited | the second Rename and Move Files, the others harmless | 3 |
   | `solution-explorer.cut`, `solution-explorer.copy` | `node`, `nodes` | FILEOP-007 | harmless: nothing changes on disk | 5 |
   | `solution-explorer.paste` | `node` | FILEOP-122 | Rename and Move Files, whatever is on the clipboard | 5 |
@@ -618,7 +661,8 @@ operations must look and work the same.
   (decision, 2026-12-19).
 - **FILEOP-214** (stages 1, 3, 5 and 6) — **State** (AGENTS.md rule 61). `solution-explorer.new-item` holds the open
   dialog: folder, name, message, whether Add is enabled. `solution-explorer.tree` holds the name being edited with its
-  node, text and message (stage 3), and for each row whether it is cut (stage 5) and whether it is selected (stage 6);
+  node, text and message (stage 3; for an agent all three are null when the item lies outside of the folders it may use,
+  as in FILEOP-217), and for each row whether it is cut (stage 5) and whether it is selected (stage 6);
   `selectedRow` (LONGSTATE-022) is then the one the keyboard is at.
 - **FILEOP-215** (stage 2) — **The kinds of question** (QUESTION-050) and what their answers need from an agent; Cancel
   is in all of them and harmless:

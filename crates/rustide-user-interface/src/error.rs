@@ -6,7 +6,7 @@ use std::{
 };
 
 use rustide_commands::CommandError;
-use rustide_workspace::{DebugSessionError, FileEditsError, NewItemNameError};
+use rustide_workspace::{DebugSessionError, FailureReason, FileEditsError, NewItemNameError};
 
 use crate::{DockTarget, QuestionId, global_action_plan::name_of};
 
@@ -227,6 +227,12 @@ pub enum FileChangesError {
         /// Why, as the end of a sentence that begins with the name of the file.
         reason: String,
     },
+    /// A file has another text than the one that the change was worked out for, so that it has to be worked out again (FILEOP-095).
+    #[error("'{}' has changed meanwhile", name_of(.path))]
+    Outdated {
+        /// The file.
+        path: PathBuf,
+    },
     /// The file that belongs to the change cannot get its new name.
     #[error(transparent)]
     Rename(#[from] FileRenameError),
@@ -288,6 +294,12 @@ pub enum FileRenameError {
         /// What has the path.
         path: PathBuf,
     },
+    /// What has the path is no folder.
+    #[error("'{}' is not a folder", name_of(.path))]
+    NoFolder {
+        /// What has the path.
+        path: PathBuf,
+    },
     /// A document stands in the way: the one of the file cannot go along, or another one has the new name.
     #[error("'{}' {reason}", name_of(.path))]
     Document {
@@ -296,13 +308,13 @@ pub enum FileRenameError {
         /// Why, as the end of a sentence that begins with the name of the file.
         reason: &'static str,
     },
-    /// The operating system could not rename the file, such as because another program holds it.
+    /// The operating system could not rename the file or folder, such as because another program holds it.
     #[error("'{}' cannot be renamed: {reason}", name_of(.path))]
     Failed {
-        /// The file.
+        /// The file or folder.
         path: PathBuf,
-        /// Why, as the operating system reported it.
-        reason: String,
+        /// Why, in our words (FILEOP-180).
+        reason: FailureReason,
     },
 }
 
@@ -317,6 +329,7 @@ impl FileRenameError {
             | Self::Link { path }
             | Self::Missing { path }
             | Self::NoFile { path }
+            | Self::NoFolder { path }
             | Self::Document { path, .. }
             | Self::Failed { path, .. } => Some(path),
         }

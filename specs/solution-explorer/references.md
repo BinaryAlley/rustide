@@ -97,9 +97,12 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   or through another project, cannot be removed there: the command is disabled and says why (decision).
 - **REFS-022** (stage 1) — **Two projects of one name** (decision). The tree shows a reference by its name only. If two
   referenced projects have that name, Remove refuses and points to the dialog, whose table has the paths.
-- **REFS-023** (stage 1) — **Remove elsewhere** (decision). Until projects can be taken out of a solution
-  (stage 8 of [file-operations.md](file-operations.md)), Remove is implemented for references only; for a project or a
-  solution folder it is disabled.
+- **REFS-023** (stage 1) — **Remove elsewhere** (decision; revised 2026-12-29). On a **package** Remove and Del uninstall
+  it from the project at once, without a question, as the button of its NuGet window does: the command runs
+  `packages.uninstall`, which opens that window and shows there how it goes, and an agent needs the permissions that this
+  command names. While nothing is installed that uninstalls packages, Remove is disabled there. Until projects can be
+  taken out of a solution (stage 8 of [file-operations.md](file-operations.md)), it is disabled for a project and a
+  solution folder.
 
 ### One startup project
 

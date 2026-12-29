@@ -33,6 +33,8 @@ const REASONS: [(ErrorKind, FailureReason); 15] = [
 pub enum FailureReason {
     /// Another program uses the file.
     InUse,
+    /// A folder may not be changed: another program uses something in it, or the user may not do it. Windows does not tell these apart (FILEOP-181).
+    InUseOrNoPermission,
     /// The user may not do it.
     NoPermission,
     /// The disk can only be read.
@@ -63,6 +65,7 @@ impl fmt::Display for FailureReason {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::InUse => "another program is using it",
+            Self::InUseOrNoPermission => "something in it is in use, or you have no permission for it",
             Self::NoPermission => "you have no permission for it",
             Self::WriteProtected => "the disk is write-protected",
             Self::Gone => "its folder is gone",

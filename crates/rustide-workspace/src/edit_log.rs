@@ -114,13 +114,10 @@ impl EditLog {
         }
     }
 
-    /// Lets the edits of the document at `from` be those of the document at `to`, because its file was renamed with the document open.
+    /// Lets the edits of the document at `from`, or of every document below that folder, be those of the same documents at `to`, because the file or folder was
+    /// renamed with them open.
     pub fn follow_rename(&mut self, from: &Path, to: &Path) {
-        let document = self.documents.remove(from);
-        self.documents.remove(to);
-        if let Some(document) = document {
-            self.documents.insert(to, document);
-        }
+        self.documents.rename(from, to);
     }
 
     /// Forgets the edits of the document at `path`.

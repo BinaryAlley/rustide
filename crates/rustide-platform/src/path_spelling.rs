@@ -43,6 +43,17 @@ pub fn is_same_path(first: &Path, second: &Path) -> bool {
     first.components().all(|part| rest.next().is_some_and(|other| is_same_part(part, other))) && rest.next().is_none()
 }
 
+/// Returns the path that what is at `path` has once the file or folder at `old` is called `new`: `new` itself, or the same place below it. It is `None` when
+/// `path` is neither at nor below `old`. All of them are written plainly ([`plain_path`]), and compared as [`is_same_path`] does it.
+pub fn path_after_rename(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
+    let mut rest = path.components();
+    if !old.components().all(|part| rest.next().is_some_and(|other| is_same_part(part, other))) {
+        return None;
+    }
+    let below = rest.as_path();
+    Some(if below.as_os_str().is_empty() { new.to_path_buf() } else { new.join(below) })
+}
+
 /// Returns `path` written plainly, or `None` when `follows_links` holds, which says that `..` leads out of where the name before it leads, and a name comes
 /// before a `..`.
 fn plain_by_text(path: &Path, follows_links: bool) -> Option<PathBuf> {

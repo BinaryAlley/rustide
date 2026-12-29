@@ -142,3 +142,20 @@ fn remove_and_rename_when_called_should_say_whether_anything_changed() {
     assert_eq!(numbers(breakpoints.in_file(&path("Zoo.cs"))), expected(&[(2, 7)]));
     assert_eq!(numbers(breakpoints.in_file(&path("Cart.cs"))), []);
 }
+
+/// Covers FILEOP-078 and FILEOP-080: the breakpoints of every file below a renamed folder go along, and those beside it stay.
+#[test]
+fn rename_when_a_folder_is_renamed_should_take_the_breakpoints_below_it_along() {
+    // Arrange
+    let mut breakpoints = list(&[("data/Cart.cs", 5), ("data/deep/Till.cs", 7), ("database.cs", 9)]);
+
+    // Act
+    let is_renamed = breakpoints.rename(&path("data"), &path("kept"));
+
+    // Assert
+    assert!(is_renamed);
+    assert_eq!(numbers(breakpoints.in_file(&path("kept/Cart.cs"))), expected(&[(1, 5)]));
+    assert_eq!(numbers(breakpoints.in_file(&path("kept/deep/Till.cs"))), expected(&[(2, 7)]));
+    assert_eq!(numbers(breakpoints.in_file(&path("database.cs"))), expected(&[(3, 9)]));
+    assert_eq!(numbers(breakpoints.in_file(&path("data/Cart.cs"))), []);
+}

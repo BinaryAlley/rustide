@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use rustide_platform::is_same_path;
+use rustide_text::EncodingDetection;
 
 use crate::{
     TextFile, TextFileError,
@@ -12,13 +13,13 @@ use crate::{
 };
 
 /// The element whose children are entries.
-const ITEM_GROUP: &str = "ItemGroup";
+pub(crate) const ITEM_GROUP: &str = "ItemGroup";
 
 /// The attributes of an entry that name files.
-const NAMING_ATTRIBUTES: [&str; 4] = ["Include", "Exclude", "Update", "Remove"];
+pub(crate) const NAMING_ATTRIBUTES: [&str; 4] = ["Include", "Exclude", "Update", "Remove"];
 
 /// What ties the file of an entry to another file, as an attribute or an element in the entry (FILEOP-091).
-const TIE: &str = "DependentUpon";
+pub(crate) const TIE: &str = "DependentUpon";
 
 /// The entries of one project file, or of a file that projects import, that can be about a file with a certain name (FILEOP-091).
 ///
@@ -59,18 +60,7 @@ impl ProjectEntries {
     ///
     /// Returns why they are not known.
     pub(crate) fn read(path: &Path, name: &str) -> Result<Self, EntriesProblem> {
-        match TextFile::read(path) {
-            Ok(file) => Self::parse(&file.text, name),
-            Err(TextFileError::NotText { .. }) => Err(EntriesProblem::NotAProject),
-            Err(error) => {
-                let is_nothing = path.is_dir() || path.try_exists().is_ok_and(|is_there| !is_there);
-                if is_nothing {
-                    return Ok(Self::default());
-                }
-                tracing::warn!(%error, "a project file cannot be read, so it counts as naming a file");
-                Err(EntriesProblem::Unreadable)
-            }
-        }
+        read_text(path, EncodingDetection::default())?.map_or_else(|| Ok(Self::default()), |file| Self::parse(&file.text, name))
     }
 
     /// Reads the entries that can be about a file called `name` from `text`.
@@ -102,6 +92,27 @@ impl ProjectEntries {
                 starts.into_iter().flatten().any(|start| is_same_path(&resolve_path(start, written), path))
             }
         })
+    }
+}
+
+/// Reads the project file, or the file that projects import, at `path`, whose encoding is found as `detection` says. It is `None` when nothing is there. This
+/// reads the disk, so it belongs on a background thread.
+///
+/// # Errors
+///
+/// Returns why its text is not known.
+pub(crate) fn read_text(path: &Path, detection: EncodingDetection) -> Result<Option<TextFile>, EntriesProblem> {
+    match TextFile::read_as(path, detection) {
+        Ok(file) => Ok(Some(file)),
+        Err(TextFileError::NotText { .. }) => Err(EntriesProblem::NotAProject),
+        Err(error) => {
+            let is_nothing = path.is_dir() || path.try_exists().is_ok_and(|is_there| !is_there);
+            if is_nothing {
+                return Ok(None);
+            }
+            tracing::warn!(%error, "a project file cannot be read, so it counts as naming a file");
+            Err(EntriesProblem::Unreadable)
+        }
     }
 }
 

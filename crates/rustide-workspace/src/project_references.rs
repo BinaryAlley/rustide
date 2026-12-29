@@ -294,7 +294,7 @@ pub(crate) fn path_between(folder: &Path, path: &Path, separator: &str) -> Optio
 }
 
 /// Returns `path` as it stands in an attribute between quotes, with what MSBuild or XML would take for something else written by its number or name.
-fn in_attribute(path: &str) -> String {
+pub(crate) fn in_attribute(path: &str) -> String {
     let for_msbuild = [("%", "%25"), (";", "%3B"), ("$(", "%24("), ("@(", "%40("), ("*", "%2A"), ("?", "%3F")];
     let for_xml = [("&", "&amp;"), ("<", "&lt;"), ("\"", "&quot;")];
     for_msbuild.iter().chain(&for_xml).fold(path.to_owned(), |text, (special, written)| text.replace(special, written))

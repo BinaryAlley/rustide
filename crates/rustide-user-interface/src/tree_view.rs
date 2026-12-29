@@ -13,7 +13,7 @@ use rustide_commands::CommandId;
 use rustide_theme::{LogicalPixels, Theme, ThemeColor};
 
 use crate::{
-    ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeRow, TreeRowButton,
+    ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeNameField, TreeRow, TreeRowButton,
     context_menu_key::{is_context_menu_key, show_row_for_menu},
     icon, icon_of_size,
     list_scroll_bar::ListScrollBar,
@@ -151,6 +151,10 @@ struct RowMarks {
     colors: RowColors,
     /// The columns shown with their headings, when the tree shows rows in a list (GITCHANGES-081).
     columns: Option<TreeColumns>,
+    /// The field for the name of a row, while one is edited.
+    name_field: Option<TreeNameField>,
+    /// Whether the row with that field was drawn.
+    is_name_field_in_row: Rc<Cell<bool>>,
 }
 
 /// Whether the rows of a [`TreeView`] reserve the status glyph slot (SETREE-008, GITCHANGES-045).
@@ -226,6 +230,8 @@ pub struct TreeView {
     are_columns_shown: bool,
     /// Which heading is sorted, and whether its rows go up. `None` shows no arrow.
     sorting: Option<(&'static str, bool)>,
+    /// The field for the name of a row, while the owner has one edited (FILEOP-070).
+    name_field: Option<TreeNameField>,
 }
 
 impl EventEmitter<TreeViewEvent> for TreeView {}
@@ -265,6 +271,7 @@ impl TreeView {
             columns: None,
             are_columns_shown: false,
             sorting: None,
+            name_field: None,
         }
     }
 
@@ -418,6 +425,13 @@ impl TreeView {
     /// rows are shown.
     pub fn set_not_implemented_rows(&mut self, rows: BTreeSet<usize>, context: &mut Context<'_, Self>) {
         self.not_implemented = Rc::new(rows);
+        context.notify();
+    }
+
+    /// Shows `name_field` in the place of the name of its row, or every name again. It holds until this is called again, so an owner that shows other rows
+    /// says anew which row has the field (FILEOP-070, FILEOP-084).
+    pub fn set_name_field(&mut self, name_field: Option<TreeNameField>, context: &mut Context<'_, Self>) {
+        self.name_field = name_field;
         context.notify();
     }
 
@@ -614,6 +628,8 @@ impl Render for TreeView {
         let right_inset = px(if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 });
 
         let list = self.render_list(&marks, &theme, &entity);
+        let name_out_of_view =
+            self.name_field.as_ref().map(|name_field| name_field.render_out_of_view(Rc::clone(&marks.is_name_field_in_row), &theme, window, context));
         let in_step = self.scroll_bar.keep_in_step(&self.scroll.0.borrow().base_handle, scroll_bar.is_some(), context);
         let to_the_side = self.scrolls_to_the_side().then(|| self.side_scroll.track(needed_width, right_inset));
         let side_in_step =
@@ -630,6 +646,7 @@ impl Render for TreeView {
             .child(row_area)
             .children(to_the_side)
             .child(list_area)
+            .children(name_out_of_view)
             .child(in_step)
             .children(side_in_step)
             .children(scroll_bar);
@@ -672,6 +689,7 @@ impl TreeView {
         let side = self.scrolls_to_the_side().then(|| (Rc::clone(&self.widest_row), self.rows_beside_side_scroll_bar(&theme)));
         let mut list = uniform_list(list_id, row_count, move |range, list_window, app| {
             let beside = side.as_ref().map_or(0, |(_, count)| *count);
+            marks.is_name_field_in_row.set(marks.name_field.as_ref().is_some_and(|name_field| range.contains(&name_field.row)));
             let measured = range.start.saturating_sub(beside)..range.end.saturating_add(beside).min(row_count);
             let rows = build_rows(measured.clone(), app);
             let renderer = RowRenderer { entity: &entity, name: &name, marks: &marks, has_status_slot, theme: &theme, window: list_window, app };
@@ -732,6 +750,8 @@ impl TreeView {
             geometry: self.row_geometry(theme),
             colors: self.row_colors(theme),
             columns,
+            name_field: self.name_field.clone(),
+            is_name_field_in_row: Rc::default(),
         }
     }
 }
@@ -986,6 +1006,9 @@ impl RowRenderer<'_> {
 
     /// Returns the text of the row at `index`, with the space it may take and its not-implemented look when `is_implemented` is false.
     fn text_area(&self, index: usize, row: &TreeRow, is_implemented: bool) -> Div {
+        if let Some(name_field) = self.marks.name_field.as_ref().filter(|name_field| name_field.row == index) {
+            return name_field.render(self.name, self.theme, self.window, self.app);
+        }
         let colors = &self.theme.colors;
         let color = if is_implemented {
             if row.is_dimmed || row.is_struck_through { self.marks.colors.dim_text } else { self.marks.colors.text }

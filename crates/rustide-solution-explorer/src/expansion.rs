@@ -59,6 +59,24 @@ impl Expansion {
         }
     }
 
+    /// Lets everything at and below the node `old` be expanded or not at and below `new` too, as it gets that key once a later snapshot has its new name, and
+    /// returns the keys there that changed. What was known below `new` before is forgotten.
+    pub(crate) fn follow_rename(&mut self, old: &NodeKey, new: &NodeKey) -> Vec<NodeKey> {
+        let (Self::Only(keys) | Self::AllBut(keys)) = self;
+        let mut changed: Vec<NodeKey> = keys.iter().filter(|key| key.after_rename(new, new).is_some()).cloned().collect();
+        let followed: Vec<NodeKey> = keys.iter().filter_map(|key| key.after_rename(old, new)).collect();
+        if changed.is_empty() && followed.is_empty() {
+            return changed;
+        }
+        let keys = Arc::make_mut(keys);
+        for key in &changed {
+            keys.remove(key);
+        }
+        keys.extend(followed.iter().cloned());
+        changed.extend(followed);
+        changed
+    }
+
     /// Returns the keys of the nodes that may be expanded in only one of `self` and `earlier`, the expansion this one was made from, or `None` when everything
     /// was collapsed in between.
     pub(crate) fn changes_since(&self, earlier: &Self) -> Option<Vec<NodeKey>> {

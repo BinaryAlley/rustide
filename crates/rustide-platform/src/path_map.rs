@@ -1,8 +1,13 @@
 //! The [`PathMap`] type.
 
-use std::{collections::HashMap, mem, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    mem,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use crate::{is_same_path, path_destination::part_key};
+use crate::{is_same_path, path_after_rename, path_destination::part_key};
 
 /// Values by paths that are written plainly ([`crate::plain_path`]), in which another spelling of a path counts as that path ([`is_same_path`]). It finds one
 /// among many without comparing it with each, and never looks at the disk.
@@ -81,6 +86,20 @@ impl<Value> PathMap<Value> {
         }
         self.count -= 1;
         Some(value)
+    }
+
+    /// Moves the values of `old` and of every path below it to where these are once `old` is called `new`, in place of what was known there
+    /// ([`path_after_rename`]). It takes a look at every path.
+    pub fn rename(&mut self, old: &Path, new: &Path) {
+        let mut moved = Vec::new();
+        let paths: Vec<(PathBuf, PathBuf)> = self.paths().filter_map(|path| Some((path.to_path_buf(), path_after_rename(path, old, new)?))).collect();
+        for (path, renamed) in paths {
+            moved.extend(self.remove(&path).map(|value| (renamed, value)));
+        }
+        self.retain(|path, _| path_after_rename(path, new, new).is_none());
+        for (path, value) in moved {
+            self.insert(&path, value);
+        }
     }
 
     /// Keeps only the values for which `should_keep` holds, which gets each path as it was written first.

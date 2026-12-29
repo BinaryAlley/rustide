@@ -89,3 +89,39 @@ fn file_key_when_paths_name_different_files_should_differ() {
         assert_eq!(keys.iter().position(|other| other == key), Some(index), "{key:?}");
     }
 }
+
+/// Covers FILEOP-080 and FILEOP-083: while a folder is renamed, everything below it is held, for an editor and for a save too, and nothing beside it.
+#[test]
+fn try_hold_with_renames_when_a_folder_is_renamed_should_hold_what_is_below_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let files = FilesInChange::default();
+    let can_hold = |name: &str| matches!(files.try_hold([real(name).as_path()]), Ok(_hold));
+    let is_renamed = |name: &str| files.rename_end(&PathDestination::by_name(Path::new(name))).is_some();
+
+    // Act
+    let hold = files.try_hold_with_renames(Vec::new(), vec![file_key(&real("one"))]).expect("nobody holds anything");
+
+    // Assert
+    assert_eq!(["one", "one/a.txt", "one/deep/b.txt", "one.txt", "two/one"].map(can_hold), [false, false, false, true, true]);
+    assert_eq!(["one/deep/b.txt", "one.txt"].map(is_renamed), [true, false]);
+    assert_eq!(["one/deep/b.txt", "one.txt"].map(|name| is_settled(&context, &files, name)), [false, true]);
+    drop(hold);
+    assert_eq!((can_hold("one/a.txt"), is_renamed("one/a.txt")), (true, false));
+}
+
+/// Covers FILEOP-004 and FILEOP-083: a folder is not renamed while something below it is held, and what is only held, not renamed, keeps nothing below it.
+#[test]
+fn try_hold_with_renames_when_something_below_is_held_should_refuse() {
+    // Arrange
+    let files = FilesInChange::default();
+    let hold = files.try_hold([real("one/deep/b.txt").as_path()]).expect("nobody holds a file");
+    let is_free = |name: &str| files.try_hold_with_renames(Vec::new(), vec![file_key(&real(name))]).is_ok();
+
+    // Act
+    let while_held = ["one", "one/deep", "one/other", "on"].map(is_free);
+    drop(hold);
+
+    // Assert
+    assert_eq!((while_held, is_free("one")), ([false, false, true, true], true));
+}

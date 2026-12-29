@@ -47,6 +47,7 @@ mod entries_by_file;
 mod entry_order;
 mod entry_place;
 mod entry_project;
+mod entry_rename;
 mod entry_sources;
 mod error;
 mod error_list;
@@ -156,6 +157,7 @@ mod project_configurations;
 mod project_contents;
 mod project_creation_record;
 mod project_entries;
+mod project_file_change;
 mod project_index;
 mod project_items;
 mod project_kind;
@@ -179,6 +181,7 @@ mod remembered_list;
 mod remembered_package_choices;
 mod remembered_tabs;
 mod remembered_watches;
+mod rename_plan;
 mod replaced_calls;
 mod repository_finder;
 mod run_destination;
@@ -267,14 +270,15 @@ pub use earlier_entries::EarlierEntries;
 pub use edit_log::EditLog;
 pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
+pub use entry_rename::EntryRename;
 pub use entry_sources::EntrySources;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
-    AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError,
+    AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, EntryRenameError, FileEditsError, FileOperationError, HostMessageError,
     LaunchProfilesError, LaunchSettingsError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, NugetFilesError,
     PackageReferencesError, ProjectAdditionError, ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError,
-    RecoveryError, RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError,
-    WindowLayoutFileError, WorkspaceError,
+    RecoveryError, RememberedConfigurationsFileError, RenamePlanError, SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError,
+    SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -328,7 +332,7 @@ pub use name_changes::NameChanges;
 pub use name_renames::{ConfigurationRenames, NameRenames};
 pub use navigation_history::NavigationHistory;
 pub use navigation_place::NavigationPlace;
-pub use new_item::{NewItem, check_item_name};
+pub use new_item::{NewItem, check_item_name, item_name_of};
 pub use node_id::NodeId;
 pub use node_key::NodeKey;
 pub use node_kind::{DependencyGroupKind, NodeKind};
@@ -359,6 +363,7 @@ pub use project_choices_file::ProjectChoicesFile;
 pub use project_configurations::ProjectConfigurations;
 pub use project_contents::ProjectContents;
 pub use project_creation_record::{ProjectCreationProgress, ProjectCreationRecord};
+pub use project_file_change::ProjectFileChange;
 pub use project_index::ProjectIndex;
 pub use project_items::ProjectItems;
 pub use project_kind::ProjectKind;
@@ -378,6 +383,7 @@ pub use remembered_documents::RememberedDocuments;
 pub use remembered_package_choices::RememberedPackageChoices;
 pub use remembered_tabs::{RememberedTab, RememberedTabs};
 pub use remembered_watches::{LONGEST_WATCH, MOST_WATCHES, RememberedWatches};
+pub use rename_plan::RenamePlan;
 pub use repository_finder::RepositoryFinder;
 pub use run_destination::RunDestination;
 pub use search_query::SearchQuery;

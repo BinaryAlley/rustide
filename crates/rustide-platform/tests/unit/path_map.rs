@@ -142,3 +142,37 @@ fn retain_when_called_should_keep_what_is_wanted_and_let_values_change() {
     let values = ["/work/Order.cs", "/other/Order.cs", "/work/Basket.cs"].map(|path| map.get(Path::new(path)).copied());
     assert_eq!((values, map.len()), ([Some(10), None, Some(30)], 2));
 }
+
+/// Covers FILEOP-078: what is known of the files below a folder goes along with it, and takes the place of what was known there.
+#[test]
+fn rename_when_a_folder_has_files_should_move_all_of_them_and_no_other() {
+    // Arrange
+    let mut map = PathMap::default();
+    for (path, value) in [("/work/Models/Order.cs", 1), ("/work/Models/Deep/Basket.cs", 2), ("/work/ModelsOld.cs", 3), ("/work/Entities/Order.cs", 4)] {
+        map.insert(Path::new(path), value);
+    }
+
+    // Act
+    map.rename(Path::new("/work/Models"), Path::new("/work/Entities"));
+
+    // Assert
+    let mut entries: Vec<(&Path, &i32)> = map.entries().collect();
+    entries.sort_unstable();
+    let expected = [("/work/Entities/Deep/Basket.cs", 2), ("/work/Entities/Order.cs", 1), ("/work/ModelsOld.cs", 3)];
+    assert_eq!(entries, expected.each_ref().map(|(path, value)| (Path::new(path), value)));
+    assert_eq!(map.len(), 3);
+}
+
+/// Covers FILEOP-076: a value stays when only the letter case of its path changes.
+#[test]
+fn rename_when_only_the_letter_case_changes_should_keep_the_value() {
+    // Arrange
+    let mut map = PathMap::default();
+    map.insert(Path::new("/work/order.cs"), 1);
+
+    // Act
+    map.rename(Path::new("/work/order.cs"), Path::new("/work/Order.cs"));
+
+    // Assert
+    assert_eq!(map.entries().collect::<Vec<_>>(), [(Path::new("/work/Order.cs"), &1)]);
+}

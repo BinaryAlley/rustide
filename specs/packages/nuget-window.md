@@ -189,6 +189,10 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   The buttons of the window give `packages.install` and `packages.update` the arguments `package` and `version`, and `packages.uninstall` the
   argument `package`.
 
+- **NUGET-092** (stage 1) — **Uninstalling before the packages are known** (decision, 2026-12-29). `packages.uninstall` with a named package in a window
+  that has just opened, and does not know yet which packages are installed, waits until it does. When it cannot be done then, the status bar says why. When
+  the window is closed meanwhile, nothing is uninstalled. Remove in the Solution Explorer relies on this (REFS-023).
+
 - **NUGET-072** (stage 1) — **What an agent without Ask Package Sources gets** (decision, 2026-12-29): the project, the page, the sources and all installed
   packages, whatever a person has searched for. Of the selected package it gets the name and what this computer knows, if it is installed and was selected on
   Installed. Everything else is replaced by the sentence that names the permission. Its commands ask only this computer. When a person goes on in the

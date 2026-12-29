@@ -221,6 +221,11 @@ impl ActionRename {
         self.is_left |= is_same_path(self.next(direction).names().old_path(), path);
     }
 
+    /// Lets the rename find its file again after `folder` has renamed a folder above it.
+    pub(crate) fn follow_folder(&mut self, folder: &PlacedRename) {
+        self.placed.follow_folder(folder);
+    }
+
     /// Returns the rename that goes with the action in `direction`, whatever has happened since.
     fn next(&self, direction: UndoDirection) -> PlacedRename {
         match direction {

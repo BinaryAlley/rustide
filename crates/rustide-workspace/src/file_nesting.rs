@@ -67,7 +67,7 @@ fn is_in_cycle(parents: &[Option<usize>], index: usize) -> bool {
 }
 
 /// Returns the last segment of a path written with either kind of slash.
-fn file_name_of(path: &str) -> &str {
+pub(crate) fn file_name_of(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 

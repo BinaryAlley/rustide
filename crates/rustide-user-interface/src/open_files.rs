@@ -67,6 +67,13 @@ impl OpenFiles {
         self.by_file.get(key).and_then(|place| self.documents.get(*place))
     }
 
+    /// Returns the documents of the files below the folder with the key `folder`, in tab order.
+    pub(crate) fn below<'own>(&'own self, folder: &FileKey) -> impl Iterator<Item = &'own DocumentEntry> {
+        let mut places: Vec<usize> = self.by_file.iter().filter(|(key, _)| key.starts_with(folder.as_ref())).map(|(_, place)| *place).collect();
+        places.sort_unstable();
+        places.into_iter().filter_map(|place| self.documents.get(place))
+    }
+
     /// Returns where the paths of the documents lead, without links.
     pub fn real_paths(&self) -> &[PathBuf] {
         &self.real_paths

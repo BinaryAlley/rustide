@@ -12,6 +12,12 @@ pub struct ChangedFiles {
     present: Vec<NamedFile>,
     /// The files that are gone, sorted.
     gone: Vec<NamedFile>,
+    /// Folders without files that are there.
+    present_folders: Vec<PathBuf>,
+    /// Folders that are gone.
+    gone_folders: Vec<PathBuf>,
+    /// What is there under another name than before, each with the path that it had and the one that it has.
+    renames: Vec<(PathBuf, PathBuf)>,
 }
 
 impl ChangedFiles {
@@ -29,9 +35,28 @@ impl ChangedFiles {
         Self::new(present, gone)
     }
 
+    /// Looks on the disk which of the folders at `paths`, all absolute, are there too. A project shows a folder by itself only when it has no files, so only
+    /// such folders are to be named. This belongs on a background thread too.
+    #[must_use]
+    pub fn with_folders_on_disk<'paths>(mut self, paths: impl IntoIterator<Item = &'paths Path>) -> Self {
+        for path in paths {
+            let list = if path.is_dir() { &mut self.present_folders } else { &mut self.gone_folders };
+            list.push(path.to_path_buf());
+        }
+        self
+    }
+
+    /// Adds the files and folders among `renames` that are there under their second path, which had the first one before. An entry of a project that names one
+    /// has been changed with it, so that the project keeps the item (FILEOP-091). This asks the disk, so it belongs on a background thread too.
+    #[must_use]
+    pub fn with_renames_on_disk<'renames>(mut self, renames: impl IntoIterator<Item = &'renames (PathBuf, PathBuf)>) -> Self {
+        self.renames.extend(renames.into_iter().filter(|(_, new)| new.exists()).cloned());
+        self
+    }
+
     /// Creates the value for files of which it is known that those at `present` are there and those at `gone` are not.
     pub(crate) fn new(present: impl IntoIterator<Item = PathBuf>, gone: impl IntoIterator<Item = PathBuf>) -> Self {
-        Self { present: NamedFile::sorted(present), gone: NamedFile::sorted(gone) }
+        Self { present: NamedFile::sorted(present), gone: NamedFile::sorted(gone), present_folders: Vec::new(), gone_folders: Vec::new(), renames: Vec::new() }
     }
 
     /// Returns the paths of all the files, whether they are there or gone.
@@ -47,6 +72,21 @@ impl ChangedFiles {
     /// Returns the files that are gone, sorted.
     pub(crate) fn gone(&self) -> &[NamedFile] {
         &self.gone
+    }
+
+    /// Returns the folders without files that are there.
+    pub(crate) fn present_folders(&self) -> &[PathBuf] {
+        &self.present_folders
+    }
+
+    /// Returns the folders that are gone.
+    pub(crate) fn gone_folders(&self) -> &[PathBuf] {
+        &self.gone_folders
+    }
+
+    /// Returns what is there under another name than before, each with the path that it had and the one that it has.
+    pub(crate) fn renames(&self) -> &[(PathBuf, PathBuf)] {
+        &self.renames
     }
 }
 

@@ -5415,6 +5415,7 @@ name = "rustide-solution-explorer"
 version = "0.0.0"
 dependencies = [
  "async-channel",
+ "futures-channel",
  "gpui",
  "proptest",
  "rustide-commands",

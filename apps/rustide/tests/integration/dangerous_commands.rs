@@ -766,6 +766,7 @@ const HARMLESS: &[&str] = &[
     "solution-explorer.back",
     "solution-explorer.cancel-new-item",
     "solution-explorer.cancel-references",
+    "solution-explorer.cancel-rename",
     "solution-explorer.clear-search",
     "solution-explorer.close-file-nesting-list",
     "solution-explorer.close-search-options",
@@ -809,6 +810,7 @@ const HARMLESS: &[&str] = &[
     "solution-explorer.set-as-startup-project",
     "solution-explorer.set-new-item-name",
     "solution-explorer.set-reference-column-width",
+    "solution-explorer.set-rename-text",
     "solution-explorer.show-all-files",
     "solution-explorer.show-all-templates",
     "solution-explorer.show-in-test-explorer",
@@ -1232,6 +1234,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("solution-explorer.build", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.clean", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.clean-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.confirm-rename", &[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
     ("solution-explorer.debug-tests", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.delete", &[PermissionNeed::Always(&DELETE_FILES)]),
     ("solution-explorer.load-all-projects", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
@@ -1245,7 +1248,8 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("solution-explorer.rebuild-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.reload-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.reload-project-with-dependencies", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
-    ("solution-explorer.remove", &[PermissionNeed::Always(&DELETE_FILES)]),
+    ("solution-explorer.rename", &[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
+    ("solution-explorer.rename-in-solution", &[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
     ("solution-explorer.resolve-errors", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.run-tests", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.start-new-instance", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -1355,6 +1359,8 @@ const DEPENDS_ON_STATE: &[&str] = &[
     "debug.confirm-startup-page",
     // Only a reference that was unchecked goes, which needs Delete Files (REFS-051).
     "solution-explorer.confirm-references",
+    // What packages.uninstall needs for a package, and Delete Files for everything else (REFS-023).
+    "solution-explorer.remove",
     "window.answer-question",
 ];
 
@@ -1585,7 +1591,6 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("solution-explorer.open-with", "it can start another program"),
     ("solution-explorer.refresh", "SETOOL-006 does not say what it does; loading a project again runs what its files say, so it may need Open Solutions"),
     ("solution-explorer.remove-unused-references", "changes a project file"),
-    ("solution-explorer.rename", "renames files"),
     ("solution-explorer.save-as-solution-filter", "it can replace another file"),
     ("solution-explorer.sync-namespaces", "changes many files at once"),
     ("test.add-to-playlist", "TESTEXP-113 leaves it open until stage 4"),

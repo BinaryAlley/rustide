@@ -1,7 +1,7 @@
 //! The Solution Explorer's commands (SETOOL-002 to SETOOL-020, SECTX-006 and the menus of SECTX-010 to SECTX-044).
 
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind, PermissionNeed};
-use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RESTORE_PACKAGES, RUN_PROGRAMS};
+use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RENAME_AND_MOVE_FILES, RESTORE_PACKAGES, RUN_PROGRAMS};
 
 use crate::forwarded_commands::forwarded_commands;
 
@@ -99,8 +99,18 @@ pub(crate) const SEARCH_REFERENCES: CommandId = CommandId::new("solution-explore
 pub(crate) const CONFIRM_REFERENCES: CommandId = CommandId::new("solution-explorer.confirm-references");
 /// Cancel in the dialog for references, Esc and closing its window (REFS-006).
 pub(crate) const CANCEL_REFERENCES: CommandId = CommandId::new("solution-explorer.cancel-references");
-/// Del and Remove on a reference to a project (REFS-020). Nothing else can be removed so far (REFS-023).
+/// Del and Remove on a reference to a project (REFS-020) and on a package. Nothing else can be removed so far (REFS-023).
 pub(crate) const REMOVE: CommandId = CommandId::new("solution-explorer.remove");
+/// Context menus and F2: gives a file or folder another name (FILEOP-070, FILEOP-210).
+pub(crate) const RENAME: CommandId = CommandId::new("solution-explorer.rename");
+/// Context menus and F2 on what the solution file names: the solution, its folders and their files, and projects (FILEOP-082).
+pub(crate) const RENAME_IN_SOLUTION: CommandId = CommandId::new("solution-explorer.rename-in-solution");
+/// The field for the name of a file or folder: what was typed in it (FILEOP-210).
+pub(crate) const SET_RENAME_TEXT: CommandId = CommandId::new("solution-explorer.set-rename-text");
+/// Enter in that field, and leaving it (FILEOP-072).
+pub(crate) const CONFIRM_RENAME: CommandId = CommandId::new("solution-explorer.confirm-rename");
+/// Esc in that field (FILEOP-072).
+pub(crate) const CANCEL_RENAME: CommandId = CommandId::new("solution-explorer.cancel-rename");
 /// Context menus: Delete.
 pub(crate) const DELETE: CommandId = CommandId::new("solution-explorer.delete");
 
@@ -182,6 +192,30 @@ const ADD_NEW_FOLDER_PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
+/// The input of the command that renames.
+const RENAME_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "node",
+        description: "The key of the file or folder, as the state solution-explorer.tree lists it; the selected node when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "name",
+        description: "The new name, with the extension of a file. Files that nest under the file and begin with its name follow. When left out, the name is edited in the tree.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The input of the command that types in the field for a name.
+const RENAME_TEXT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "text",
+    description: "The text for the field, in place of what is there: the new name, with the extension of a file.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// The input of the command that types in the dialog for a new item.
 const NEW_ITEM_NAME_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "name",
@@ -256,7 +290,7 @@ const FILE_NESTING_SET_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 
 /// The commands whose shortcuts act on the selected node, so they work only while the Solution Explorer's tree holds the
 /// focus. The others' shortcuts work everywhere.
-const FOCUSED_SHORTCUTS: [&str; 10] = [
+const FOCUSED_SHORTCUTS: [&str; 11] = [
     "solution-explorer.navigate-to-project",
     "solution-explorer.collapse-all-descendants",
     "solution-explorer.cut",
@@ -265,6 +299,7 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
     "solution-explorer.remove",
     "solution-explorer.delete",
     "solution-explorer.rename",
+    "solution-explorer.rename-in-solution",
     "solution-explorer.properties",
     "solution-explorer.open",
 ];
@@ -288,7 +323,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
     ("solution-explorer.project-build-order", "Project Build Order...", None, None),
     ("solution-explorer.sync-namespaces", "Sync Namespaces", None, None),
     ("solution-explorer.paste", "Paste", Some("Ctrl+V"), Some("paste")),
-    ("solution-explorer.rename", "Rename", Some("F2"), Some("rename")),
     ("solution-explorer.open-folder-in-file-explorer", "Open Folder in File Explorer", None, Some("go-to")),
     ("solution-explorer.open-in-terminal", "Open in Terminal", None, Some("terminal")),
     ("solution-explorer.save-as-solution-filter", "Save As Solution Filter", None, None),
@@ -300,6 +334,7 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
     ("solution-explorer.cut", "Cut", Some("Ctrl+X"), Some("cut")),
     ("solution-explorer.copy", "Copy", Some("Ctrl+C"), Some("copy")),
     ("solution-explorer.delete", "Delete", Some("Del"), Some("remove")),
+    ("solution-explorer.rename-in-solution", "Rename", Some("F2"), Some("rename")),
     ("solution-explorer.reload-project", "Reload Project", None, None),
     ("solution-explorer.unload-project", "Unload Project", None, None),
     ("solution-explorer.hide-folder", "Hide Folder", None, None),
@@ -334,12 +369,18 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
 ];
 
 /// The commands whose rows have a shorter label in the Add submenu, where "Add" stands before them already: identifier and the label everywhere else
-/// (FILEOP-200).
-const LONG_LABELS: [(&str, &str); 2] =
-    [("solution-explorer.add-shared-project-reference", "Add Shared Project Reference..."), ("solution-explorer.add-com-reference", "Add COM Reference...")];
+/// (FILEOP-200), or stand in the menu of what they are for: Rename is a command of its own for files and folders (FILEOP-082).
+const LONG_LABELS: [(&str, &str); 3] = [
+    ("solution-explorer.add-shared-project-reference", "Add Shared Project Reference..."),
+    ("solution-explorer.add-com-reference", "Add COM Reference..."),
+    ("solution-explorer.rename-in-solution", "Rename Solution or Project"),
+];
 
 /// What agents need for OK in the dialog for references (REFS-051).
 const CONFIRM_NEEDS: &str = "It needs Delete Files when a reference was unchecked, and nothing otherwise.";
+
+/// What agents need for Remove (REFS-023, REFS-051).
+const REMOVE_NEEDS: &str = "It needs what packages.uninstall needs for a package, and Delete Files for everything else.";
 
 /// The identifier returned for a suffix that names no command; tests check that every menu resolves.
 const UNKNOWN: CommandId = CommandId::new("solution-explorer.unknown");
@@ -374,6 +415,10 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         CONFIRM_REFERENCES,
         CANCEL_REFERENCES,
         REMOVE,
+        RENAME,
+        SET_RENAME_TEXT,
+        CONFIRM_RENAME,
+        CANCEL_RENAME,
         ADD_NEW_PROJECT,
         ADD_EXISTING_PROJECT,
         PROPERTIES,
@@ -434,6 +479,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(CANCEL_NEW_ITEM, "Cancel New Item"),
         Command::new(STOP_FILE_OPERATION, "Stop File Operation").with_parameters(STOP_FILE_OPERATION_PARAMETERS),
     ];
+    commands.extend(renaming_commands());
     commands.extend(project_commands());
     commands.extend(reference_commands());
     commands.extend(forwarded_commands());
@@ -454,6 +500,17 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         .into_iter()
         .map(|command| if FOCUSED_SHORTCUTS.contains(&command.id.as_str()) { command.with_shortcut_context(TREE_CONTEXT) } else { command })
         .collect()
+}
+
+/// Returns the commands that rename a file or folder, at once or through the field in the tree (FILEOP-210).
+fn renaming_commands() -> [Command; 4] {
+    let renames = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]);
+    [
+        Command::new(RENAME, "Rename").with_shortcut("F2").with_icon("rename").with_parameters(RENAME_PARAMETERS).with_agent_access(renames),
+        Command::new(SET_RENAME_TEXT, "Set New Name").with_parameters(RENAME_TEXT_PARAMETERS),
+        Command::new(CONFIRM_RENAME, "Confirm Rename").with_agent_access(renames),
+        Command::new(CANCEL_RENAME, "Cancel Rename"),
+    ]
 }
 
 /// Returns the commands that add a project to the solution (NEWPROJ-002, NEWPROJ-050).
@@ -486,7 +543,7 @@ fn reference_commands() -> [Command; 7] {
             .with_shortcut("Del")
             .with_icon("remove")
             .with_parameters(OPTIONAL_NODE_PARAMETERS)
-            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)])),
+            .with_agent_access(AgentAccess::DependsOnState { explanation: REMOVE_NEEDS }),
     ]
 }
 
@@ -528,6 +585,7 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.view-in-browser" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
         "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
+        "solution-explorer.rename-in-solution" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
         "solution-explorer.paste" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
         "solution-explorer.reload-project"
         | "solution-explorer.reload-project-with-dependencies"
@@ -556,7 +614,6 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.open-folder-in-file-explorer"
         | "solution-explorer.open-with"
         | "solution-explorer.remove-unused-references"
-        | "solution-explorer.rename"
         | "solution-explorer.save-as-solution-filter"
         | "solution-explorer.sync-namespaces" => AgentAccess::UNDECIDED,
         _ => AgentAccess::Harmless,

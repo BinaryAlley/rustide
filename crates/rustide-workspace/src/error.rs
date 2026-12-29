@@ -1097,6 +1097,61 @@ pub enum NugetFilesError {
     #[error("The mapping does not have this pattern.")]
     UnknownPattern,
 }
+
+/// Why the entries of a project file cannot follow a file or folder that gets another name (FILEOP-097). The texts are the ones the user sees.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EntryRenameError {
+    /// The text is not that of a project file.
+    #[error("{} cannot be read as a project file: {reason}.", name_of(path))]
+    NotAProject {
+        /// The project file.
+        path: PathBuf,
+        /// What is wrong with its text.
+        reason: String,
+    },
+    /// The file may name the file or folder in a way that only MSBuild can tell.
+    #[error("{} names {item} by a property, so it has to be changed there by hand first.", name_of(path))]
+    Unclear {
+        /// The project file.
+        path: PathBuf,
+        /// The name of the file or folder.
+        item: String,
+    },
+}
+
+/// Why a file or folder cannot get another name (FILEOP-082, FILEOP-092, FILEOP-097). The texts are the ones the user sees.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RenamePlanError {
+    /// The solution file names it or something below it, or a project imports that, and would have to follow.
+    #[error("This would change {}, which Rustide cannot do yet.", name_of(path))]
+    WouldChange {
+        /// That file: the solution file or a project file.
+        path: PathBuf,
+    },
+    /// An entry in a file that a project imports names it, which other projects may use too.
+    #[error("{item} is named in {}. Change it there first.", name_of(path))]
+    NamedInImport {
+        /// The name of the file or folder.
+        item: String,
+        /// The imported file.
+        path: PathBuf,
+    },
+    /// The entries of a project file cannot follow.
+    #[error(transparent)]
+    Entry(#[from] EntryRenameError),
+}
+
+impl RenamePlanError {
+    /// Returns the file that the message names beside the item, which an agent may read only when it may use the file.
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::WouldChange { path }
+            | Self::NamedInImport { path, .. }
+            | Self::Entry(EntryRenameError::NotAProject { path, .. } | EntryRenameError::Unclear { path, .. }) => path,
+        }
+    }
+}
+
 /// Why the references to packages in a project file could not be changed (NUGET-057). The texts are the ones the user sees.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PackageReferencesError {

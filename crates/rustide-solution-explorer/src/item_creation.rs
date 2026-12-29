@@ -61,6 +61,8 @@ pub(crate) struct ItemCreation {
     waiting: VecDeque<(NewItem, String)>,
     /// Whether a folder with a free number is still to be made.
     wants_first_free_folder: bool,
+    /// Whether nobody gave the folder that is made a name, so that it gets the first one that is free.
+    has_first_free_name: bool,
     /// How many of the waiting items were looked at. All of them are, before the first one is made.
     checked_count: usize,
     /// The folders that items were looked for in, and whether each is there, so that the disk is asked once about a folder that many items go into.
@@ -123,6 +125,7 @@ impl ItemCreation {
             root,
             waiting,
             wants_first_free_folder,
+            has_first_free_name: wants_first_free_folder,
             checked_count: 0,
             looked_in: HashMap::new(),
             detection: EncodingDetection::default(),
@@ -143,6 +146,11 @@ impl ItemCreation {
     /// Returns the folder the items are made in.
     pub(crate) fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Returns whether nobody gave the folder that is made a name (FILEOP-030).
+    pub(crate) const fn has_first_free_name(&self) -> bool {
+        self.has_first_free_name
     }
 
     /// Returns the items that are there now, in their order.
