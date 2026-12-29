@@ -76,6 +76,14 @@ impl SolutionFiles {
         self.files.get(*self.positions.get(path)?)
     }
 
+    /// Returns the file at `path` alone, whether or not it is one of the solution.
+    pub(crate) fn only(&self, path: &Path) -> Self {
+        let file = self.get(path).cloned().unwrap_or_else(|| Arc::new(named_file(path, &self.folder, None).1));
+        let mut positions = PathMap::default();
+        positions.insert(path, 0);
+        Self { files: vec![file], folder: self.folder.clone(), positions }
+    }
+
     /// Returns how the rows write `path`: from the folder of the solution on when it is below it.
     pub(crate) fn place_of(&self, path: &Path) -> String {
         path.strip_prefix(&self.folder).unwrap_or(path).display().to_string()

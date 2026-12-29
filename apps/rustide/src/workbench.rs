@@ -24,6 +24,7 @@ use rustide_error_list_window::register_error_list_window;
 use rustide_exception_settings_window::register_exception_settings_window;
 use rustide_find_in_files::{FindInFiles, register_find_windows};
 use rustide_git::{GitService, GitServiceOptions, register_git_changes_window, register_git_repository_window};
+use rustide_go_to_all::GoToAll;
 use rustide_immediate_window::register_immediate_window;
 use rustide_memory_profiler_window::{MemoryProfilerService, register_memory_profiler};
 use rustide_new_project::{ProjectCreationOptions, register_new_project, register_project_creation};
@@ -171,6 +172,7 @@ impl Workbench {
         let memory_profiler = register_memory_profiler(app, &solution, &documents, start_profiler)?;
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
+        GoToAll::create(app, &solution, &documents)?;
         register_find_windows(&find_in_files, &docking, app)?;
         register_quick_find(app, &documents)?;
         register_quick_find_options(app)?;

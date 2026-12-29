@@ -66,6 +66,7 @@ const READABLE: &[&str] = &[
     "git.repository",
     "git.stashes",
     "git.tags",
+    "go-to-all",
     "mcp.connections",
     "mcp.permissions",
     "new-project.additions",
