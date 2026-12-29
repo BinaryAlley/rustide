@@ -662,10 +662,11 @@ For the specs in [../debugger/](../debugger/running-and-stepping.md). Each is it
 
 ### Bookmarks
 
-For [../editor/bookmarks.md](../editor/bookmarks.md). Nothing was measured; all of it is a decision.
+For [../editor/bookmarks.md](../editor/bookmarks.md).
 
-- **THEMEDARK-810** — The mark of a bookmark in the scroll bar: #3F7DAA, the blue of its icon, darkened. The columns of the
-  Bookmarks window: Name 260 px, File 420 px and Line 60 px.
+- **THEMEDARK-810** — The mark of a bookmark in the scroll bar: #C0C4C0 (measured, 2026-12-29-18-16-45.png). The columns of
+  the Bookmarks window: Bookmark 260 px and File Location 420 px (decision), Line Number 82 px (measured,
+  2026-12-29-18-17-06.png).
 
 ### Code coverage
 
