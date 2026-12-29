@@ -219,8 +219,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   further, Home and End the first and the last. Headings of groups are passed over. Tab goes from the search box to the list, to the version and to the
   text below, and Shift+Tab back.
 - **NUGET-086** (stage 1) — **Which buttons a row has** follows what can be done (NUGET-036, NUGET-057): a top-level package can be removed, and updated when
-  there is an update; a transitive one, or one that is not installed, can be installed; one that the SDK brings, or whose versions are managed in
-  one place, has none, and a bold line says why. A package named by a range of versions can only be removed.
+  there is an update; a transitive one, or one that is not installed, can be installed; one that the SDK brings, or that only some frameworks
+  reference, has none, and a bold line says why. A package whose version is central, or that is named by a range of versions, has the same buttons as any other
+  (observed 2026-12-29).
 - **NUGET-087** (stage 1) — **The package to use instead** of a deprecated one is a link that shows Browse with a search for its name.
 - **NUGET-088** (stage 1) — **Downloads in short form** have at most three digits that count, cut off and not rounded: 999, 12.3K, 187M, 1.32B. The details
   show the whole number.
@@ -305,20 +306,36 @@ each field.
 - **NUGET-056** (stage 1) — **Cancelling** a change before the file is written changes nothing. During the restore it cancels
   the restore, and NUGET-055 holds.
 - **NUGET-057** (stage 1) — **Only the simple case is changed**: one `PackageReference` in the project file itself, with
-  one plain version, without a condition. Everything else is recognized before anything is written, is said in our own
+  one version or range of its own or a central one, without a condition. Everything else is recognized before anything is written, is said in our own
   words, and changes nothing:
 
   | Case | Known by | Stage 1 |
   |---|---|---|
-  | Central package versions | the notes of the restore: host, `centralVersions` | install, update and uninstall are refused |
-  | A range or a floating version, such as `[1.0,2.0)` or `1.*` | the notes: an upper bound, an excluded lower one or a floating part: host, `versionRange` | shown with its range; update is refused, uninstall works |
+  | Central package versions | evaluating the project: it names its central file | works, see below |
+  | A range or a floating version, such as `[1.0,2.0)` or `1.*` | the text: frontend | works: an update puts one plain version in place of the range (observed 2026-12-29), and the preview says so |
   | Several target frameworks | the notes: host | a reference without a condition is for all of them: works, and is tried out for each |
   | A package that only some of them reference | the notes: host, `someFrameworks` | update and uninstall are refused |
   | A condition on the reference, on its group or around it | the text: frontend | update and uninstall are refused |
-  | The version is a property, `VersionOverride` or an `Update` entry, or the package is referenced twice | the text: frontend | the same |
+  | The version is a property or an `Update` entry, or the package is referenced twice; `VersionOverride` without central versions | the text: frontend | the same |
   | The reference is in an imported file, such as `Directory.Build.props` | the project file does not name it: frontend | the same |
   | A package of the SDK (NUGET-036) | the notes: host, `fromSdk` | the same |
   | `packages.config` | the file, or no package references in the notes: `notSupported` | read-only |
+
+  **Central versions** (observed 2026-12-29; the cases that were not tried are decisions of 2026-12-30). The central file is the one that evaluating the
+  project names, usually `Directory.Packages.props` in a folder above it.
+
+  - **Update** changes the version in the central file and leaves the project file alone. It holds for every project that follows the file.
+  - **Install** adds a `PackageVersion` with the version to the central file, placed as NUGET-054 says, and a `PackageReference` without a version to the
+    project. If the central file names the package already, its version stays there, also when another one was chosen: only the reference is added, and the
+    preview and the message at the end say which version counts.
+  - **Uninstall** takes the reference out of the project and leaves the central version where it is.
+  - **`VersionOverride`**: a project that has its own version for the package gets the new one there, and nothing central changes.
+  - The entry in the central file has to be as simple as a reference: one, without a condition, whose version is no property. Otherwise update and install
+    are refused with the reason. A range there is replaced like one in a project.
+  - A central file with unsaved changes is not written (NUGET-090), and one outside of the solution's folder is refused to an agent like any other file there
+    (AGENTS.md rule 63).
+  - The central file is written before the project file. If the second cannot be written, or the restore fails, each file that was written gets its former text
+    back (NUGET-055).
 
 - **NUGET-058** (stage 1) — **One change at a time** in a solution. While a build or a restore runs, a change waits for its
   end, and a build that is started during a change waits as for a restore (RESTORE-020). Between the steps nothing else
@@ -399,6 +416,9 @@ each field.
   - **A package that only some frameworks reference, or in different versions**, is the obstacle `someFrameworks`, also for installing it. An obstacle is
     said before `alreadyInstalled`.
   - **A version in a request is one plain version.** A range or a floating one is `failed`, before anything is asked.
+  - **Central versions** (decision, 2026-12-30). An update is tried out with the new version also for the other projects that follow the central file, which the
+    request names in `centralProjectPaths`, as far as this project builds on them; otherwise their old version would stand against it. An installation of
+    a package that the central file names is tried out with the version there.
   - **The configuration files count as they are now**, not as they were at the last restore, because the restore afterwards reads them too.
   - **Trouble with a source** ends as `source` with its trouble, as for the other requests, not as `failed`.
   - **A project with a `packages.config`** is `notSupported`, whether it was restored or not.
@@ -425,7 +445,8 @@ each field.
   come as `buildOutputNotification`s, with the pace of `buildOutputTakenNotification`, as in a build. The paths of the project
   and of its notes come from the frontend, which knows them from evaluating. The version of the protocol is 30, which
   the messages about the properties of a project, the parameters of a call and the list of all declarations came with too;
-  `listPackageFilesRequest` came with version 33.
+  `listPackageFilesRequest` came with version 33. With version 35 evaluating a project says which central file it follows (`centralVersionsFile`),
+  `preparePackageChangeRequest` has `centralProjectPaths`, and central versions and ranges are no obstacles any more.
 - **NUGET-064** (stage 1) — **What is refused**, before anything is asked or downloaded: `notRestored`; `notSupported`, a project
   without package references; `obstacle`, with the package and the case of NUGET-057; `notInstalled`, to update or uninstall
   something that is not a top-level package; `alreadyInstalled`, to install one that is. A transitive package can be installed
@@ -485,8 +506,7 @@ Sizes are screen pixels at 100%, measured on captures.
 
 ## Edge cases
 
-- **Central package versions** (a `Directory.Packages.props` file): versions are changed there; what the window shows
-  was not observed (open question 1). Until then NUGET-057 holds.
+- **Central package versions** (a `Directory.Packages.props` file): versions are changed there, as NUGET-057 says.
 - **A project of the old format** with `packages.config`: shown read-only until a later stage (decision).
 - **The project is unloaded or the solution is closed**: the tab closes (inferred).
 - **Two windows change packages at the same time**: the second change waits until the first is done (decision).
@@ -516,8 +536,8 @@ Sizes are screen pixels at 100%, measured on captures.
    - **Uninstall** took the reference out of the project and left the central version where it was.
    - **How the files are written:** the central file was on the disk at once, the project file only after Save All
      (compare NUGET-032). The first change also took the empty lines out of the central file.
-   - *Differs from NUGET-057 and NUGET-086,* which refuse a change here and have a line that says why.
-   - Not tried: `VersionOverride`, and installing a package that the central file names already.
+   - *Taken over into NUGET-057 and NUGET-086,* which refused a change here until 2026-12-30.
+   - Not tried: `VersionOverride`, and installing a package that the central file names already. NUGET-057 decides both.
 2. The dialogs for the license and for the preview: the look of both. Our package asked for neither.
    **Observed 2026-12-29.** With both, the preview comes first and the license second. Both dialogs have a white title
    bar with a close cross, a body of #1F1F1F, buttons of 86 × 24 px (#3D3D3D, 6 px apart), and are in the middle of the
@@ -558,8 +578,7 @@ Sizes are screen pixels at 100%, measured on captures.
    - **The row has the blue arrow** when there is a newer version, inside the range (13.0.4) and outside it (4.4.2 for
      `3.*`), and Updates counts both.
    - **Update is possible** once another version is chosen. It wrote that one version, `13.0.3`, into the project file,
-     and the range was gone. *Differs from NUGET-057 and NUGET-086,* by which a package with a range can only be
-     removed.
+     and the range was gone. *Taken over into NUGET-057 and NUGET-086.*
    - **Consolidate,** empty until now (NUGET-016), listed the package that had two versions in use. All projects that
      name it themselves were ticked at first, the one that gets it through another package was not; "Installed:" says
      that there are several versions (2026-12-29-23-06-56.png).
