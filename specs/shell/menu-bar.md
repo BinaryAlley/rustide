@@ -409,31 +409,37 @@ Row 11 of the Edit menu. "Documented" means one of the pages named at the top; t
 
 - **MENUBAR-057** — **What is in it.** The history holds the texts that were copied or cut in Rustide, the newest first:
   in the editor, in text fields and in every tool window (documented for the editor; that the rest counts too is a
-  decision). What another program put on the clipboard is not in it (decision). A text that is copied again is there once,
-  as the newest (decision). An empty text is not recorded (decision). Every copy in Rustide goes through one function, which
+  decision). What another program put on the clipboard is not in it (observed 2026-12-29). A text that is copied again is
+  there twice (observed). An empty text is not recorded (decision). Every copy in Rustide goes through one function, which
   writes the clipboard and records, so none is forgotten.
-- **MENUBAR-058** — **It is small and does not last** (decision). It holds at most 20 texts and at most 8 MiB together;
-  the oldest go first. A text of more than 1 MiB is copied as ever and is not recorded. The history is only in memory: it
+- **MENUBAR-058** — **It is small and does not last.** It holds the nine newest texts (observed 2026-12-29), which have at
+  most 8 MiB together; the oldest go first (decision, as the rest). A text of more than 1 MiB is copied as ever and is not recorded. The history is only in memory: it
   is written to no file, and it is empty when Rustide starts.
 - **MENUBAR-059** — **Secrets** (decision). What is copied from a field whose text agents may not read, such as one for a
   password, goes to the clipboard and is never recorded. No log and no message shows a text of the history.
-- **MENUBAR-060** — **The list.** Show Clipboard History opens a list at the caret (documented), below its line, or above
-  it where only that has room. The newest text is selected. A row shows the text as one line, its white space drawn
-  together, and cut after 60 characters with an ellipsis; a text of white space only shows as "(white space)" (decision).
-  With an empty history nothing opens, and the status bar says that nothing was copied in Rustide yet (decision).
-- **MENUBAR-061** — **Going through it.** Pressing Ctrl+Shift+V again selects the next older text, and after the oldest the
-  newest again (documented that it goes through the texts; that nothing is pasted until one is chosen is a decision, since
-  the documentation of the list and that of the older way without a list differ). The arrow keys select as in every menu.
-- **MENUBAR-062** — **Choosing.** Enter or a click pastes the text and closes the list. It is pasted as Paste does it: in
-  place of the selection, at several carets, a whole line above the line of the caret and a box as a box (EDITOR-071,
-  EDITOR-101, EDITOR-144), as one step of Undo with the name "Paste", and formatted as pasted code is. It changes neither
-  the clipboard nor the order of the history (decision). Esc closes the list and changes nothing; a character typed closes
-  it and goes into the text; a click in the text closes it and puts the caret there (decision). Edits, another document or
-  the other pane coming to the front close it too.
+- **MENUBAR-060** — **The list** (observed 2026-12-29). Show Clipboard History opens a list at the caret, below its line, or
+  above it where only that has room (decision; the product lets it reach out of the window). A tab with the title
+  "Clipboard" stands on its upper left corner. The newest text is selected. A row has its number from 1 to 9, underlined,
+  a colon, and the text on one line: white space as raised dots, line breaks left out, and " ..." after 44 characters; a
+  text of line breaks only shows as "(white space)" (decision). The whole selected text stands in a box beside the list,
+  level with its row, at the right or, where only that has room, at the left: each line in its own, white space as raised
+  dots, at most 28 lines, and " ..." after 90 characters; "..." below them says that there are more (decision). Opening the
+  list never changes the clipboard, unlike the product, where looking at it replaces what another program put there
+  (decision). With an empty history nothing opens, and the status bar says that nothing was copied in Rustide yet
+  (decision). Sizes and colors: THEMEDARK-811.
+- **MENUBAR-061** — **Going through it** (observed 2026-12-29). Up and Down select the rows, and go on at the other end.
+  Pressing Ctrl+Shift+V again leaves the list as it is.
+- **MENUBAR-062** — **Choosing.** Enter, a click or the digit of a row pastes the text and closes the list (observed
+  2026-12-29). It is pasted as Paste does it: in place of the selection, at several carets, a whole line above the line of
+  the caret and a box as a box (EDITOR-071, EDITOR-101, EDITOR-144), as one step of Undo with the name "Paste", and
+  formatted as pasted code is. The text is on the clipboard then, and the history is turned round so that it begins with
+  it: the entries that were above it stand at the end, in their old order (observed). Esc closes the list and changes
+  nothing; a click in the text closes it and puts the caret there (observed). Any other character does nothing, also a
+  digit without a row (observed for a letter). Edits, another document or the other pane coming to the front close it too.
 - **MENUBAR-063** — **When it is enabled.** While a document that the text editor shows is in use, also with an empty
   history (captured: enabled while Paste is disabled). In a text field and in a tool window it is disabled, as is Duplicate
   (decision). In a text that cannot be changed, and in a document that is not on the screen, it says so and opens nothing.
-- **MENUBAR-064** — **Agents and headless.** `edit.show-clipboard-history` opens the list and goes through it,
+- **MENUBAR-064** — **Agents and headless.** `edit.show-clipboard-history` opens the list,
   `edit.paste-from-clipboard-history` pastes the text with the number `entry`, open list or not, and
   `edit.close-clipboard-history` closes the list. All three need Read the Clipboard, because the history can hold secrets
   (MCPOPTIONS-060). The state `edit.clipboard-history` lists the texts with their numbers, each cut after 2,000 characters
@@ -695,3 +701,5 @@ access key underlines inside a drop-down; the submenu of Find Results open.
       also when the list is closed by Esc and nothing was chosen. So the other program's text is lost by looking.
     - Not looked at: the row and the key while nothing was copied yet, and what is offered after the program was started
       again.
+    - *Settled 2026-12-29:* MENUBAR-057 to MENUBAR-062 follow this. Different on purpose: opening the list never changes the
+      clipboard, and the list opens above the line where it has no room below.
