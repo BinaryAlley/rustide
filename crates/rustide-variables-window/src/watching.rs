@@ -1,16 +1,16 @@
 //! When the watches are evaluated and what comes of it: one after the other, for the present moment, and never in the way of anything else (VARIABLES-087,
 //! VARIABLES-120, VARIABLES-125 to VARIABLES-129).
 
-use std::{rc::Rc, time::Duration};
+use std::{mem, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity};
 use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{DebuggedVariable, VariableSetId};
 use rustide_user_interface::{
     DockingService, EffectsRule, EvaluatedExpression, ExitWork, ExpressionEnd, ExpressionRequest, ExpressionService, PlainSyntax, ReadingsOutdated,
-    RegistrationError, SolutionState, register_exit_work,
+    RegistrationError, SolutionState, StatusMessage, register_exit_work,
 };
-use rustide_workspace::{MOST_WATCHES, RememberedWatches, SolutionStateFolder};
+use rustide_workspace::{RememberedWatches, SolutionStateFolder};
 
 use crate::{
     member_list::MemberOwner,
@@ -19,8 +19,9 @@ use crate::{
     variables_service::{ShownFrame, VariablesService},
     variables_view::VariablesView,
     watch::{AskedWatch, MomentChange, Watch, WatchNeed},
+    watch_holder::WatchHolder,
     watch_lists::{RunningWatch, WatchPlace, WatchServices, WatchedSolution},
-    watch_memory::WatchMemory,
+    watch_memory::{WatchMemory, leave_room},
     watch_number::{PerWatch, WatchNumber},
 };
 
@@ -55,7 +56,10 @@ pub(crate) fn begin_watching(app: &mut App, service: &Entity<VariablesService>, 
     });
     let finishing = service.clone();
     let finish = Rc::new(move |finish_app: &mut App| {
-        let finished = finishing.read(finish_app).watches.services.as_ref().map(|services| services.memory.finish());
+        let finished = finishing.update(finish_app, |this, _| {
+            this.hand_over_added();
+            this.watches.services.as_ref().map(|services| services.memory.finish())
+        });
         finish_app.background_spawn(async move {
             match finished {
                 Some(done) => done.recv().await.map_err(|_| "the watches are not remembered any more".to_owned()),
@@ -67,16 +71,19 @@ pub(crate) fn begin_watching(app: &mut App, service: &Entity<VariablesService>, 
 }
 
 impl VariablesService {
-    /// Takes in which of the four windows are in view, and evaluates the watches of those that have come into view (VARIABLES-120).
-    fn follow_docking(&mut self, context: &mut Context<'_, Self>) {
+    /// Takes in which of the four windows are in view and whether the dialog is open, and evaluates the watches of what has come into view (VARIABLES-120).
+    pub(crate) fn follow_docking(&mut self, context: &mut Context<'_, Self>) {
         let Some(services) = &self.watches.services else { return };
         let (docking, expressions) = (services.docking.read(context), services.expressions.clone());
-        let is_shown = WatchNumber::ALL.map(|window| (window, docking.is_shown(window.tool_window())));
-        if is_shown.iter().all(|(window, is_in_view)| self.watches.in_view.of(*window) == is_in_view) {
+        let is_shown = WatchHolder::ALL.map(|holder| match holder {
+            WatchHolder::Window(number) => (holder, docking.is_shown(number.tool_window())),
+            WatchHolder::QuickWatch => (holder, self.quick_watch.is_some()),
+        });
+        if is_shown.iter().all(|(holder, is_in_view)| self.watches.in_view.of(*holder) == is_in_view) {
             return;
         }
-        for (window, is_in_view) in is_shown {
-            *self.watches.in_view.of_mut(window) = is_in_view;
+        for (holder, is_in_view) in is_shown {
+            *self.watches.in_view.of_mut(holder) = is_in_view;
         }
         let is_any_shown = is_shown.iter().any(|(_, is_in_view)| *is_in_view);
         if is_any_shown && self.watches.need.is_none() {
@@ -114,14 +121,16 @@ impl VariablesService {
         self.begin_watch_moment(MomentChange::Outdated, is_of_newest_call, context);
     }
 
-    /// Begins the next moment, and gives up what is evaluated for the last one unless the user asked for it.
+    /// Begins the next moment, and gives up what is evaluated for the last one, as far as nothing of it has run. What the user asked for goes on when it is
+    /// still the same call (VARIABLES-138).
     fn begin_watch_moment(&mut self, change: MomentChange, is_of_newest_call: bool, context: &mut Context<'_, Self>) {
         self.watches.moment = self.watches.moment.saturating_add(1);
         let changer = self.watches.changer.take();
         for watch in self.watches.all_mut().filter(|watch| Some(watch.id) != changer || !watch.is_current()) {
             watch.begin_moment(change, is_of_newest_call);
         }
-        if let Some(number) = self.watches.running.as_ref().filter(|running| running.rule == EffectsRule::Skip).map(|running| running.number) {
+        let is_given_up = |running: &&RunningWatch| running.rule == EffectsRule::Skip || change != MomentChange::Outdated;
+        if let Some(number) = self.watches.running.as_ref().filter(is_given_up).map(|running| running.number) {
             self.withdraw_watch(number, context);
         }
     }
@@ -172,8 +181,8 @@ impl VariablesService {
     fn show_slow_watch(&mut self, number: u64, context: &mut Context<'_, Self>) {
         let Some(running) = self.watches.running.as_mut().filter(|running| running.number == number) else { return };
         running.is_slow = true;
-        let window = running.place.window;
-        self.show_watch_windows([window], context);
+        let holder = running.place.holder;
+        self.show_watch_windows([holder], context);
     }
 
     /// Takes what came of a watch, unless it was changed or removed meanwhile, and has the next one evaluated.
@@ -193,8 +202,8 @@ impl VariablesService {
         if !has_changed {
             self.evaluate_next(context);
         }
-        let next = self.watches.running.as_ref().map(|following| following.place.window).filter(|window| *window != running.place.window);
-        self.show_watch_windows([running.place.window].into_iter().chain(next), context);
+        let next = self.watches.running.as_ref().map(|following| following.place.holder).filter(|holder| *holder != running.place.holder);
+        self.show_watch_windows([running.place.holder].into_iter().chain(next), context);
     }
 
     /// Returns whether the expression of the watch at `place` looks as if it could change the program (VARIABLES-115).
@@ -224,42 +233,43 @@ impl VariablesService {
         drop(self.watches.numbers.forget());
         self.watches.all_mut().for_each(Watch::forget_values);
         self.watch_views.iter_mut().for_each(|view| view.expanded.clear());
-        for window in WatchNumber::ALL {
-            self.rebuild_watches(window);
+        for holder in WatchHolder::ALL {
+            self.rebuild_watches(holder);
         }
     }
 
-    /// Makes the rows of all four windows anew and shows them.
+    /// Makes the rows of all four windows and of the dialog anew and shows them.
     pub(crate) fn show_watches(&mut self, context: &mut Context<'_, Self>) {
-        self.show_watch_windows(WatchNumber::ALL, context);
+        self.show_watch_windows(WatchHolder::ALL, context);
     }
 
-    /// Makes the rows of `windows` anew, asks for the members that their open rows need, and shows them.
-    pub(crate) fn show_watch_windows(&mut self, windows: impl IntoIterator<Item = WatchNumber>, context: &mut Context<'_, Self>) {
-        let missing = windows.into_iter().flat_map(|window| self.rebuild_watches(window)).collect();
+    /// Makes the rows of `holders` anew, asks for the members that their open rows need, and shows them.
+    pub(crate) fn show_watch_windows(&mut self, holders: impl IntoIterator<Item = WatchHolder>, context: &mut Context<'_, Self>) {
+        let missing = holders.into_iter().flat_map(|holder| self.rebuild_watches(holder)).collect();
         self.close_lost_boxes(context);
         self.ask_for_missing(missing, context);
         context.notify();
     }
 
-    /// Makes the rows of `window` anew, and returns the open values of which members have to be fetched.
-    pub(crate) fn rebuild_watches(&mut self, window: WatchNumber) -> Vec<MemberOwner> {
+    /// Makes the rows of `holder` anew, and returns the open values of which members have to be fetched.
+    pub(crate) fn rebuild_watches(&mut self, holder: WatchHolder) -> Vec<MemberOwner> {
         let is_shown_running = |watch: &Watch| {
             let running = self.watches.running.as_ref().filter(|running| running.place.id == watch.id && running.is_wanted);
             self.is_paused && running.is_some_and(|running| running.is_slow || !watch.has_result())
         };
         let source = WatchRows {
-            watches: self.watches.lists.of(window),
+            watches: self.watches.lists.of(holder),
             is_evaluating: &is_shown_running,
             is_paused: self.is_paused,
-            is_locked: self.watches.is_locked,
-            expanded: &self.watch_views.of(window).expanded,
+            // The dialog has a box above its list instead of an empty row.
+            is_locked: self.watches.is_locked || holder == WatchHolder::QuickWatch,
+            expanded: &self.watch_views.of(holder).expanded,
             set_expressions: &self.value_editing.set_expressions,
             is_hexadecimal: self.is_hexadecimal(),
         };
         let (rows, missing) = VariableRows::of_watches(&source);
-        self.watch_views.of_mut(window).rows = rows;
-        missing.into_iter().map(|(root, id)| MemberOwner { id, watch: Some(WatchPlace { window, id: root }) }).collect()
+        self.watch_views.of_mut(holder).rows = rows;
+        missing.into_iter().map(|(root, id)| MemberOwner { id, watch: Some(WatchPlace { holder, id: root }) }).collect()
     }
 
     /// Takes the next part of the members in `set` of the value `owner` below the watch at `place`, unless the watch has another value by now.
@@ -271,7 +281,7 @@ impl VariablesService {
         context: &mut Context<'_, Self>,
     ) {
         let numbers = &mut self.watches.numbers;
-        let found = self.watches.lists.of_mut(place.window).iter_mut().find(|watch| watch.id == place.id);
+        let found = self.watches.lists.of_mut(place.holder).iter_mut().find(|watch| watch.id == place.id);
         let is_awaited = |watch: &&mut Watch| {
             let is_same_set = watch.shown.node(owner).is_some_and(|value| value.members == Some(set));
             is_same_set && watch.shown.list(Some(owner)).is_some_and(|list| list.is_asked)
@@ -294,6 +304,16 @@ impl VariablesService {
         }
     }
 
+    /// Has what was added while the stored watches are still being read kept with them, because nobody will take these any more (VARIABLES-129).
+    fn hand_over_added(&mut self) {
+        let has_some = self.watches.lists.of_windows().any(|list| !list.is_empty());
+        let added = self.watches.to_remember();
+        let Some((solution, services)) = self.watches.solution.as_mut().zip(self.watches.services.as_ref()) else { return };
+        if has_some && solution.reading.is_some() && !mem::replace(&mut solution.is_handed_over, true) {
+            services.memory.add(solution.folder.clone(), added);
+        }
+    }
+
     /// Takes in which solution is open. The watches of the one before go, and those of this one are read (VARIABLES-129).
     fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
         let folder = SolutionState::folder(context);
@@ -301,9 +321,11 @@ impl VariablesService {
         if folder.as_ref().map(SolutionStateFolder::path) == known {
             return;
         }
+        self.close_quick_watch(context);
         if let Some(place) = self.watches.running.as_ref().map(|running| running.place) {
             self.abandon_watch(place, context);
         }
+        self.hand_over_added();
         self.watches.lists = PerWatch::default();
         self.watch_views = PerWatch::<VariablesView>::default();
         self.watches.solution = folder.zip(self.watches.services.as_ref()).map(|(folder, services)| {
@@ -315,23 +337,28 @@ impl VariablesService {
                     tracing::debug!("the watches of a solution were read after Rustide had let go of the windows");
                 }
             });
-            WatchedSolution { folder, reading: Some(reading) }
+            WatchedSolution { folder, reading: Some(reading), is_handed_over: false }
         });
         self.show_watches(context);
     }
 
-    /// Takes the watches that were kept with the solution, before those that were added meanwhile.
+    /// Takes the watches that were kept with the solution, before those that were added meanwhile, and says how many have no room beside these (VARIABLES-139).
     fn take_stored(&mut self, stored: RememberedWatches, context: &mut Context<'_, Self>) {
         let reading = self.watches.solution.as_mut().and_then(|solution| solution.reading.take());
-        let has_more = self.watches.lists.iter().any(|list| !list.is_empty());
-        for (window, expressions) in WatchNumber::ALL.into_iter().zip(stored.windows) {
+        let has_more = self.watches.lists.of_windows().any(|list| !list.is_empty());
+        let mut left_out = 0_usize;
+        for (window, mut expressions) in WatchNumber::ALL.into_iter().zip(stored.windows) {
+            left_out = left_out.saturating_add(leave_room(&mut expressions, self.watches.lists.of(window).len()));
             let mut list: Vec<Watch> = expressions.into_iter().map(|expression| self.watches.create(expression, WatchNeed::Look)).collect();
             list.append(self.watches.lists.of_mut(window));
-            list.truncate(MOST_WATCHES);
             *self.watches.lists.of_mut(window) = list;
         }
         if has_more {
             self.remember_watches();
+        }
+        if left_out > 0 {
+            let words = if left_out == 1 { "1 watch that was".to_owned() } else { format!("{left_out} watches that were") };
+            StatusMessage::set(context, format!("{words} kept with the solution had no room any more: a window has at most 1,000."));
         }
         self.evaluate_next(context);
         self.show_watches(context);
@@ -341,8 +368,8 @@ impl VariablesService {
         }
     }
 
-    /// Returns whether something is asked for whose answer changes the rows of `window`.
-    pub(crate) fn is_watch_fetching(&self, window: WatchNumber) -> bool {
-        self.awaits_frames || (self.is_paused && self.watches.is_fetching(window))
+    /// Returns whether something is asked for whose answer changes the rows of `holder`.
+    pub(crate) fn is_watch_fetching(&self, holder: WatchHolder) -> bool {
+        self.awaits_frames || (self.is_paused && self.watches.is_fetching(holder))
     }
 }

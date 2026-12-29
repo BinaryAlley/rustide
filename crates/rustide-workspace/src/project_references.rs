@@ -282,7 +282,7 @@ fn group_text(elements: &[String], line_break: &str, indentation: &str, step: &s
 
 /// Returns the path that leads from the folder `folder` to the file `path`, with `separator` between its names, or the whole path when they are on different
 /// drives. It is `None` when a name cannot be written.
-fn path_between(folder: &Path, path: &Path, separator: &str) -> Option<String> {
+pub(crate) fn path_between(folder: &Path, path: &Path, separator: &str) -> Option<String> {
     let (from, to): (Vec<Component<'_>>, Vec<Component<'_>>) = (folder.components().collect(), path.components().collect());
     let common_count = iter::zip(&from, &to).take_while(|(first, second)| part_key(**first) == part_key(**second)).count();
     if common_count == 0 {

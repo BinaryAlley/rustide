@@ -27,6 +27,7 @@ rustide-platform.workspace = true
 rustide-process-diagnostics.workspace = true
 rustide-text.workspace = true
 rustide-testkit = { workspace = true, optional = true }
+serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2.workspace = true
 tempfile = { workspace = true, optional = true }

@@ -3,22 +3,26 @@
 use std::{
     collections::{HashSet, VecDeque},
     mem,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 
 use async_channel::Sender;
 use gpui::{App, ClipboardItem, Context, Entity, EntityId, Subscription, Task};
 use rustide_debug_adapter::{CallFrameId, DebuggedVariable, VariableScope, VariableSetId};
-use rustide_text::{ByteOffset, TextVersion};
-use rustide_user_interface::{DebugPhase, DebugService, DebuggedVariables, DocumentWell, SelectionChange, Setting, SettingsRegistry, drop_in_background};
+use rustide_editor_view::{CurrentCall, PlaceInDocument};
+use rustide_user_interface::{
+    DebugPhase, DebugService, DebuggedVariables, DocumentWell, EarlierTexts, PausePlace, SelectionChange, Setting, SettingsRegistry, drop_in_background,
+};
 use rustide_workspace::{PausedFrames, SourcePosition};
 
 use crate::{
+    expression_box::ExpressionBox,
     member_list::{MemberList, MemberOwner, PART},
     node_numbers::{MethodNumbers, NodeId, NodeNumbers},
     pause_variables::PauseVariables,
     pointed_variable::{PointedVariable, WishedMembers},
+    quick_watch::QuickWatch,
     statement_names::names_of_statements,
     value_editing::ValueEditing,
     variable_column::VariableColumn,
@@ -28,6 +32,7 @@ use crate::{
     variables_view::VariablesView,
     variables_window_kind::VariablesWindowKind,
     watch::Watch,
+    watch_holder::WatchHolder,
     watch_lists::{WatchLists, WatchPlace},
     watch_number::PerWatch,
 };
@@ -210,10 +215,14 @@ pub(crate) struct VariablesService {
     locals: VariablesView,
     /// What Autos shows.
     autos: VariablesView,
-    /// What Watch 1 to Watch 4 show.
+    /// What Watch 1 to Watch 4 and the dialog Quick Watch show.
     pub(crate) watch_views: PerWatch<VariablesView>,
-    /// The expressions of Watch 1 to Watch 4 with their values.
+    /// The expressions of these with their values.
     pub(crate) watches: WatchLists,
+    /// The dialog Quick Watch, while it is open.
+    pub(crate) quick_watch: Option<QuickWatch>,
+    /// The expressions that were evaluated there in this session.
+    pub(crate) earlier_expressions: EarlierTexts,
     /// The value that a user changes, and those that were changed.
     pub(crate) value_editing: ValueEditing,
     /// What the box with the value at the pointer shows.
@@ -224,8 +233,6 @@ pub(crate) struct VariablesService {
     pub(crate) wished: Option<WishedMembers>,
     /// The view of that box.
     pub(crate) pointed_view: Option<EntityId>,
-    /// Where the statement of the frame was in the open text when that was seen first in the pause, with the version of the text.
-    pub(crate) statement_place: Option<(ByteOffset, TextVersion)>,
     /// Those who wait for a change, which they see by the end of their channel.
     pub(crate) waiting: Vec<Sender<()>>,
     /// The window that was used last.
@@ -277,12 +284,13 @@ impl VariablesService {
             autos: VariablesView::default(),
             watch_views: PerWatch::default(),
             watches: WatchLists::default(),
+            quick_watch: None,
+            earlier_expressions: EarlierTexts::new(),
             value_editing: ValueEditing::default(),
             boxed: VariablesView::default(),
             pointed: None,
             wished: None,
             pointed_view: None,
-            statement_place: None,
             waiting: Vec::new(),
             last_used: VariablesWindowKind::Locals,
             is_hexadecimal: SettingsRegistry::get(context, &HEXADECIMAL),
@@ -296,6 +304,7 @@ impl VariablesService {
             VariablesList::Window(VariablesWindowKind::Locals) => &self.locals,
             VariablesList::Window(VariablesWindowKind::Autos) => &self.autos,
             VariablesList::Window(VariablesWindowKind::Watch(number)) => self.watch_views.of(number),
+            VariablesList::Window(VariablesWindowKind::QuickWatch) => self.watch_views.of(WatchHolder::QuickWatch),
             VariablesList::Value => &self.boxed,
         }
     }
@@ -306,8 +315,33 @@ impl VariablesService {
             VariablesList::Window(VariablesWindowKind::Locals) => &mut self.locals,
             VariablesList::Window(VariablesWindowKind::Autos) => &mut self.autos,
             VariablesList::Window(VariablesWindowKind::Watch(number)) => self.watch_views.of_mut(number),
+            VariablesList::Window(VariablesWindowKind::QuickWatch) => self.watch_views.of_mut(WatchHolder::QuickWatch),
             VariablesList::Value => &mut self.boxed,
         }
+    }
+
+    /// Returns where the paused program is in the text of an open document (IMMEDIATE-034, VARIABLES-137).
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no such place, as a sentence: the program is not paused, or its current call has no open source.
+    pub(crate) fn place_of_pause(&self, app: &App) -> Result<PlaceInDocument, String> {
+        let expressions = self.expressions().filter(|_| CurrentCall::of(self.debug.read(app)).is_some());
+        let expressions = expressions.ok_or_else(|| "The program is not paused, so it is not known which names there are.".to_owned())?;
+        PlaceInDocument::of_current_call(expressions.read(app), app)
+    }
+
+    /// Returns the open box of an expression in the window `kind`: that of a name, or the one of the dialog.
+    pub(crate) fn expression_box(&self, kind: VariablesWindowKind) -> Option<&Entity<ExpressionBox>> {
+        match kind {
+            VariablesWindowKind::QuickWatch => self.quick_watch.as_ref().map(|open| &open.expression),
+            VariablesWindowKind::Locals | VariablesWindowKind::Autos | VariablesWindowKind::Watch(_) => self.text_box(kind)?.expression.as_ref(),
+        }
+    }
+
+    /// Returns the box of an expression that has a completion list or awaits one. There is one at most, since the list goes with the keyboard.
+    pub(crate) fn box_with_list(&self, app: &App) -> Option<Entity<ExpressionBox>> {
+        VariablesWindowKind::ALL.into_iter().filter_map(|kind| self.expression_box(kind)).find(|open| open.read(app).has_list()).cloned()
     }
 
     /// Returns the window that a person or a command used last.
@@ -330,10 +364,7 @@ impl VariablesService {
 
     /// Returns whether something is asked for whose answer changes the rows of the window `kind`.
     pub(crate) fn is_window_fetching(&self, kind: VariablesWindowKind) -> bool {
-        match kind {
-            VariablesWindowKind::Watch(number) => self.is_watch_fetching(number),
-            VariablesWindowKind::Locals | VariablesWindowKind::Autos => self.is_fetching(),
-        }
+        kind.holder().map_or_else(|| self.is_fetching(), |holder| self.is_watch_fetching(holder))
     }
 
     /// Returns whether something is asked for whose answer changes the variables of the frame.
@@ -432,9 +463,10 @@ impl VariablesService {
 
     /// Returns the watch that the row `key` of `list` belongs to, if it does to one.
     fn watch_with(&self, list: VariablesList, key: VariableRowKey) -> Option<WatchPlace> {
-        let VariablesList::Window(VariablesWindowKind::Watch(window)) = list else { return None };
+        let VariablesList::Window(kind) = list else { return None };
+        let holder = kind.holder()?;
         let VariableRowKey::Variable(id) = self.view(list).rows.root_of(key)?.key else { return None };
-        Some(WatchPlace { window, id })
+        Some(WatchPlace { holder, id })
     }
 
     /// Returns whether the value of the watch at `place` is of an earlier moment.
@@ -512,7 +544,12 @@ impl VariablesService {
     /// with the session (VARIABLES-007).
     fn follow_session(&mut self, context: &mut Context<'_, Self>) {
         self.follow_phase(context);
-        if DebugService::phase(context) == DebugPhase::Stopped {
+        let phase = DebugService::phase(context);
+        if phase != DebugPhase::Paused {
+            self.close_quick_watch(context);
+        }
+        if phase == DebugPhase::Stopped {
+            self.earlier_expressions = EarlierTexts::new();
             if self.frame.is_some() || self.refusal.is_some() || self.awaits_frames {
                 self.forget_everything(context);
             }
@@ -523,6 +560,9 @@ impl VariablesService {
         let awaits_frames = matches!(paused, Some((_, PausedFrames::Unknown)));
         let Some((pause, frames)) = paused.filter(|_| !awaits_frames) else {
             let was_awaiting = mem::replace(&mut self.awaits_frames, awaits_frames);
+            if was_awaiting && !awaits_frames {
+                self.watches.all_mut().for_each(Watch::give_up_coming_calls);
+            }
             if mem::take(&mut self.is_paused) || self.refusal.is_some() || was_awaiting != awaits_frames {
                 self.refusal = None;
                 self.forget_asked(context);
@@ -548,6 +588,7 @@ impl VariablesService {
                 self.show_frame(frame, context);
             }
         } else if refusal.is_some() && self.refusal != refusal {
+            self.watches.all_mut().for_each(Watch::give_up_coming_calls);
             self.refusal = refusal;
             self.rebuild(context);
         }
@@ -638,7 +679,6 @@ impl VariablesService {
         self.compared = newest.map(|newest| Arc::clone(&newest.variables));
         self.close_value();
         self.wished = None;
-        self.statement_place = None;
         self.frame = Some(frame);
         self.is_paused = true;
         self.refusal = None;
@@ -810,7 +850,8 @@ impl VariablesService {
     fn rebuild_view(&mut self, kind: VariablesWindowKind) -> Vec<MemberOwner> {
         let failure = self.refusal.clone().or_else(|| self.shown.list(None).and_then(|list| list.failure.clone()));
         let names = match (kind, &self.names) {
-            (VariablesWindowKind::Watch(number), _) => return self.rebuild_watches(number),
+            (VariablesWindowKind::Watch(number), _) => return self.rebuild_watches(number.into()),
+            (VariablesWindowKind::QuickWatch, _) => return self.rebuild_watches(WatchHolder::QuickWatch),
             (VariablesWindowKind::Locals, _) => None,
             (VariablesWindowKind::Autos, StatementNames::Known(names)) => Some(names),
             (VariablesWindowKind::Autos, StatementNames::Unknown) => {
@@ -847,16 +888,14 @@ impl VariablesService {
         missing.into_iter().map(|id| MemberOwner { id, watch: None }).collect()
     }
 
-    /// Looks in the background for the names in the statement that the frame is at, in the text of the open document (VARIABLES-064).
+    /// Looks in the background for the names in the statement that the frame is at, where that is in the text of the open document now (VARIABLES-064,
+    /// EXPREAD-027).
     fn find_names(&mut self, context: &mut Context<'_, Self>) {
         self.search = None;
         let was_unknown = matches!(self.names, StatementNames::Unknown);
-        let position = self.frame.as_ref().filter(|_| self.is_paused).and_then(|frame| Some((frame.path.clone()?, frame.statement)));
-        let position = position.filter(|(_, statement)| statement.line > 0);
-        if self.statement_place.is_none() {
-            self.statement_place = position.as_ref().and_then(|(path, statement)| self.place_in_text(path, *statement, context));
-        }
-        let searched = position.and_then(|(path, statement)| self.search_in(&path, statement, context));
+        let expressions = self.expressions().filter(|_| self.is_paused);
+        let place = expressions.and_then(|service| service.read(context).place_of_current_call(context).ok());
+        let searched = place.and_then(|place| Self::search_at(&place, context));
         self.names = if searched.is_some() { StatementNames::Searching } else { StatementNames::Unknown };
         self.search = searched;
         // Typing in another document comes here too, and changes nothing then.
@@ -865,21 +904,12 @@ impl VariablesService {
         }
     }
 
-    /// Returns where the statement at `statement` of the file at `path` is in its open text, with the version of the text.
-    fn place_in_text(&self, path: &Path, statement: SourcePosition, app: &App) -> Option<(ByteOffset, TextVersion)> {
-        let entry = self.documents.read(app).find(path).filter(|entry| !entry.is_loading(app))?;
-        let text = entry.text_surface(app).ok().flatten()?.text_snapshot(app)?;
-        Some((statement.offset_in(&text)?, text.version()))
-    }
-
-    /// Returns the task that looks for the names of the statement at `statement` of the file at `path`, or `None` when no open document has its text.
-    fn search_in(&self, path: &Path, statement: SourcePosition, context: &mut Context<'_, Self>) -> Option<Task<()>> {
-        let entry = self.documents.read(context).find(path).filter(|entry| !entry.is_loading(context))?;
-        let surface = entry.text_surface(context).ok().flatten()?;
+    /// Returns the task that looks for the names of the statement at `place`, or `None` when the language of its document does not know its statements.
+    fn search_at(place: &PausePlace, context: &mut Context<'_, Self>) -> Option<Task<()>> {
+        let surface = place.entry.text_surface(context).ok().flatten()?;
         let provider = surface.structure_provider(context).filter(|provider| provider.knows_pause_places())?;
-        let text = surface.text_snapshot(context)?;
+        let (text, offset) = (place.text.clone(), place.offset);
         let finding = context.background_executor().spawn(async move {
-            let offset = statement.offset_in(&text)?;
             let mut names = names_of_statements(&text, &provider.pause_places(&text)?, offset);
             names.insert(EXCEPTION.to_owned());
             Some(names)

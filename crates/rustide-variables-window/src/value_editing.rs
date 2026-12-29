@@ -96,21 +96,21 @@ struct RunningEdit {
     step: EditStep,
 }
 
-/// What is with the changing of values. There is one at a time.
+/// What is with the changing of values. One is set at a time, while a box can be about to open in each window (VARIABLES-139).
 #[derive(Debug, Default)]
 pub(crate) struct ValueEditing {
-    /// The step that has not ended yet.
-    running: Option<RunningEdit>,
+    /// The steps that have not ended yet.
+    running: Vec<RunningEdit>,
     /// The expressions that were set in the present call. Their rows count as changed.
     pub(crate) set_expressions: HashSet<String>,
-    /// The open question about a value that was not set.
-    question: Option<QuestionId>,
+    /// The open question about a value that was not set, and the window with that.
+    question: Option<(QuestionId, VariablesWindowKind)>,
 }
 
 impl ValueEditing {
     /// Returns whether a value is being set.
     fn is_setting(&self) -> bool {
-        self.running.as_ref().is_some_and(|running| !matches!(running.step, EditStep::Opening(_)))
+        self.running.iter().any(|running| !matches!(running.step, EditStep::Opening(_)))
     }
 }
 
@@ -131,6 +131,9 @@ impl VariablesService {
     ) -> Result<(), String> {
         if !self.is_paused {
             return Err(ONLY_WHILE_PAUSED.to_owned());
+        }
+        if kind == VariablesWindowKind::QuickWatch {
+            self.use_quick_watch(context)?;
         }
         let origin = CommandDispatcher::origin(context);
         self.check_box_of_person(kind, origin)?;
@@ -171,14 +174,14 @@ impl VariablesService {
     }
 
     /// Returns what evaluates the expressions, once the windows are registered.
-    fn expressions(&self) -> Option<Entity<ExpressionService>> {
+    pub(crate) fn expressions(&self) -> Option<Entity<ExpressionService>> {
         self.watches.services.as_ref().map(|services| services.expressions.clone())
     }
 
     /// Returns the variable in the row `key` of the window `kind`, if it is a value of the present moment with an expression.
     fn settable_variable(&self, kind: VariablesWindowKind, key: VariableRowKey) -> Result<Arc<DebuggedVariable>, String> {
         let row = self.view(kind).rows.row_of(key).ok_or(NO_VALUE)?;
-        let watch = kind.watch().and_then(|number| self.watches.lists.of(number).get(self.index_of_key(number, key)?));
+        let watch = kind.holder().and_then(|holder| self.watches.lists.of(holder).get(self.index_of_key(holder, key)?));
         if watch.is_some_and(|known| !known.has_value()) {
             return Err(NO_VALUE.to_owned());
         }
@@ -243,6 +246,8 @@ impl VariablesService {
         let call = self.debug.read(context).current_call().map_err(|error| error.to_string())?;
         let request =
             ExpressionRequest { expression: row.variable.evaluate_name.clone(), value: Some(typed.to_owned()), effects: EffectsRule::Run, origin: row.origin };
+        // The box stays until the value is set, so no other one takes its place in this window.
+        self.give_up_opening(kind, context);
         self.begin_step((row, call), EditStep::Setting(typed.to_owned()), request, context)
     }
 
@@ -257,14 +262,14 @@ impl VariablesService {
         let expressions = self.expressions().ok_or(CANNOT_BE_SET)?;
         let begun = expressions.update(context, |service, expression_context| service.evaluate(call, request, expression_context));
         let number = begun.map_err(|error| error.to_string())?;
-        self.value_editing.running = Some(RunningEdit { number, call, row, step });
+        self.value_editing.running.push(RunningEdit { number, call, row, step });
         Ok(())
     }
 
     /// Takes `answer` when it is the end of the step that the change of a value waits for, and goes on with the next one.
     pub(crate) fn take_edit_step(&mut self, answer: &EvaluatedExpression, context: &mut Context<'_, Self>) {
-        let Some(running) = self.value_editing.running.take_if(|running| running.number == answer.number) else { return };
-        let RunningEdit { call, row, step, .. } = running;
+        let Some(index) = self.value_editing.running.iter().position(|running| running.number == answer.number) else { return };
+        let RunningEdit { call, row, step, .. } = self.value_editing.running.remove(index);
         match step {
             EditStep::Opening(typed) => self.take_opening(&row, typed, answer, context),
             EditStep::Setting(typed) => self.take_setting((row, call), typed, &answer.end, context),
@@ -384,7 +389,7 @@ impl VariablesService {
             }
         });
         match QuestionService::ask_prepared(context, prepared.with_text_needs(Some(&READ_PROGRAM_OUTPUT).into())) {
-            Ok(id) => self.value_editing.question = Some(id),
+            Ok(id) => self.value_editing.question = Some((id, row.kind)),
             Err(error) => {
                 tracing::debug!(%error, "why a value was not set is told without a question");
                 if check_opening(row, context).is_ok() {
@@ -413,16 +418,17 @@ impl VariablesService {
 
     /// Lets go of setting the value whose box is open in the window `kind`, as far as nothing of it has run.
     pub(crate) fn give_up_setting(&mut self, kind: VariablesWindowKind, context: &mut Context<'_, Self>) {
-        let running = self.value_editing.running.as_ref().filter(|running| running.row.kind == kind && matches!(running.step, EditStep::Setting(_)));
+        let running = self.value_editing.running.iter().find(|running| running.row.kind == kind && matches!(running.step, EditStep::Setting(_)));
         if let Some((number, expressions)) = running.map(|running| running.number).zip(self.expressions()) {
             expressions.update(context, |service, expression_context| service.withdraw(number, expression_context));
         }
     }
 
-    /// Lets go of the step that waits if `is_given_up` says so.
+    /// Lets go of the steps that wait and of which `is_given_up` says so.
     fn give_up(&mut self, is_given_up: impl Fn(&RunningEdit) -> bool, context: &mut Context<'_, Self>) {
-        let Some(running) = self.value_editing.running.take_if(|running| is_given_up(running)) else { return };
-        if let Some(expressions) = self.expressions() {
+        let given_up: Vec<RunningEdit> = self.value_editing.running.extract_if(.., |running| is_given_up(running)).collect();
+        let Some(expressions) = self.expressions() else { return };
+        for running in given_up {
             expressions.update(context, |service, expression_context| service.withdraw(running.number, expression_context));
         }
     }
@@ -432,7 +438,17 @@ impl VariablesService {
     pub(crate) fn leave_value_editing(&mut self, context: &mut Context<'_, Self>) {
         self.close_value_boxes(|_, _, _| true, context);
         self.give_up(|running| matches!(running.step, EditStep::Opening(_)), context);
-        if let Some(question) = self.value_editing.question.take() {
+        if let Some((question, _)) = self.value_editing.question.take() {
+            QuestionService::withdraw(context, question);
+        }
+    }
+
+    /// Lets go of a box that was to open in the window `kind`, closes the one that is open there, and withdraws the question about a value in it. A value that
+    /// is being set stays so.
+    pub(crate) fn leave_values_of(&mut self, kind: VariablesWindowKind, context: &mut Context<'_, Self>) {
+        self.give_up_opening(kind, context);
+        self.close_box(kind, context);
+        if let Some((question, _)) = self.value_editing.question.take_if(|(_, asked_for)| *asked_for == kind) {
             QuestionService::withdraw(context, question);
         }
     }

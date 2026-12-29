@@ -64,6 +64,26 @@ pub(crate) fn looks_settable(expression: &str) -> bool {
     tree.is_some_and(|read| whole_expression(&read, expression.len()).is_some_and(|whole| SETTABLE_KINDS.contains(&whole.kind())))
 }
 
+/// Returns the text of what `expression` sets when it is an assignment as a whole, simple or compound, or has `++` or `--` at one of its ends.
+pub(crate) fn assigned_target(expression: &str) -> Option<String> {
+    let expression = expression.trim();
+    let tree = tree_of(expression)?;
+    let mut whole = whole_expression(&tree, expression.len())?;
+    while whole.kind() == "parenthesized_expression" {
+        whole = only_child(whole, &["(", ")"])?;
+    }
+    let target = match whole.kind() {
+        "assignment_expression" => whole.child_by_field_name("left")?,
+        "prefix_unary_expression" | "postfix_unary_expression" => {
+            let changes = whole.children(&mut whole.walk()).any(|child| ["++", "--"].contains(&child.kind()));
+            only_child(whole, &["++", "--"]).filter(|_| changes)?
+        }
+        _ => return None,
+    };
+    let start = target.start_byte().checked_sub(BEFORE.len())?;
+    expression.get(start..target.end_byte().checked_sub(BEFORE.len())?).map(str::to_owned)
+}
+
 /// Returns the syntax of a statement with `expression` in it.
 fn tree_of(expression: &str) -> Option<Tree> {
     // The line break ends a comment that would hide the semicolon.

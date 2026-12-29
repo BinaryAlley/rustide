@@ -984,6 +984,28 @@ pub struct ThemeMetrics {
     pub variables_name_width: LogicalPixels,
     /// Their column Value.
     pub variables_value_width: LogicalPixels,
+    /// The width of the dialog Quick Watch (THEMEDARK-703).
+    pub quick_watch_width: LogicalPixels,
+    /// Its height.
+    pub quick_watch_height: LogicalPixels,
+    /// The smallest width that the user can give it.
+    pub quick_watch_minimum_width: LogicalPixels,
+    /// The smallest height that the user can give it.
+    pub quick_watch_minimum_height: LogicalPixels,
+    /// The room between its content and its edges.
+    pub quick_watch_inset: LogicalPixels,
+    /// The width of its buttons.
+    pub quick_watch_button_width: LogicalPixels,
+    /// The height of its buttons.
+    pub quick_watch_button_height: LogicalPixels,
+    /// The room between buttons one below the other.
+    pub quick_watch_button_gap: LogicalPixels,
+    /// The room between the box with the expression and the buttons beside it.
+    pub quick_watch_box_gap: LogicalPixels,
+    /// The column Name of its list.
+    pub quick_watch_name_width: LogicalPixels,
+    /// The column Value of its list; Type has what is left.
+    pub quick_watch_value_width: LogicalPixels,
     /// The search box in their toolbar (THEMEDARK-702).
     pub variables_search_box_width: LogicalPixels,
     /// The box with the depth of the search in their toolbar (THEMEDARK-702).

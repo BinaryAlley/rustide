@@ -273,3 +273,31 @@ fn add_watch_when_something_is_taken_away_during_the_search_should_add_nothing()
     let expected = [Loss::Nothing, Loss::Permission(RUN), Loss::Mcp].map(|loss| (loss, loss == Loss::Nothing, true));
     assert_eq!(seen, expected, "what was taken away, whether a watch was added, and whether the reason was told");
 }
+
+/// Covers MCPOPTIONS-041 and VARIABLES-123: Quick Watch opens for an agent once the expression at the caret was found, and does not when the agent may not run
+/// programs any more by then.
+#[test]
+fn quick_watch_when_something_is_taken_away_during_the_search_should_not_open() {
+    let mut seen = Vec::new();
+    for loss in [Loss::Nothing, Loss::Permission(RUN), Loss::Mcp] {
+        // Arrange
+        let paused = ValueShell::paused_with(vec![plain("count", "4", "int")]).expect("the program is paused");
+        let shell = &paused.shell;
+        let folder = paused.files.path("Cart.cs").parent().expect("the file is in a folder").to_path_buf();
+        shell.connect_agent(&[RUN]);
+        shell.context.update(|app| AgentFolders::give(app, CONNECTION, vec![FolderPlace::new(&folder).follow()]));
+        let caret = CART.find("Label").expect("the word is there").to_string();
+        shell.run("editor.set-selection", &[("anchor", &caret), ("head", &caret)]);
+        let is_open = || shell.state("debug.quick-watch").get("isOpen") == Some(&json!(true));
+
+        // Act
+        let outcome = shell.run_for_agent_while("debug.quick-watch", &[], |app| loss.happen(app));
+        shell.wait_until(|_| loss != Loss::Nothing || is_open());
+
+        // Assert
+        assert_eq!(failure(&outcome), "", "{loss:?}");
+        seen.push((loss, is_open(), status(shell).contains(loss.reason())));
+    }
+    let expected = [Loss::Nothing, Loss::Permission(RUN), Loss::Mcp].map(|loss| (loss, loss == Loss::Nothing, true));
+    assert_eq!(seen, expected, "what was taken away, whether the dialog opened, and whether the reason was told");
+}

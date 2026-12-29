@@ -2,7 +2,7 @@
 
 use rustide_user_interface::PlainSyntax;
 
-use super::{looks_settable, plain_syntax};
+use super::{assigned_target, looks_settable, plain_syntax};
 
 /// Texts that are more or less than one expression, and expressions with something that is not on the list.
 const NOT_PLAIN: &[&str] = &[
@@ -173,4 +173,30 @@ fn looks_settable_when_it_is_no_name_member_or_element_should_be_false() {
 
     // Assert
     assert_eq!(looks, [vec![true; settable.len()], vec![false; others.len()]]);
+}
+
+/// Covers EXPREAD-022: what an assignment sets is told as it was typed, for a simple and a compound one and for `++` and `--` on both sides, and nothing is
+/// told of an expression that is no assignment as a whole.
+#[test]
+fn assigned_target_when_it_is_no_assignment_as_a_whole_should_be_none() {
+    // Arrange
+    let assignments = [
+        ("total = 5", "total"),
+        (" basket.Count += 2 ", "basket.Count"),
+        ("prices[1] = 3", "prices[1]"),
+        ("names[\"Ã¼ = 1\"] ??= text", "names[\"Ã¼ = 1\"]"),
+        ("total++", "total"),
+        ("--basket.Count", "basket.Count"),
+        ("(total = 5)", "total"),
+        ("total = count = 5", "total"),
+    ];
+    let others = ["", "total", "total == 5", "-total", "!isOpen", "name!", "Set(total = 5)", "(total = 5) + 1", "total = 5; count", "total = "];
+
+    // Act
+    let targets = assignments.map(|(expression, _)| assigned_target(expression));
+    let nothing: Vec<_> = others.into_iter().filter_map(assigned_target).collect();
+
+    // Assert
+    assert_eq!(targets, assignments.map(|(_, target)| Some(target.to_owned())));
+    assert!(nothing.is_empty(), "{nothing:?}");
 }

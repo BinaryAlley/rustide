@@ -74,7 +74,7 @@ const RUNS_AND_READS_PROGRAM: AgentAccess =
 /// The argument that names a window.
 const WINDOW_PARAMETER: CommandParameter = CommandParameter {
     name: "window",
-    description: "The window: locals, autos, or watch-1 to watch-4. Without it, the one that was used last.",
+    description: "The window: locals, autos, or watch-1 to watch-4, or quick-watch for the dialog. Without it, the one that was used last.",
     kind: ParameterKind::Text,
     is_required: false,
 };
@@ -90,7 +90,7 @@ const ROW_PARAMETER: CommandParameter = CommandParameter {
 /// The argument that names a window or the box, for the command that opens rows of both.
 const LIST_PARAMETER: CommandParameter = CommandParameter {
     name: "window",
-    description: "Where the row is: locals, autos, or watch-1 to watch-4, or value for the box with the value at the pointer. Without it, the window that was used last.",
+    description: "Where the row is: locals, autos, or watch-1 to watch-4, quick-watch for the dialog, or value for the box with the value at the pointer. Without it, the window that was used last.",
     kind: ParameterKind::Text,
     is_required: false,
 };
@@ -190,12 +190,13 @@ fn register_value_commands(app: &mut App, service: &Entity<VariablesService>) ->
 ///
 /// # Errors
 ///
-/// Returns that there is no such window.
-fn window_argument(service: &VariablesService, arguments: &CommandArguments) -> Result<VariablesWindowKind, String> {
-    arguments.get("window").map_or_else(
-        || Ok(service.last_used()),
-        |name| VariablesWindowKind::from_name(name).ok_or_else(|| format!("window must be locals or autos, or watch-1 to watch-4, not \"{name}\".")),
-    )
+/// Returns that there is no such window, or that it is the dialog and that is not open.
+pub(crate) fn window_argument(service: &VariablesService, arguments: &CommandArguments) -> Result<VariablesWindowKind, String> {
+    let Some(name) = arguments.get("window") else { return Ok(service.last_used()) };
+    let kind = VariablesWindowKind::from_name(name);
+    let kind = kind.ok_or_else(|| format!("window must be locals or autos, or watch-1 to watch-4, or quick-watch, not \"{name}\"."))?;
+    service.check_is_there(kind)?;
+    Ok(kind)
 }
 
 /// Returns a handler that does `work` on `service` with the window that the arguments name and the arguments.
@@ -228,10 +229,14 @@ fn register_row_commands(app: &mut App, service: &Entity<VariablesService>) -> R
         toggled.update(handler_app, |this, context| {
             let list = match arguments.get("window") {
                 Some(name) => {
-                    VariablesList::from_name(name).ok_or_else(|| format!("window must be locals, autos, watch-1 to watch-4, or value, not \"{name}\"."))?
+                    let list = VariablesList::from_name(name);
+                    list.ok_or_else(|| format!("window must be locals, autos, watch-1 to watch-4, quick-watch, or value, not \"{name}\"."))?
                 }
                 None => this.last_used().into(),
             };
+            if let VariablesList::Window(kind) = list {
+                this.check_is_there(kind)?;
+            }
             this.toggle(list, row_argument(arguments)?, context)
         })
     });

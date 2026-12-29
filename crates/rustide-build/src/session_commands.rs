@@ -182,7 +182,13 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
             has_work(phase) && (phase.is_session() || of_enablement.read(enabled_app).can_start(enabled_app))
         };
         CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
-        CommandDispatcher::set_run_check(app, id, Rc::new(move |checked_app| check_has_work(checked_app, id, has_work(DebugService::phase(checked_app)))));
+        let of_check = starts.clone();
+        let check = move |checked_app: &App| {
+            let phase = DebugService::phase(checked_app);
+            check_has_work(checked_app, id, has_work(phase))?;
+            if phase.is_session() { Ok(()) } else { of_check.read(checked_app).check_startup(checked_app) }
+        };
+        CommandDispatcher::set_run_check(app, id, Rc::new(check));
     }
     refuse_second_restart(app, starts);
     CommandDispatcher::set_enablement(app, STOP_DEBUGGING, Rc::new(DebugService::can_stop));

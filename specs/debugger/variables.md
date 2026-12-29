@@ -201,18 +201,25 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   | `view.watch-1` to `view.watch-4` | | shows the window | nothing |
   | `watch.add` | `expression`, `before`, `window` | adds a watch before the row `before`, or at the end, and selects it | Run Programs |
   | `watch.change` | `row`, `expression`, `window` | gives the watch another expression; an empty one removes it (VARIABLES-083) | Run Programs |
-  | `watch.evaluate` | `row`, `window` | evaluates the watch again, as its button does | Run Programs |
+  | `watch.evaluate` | `row`, `window` | evaluates the watch again, as its button does; `window` can be `quick-watch` too | Run Programs |
   | `watch.move` | `row`, `before`, `window` | moves the watch before the row `before`, or to the end | Read Program Output |
   | `watch.remove` | `row`, `window` | removes the watch, or without `row` all that are selected (VARIABLES-084); Del | Read Program Output |
   | `watch.add-text` | `text`, `window` | adds the lines of `text` as watches, with the rules of `watch.paste`; what dropping does (VARIABLES-114) | Run Programs |
   | `watch.paste` | `window` | adds the lines of the clipboard as watches (VARIABLES-113); Ctrl+V | Run Programs, Read the Clipboard |
   | `watch.edit` | `row`, `text`, `window` | opens the text box of the watch `row`, or of the selected one, with `text` in it, or with its whole expression selected; F2 | Run Programs, Read Program Output |
-  | `watch.apply-edit` | `window` | does what Enter does in the open text box (VARIABLES-131, VARIABLES-133). `window` can be any of the six windows, and is the one used last without it | Run Programs |
+  | `watch.apply-edit` | `window` | does what Enter does in the open text box (VARIABLES-131, VARIABLES-133). `window` can be any of the six windows or `quick-watch`, and is the one used last without it | Run Programs |
   | `watch.cancel-edit` | `window` | does what Esc does there, in the same windows | Read Program Output |
+  | `watch.complete-word`, `watch.list-members` | `window` | ask for the completion list in the open box of an expression (VARIABLES-137), in a Watch or in `quick-watch`; Ctrl+Space, Ctrl+J | the user only |
   | `watch.clear` | `window` | Clear All: removes all watches of the window (VARIABLES-094) | Read Program Output |
+  | `debug.quick-watch` | `expression` | opens Quick Watch with `expression` in its box, or without it with what VARIABLES-123 says; Ctrl+D, Q | Run Programs |
+  | `quick-watch.set-expression` | `expression` | puts another text into the box of the dialog and evaluates nothing, as choosing an earlier expression does | Run Programs |
+  | `quick-watch.evaluate` | | evaluates what is in the box, whatever that does: Enter in the box, and Reevaluate | Run Programs |
+  | `quick-watch.add-watch` | | Add Watch: adds what is in the box to Watch 1 | Run Programs |
+  | `quick-watch.close` | | closes the dialog: Close, and Esc | Read Program Output |
 
   - While the program runs, all of them but the first refuse and say so (VARIABLES-089). `watch.evaluate` also refuses without a pause, and while the watch is being evaluated on request.
   - The empty last row has the id `new`. It can be selected and its text box opened; it is neither copied nor removed, and Select All leaves it out.
+  - The commands of the dialog refuse while it is not open, and so do those of the windows with `window` as `quick-watch` (VARIABLES-136).
   - A row that is no watch, but a member below one, is refused. A changed expression makes another watch of the row: its value, what was open below it and its `id` are gone.
 - **VARIABLES-125** — **What is out of date, exactly** (decision). A value belongs to one moment: a pause, a current frame, and what the program holds then. When one of the three
   changes, every value is dimmed until it is evaluated for the new moment. Watches with effects, and those that took too long, stay dimmed and have their button. The watch whose own
@@ -283,6 +290,42 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   - Add Watch adds the expression to Watch 1 and brings that into view behind the dialog, which stays open. An expression with effects is not evaluated a second time for it (decision): it waits for its button.
   - The arrow opens the expressions evaluated before in this session, the newest first, each once, at most 20 (decision for the number).
   - Values can be opened and changed as in Watch. The dialog is there only while the program is paused; when it goes on or ends, the dialog closes (decision).
+- **VARIABLES-136** (stage 2) — **Quick Watch, what is open and who has it** (decision, 2026-12-29). The dialog is state like the windows: it works without a window of its own.
+  - Its list is one more of the lists of this spec, called `quick-watch` in the commands of VARIABLES-069, with the one watch and what is open below it. It has no empty row and no toolbar, nothing can be dropped on it, and
+    it is not kept with the solution. Its columns keep the widths of the dialog (THEMEDARK-703) and leave the setting of the windows alone. The name of its row cannot be typed over there, only in the box above.
+  - `debug.quick-watch` is available while the program is paused and refuses while the dialog is open. A text that cannot be an expression (VARIABLES-119) leaves the box empty, and the status bar says why.
+  - What the box starts with is only looked at, as a watch of a window in view is (VARIABLES-116). With effects it stays without a value and has its button. Enter, Reevaluate and the button evaluate whatever that does. While one
+    of them is evaluated on request, a second Enter is refused, so nothing runs twice. Typing evaluates nothing.
+  - Another expression than the one in the list takes its place there, with what was open below it. An evaluation that has not run yet is given up then.
+  - The earlier expressions are those that were to be evaluated in the box in this debugging session, the start texts among them. They are in memory only and go with the session. Choosing one puts it into the box and
+    evaluates nothing, since it could change the program.
+  - Add Watch, and Add Watch in the context menu of the list, evaluate an expression in Watch 1 only when it has no effects. The row in the dialog stays as it is, since nothing has run.
+  - The dialog also closes when the solution is opened or closed. With it go what was typed, its undo steps, the watch and an open text box; a value that is being set stays so. The commands without `window` then act on the
+    window that was used last before it.
+  - An agent can read a dialog that a person has open, and open rows in it. It can neither change its text or a value, nor evaluate, add or close anything there. A dialog that an agent opened belongs to the person as soon as
+    the person presses a key or a button in it.
+  - The state is `debug.quick-watch`: `isOpen`, `expression`, `earlierExpressions`, `columns` and `columnWidths`, and the fields that the rows of `debug.watch-1` have. An agent without Read Program Output reads only
+    `withheld`.
+- **VARIABLES-137** (stage 2) — **The completion list in the boxes of expressions** (decision, 2026-12-29, except where marked). While a person types in the box of a watch's name or in "Expression:" of
+  Quick Watch, the completion list of the editor opens below the box (observed). It works as in the last line of the Immediate window: IMMEDIATE-030 to IMMEDIATE-035 hold, with the text of the box as the
+  input, except for what is said here.
+  - No snippets are offered (the product offers some, observed): a statement is no expression. The box of a value has no list yet.
+  - **Enter** takes a row that was chosen with the arrow keys or the mouse, and leaves the box open; without a chosen row it closes the list and does what Enter does in the box. **Tab** takes the outlined or
+    the chosen row; without a list it does what it did. **Esc** closes only the list, or gives up the one that is awaited (VARIABLES-112, VARIABLES-123). **Up** and **Down** belong to the list while it is open.
+  - Ctrl+Space and Ctrl+J ask for the list in the box as in the editor (`watch.complete-word`, `watch.list-members`). The list also closes when a text is pasted or a step is taken back, as in the Immediate window.
+  - The list stands below the box where there is room for it in the window of the operating system, and else above it, at the first character of the word, or at the left edge of the box while that is scrolled away.
+  - The states of the four windows and of Quick Watch have the field `completionList` as in IMMEDIATE-036, for a person only.
+  - A click on a row of the list takes nothing away from the box: it stays open with the keyboard in it. The list closes with the box, when the box loses the keyboard, and when the program goes on or ends.
+    Without a paused program there is no list, and typing goes on as before.
+  - What is taken can be undone in the box as one step.
+  - The list runs nothing and asks the debugger nothing, also behind a period.
+  - **For agents** IMMEDIATE-027 holds here too: no state tells an agent that a person has such a list open or what is in it, whatever its permissions are; the commands of the list never act on it for an agent.
+- **VARIABLES-138** (stage 2) — **An expression runs only where it was asked for** (decision, 2026-12-29). A watch that the user has asked for, with Enter, Reevaluate or the button of its row, belongs to the
+  pause and the call that were current then. When another call is chosen before its evaluation has begun, one without effects is evaluated in the new call as every other watch; one with effects, or of which it is not
+  known yet whether it has any, does not run there: it waits for its button again. What has begun goes on, and its value is not shown for the other call.
+- **VARIABLES-139** (stage 2) — **Nothing is left out in silence** (decision, 2026-12-29). An expression that is too long is refused as a whole, whatever its characters are, also white space at its ends and lines of a pasted
+  text; nothing of it is evaluated. When watches that were kept with the solution no longer fit beside those added meanwhile, the status bar says how many were left out. A value box that is still being opened in one window goes on when another is
+  opened in a second window.
 - **VARIABLES-041** (stage 1) — **With the pointer on a name** in the editor, while paused, a small box shows the row of
   this spec for it: triangle, icon, name and value (observed). The triangle opens the members below it (inferred). It
   takes the place of the usual tooltip (observed). Keeping it open with a pin is stage 3. VARIABLES-100 to

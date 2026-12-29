@@ -1,10 +1,10 @@
 //! Integration tests for changing values in Watch, Locals and Autos (VARIABLES-030, VARIABLES-091 to VARIABLES-093, VARIABLES-112, VARIABLES-118,
-//! VARIABLES-133), with a made-up language and a made-up debugger.
+//! VARIABLES-133, VARIABLES-139), with a made-up language and a made-up debugger.
 
 use gpui::{MouseButton, VisualTestContext};
 use rustide_commands::CommandOutcome;
 use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
-use rustide_host_protocol::ExpressionSymbol;
+use rustide_host_protocol::{EvaluationPart, EvaluationStep, ExpressionSymbol, ReadExpressionOutcome};
 use rustide_user_interface::{READ_PROGRAM_OUTPUT, RUN_PROGRAMS, StatusMessage};
 use serde_json::{Value, json};
 
@@ -473,4 +473,33 @@ fn edit_value_when_there_is_no_session_should_be_refused() {
     // Assert
     assert!(refusal.contains("paused"), "{refusal}");
     assert_eq!(shell.state(LOCALS).get("textBox"), Some(&Value::Null));
+}
+
+/// Covers VARIABLES-139: the box of a value that is still being opened in one window goes on when another is opened in a second window.
+#[test]
+fn edit_value_when_a_box_is_still_opening_in_another_window_should_open_both() {
+    // Arrange
+    let (watched, _program) = with_total().expect("the program is paused");
+    watched.knows_variable("weight", &["7"]);
+    watched.add("weight");
+    let id = watched.id_of("weight");
+    let settable = |expression: &str| ReadExpressionOutcome::Readable {
+        symbol: ExpressionSymbol::Variable,
+        type_name: Some("int".to_owned()),
+        has_effects: false,
+        can_be_set: true,
+        plan: EvaluationStep::Ask { parts: vec![EvaluationPart::Text(expression.to_owned())], may_be_exception: false },
+    };
+    watched.reader.forget_answers();
+    watched.reader.set_version(Some(1_000));
+
+    // Act
+    let first = edit(&watched, "total");
+    let second = watched.shell.run("variables.edit-value", &[("row", &id), ("window", "watch-1")]);
+    let answered = ["total", "weight"].map(|expression| watched.reader.answer_waiting(expression, Ok(settable(expression))));
+    watched.shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!((first, second, answered), (CommandOutcome::Completed, CommandOutcome::Completed, [true, true]));
+    assert_eq!((box_in(&watched, LOCALS).as_deref(), box_in(&watched, WATCH).as_deref()), (Some("4"), Some("7")));
 }

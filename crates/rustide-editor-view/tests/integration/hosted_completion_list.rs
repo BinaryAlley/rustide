@@ -4,7 +4,7 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_editor_view::{CompletionAction, editor_of, register_completion_host};
+use rustide_editor_view::{CompletionAction, editor_of, is_command_of_list, register_completion_host};
 use rustide_language::{CompletionItemId, CompletionTrigger, fixtures::FakeLanguageService};
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{CommandDispatcher, active_document};
@@ -94,4 +94,19 @@ fn complete_input_when_the_document_was_edited_should_ask_at_the_moved_place() {
     assert!(unknown.is_err() && without_language.is_err(), "{unknown:?}, {without_language:?}");
     let calls: Vec<_> = service.input_completions().into_iter().map(|call| (call.snapshot.to_text(), call.place.get(), call.input.to_text())).collect();
     assert_eq!(calls, [(format!("// é\n{GARDEN}"), place + "// é\n".len(), "de".to_owned())]);
+}
+
+/// Covers VARIABLES-137: the commands that work on an open list are told from those that ask for one and from every other command.
+#[test]
+fn is_command_of_list_when_a_command_needs_an_open_list_should_say_so() {
+    // Arrange
+    let of_list = ["completion.select-next", "completion.select-previous", "completion.commit", "completion.commit-or-new-line", "completion.close"];
+    let others = ["edit.complete-word", "edit.list-members", "edit.undo", "completion", ""];
+
+    // Act
+    let answers = of_list.iter().chain(&others).map(|command| is_command_of_list(CommandId::new(command)));
+
+    // Assert
+    assert_eq!(answers.filter(|is_of_list| *is_of_list).count(), of_list.len());
+    assert!(of_list.iter().all(|command| is_command_of_list(CommandId::new(command))));
 }

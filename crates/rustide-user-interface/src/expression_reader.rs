@@ -68,6 +68,10 @@ pub trait ExpressionReader: fmt::Debug + Send + Sync {
 
     /// Returns whether `expression` is a name, a member or an element as far as the syntax shows, so that a value could be assigned to it (VARIABLES-118).
     fn looks_settable(&self, expression: &str) -> bool;
+
+    /// Returns what `expression` gives another value as far as the syntax shows, when it is an assignment as a whole, such as `basket.Count` of
+    /// `basket.Count += 2`. The service reads that afterwards when setting it told no value (EXPREAD-022).
+    fn assigned_target(&self, expression: &str) -> Option<String>;
 }
 
 /// The registered [`ExpressionReader`]s.

@@ -4,11 +4,11 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Window, WindowId, canvas, div, px,
+    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Window, canvas, div, px,
 };
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOrigin, Guarded};
 use rustide_editor::{character_length_after, character_length_before, text_columns, word_deletion_length_after, word_step_before};
-use rustide_editor_view::CompletedWordPlace;
+use rustide_editor_view::{CompletedInput as _, CompletedWordPlace};
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, MenuPopup, MenuPopupEvent, OutputReading,
     READ_PROGRAM_OUTPUT, RegistrationError, StatePart, StateRegistry, StatusMessage, TextGeometry, TextKey, ToolWindowEntry, ToolWindowHistory, ToolWindowId,
@@ -96,8 +96,6 @@ pub(crate) struct ImmediateWindow {
     pub(crate) pending_context_menu: Option<Point<Pixels>>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
-    /// Tells when the window loses the keyboard, with the operating system's window that it is for.
-    keyboard_loss: Option<(WindowId, Subscription)>,
     /// The subscriptions to the text and the theme.
     _subscriptions: [Subscription; 2],
 }
@@ -122,7 +120,6 @@ impl ImmediateWindow {
             typing_receiver,
             pending_context_menu: None,
             context_menu: None,
-            keyboard_loss: None,
             _subscriptions: subscriptions,
         }
     }
@@ -197,22 +194,11 @@ impl ImmediateWindow {
         VisibleRows { first: scroll.line.saturating_add(cut_count), count }
     }
 
-    /// Closes the completion list, or gives up the one that is awaited, whenever the sheet loses the keyboard from now on (IMMEDIATE-034).
-    fn follow_keyboard_loss(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let id = window.window_handle().window_id();
-        if self.keyboard_loss.as_ref().is_none_or(|(followed, _)| *followed != id) {
-            let loss = context.on_blur(&self.focus_handle, window, |this, _, blur_context| {
-                this.service.update(blur_context, ImmediateService::close_completion);
-            });
-            self.keyboard_loss = Some((id, loss));
-        }
-    }
-
     /// Returns the open completion list at its word in the last line, or `None` while none is open, the line is not in view, or nothing was drawn yet.
     fn render_completion_list(&self, window: &Window, app: &App) -> Option<AnyElement> {
         let geometry = self.geometry?;
         let service = self.service.read(app);
-        let (list, word) = service.open_completion_list()?;
+        let (list, word) = service.open_completion_list(app)?;
         let (sheet, reading) = (service.sheet(), service.reading());
         let index = sheet.last_index();
         if !reading.visible_lines(sheet).contains(&index) {
@@ -262,7 +248,7 @@ impl ImmediateWindow {
         state.insert("isEvaluating".to_owned(), json!(service.is_evaluating()));
         // An agent is not even told that there is no list (IMMEDIATE-036).
         if !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
-            state.insert("completionList".to_owned(), service.completion_state());
+            state.insert("completionList".to_owned(), service.completion_state(app));
         }
         state.insert("contextMenu".to_owned(), menu_rows_state(&context_menu(), app));
         state.insert("isContextMenuOpen".to_owned(), json!(self.context_menu.is_some()));
@@ -282,7 +268,7 @@ impl Render for ImmediateWindow {
             self.open_context_menu(position, window, context);
         }
         self.caret_blink.follow_focus(self.focus_handle.is_focused(window), |this| &mut this.caret_blink, context);
-        self.follow_keyboard_loss(window, context);
+        self.service.update(context, |service, service_context| service.follow_keyboard_loss(&self.focus_handle, window, service_context));
         let is_list_open = self.service.read(context).completion.is_open();
         let (view, receiver, typed_in) = (context.entity(), self.typing_receiver.clone(), self.focus_handle.clone());
         // What is visible depends on the size of the text area, which is known once the window is laid out.

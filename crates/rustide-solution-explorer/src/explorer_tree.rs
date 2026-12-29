@@ -17,6 +17,7 @@ use crate::{
     expansion::Expansion,
     filtered_tree::FilteredTree,
     node_icon::{LINKED_FILE_ARROW, node_icon},
+    row_marks::RowMarks,
     shown_tree::ShownTree,
     tree_paths::file_in,
     visible_rows::{VisibleNode, VisibleRows},
@@ -311,41 +312,42 @@ impl ExplorerTree {
         }
     }
 
-    /// Returns the rows at the indices `range`, as the tree control draws them, without status glyphs.
+    /// Returns the rows at the indices `range`, as the tree control draws them, without status glyphs and with none in bold.
     pub(crate) fn tree_rows(&self, range: Range<usize>) -> Vec<TreeRow> {
-        self.tree_rows_with_status(range, |_, _| None)
+        self.tree_rows_with_marks(range, |_, _| RowMarks::default())
     }
 
-    /// Returns the rows at the indices `range`, as the tree control draws them, asking `status_of` for the status glyph of each row (GITLINK-020, GITLINK-022).
-    pub(crate) fn tree_rows_with_status(&self, range: Range<usize>, status_of: impl Fn(NodeId, &SolutionNode) -> Option<TreeStatus>) -> Vec<TreeRow> {
+    /// Returns the rows at the indices `range`, as the tree control draws them, asking `marks_of` for the status glyph of each row and whether it is bold
+    /// (GITLINK-020, GITLINK-022, REFS-030).
+    pub(crate) fn tree_rows_with_marks(&self, range: Range<usize>, marks_of: impl Fn(NodeId, &SolutionNode) -> RowMarks) -> Vec<TreeRow> {
         self.rows
             .rows_from(range.start)
             .take(range.len())
-            .filter_map(|row| self.node(row.node_id).map(|node| self.tree_row(row, node, status_of(row.node_id, node))))
+            .filter_map(|row| self.node(row.node_id).map(|node| self.tree_row(row, node, marks_of(row.node_id, node))))
             .collect()
     }
 
-    /// Returns the visible rows of `part` as state, and whether each is a match with its highlighted parts (SESEARCH-082), asking `status_of` for each row's
-    /// status (GITLINK-023).
-    pub(crate) fn rows_state(&self, part: StatePart, status_of: &impl Fn(NodeId, &SolutionNode) -> Option<TreeStatus>) -> Vec<Value> {
+    /// Returns the visible rows of `part` as state, and whether each is a match with its highlighted parts (SESEARCH-082), asking `marks_of` for each row's
+    /// status and whether it is bold (GITLINK-023, REFS-030).
+    pub(crate) fn rows_state(&self, part: StatePart, marks_of: &impl Fn(NodeId, &SolutionNode) -> RowMarks) -> Vec<Value> {
         let rows = self.rows.rows_from(part.start()).take(part.count());
-        part.read_items(rows.filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node, status_of(row.node_id, node)))))
+        part.read_items(rows.filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node, marks_of(row.node_id, node)))))
     }
 
     /// Returns the row `row`, which shows `node`, as the tree control draws it.
-    fn tree_row(&self, row: VisibleNode, node: &SolutionNode, status: Option<TreeStatus>) -> TreeRow {
+    fn tree_row(&self, row: VisibleNode, node: &SolutionNode, marks: RowMarks) -> TreeRow {
         TreeRow {
             expansion: self.row_expansion(row),
-
             highlights: self.searched().and_then(|searched| searched.highlights(row.node_id)).unwrap_or_default().to_vec(),
-            status,
+            status: marks.status,
+            is_bold: marks.is_bold,
             icon_overlay: node.is_linked().then_some(LINKED_FILE_ARROW),
             ..TreeRow::new(row.depth, node.text().to_owned(), node_icon(node.kind()))
         }
     }
 
     /// Returns the row `row`, which shows `node`, as state.
-    fn row_state(&self, row: VisibleNode, node: &SolutionNode, status: Option<TreeStatus>) -> Value {
+    fn row_state(&self, row: VisibleNode, node: &SolutionNode, marks: RowMarks) -> Value {
         let expansion = match (row.depth, self.row_expansion(row)) {
             (0, _) => "root",
             (_, RowExpansion::None) => "none",
@@ -365,7 +367,8 @@ impl ExplorerTree {
             "isSelected": self.selected.as_ref() == Some(node.key()),
             "isMatch": highlights.is_some(),
             "highlights": highlight_states,
-            "status": status.map(TreeStatus::name),
+            "status": marks.status.map(TreeStatus::name),
+            "isBold": marks.is_bold,
         })
     }
 

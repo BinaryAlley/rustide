@@ -5,9 +5,10 @@ use std::{collections::VecDeque, ops::Range};
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_editor::Movement;
+use rustide_editor_view::{CompletedInput as _, CurrentCall, InputCompletion, PlaceInDocument};
 use rustide_user_interface::{
-    AgentConnections, AgentPermissions, CommandDispatcher, DebugPhase, DebugService, DebugServiceError, DebuggedExpression, HistoryStep, OutputPlace,
-    OutputReading, OutputViewport, PausedCall, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, TextHistory, UndoDirection, main_document_well, text_between,
+    AgentConnections, AgentPermissions, CommandDispatcher, DebugPhase, DebugService, DebugServiceError, DebuggedExpression, ExpressionService, HistoryStep,
+    OutputPlace, OutputReading, OutputViewport, PausedCall, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, TextHistory, UndoDirection, text_between,
 };
 
 use crate::{
@@ -15,9 +16,7 @@ use crate::{
     input_text::{changed_part, check_line, check_text, expression_of, has_line_break, runnable_lines},
     line_kind::LineKind,
     new_lines::NewLines,
-    pause_places::{CurrentCall, PausePlaces, PlaceInDocument},
     sheet::{InputMark, Sheet},
-    sheet_completion::SheetCompletion,
 };
 
 /// What a step made by typing is called (UNDOREDO-030).
@@ -56,15 +55,15 @@ pub(crate) struct ImmediateService {
     /// What is run now.
     running: Option<RunningInputs>,
     /// The completion list of the last line.
-    pub(crate) completion: SheetCompletion,
+    pub(crate) completion: InputCompletion,
     /// The debugging session.
     debugger: Entity<DebugService>,
     /// The call that the program was paused in when the session told of it last.
     call: Option<CurrentCall>,
-    /// Where the paused program is in the open documents.
-    places: PausePlaces,
-    /// The subscriptions to the answers, to the session and to the open documents.
-    _subscriptions: Vec<Subscription>,
+    /// What knows where the paused program is in the open documents.
+    expressions: Entity<ExpressionService>,
+    /// The subscriptions to the answers and to the session.
+    _subscriptions: [Subscription; 2],
 }
 
 /// The inputs of one text while they are run.
@@ -97,13 +96,11 @@ impl ImmediateService {
     /// Creates the service with an empty sheet. It takes the answers of the debugger from then on.
     pub(crate) fn new(context: &mut Context<'_, Self>) -> Self {
         let debugger = DebugService::global(context);
-        let mut subscriptions = vec![
+        let subscriptions = [
             context.subscribe(&debugger, |this, _, event: &DebuggedExpression, answer_context| this.take_answer(event, answer_context)),
             context.observe(&debugger, |this, _, observer_context| this.follow_session(observer_context)),
         ];
-        subscriptions.extend(
-            main_document_well(context).map(|documents| context.observe(&documents, |this, _, observer_context| this.follow_documents(observer_context))),
-        );
+        let expressions = ExpressionService::global(context);
         Self {
             sheet: Sheet::default(),
             reading: OutputReading::default(),
@@ -112,10 +109,10 @@ impl ImmediateService {
             line_history: TextHistory::default(),
             input_count: 0,
             running: None,
-            completion: SheetCompletion::default(),
+            completion: InputCompletion::default(),
             debugger,
             call: None,
-            places: PausePlaces::default(),
+            expressions,
             _subscriptions: subscriptions,
         }
     }
@@ -155,7 +152,7 @@ impl ImmediateService {
     /// Returns why there is no such place, as a sentence: the program is not paused, or its current call has no open source.
     pub(crate) fn place_of_pause(&self, app: &App) -> Result<PlaceInDocument, String> {
         check_paused(app)?;
-        self.places.of_current_call(self.debugger.read(app), app)
+        PlaceInDocument::of_current_call(self.expressions.read(app), app)
     }
 
     /// Returns whether text is selected.
@@ -393,12 +390,6 @@ impl ImmediateService {
             self.call = call;
             self.close_completion(context);
         }
-        self.follow_documents(context);
-    }
-
-    /// Takes the text of each document that was opened or read since the program paused.
-    fn follow_documents(&mut self, context: &mut Context<'_, Self>) {
-        self.places.follow(self.debugger.read(context), context);
     }
 
     /// Checks that a new input can be run.

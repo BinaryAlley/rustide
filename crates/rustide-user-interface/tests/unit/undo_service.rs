@@ -49,6 +49,23 @@ fn observe_when_steps_are_added_should_notify_only_when_undo_or_redo_becomes_ena
     assert_eq!(seen, [1, 1, 1, 2, 2, 3], "undo becomes enabled, redo becomes enabled, undo becomes disabled");
 }
 
+/// Covers UNDOREDO-010: a text field that is gone, as when its dialog closes, is no longer what Undo acts on, and Undo becomes disabled.
+#[test]
+fn refresh_when_the_text_field_in_use_is_gone_should_let_go_of_its_steps() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_service, field, notifications) = service_with_steps(2, &context);
+
+    // Act
+    context.update(|_| drop(field));
+
+    // Assert
+    let has_field = context.read(|app| TextFieldInUse::current(app).is_some());
+    let undone = context.update(|app| UndoService::take_steps(UndoDirection::Undo, 1, None, app));
+    assert_eq!((has_field, notifications.get()), (false, 1));
+    assert_eq!(undone, Err("There is nothing to undo.".to_owned()));
+}
+
 /// Covers UNDOREDO-022 and UNDOREDO-024.
 #[test]
 fn select_when_a_list_is_open_should_select_at_least_one_row_and_at_most_all() {

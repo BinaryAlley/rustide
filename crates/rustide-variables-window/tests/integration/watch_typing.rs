@@ -78,7 +78,7 @@ fn put_on_clipboard(watched: &WatchShell, text: &str) {
 
 /// Returns where the element `selector` is.
 #[expect(clippy::panic, reason = "a test cannot go on without the element")]
-fn bounds_of(window: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+pub(crate) fn bounds_of(window: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     window.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn"))
 }
 

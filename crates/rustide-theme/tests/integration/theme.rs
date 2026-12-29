@@ -345,6 +345,24 @@ fn dark_when_called_should_color_and_size_the_variables_windows_as_measured() {
     assert!(metrics.variables_value_width > metrics.variables_name_width, "a value has more room than its name");
 }
 
+/// Covers THEMEDARK-703: Quick Watch is as large as measured, and its parts fit into the smallest dialog.
+#[test]
+fn dark_when_called_should_size_quick_watch_as_measured() {
+    // Act
+    let metrics = Theme::dark().metrics;
+
+    // Assert
+    assert_eq!((metrics.quick_watch_width, metrics.quick_watch_height), (LogicalPixels::new(988.0), LogicalPixels::new(595.0)));
+    assert_eq!((metrics.quick_watch_button_width, metrics.quick_watch_button_height), (LogicalPixels::new(100.0), LogicalPixels::new(26.0)));
+    assert_eq!((metrics.quick_watch_name_width, metrics.quick_watch_value_width), (LogicalPixels::new(313.0), LogicalPixels::new(457.0)));
+    let around = metrics.quick_watch_inset.get() * 2.0;
+    assert!(around + metrics.quick_watch_name_width.get() + metrics.quick_watch_value_width.get() < metrics.quick_watch_width.get(), "Type has room");
+    let beside_box = around + metrics.quick_watch_box_gap.get() + metrics.quick_watch_button_width.get();
+    assert!(beside_box < metrics.quick_watch_minimum_width.get() && metrics.quick_watch_minimum_width < metrics.quick_watch_width);
+    let buttons = around + metrics.quick_watch_button_height.get() * 3.0 + metrics.quick_watch_button_gap.get() * 3.0;
+    assert!(buttons < metrics.quick_watch_minimum_height.get() && metrics.quick_watch_minimum_height < metrics.quick_watch_height);
+}
+
 /// Covers THEMEDARK-730 to THEMEDARK-740: the parts of Diagnostic Tools have the measured colors and sizes, and what lies inside another part fits it.
 #[test]
 fn dark_when_called_should_draw_diagnostic_tools_as_measured() {

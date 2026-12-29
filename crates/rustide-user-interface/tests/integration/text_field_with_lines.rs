@@ -1175,3 +1175,83 @@ fn click_when_the_field_is_disabled_should_not_give_it_the_focus() {
         assert!(field.selection().is_empty(), "several lines: {has_lines}");
     }
 }
+
+/// Covers VARIABLES-137: what a person types goes to the owner that asked for it, which puts it in, and every other change goes into the field itself. A
+/// disabled field hands nothing over.
+#[test]
+fn typing_through_when_a_person_types_should_give_the_text_to_the_owner() {
+    // Arrange
+    let mut field = FieldWindow::with_one_line("one");
+    let taken: Rc<RefCell<Vec<String>>> = Rc::default();
+    let owner_taken = Rc::clone(&taken);
+    field.update(move |shown, context| {
+        let made = TextField::new("one", STYLE, context).typing_through(move |typed, _| owner_taken.borrow_mut().push(typed.to_owned()));
+        *shown = made;
+    });
+    field.window.update(|window, app| window.focus(&field.field.focus_handle(app), app));
+    field.window.run_until_parked();
+
+    // Act
+    field.window.simulate_input("aé");
+    let after_typing = field.text();
+    field.update(|shown, context| shown.type_text("!", context));
+    field.press("backspace backspace");
+    let after_keys = field.text();
+    field.update(|shown, context| shown.set_enabled(false, context));
+    field.window.simulate_input("z");
+
+    // Assert
+    assert_eq!(*taken.borrow(), ["a", "é"]);
+    assert_eq!((&*after_typing, &*after_keys), ("one", "on"));
+}
+
+/// Covers VARIABLES-137: a part that the owner replaces is one step with the caret behind it, and a range that is no place in the text does no harm.
+#[test]
+fn replace_range_when_the_owner_replaces_a_part_should_be_one_step() {
+    // Arrange
+    let mut field = FieldWindow::with_one_line("1 + dé");
+
+    // Act
+    field.update(|shown, context| shown.replace_range(4..7, "depth", "Completion", context));
+    let replaced = (field.text(), field.selection());
+    field.press("ctrl-z");
+
+    // Assert
+    assert_eq!(replaced, ("1 + depth".to_owned(), 9..9));
+    assert_eq!(field.text(), "1 + dé");
+}
+
+/// Covers VARIABLES-137 with COMPLETION-012: only Backspace and Delete count as deleting, until the next change.
+#[test]
+fn was_shortened_when_the_text_changes_should_tell_only_of_the_keys_that_delete() {
+    // Arrange
+    let cases = [("backspace", true), ("delete", true), ("ctrl-backspace", true), ("backspace ctrl-z", false), ("shift-left ctrl-x", false), ("right", false)];
+    for (keys, expected) in cases {
+        let mut field = FieldWindow::with_one_line("one two");
+        field.go_to(5);
+
+        // Act
+        field.press(keys);
+
+        // Assert
+        assert_eq!(field.field.read_with(&field.window, |shown, _| shown.was_shortened()), expected, "{keys}");
+    }
+}
+
+/// Covers VARIABLES-137: a place of the text is where the caret is drawn there, and at the side of the field while the text there is scrolled away.
+#[test]
+fn place_of_when_the_text_is_scrolled_should_stay_inside_the_field() {
+    // Arrange
+    let mut field = FieldWindow::with_one_line(&"wide ".repeat(40));
+    field.press("end");
+    let caret = field.caret();
+    let shown = field.field.clone();
+
+    // Act
+    let [start, end] = field.window.update(|window, app| [0, 200].map(|offset| shown.read(app).place_of(offset, window).unwrap_or_default()));
+
+    // Assert
+    assert!(start.size.height > px(0.0) && end.size.height > px(0.0), "the field was drawn");
+    assert_eq!(start.left(), px(0.0));
+    assert!((end.left() - caret.left()).abs() <= px(1.0) && end.left() <= px(WIDTH), "{end:?} {caret:?}");
+}

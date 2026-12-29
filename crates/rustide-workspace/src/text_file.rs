@@ -83,7 +83,7 @@ impl TextFile {
     /// # Errors
     ///
     /// Returns [`TextFileError::NotText`] when they are not text.
-    fn decode(path: &Path, bytes: &[u8], detection: EncodingDetection) -> Result<Self, TextFileError> {
+    pub(crate) fn decode(path: &Path, bytes: &[u8], detection: EncodingDetection) -> Result<Self, TextFileError> {
         let decoded = detection.decode_file(path, bytes).map_err(|source| TextFileError::NotText { path: path.to_path_buf(), source })?;
         let line_ending = LineEnding::detect(&decoded.text);
         Ok(Self { text: decoded.text, encoding: decoded.encoding, line_ending })

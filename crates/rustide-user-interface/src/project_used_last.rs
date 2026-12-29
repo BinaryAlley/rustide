@@ -30,7 +30,7 @@ impl ProjectUsedLast {
     }
 
     /// Returns the project file of the item selected last, unless a document was used since.
-    pub(crate) fn of_selected_item(app: &App) -> Option<&Path> {
+    pub fn of_selected_item(app: &App) -> Option<&Path> {
         app.try_global::<Self>()?.project.as_deref()
     }
 

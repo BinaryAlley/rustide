@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::{App, ClipboardItem, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, Guarded, MenuItem, ParameterKind, PermissionNeed};
 use rustide_editor::CompletionOpening;
-use rustide_editor_view::register_completion_host;
+use rustide_editor_view::{CompletedInput as _, register_completion_host};
 use rustide_language::CompletionTrigger;
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, CommandHandler, DISCARD_UNSAVED_WORK, OutputReading, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, StartingCommandHandler,

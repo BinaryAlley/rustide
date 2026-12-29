@@ -253,7 +253,11 @@ fn start_rows(app: &App) -> Vec<MenuItem> {
 /// project (DEBUGRUN-013).
 fn debug_properties_label(app: &App) -> SharedString {
     let configuration = ConfigurationService::main(app);
-    let startup_name = configuration.as_ref().and_then(|service| service.read(app).startup_project().map(|startup| startup.name.clone()));
+    let startup_name = configuration.as_ref().map(|service| service.read(app)).and_then(|service| {
+        // A launch profile is of several projects.
+        let startup = service.startup_project().filter(|_| service.chosen_profile(app).is_none());
+        startup.map(|project| project.name.clone())
+    });
     startup_name.map_or_else(|| "Debug Properties".into(), |name| format!("{name} Debug Properties").into())
 }
 

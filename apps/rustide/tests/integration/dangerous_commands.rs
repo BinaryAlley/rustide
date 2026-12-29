@@ -909,21 +909,30 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("debug.continue", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.debug-installed-app-package", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.delete-all-breakpoints", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.copy-launch-profile", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.delete-launch-profile", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&DELETE_FILES)]),
     ("debug.detach-all", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.disable-all-breakpoints", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.enable-all-breakpoints", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.evaluate-immediate", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT), PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.hot-reload", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.move-launch-project", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.new-launch-profile", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.open-linked-browsers-dashboard", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.performance-profiler", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.quick-watch", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.reattach-to-process", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.refresh-linked-browsers", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.relaunch-performance-profiler", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.rename-launch-profile", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.restart", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.select-launch-profile", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.set-breakpoint-action", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.set-breakpoint-conditions", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.set-launch-action", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.set-next-statement", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.set-startup-choice", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("debug.share-launch-profile", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.show-value", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT), PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.start", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.start-without-debugging", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -1031,6 +1040,10 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("memory-profiler.take-snapshot", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("output.clear", &[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]),
     ("packages.restore", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("quick-watch.add-watch", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("quick-watch.close", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
+    ("quick-watch.evaluate", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("quick-watch.set-expression", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.add-existing-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.add-new-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.batch-build", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -1239,7 +1252,8 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
 
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,
 /// what changes a choice that is the user's own (FINDFILES-061), what decides about unsaved work from before a crash (RECOVER-062), and what changes or runs
-/// the line that a person types in the Immediate window (IMMEDIATE-020), and what is typed and chosen in the dialog for new projects (NEWPROJ-102).
+/// the line that a person types in the Immediate window (IMMEDIATE-020), and what is typed and chosen in the dialog for new projects (NEWPROJ-102), and what
+/// asks for the completion list where a person types an expression (VARIABLES-137).
 const USER_ONLY: &[&str] = &[
     "debug.options",
     "edit.incremental-search",
@@ -1305,6 +1319,8 @@ const USER_ONLY: &[&str] = &[
     "test.options",
     "tools.options",
     "tools.show-in-application-menu",
+    "watch.complete-word",
+    "watch.list-members",
 ];
 
 /// The commands that do nothing yet and whose danger cannot be decided before their spec says what they will do, with what makes it doubtful. Until then they

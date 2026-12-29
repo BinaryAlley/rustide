@@ -1,4 +1,4 @@
-//! The [`WatchLists`] type: what the windows Watch 1 to Watch 4 hold, and which watch is being evaluated.
+//! The [`WatchLists`] type: what the windows Watch 1 to Watch 4 and the dialog Quick Watch hold, and which watch is being evaluated.
 
 use gpui::{Entity, Subscription, Task};
 use rustide_user_interface::{DockingService, EffectsRule, ExpressionNeed, ExpressionService};
@@ -8,6 +8,7 @@ use crate::{
     node_numbers::{NodeId, NodeNumbers},
     variables_service::ShownFrame,
     watch::{Watch, WatchNeed},
+    watch_holder::WatchHolder,
     watch_memory::WatchMemory,
     watch_number::{PerWatch, WatchNumber},
 };
@@ -15,8 +16,8 @@ use crate::{
 /// Where a watch is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WatchPlace {
-    /// The window.
-    pub(crate) window: WatchNumber,
+    /// The window, or the dialog.
+    pub(crate) holder: WatchHolder,
     /// The watch.
     pub(crate) id: NodeId,
 }
@@ -47,6 +48,8 @@ pub(crate) struct WatchedSolution {
     pub(crate) folder: SolutionStateFolder,
     /// Reads what was kept; `None` once that is done. Nothing is written before.
     pub(crate) reading: Option<Task<()>>,
+    /// Whether what was added before that was handed over to be kept, so that it is not kept twice.
+    pub(crate) is_handed_over: bool,
 }
 
 /// What the watches need of the rest of Rustide.
@@ -62,10 +65,10 @@ pub(crate) struct WatchServices {
     pub(crate) _subscriptions: [Subscription; 4],
 }
 
-/// The watches of the four windows.
+/// The watches of the four windows and of the dialog.
 #[derive(Debug, Default)]
 pub(crate) struct WatchLists {
-    /// The watches of each window, top down.
+    /// The watches of each window and of the dialog, top down.
     pub(crate) lists: PerWatch<Vec<Watch>>,
     /// Whether the lists cannot be changed, because the program runs (VARIABLES-089).
     pub(crate) is_locked: bool,
@@ -81,7 +84,7 @@ pub(crate) struct WatchLists {
     pub(crate) running: Option<RunningWatch>,
     /// The watch whose evaluation has just changed the program. It stays bright.
     pub(crate) changer: Option<NodeId>,
-    /// The windows that are in view.
+    /// What is in view: the windows, and the dialog while it is open.
     pub(crate) in_view: PerWatch<bool>,
     /// The Watch that was used last.
     pub(crate) last_used: WatchNumber,
@@ -104,12 +107,12 @@ impl WatchLists {
 
     /// Returns the watch at `place`.
     pub(crate) fn watch(&self, place: WatchPlace) -> Option<&Watch> {
-        self.lists.of(place.window).iter().find(|watch| watch.id == place.id)
+        self.lists.of(place.holder).iter().find(|watch| watch.id == place.id)
     }
 
     /// Returns the watch at `place`, to change it.
     pub(crate) fn watch_mut(&mut self, place: WatchPlace) -> Option<&mut Watch> {
-        self.lists.of_mut(place.window).iter_mut().find(|watch| watch.id == place.id)
+        self.lists.of_mut(place.holder).iter_mut().find(|watch| watch.id == place.id)
     }
 
     /// Returns every watch, to change it.
@@ -120,20 +123,20 @@ impl WatchLists {
     /// Returns the watch that is evaluated next, with whether it is evaluated whatever that does: first those that the user asked for, then those of the
     /// windows in view (VARIABLES-126).
     pub(crate) fn next(&self) -> Option<(WatchPlace, EffectsRule)> {
-        let find = |need: WatchNeed, window: WatchNumber| {
-            let watch = self.lists.of(window).iter().find(|watch| watch.need == need)?;
-            Some(WatchPlace { window, id: watch.id })
+        let find = |need: WatchNeed, holder: WatchHolder| {
+            let watch = self.lists.of(holder).iter().find(|watch| watch.need == need)?;
+            Some(WatchPlace { holder, id: watch.id })
         };
-        let requested = WatchNumber::ALL.into_iter().find_map(|window| find(WatchNeed::Run, window));
-        let in_view = || WatchNumber::ALL.into_iter().filter(|window| *self.in_view.of(*window)).find_map(|window| find(WatchNeed::Look, window));
+        let requested = WatchHolder::ALL.into_iter().find_map(|holder| find(WatchNeed::Run, holder));
+        let in_view = || WatchHolder::ALL.into_iter().filter(|holder| *self.in_view.of(*holder)).find_map(|holder| find(WatchNeed::Look, holder));
         requested.map(|place| (place, EffectsRule::Run)).or_else(|| in_view().map(|place| (place, EffectsRule::Skip)))
     }
 
-    /// Returns whether something of the window `number` is evaluated or fetched, or will be in this pause.
-    pub(crate) fn is_fetching(&self, number: WatchNumber) -> bool {
-        let is_in_view = *self.in_view.of(number);
+    /// Returns whether something of `holder` is evaluated or fetched, or will be in this pause.
+    pub(crate) fn is_fetching(&self, holder: WatchHolder) -> bool {
+        let is_in_view = *self.in_view.of(holder);
         let is_awaited = |watch: &Watch| watch.need == WatchNeed::Run || (watch.need == WatchNeed::Look && is_in_view) || watch.shown.is_fetching();
-        self.running.as_ref().is_some_and(|running| running.place.window == number) || self.lists.of(number).iter().any(is_awaited)
+        self.running.as_ref().is_some_and(|running| running.place.holder == holder) || self.lists.of(holder).iter().any(is_awaited)
     }
 
     /// Returns the expressions as a solution keeps them.

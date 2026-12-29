@@ -20,6 +20,9 @@ pub(crate) const WATCH: &str = "debug.watch-1";
 /// The state of the window Watch 2.
 pub(crate) const SECOND_WATCH: &str = "debug.watch-2";
 
+/// The state of Quick Watch.
+pub(crate) const QUICK_WATCH: &str = "debug.quick-watch";
+
 /// The shell with a language service that the test plays.
 pub(crate) struct WatchShell {
     /// The shell.
@@ -79,7 +82,7 @@ impl WatchShell {
     pub(crate) fn settle(&self) -> bool {
         self.shell.wait_until(|waiting| {
             let is_fetching = |state: &str| waiting.state(state).get("isFetching") == Some(&json!(true));
-            ![LOCALS, WATCH, SECOND_WATCH].into_iter().any(is_fetching)
+            ![LOCALS, WATCH, SECOND_WATCH, QUICK_WATCH].into_iter().any(is_fetching)
         })
     }
 

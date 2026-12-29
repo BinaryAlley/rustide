@@ -11,8 +11,8 @@ use crate::edit_shell::{EditShell, Place};
 /// The text of the document.
 const TEXT: &str = "one\ntwo\n";
 
-/// The second keys after Ctrl+D, with the command that each runs.
-const SECOND_KEYS: [(&str, &str); 12] = [
+/// The second keys after Ctrl+D, with the command that each runs. Quick Watch is not among them: it is there only while a program is paused (DEBUGRUN-013).
+const SECOND_KEYS: [(&str, &str); 11] = [
     ("b", "view.breakpoints"),
     ("s", "view.parallel-stacks"),
     ("a", "view.autos"),
@@ -24,7 +24,6 @@ const SECOND_KEYS: [(&str, &str); 12] = [
     ("m", "view.modules"),
     ("p", "view.processes"),
     ("r", "view.registers"),
-    ("q", "debug.quick-watch"),
 ];
 
 /// The places from which the keys are pressed: the text editor, and a list and a text field in a tool window.

@@ -127,6 +127,8 @@ enum MenuContent {
         minimum_width: f32,
         /// What tests find its rows by.
         name: &'static str,
+        /// The row above which a line is drawn, because another group begins with it.
+        line_above: Option<usize>,
     },
 }
 
@@ -248,7 +250,7 @@ impl MenuPopup {
         if let Some(row) = checked {
             scroll.scroll_to_item(row, ScrollStrategy::Nearest);
         }
-        let rows = MenuContent::Choices { choices: choices.into(), longest_label, minimum_width: 0.0, name: CHOICE_NAME };
+        let rows = MenuContent::Choices { choices: choices.into(), longest_label, minimum_width: 0.0, name: CHOICE_NAME, line_above: None };
         Self {
             content: rows,
             origin,
@@ -274,6 +276,16 @@ impl MenuPopup {
         if let MenuContent::Choices { minimum_width, name, .. } = &mut self.content {
             *minimum_width = box_width.into();
             *name = box_name;
+        }
+        self
+    }
+
+    /// Returns the list with a line above the row `row`, where another group of choices begins, if there is one (STARTBAR-011). The line takes no room, so that
+    /// every row stays as tall as the others.
+    #[must_use]
+    pub fn with_line_above(mut self, row: Option<usize>) -> Self {
+        if let MenuContent::Choices { line_above, .. } = &mut self.content {
+            *line_above = row;
         }
         self
     }
@@ -650,8 +662,8 @@ impl MenuPopup {
     /// Returns the panel of a list of choices, at the menu's origin: no taller than the room below it, scrolling past
     /// that, with only its visible rows drawn.
     fn render_choice_panel(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Option<AnyElement> {
-        let MenuContent::Choices { choices, longest_label, minimum_width, name } = &self.content else { return None };
-        let name = *name;
+        let MenuContent::Choices { choices, longest_label, minimum_width, name, line_above } = &self.content else { return None };
+        let (name, line_above) = (*name, *line_above);
         let metrics = &theme.metrics;
         let row_height = metrics.menu_row_height.get();
         let label_geometry = MenuGeometry::new(&[MenuRowShape::Item], *longest_label, 0.0, metrics);
@@ -671,7 +683,17 @@ impl MenuPopup {
                 range
                     .filter_map(|index| list_choices.get(index).map(|choice| (index, choice)))
                     .map(|(index, choice)| {
-                        Self::render_choice((name, index, this.row_look(0, index, None)), choice, &geometry, &list_theme, list_window, list_context)
+                        let row = Self::render_choice((name, index, this.row_look(0, index, None)), choice, &geometry, &list_theme, list_window, list_context);
+                        if line_above != Some(index) {
+                            return row;
+                        }
+                        // The line is drawn at the upper edge of the row, not in the middle of a separator of its own.
+                        let top = 1.0 - (list_theme.metrics.menu_separator_height.get() / 2.0).floor();
+                        div()
+                            .relative()
+                            .child(row)
+                            .child(render_separator((0, index), (geometry.label_left - 4.0, top), &geometry, &list_theme))
+                            .into_any_element()
                     })
                     .collect::<Vec<AnyElement>>()
             }),

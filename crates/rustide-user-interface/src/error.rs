@@ -46,6 +46,29 @@ pub enum DebugServiceError {
     Session(#[from] DebugSessionError),
 }
 
+/// Why the statement of a call is nowhere in the text of an open document. The messages are sentences, since the user reads them as they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PausePlaceError {
+    /// The debugger has not listed the calls yet.
+    #[error("The debugger has not told yet where the program has paused.")]
+    NoCall,
+    /// The debugger knows no source of the call.
+    #[error("The debugger knows no source of the current call, so it is not known which names there are.")]
+    NoSource,
+    /// The source file is not open.
+    #[error("The source file of the current call is not open, so it is not known which names there are.")]
+    NotOpen,
+    /// The source file is open and was not read yet.
+    #[error("The source file of the current call is still being read.")]
+    StillRead,
+    /// The text has fewer lines than the debugger tells.
+    #[error("The source file of the current call does not have the line that the debugger tells.")]
+    NoSuchLine,
+    /// Nothing is left of the statement in the text (EXPREAD-027).
+    #[error("The statement that the program is paused at is not in the text any more, so it is not known which names there are.")]
+    Deleted,
+}
+
 /// Why a dialog was not opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum DialogError {

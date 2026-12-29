@@ -3,6 +3,8 @@
 use rustide_commands::{Command, CommandId};
 use rustide_user_interface::ToolWindowId;
 
+use crate::watch_holder::WatchHolder;
+
 /// One of the windows Watch 1 to Watch 4 (VARIABLES-110).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum WatchNumber {
@@ -17,9 +19,14 @@ pub(crate) enum WatchNumber {
     Four,
 }
 
-/// What each of the windows Watch 1 to Watch 4 has of its own.
+/// What each of the windows Watch 1 to Watch 4 and the dialog Quick Watch have of their own.
 #[derive(Debug, Default)]
-pub(crate) struct PerWatch<T>([T; 4]);
+pub(crate) struct PerWatch<T> {
+    /// What the windows have, in their order.
+    windows: [T; 4],
+    /// What the dialog has.
+    quick_watch: T,
+}
 
 impl WatchNumber {
     /// Every window, in their order.
@@ -70,7 +77,7 @@ impl WatchNumber {
         match self {
             Self::One => (
                 "debug.watch-1",
-                "The window Watch 1: the expressions that the user watches, with the same fields as debug.locals. The row of an expression, whose name it is, also says whether its value is an error, whether it is of an earlier moment, and whether evaluating it can change the program; such a one is evaluated again only by watch.evaluate.",
+                "The window Watch 1: the expressions that the user watches, with the same fields as debug.locals. The row of an expression, whose name it is, also says whether its value is an error, whether it is of an earlier moment, and whether evaluating it can change the program; such a one is evaluated again only by watch.evaluate. The user also reads completionList, the list of names that is open at the text box of an expression, or null; AI agents have no part in that.",
             ),
             Self::Two => ("debug.watch-2", "The window Watch 2, with expressions of its own and the same fields as debug.watch-1."),
             Self::Three => ("debug.watch-3", "The window Watch 3, with expressions of its own and the same fields as debug.watch-1."),
@@ -90,35 +97,37 @@ impl WatchNumber {
 }
 
 impl<T> PerWatch<T> {
-    /// Returns what the window `number` has.
-    pub(crate) const fn of(&self, number: WatchNumber) -> &T {
-        let [one, two, three, four] = &self.0;
-        match number {
-            WatchNumber::One => one,
-            WatchNumber::Two => two,
-            WatchNumber::Three => three,
-            WatchNumber::Four => four,
+    /// Returns what `holder` has.
+    pub(crate) fn of(&self, holder: impl Into<WatchHolder>) -> &T {
+        let [one, two, three, four] = &self.windows;
+        match holder.into() {
+            WatchHolder::Window(WatchNumber::One) => one,
+            WatchHolder::Window(WatchNumber::Two) => two,
+            WatchHolder::Window(WatchNumber::Three) => three,
+            WatchHolder::Window(WatchNumber::Four) => four,
+            WatchHolder::QuickWatch => &self.quick_watch,
         }
     }
 
-    /// Returns what the window `number` has, to change it.
-    pub(crate) const fn of_mut(&mut self, number: WatchNumber) -> &mut T {
-        let [one, two, three, four] = &mut self.0;
-        match number {
-            WatchNumber::One => one,
-            WatchNumber::Two => two,
-            WatchNumber::Three => three,
-            WatchNumber::Four => four,
+    /// Returns what `holder` has, to change it.
+    pub(crate) fn of_mut(&mut self, holder: impl Into<WatchHolder>) -> &mut T {
+        let [one, two, three, four] = &mut self.windows;
+        match holder.into() {
+            WatchHolder::Window(WatchNumber::One) => one,
+            WatchHolder::Window(WatchNumber::Two) => two,
+            WatchHolder::Window(WatchNumber::Three) => three,
+            WatchHolder::Window(WatchNumber::Four) => four,
+            WatchHolder::QuickWatch => &mut self.quick_watch,
         }
     }
 
     /// Returns what the windows have, in their order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
-        self.0.iter()
+    pub(crate) fn of_windows(&self) -> impl Iterator<Item = &T> {
+        self.windows.iter()
     }
 
-    /// Returns what the windows have, in their order, to change it.
+    /// Returns what all of them have, to change it.
     pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.0.iter_mut()
+        self.windows.iter_mut().chain([&mut self.quick_watch])
     }
 }
