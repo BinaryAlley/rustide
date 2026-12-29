@@ -65,6 +65,26 @@ fn set_name_field_when_a_row_is_edited_should_show_the_field_in_the_place_of_its
     assert_eq!((window.debug_bounds("tree-name-field"), window.debug_bounds("tree-row-2-text").is_some()), (None, true));
 }
 
+/// Covers FILEOP-070: the name in the field begins where the name in the row begins, and the frame of the field stands around it.
+#[test]
+fn set_name_field_when_a_row_is_edited_should_leave_the_name_where_it_was() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, _field, _presses, window) = tree_with_field(&mut context, 5, None);
+    let inset = px(Theme::dark().metrics.dialog_text_box_text_inset.get());
+
+    // Act
+    let frame = window.debug_bounds("tree-name-field").expect("the field is drawn");
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_name_field(None, view_context)));
+    window.run_until_parked();
+    let name = window.debug_bounds("tree-row-2-text").expect("the name is drawn");
+
+    // Assert
+    let border = px(1.0);
+    assert_eq!(frame.left() + border + inset, name.left(), "{frame:?} around {name:?}");
+    assert!(frame.right() > name.right(), "{frame:?} around {name:?}");
+}
+
 /// Covers FILEOP-084: while its row is out of view the field has the focus and takes what is typed, without being seen.
 #[test]
 fn render_when_the_edited_row_is_out_of_view_should_keep_the_focus_and_the_keys_of_the_field() {

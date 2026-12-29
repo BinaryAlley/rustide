@@ -287,7 +287,8 @@ operations must look and work the same.
 
 - **FILEOP-070** (stage 3) — **In place.** Rename (F2; capture) turns the node's name into a text field in its row, as
   wide as the text with some room, up to the tree's edge, with the colors of THEMEDARK-283. The icon stays (observed).
-  It is the same text field as elsewhere, with its own undo (UNDOREDO-012).
+  It is the same text field as elsewhere, with its own undo (UNDOREDO-012). The name in the field begins where the name in
+  the row began, with the frame of the field around it (decision, 2026-12-29).
 - **FILEOP-071** (stage 3) — **Selected at first** is the name without the extension; for a name that begins with its
   only dot, such as `.gitignore`, and for folders, projects and solution folders, the whole text (observed for a file, a
   folder, a project and the solution). A project is edited as the tree shows it, without the extension of its file; the

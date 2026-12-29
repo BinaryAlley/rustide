@@ -13,6 +13,9 @@ use crate::{TextField, dialog_text_box::dialog_text_box_frame, text_measure::tex
 /// How far above the other things of the window the box with the message is drawn.
 const MESSAGE_PRIORITY: usize = 2;
 
+/// How wide the border of [`dialog_text_box_frame`] is.
+const FRAME_BORDER: f32 = 1.0;
+
 /// The text field that a [`TreeView`](crate::TreeView) shows in the place of the name of one of its rows, while the owner has that name edited.
 ///
 /// The owner makes the field, gives it the focus, and does what its events mean. The tree draws it, also while its row is scrolled out of view, so that it
@@ -54,7 +57,9 @@ impl TreeNameField {
             .on_mouse_down(MouseButton::Right, |_, _, press_app| press_app.stop_propagation())
             .child(self.text(theme).flex_1().min_w_0().h_full().px(inset))
             .children(self.message.clone().map(|message| message_box(message, tree_name, theme, window)));
-        div().flex_1().min_w_0().h_full().flex().flex_row().items_center().child(frame)
+        // The frame stands around the place of the name, so that the text does not move when the field opens and closes.
+        let before_the_text = inset + px(FRAME_BORDER);
+        div().flex_1().min_w_0().h_full().ml(-before_the_text).flex().flex_row().items_center().child(frame)
     }
 
     /// Returns an element without a size that keeps the field in the window, where nobody sees it, unless `is_in_row` says that its row was drawn. It comes
