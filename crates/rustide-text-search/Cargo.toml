@@ -14,6 +14,9 @@ regex-syntax.workspace = true
 rustide-text.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [[test]]
 name = "integration"
 path = "tests/integration/main.rs"

@@ -5,11 +5,11 @@ use std::{path::PathBuf, sync::atomic::AtomicBool};
 use gpui::App;
 use regex::Regex;
 use rustide_platform::PathDestination;
+use rustide_text_search::FileText;
 use rustide_user_interface::FileAccess;
 
 use crate::{
     edited_files::EditedFiles,
-    file_text::FileText,
     file_to_search::{FileToSearch, TextSource},
     matching_lines::MatchingLines,
     path_key::PathKey,

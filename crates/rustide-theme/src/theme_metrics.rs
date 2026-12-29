@@ -617,6 +617,28 @@ pub struct ThemeMetrics {
     pub reference_name_width: LogicalPixels,
     /// The height of a row in the table of that dialog.
     pub reference_row_height: LogicalPixels,
+    /// The width of the box of Go To All until the user changes it (GOTOALL-002).
+    pub go_to_all_width: LogicalPixels,
+    /// The height of the box of Go To All until the user changes it (GOTOALL-002).
+    pub go_to_all_height: LogicalPixels,
+    /// The smallest width of the box of Go To All.
+    pub go_to_all_smallest_width: LogicalPixels,
+    /// The smallest height of the box of Go To All.
+    pub go_to_all_smallest_height: LogicalPixels,
+    /// The distance of the text field of Go To All from the edges of the box (GOTOALL-002).
+    pub go_to_all_inset: LogicalPixels,
+    /// The height of the text field of Go To All (GOTOALL-002).
+    pub go_to_all_field_height: LogicalPixels,
+    /// The height of the row with the filters of Go To All (GOTOALL-006).
+    pub go_to_all_filter_row_height: LogicalPixels,
+    /// The height of a filter button of Go To All (GOTOALL-006).
+    pub go_to_all_filter_height: LogicalPixels,
+    /// The height of a row of Go To All (GOTOALL-011).
+    pub go_to_all_row_height: LogicalPixels,
+    /// The height of the preview of Go To All, with its heading (GOTOALL-013).
+    pub go_to_all_preview_height: LogicalPixels,
+    /// The height of the heading of the preview of Go To All (GOTOALL-013).
+    pub go_to_all_preview_heading_height: LogicalPixels,
     /// The width of each button in the title bar of a dialog that is as large as a window of its own.
     pub wide_dialog_title_button_width: LogicalPixels,
     /// The width at which the dialog for new projects opens (specs/shell/new-project.md, Measurements).

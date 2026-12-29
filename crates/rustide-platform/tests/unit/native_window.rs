@@ -67,7 +67,7 @@ fn center_content_over_when_called_should_give_the_content_its_size_in_the_middl
         let window = NativeWindow::of(&dialog).expect("the window is one of Windows");
 
         // Act
-        let result = window.center_content_over(over, 336, 292);
+        let result = window.center_content_over(over, (0, 0), 336, 292);
 
         // Assert
         assert!(result.is_ok(), "style {style:#x}: {result:?}");
@@ -87,7 +87,7 @@ fn center_content_over_when_a_window_is_gone_should_fail() {
     drop(closed);
 
     // Act
-    let results = [open_window.center_content_over(closed_window, 100, 100), closed_window.center_content_over(open_window, 100, 100)];
+    let results = [open_window.center_content_over(closed_window, (0, 0), 100, 100), closed_window.center_content_over(open_window, (0, 0), 100, 100)];
 
     // Assert
     assert!(results.iter().all(Result::is_err), "{results:?}");

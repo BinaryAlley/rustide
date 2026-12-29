@@ -5,7 +5,7 @@ use std::fs;
 use rustide_text::{EncodingDetection, TextEncoding};
 use tempfile::TempDir;
 
-use crate::file_text::FileText;
+use crate::FileText;
 
 /// Covers FINDFILES-012 and FINDFILES-018, on both sides of the part that is read first.
 #[test]

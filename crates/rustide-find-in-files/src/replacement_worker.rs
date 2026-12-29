@@ -13,12 +13,11 @@ use gpui::{BackgroundExecutor, Priority, Task};
 use parking_lot::Mutex;
 use regex::Regex;
 use rustide_platform::PathDestination;
-use rustide_text_search::{PatternReplacement, ReplacementText, TextPattern};
+use rustide_text_search::{FileText, PatternReplacement, ReplacementText, TextPattern};
 use rustide_user_interface::{ChangedFile, FileHold};
 use rustide_workspace::{FileChange, KnownText, SolutionSaves};
 
 use crate::{
-    file_text::FileText,
     file_to_search::{FileToSearch, TextSource},
     files_to_search::{FilesToSearch, OrderedFiles},
     matching_lines::MatchingLines,

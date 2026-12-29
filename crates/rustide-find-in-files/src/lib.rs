@@ -12,7 +12,6 @@ mod column_filters;
 mod current_parts;
 mod edited_files;
 mod file_filter;
-mod file_text;
 mod file_to_search;
 mod file_type_filter;
 mod file_types;

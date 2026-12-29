@@ -104,6 +104,7 @@ mod placeholder_marks;
 mod pointed_quick_actions;
 mod pointed_value;
 mod prepared_left_text;
+mod preview_editor;
 mod previewed_change_commands;
 mod previewed_changes;
 mod previewed_changes_dialog;

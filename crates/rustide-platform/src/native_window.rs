@@ -53,9 +53,12 @@ impl NativeWindow {
     ///
     /// Returns the operating system's error when one of the windows is gone or cannot be moved.
     #[cfg(windows)]
-    pub fn center_content_over(self, over: Self, width: i32, height: i32) -> io::Result<()> {
+    // `offset` is how far to the right and down of that middle the content goes.
+    pub fn center_content_over(self, over: Self, offset: (i32, i32), width: i32, height: i32) -> io::Result<()> {
         let (asking, _) = over.rectangles()?;
-        self.move_content(i32::midpoint(asking.left, asking.right) - width / 2, i32::midpoint(asking.top, asking.bottom) - height / 2, width, height)
+        let left = (i32::midpoint(asking.left, asking.right) - width / 2).saturating_add(offset.0);
+        let top = (i32::midpoint(asking.top, asking.bottom) - height / 2).saturating_add(offset.1);
+        self.move_content(left, top, width, height)
     }
 
     /// Does nothing: this system has no native window to move.
@@ -64,7 +67,7 @@ impl NativeWindow {
     ///
     /// Never fails.
     #[cfg(not(windows))]
-    pub const fn center_content_over(self, _over: Self, _width: i32, _height: i32) -> io::Result<()> {
+    pub const fn center_content_over(self, _over: Self, _offset: (i32, i32), _width: i32, _height: i32) -> io::Result<()> {
         Ok(())
     }
 
