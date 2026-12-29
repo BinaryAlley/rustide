@@ -401,3 +401,9 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-31-19.png, 2
      has the profiles first, the one in use with a check mark, then a line, then the projects that can be started, without
      the library (2026-12-29-12-56-12.png). The start button itself says "Start", and its list has "Start", a line and
      "Configure Startup Projects..." (2026-12-29-12-56-00.png).
+   - **Order:** the page opened again shows the projects with an action first, in the order of the profile, and those with
+     "None" below. The arrow down moves the selected project one place, also past one with "None". After OK the file had
+     the new order, and the programs started in it, the one without the debugger between the two others
+     (2026-12-29-13-19-24.png).
+   - **"Share profile"** checked and OK: the profile went to `Quay.slnLaunch`, with the same fields, and `Quay.slnLaunch.user`,
+     which held no other profile, was gone.
