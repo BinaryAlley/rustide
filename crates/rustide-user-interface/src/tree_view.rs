@@ -651,11 +651,15 @@ impl Render for TreeView {
             .child(in_step)
             .children(side_in_step)
             .children(scroll_bar);
-        // The square between the two scroll bars has the color of their tracks (SETREE-039).
+        // The square is there only when both scroll bars are (SETREE-039).
+        let square = (right_inset > px(0.0)).then(|| {
+            let selector = format!("{name}-scroll-bar-corner");
+            div().debug_selector(move || selector).absolute().top_0().right_0().h_full().w(right_inset).bg(to_color(theme.colors.scroll_bar_corner))
+        });
         let side_scroll_bar = self
             .side_scroll
             .render_bar(&name, right_inset, |view: &mut Self| &mut view.side_scroll.bar, &theme, context)
-            .map(|bar| div().flex_none().w_full().bg(to_color(theme.colors.scroll_bar_track)).child(bar));
+            .map(|bar| div().relative().flex_none().w_full().child(bar).children(square));
         div()
             .id(SharedString::from(format!("{name}-view")))
             .flex()
