@@ -157,7 +157,7 @@ fn keys_when_there_is_one_overload_should_move_the_caret() {
 fn shortcuts_when_pressed_in_a_call_should_open_the_box() {
     for keys in ["ctrl-shift-space", "ctrl-k p"] {
         // Arrange
-        let text = SHOP.replacen("{\n\n", "{\nAdd(1)\n", 1);
+        let text = SHOP.replacen("{\n    \n", "{\n    Add(1)\n", 1);
         let mut shell = open(&text, BODY + 5, call("Add", 0, ADD));
 
         // Act

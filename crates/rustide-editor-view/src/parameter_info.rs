@@ -189,10 +189,10 @@ pub(crate) fn register_parameter_info(app: &mut App) -> Result<(), CommandError>
         view.close_parameter_info(context);
         if was_open { Ok(()) } else { Err(NO_BOX.to_owned()) }
     })?;
-    let next = Command::new(NEXT_OVERLOAD, "Next Overload").with_parameters(PATH_PARAMETERS).with_shortcut("Down").with_shortcut_context(OVERLOAD_KEYS);
+    let next = Command::new(NEXT_OVERLOAD, "Next Overload").with_parameters(PATH_PARAMETERS).with_shortcut("Down Arrow").with_shortcut_context(OVERLOAD_KEYS);
     register_box_command(app, next, |view, context| view.change_overload(1, context))?;
     let previous =
-        Command::new(PREVIOUS_OVERLOAD, "Previous Overload").with_parameters(PATH_PARAMETERS).with_shortcut("Up").with_shortcut_context(OVERLOAD_KEYS);
+        Command::new(PREVIOUS_OVERLOAD, "Previous Overload").with_parameters(PATH_PARAMETERS).with_shortcut("Up Arrow").with_shortcut_context(OVERLOAD_KEYS);
     // One less than all of them on is one back.
     register_box_command(app, previous, |view, context| view.change_overload(view.overload_count().saturating_sub(1), context))?;
     let duplicate = |id| CommandError::DuplicateId { id: CommandId::new(id) };

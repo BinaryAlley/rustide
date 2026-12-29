@@ -7,7 +7,7 @@ use rustide_commands::{CommandAvailability, CommandOutcome};
 use rustide_editor::fixtures::FakeStructureProvider;
 use rustide_language::{CallInformation, CallOverload, CallParameter, DescriptionPart, LanguageServiceError, fixtures::FakeLanguageService};
 use rustide_text::ByteOffset;
-use rustide_user_interface::{GroupPlace, OptionsEntry, StateRegistry, register_options_entry};
+use rustide_user_interface::{GroupPlace, OptionsEntry, StateRegistry, StatusMessage, register_options_entry};
 use serde_json::{Value, json};
 
 use crate::{
@@ -30,11 +30,11 @@ const NEXT: &str = "parameter-info.next-overload";
 /// The command that shows the previous overload.
 const PREVIOUS: &str = "parameter-info.previous-overload";
 
-/// A file of our own with an empty line, on which the tests type.
-pub(crate) const SHOP: &str = "class Shop\n{\n\n    void Close() { }\n}\n";
+/// A file of our own with a line that has only its indentation, behind which the tests type. On an empty line typing would add the indentation first.
+pub(crate) const SHOP: &str = "class Shop\n{\n    \n    void Close() { }\n}\n";
 
-/// Where that line begins.
-pub(crate) const BODY: usize = 13;
+/// Where that line ends.
+pub(crate) const BODY: usize = 17;
 
 /// Returns a part with `text` and no color.
 fn part(text: &str) -> Vec<DescriptionPart> {
@@ -78,7 +78,7 @@ fn service_with_nested_calls() -> FakeLanguageService {
     service
 }
 
-/// Opens [`SHOP`] with the caret on its empty line and the language of `service`.
+/// Opens [`SHOP`] with the caret at [`BODY`] and the language of `service`.
 ///
 /// # Errors
 ///
@@ -134,7 +134,7 @@ fn insert_text_when_a_bracket_is_typed_behind_a_method_should_open_the_box() {
     assert_eq!((state.get("start"), state.get("open")), (Some(&json!(BODY)), Some(&json!(BODY + 3))));
     assert_eq!((state.get("shownOverload"), state.get("currentParameter")), (Some(&json!(0)), Some(&json!(0))));
     let asked: Vec<_> = service.call_requests().into_iter().map(|(_, snapshot, caret, typed)| (snapshot.to_text(), caret.get(), typed)).collect();
-    assert_eq!(asked, [(SHOP.replacen("{\n\n", "{\nAdd(\n", 1), BODY + 4, Some('('))]);
+    assert_eq!(asked, [(SHOP.replacen("{\n    \n", "{\n    Add(\n", 1), BODY + 4, Some('('))]);
 }
 
 /// Covers PARAMINFO-007, PARAMINFO-009 and PARAMINFO-012: the bold parameter and the overload follow the keys without an answer.
@@ -383,7 +383,8 @@ fn parameter_info_when_there_is_no_call_should_say_so() {
         // Assert
         assert_eq!(outcome, CommandOutcome::Completed, "case: {case}");
         assert_eq!(shown(&fixture), Value::Null, "case: {case}");
-        assert!(fixture.status().contains(message), "case: {case}: {}", fixture.status());
+        let told = fixture.context.read(|app| StatusMessage::text(app).to_string());
+        assert!(told.contains(message), "case: {case}: {told}");
     }
 }
 

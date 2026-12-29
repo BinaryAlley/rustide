@@ -77,6 +77,9 @@ impl StructureProvider for FakeStructureProvider {
     }
 
     fn argument_place(&self, snapshot: &TextSnapshot, open: ByteOffset, caret: ByteOffset) -> Option<ArgumentPlace> {
+        if caret <= open {
+            return None;
+        }
         let mut characters = snapshot.chars_after(open);
         let closing = match characters.next()? {
             '(' => ')',
