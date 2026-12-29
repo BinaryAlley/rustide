@@ -155,7 +155,7 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
             Row::Red("edit.remove-and-sort-usings", "Remove and Sort Usings", Some("Ctrl+R, Ctrl+G"), None),
             Row::Line,
             Row::Runs("edit.list-members", "List Members", Some("Ctrl+J"), None),
-            Row::Red("edit.parameter-info", "Parameter Info", Some("Ctrl+K, P"), None),
+            Row::Runs("edit.parameter-info", "Parameter Info", Some("Ctrl+K, P"), None),
             Row::Runs("edit.quick-info", "Quick Info", Some("Ctrl+K, I"), None),
             Row::Runs("edit.complete-word", "Complete Word", Some("Ctrl+Space"), None),
             Row::Runs("edit.toggle-completion-mode", "Toggle Completion Mode", Some("Ctrl+Alt+Space"), None),

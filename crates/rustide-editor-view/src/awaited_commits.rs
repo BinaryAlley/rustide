@@ -207,6 +207,9 @@ impl EditorView {
         let commit = self.completion.commits.commits.remove(index);
         self.apply_commit(&commit, answer, context);
         self.format_after_commit(context);
+        if let Some(character) = commit.character {
+            self.ask_after_commit(character, context);
+        }
         if self.completion.open.is_none()
             && self.completion.pending.is_none()
             && let (Some(is_right_behind), Some(character)) = (self.is_in_name_at(commit.asks_at), commit.character)

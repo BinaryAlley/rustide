@@ -64,6 +64,7 @@ use crate::{
     },
     last_zoom::{LAST_ZOOM, remember_zoom},
     navigation_bar::NavigationBarState,
+    parameter_info::ParameterInfo,
     peek_definition::PeekSession,
     quick_action_menu::QuickActionPopup,
     quick_actions::QuickActions,
@@ -233,6 +234,8 @@ pub struct EditorView {
     pub(crate) change_tracking: ChangeTracking,
     /// The box about the symbol under the pointer or at the caret.
     pub(crate) information: InformationBox,
+    /// The box about the parameters of the call at the caret.
+    pub(crate) parameter_info: ParameterInfo,
     /// The button beside the statement of the line under the pointer (DEBUGRUN-122).
     pub(crate) statement_button: StatementButtonState,
     /// The inheritance margin: its icons, its request and the list open from them.
@@ -550,6 +553,7 @@ impl EditorView {
                 marks: EditorMarks::default(),
                 change_tracking: ChangeTracking::new(context),
                 information: InformationBox::default(),
+                parameter_info: ParameterInfo::default(),
                 statement_button: StatementButtonState::default(),
                 inheritance: InheritanceMargin::new(context),
                 quick_actions: QuickActions::default(),
@@ -888,6 +892,7 @@ impl EditorView {
         self.stop_formatting(context);
         self.close_completion(context);
         self.close_information(context);
+        self.close_parameter_info(context);
         self.drop_awaited_commits();
         self.symbol_navigation_task = None;
         self.peek_definition_task = None;
@@ -1041,8 +1046,8 @@ impl EditorView {
     /// text (SYNTAX-008): when the text changed, or the view shows text that is neither classified nor asked about,
     /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`]. When the language services
     /// know something else than for the last answers, it asks at once (SYNTAX-083). The counting of references, the marks of the symbol and the selected
-    /// text, the box about a symbol, the fading of unnecessary code, the errors, warnings and messages, and the quick actions follow too, and a waiting command
-    /// that formats.
+    /// text, the boxes about a symbol and about parameters, the fading of unnecessary code, the errors, warnings and messages, and the quick actions follow
+    /// too, and a waiting command that formats.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.follow_formatting(context);
         self.count_edits(context);
@@ -1056,6 +1061,7 @@ impl EditorView {
         self.follow_counting(context);
         self.follow_highlights(context);
         self.follow_information(context);
+        self.follow_parameter_info(context);
         self.refresh_inheritance(context);
         self.follow_unnecessary_code(context);
         self.follow_diagnostics(context);
@@ -1958,6 +1964,7 @@ impl EditorView {
                     "symbolHighlights": self.highlights_state(),
                     "matchingBrackets": self.matching_brackets_state(),
                     "symbolInformation": self.information_state(app),
+                    "parameterInfo": self.parameter_info_state(),
                     "goToLine": self.go_to_line_state(),
                     "visibleRowCount": self.rows_below_top().saturating_add(1).saturating_sub(first_row.get().saturating_sub(self.row_at_top().get())),
                     "completionMode": completion_mode_name(app),
@@ -2416,6 +2423,7 @@ impl rustide_user_interface::DocumentView for EditorView {
                 self.forget_quick_actions(context);
                 self.close_rename_box("The document is not on the screen any more.", context);
                 self.close_information(context);
+                self.close_parameter_info(context);
                 self.wait_for_owner(false);
                 // A request that waits to be repeated after a failure can wait until the document is shown.
                 if let Some(semantics) = self.semantics.as_mut().filter(|semantics| !semantics.is_sent && semantics.failed.are_there()) {

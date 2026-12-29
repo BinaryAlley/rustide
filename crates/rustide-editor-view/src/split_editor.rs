@@ -241,6 +241,7 @@ impl EditorView {
         }
         self.close_completion(context);
         self.close_information(context);
+        self.close_parameter_info(context);
         self.close_menus();
         self.drag = None;
         self.marked = None;

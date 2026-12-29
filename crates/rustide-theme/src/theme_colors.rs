@@ -422,6 +422,12 @@ pub struct ThemeColors {
     pub completion_description_border: ThemeColor,
     /// The plain text of the completion item's description box (THEMEDARK-101).
     pub completion_description_text: ThemeColor,
+    /// The fill of the box about the parameters of a call (THEMEDARK-790).
+    pub parameter_info_fill: ThemeColor,
+    /// The border of the box about the parameters of a call (THEMEDARK-790).
+    pub parameter_info_border: ThemeColor,
+    /// The plain text of the box about the parameters of a call (THEMEDARK-790).
+    pub parameter_info_text: ThemeColor,
     /// The fill of the box for a new name and of its field (THEMEDARK-600).
     pub rename_box_fill: ThemeColor,
     /// The border of the box for a new name (THEMEDARK-600).

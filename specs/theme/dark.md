@@ -705,6 +705,9 @@ are there.
   THEMEDARK-101. Text 12 px from the left edge, lines 15 px apart, 8 px before each further part, at most 1,250 px wide, 1 px
   below the line of the name; 7.5 px above the first line and below the last, from the height of a box with two lines (45 px).
   The space right of the text is as wide as the one left of it (decision).
+- **THEMEDARK-790** — Box about the parameters of a call (PARAMINFO-005, PARAMINFO-006; measured in the captures of 2026-12-25):
+  fill #424242, border 1 px #393939, text #F1F1F1, lines 16 px apart, 5 px below the caret's line. The text begins 4 px
+  behind the border, and the arrows for the overloads are 12 px large with 4 px beside each (decision).
 - **THEMEDARK-334** — Inheritance margin and its list (INHERIT-001 to INHERIT-042, observed in the operator's captures
   of 2026-12-21): the icon's hover box uses the menu fill and border (THEMEDARK-099's #2E2E2E and #424242), 18 px
   square. The list uses the menu fill and border with a shadow as menus have (THEMEDARK-104), at most 400 px tall; its

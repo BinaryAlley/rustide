@@ -256,6 +256,7 @@ impl EditorView {
         self.take_over_rename(context)?;
         self.close_completion(context);
         self.close_information(context);
+        self.close_parameter_info(context);
         let style = dialog_text_field_style(context);
         let field = context.new(|field_context| {
             let mut field = TextField::new(&old_name, style, field_context).keeping_focus().for_user_only();
