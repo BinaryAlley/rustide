@@ -24,7 +24,6 @@ use crate::{
     row_argument::RowArgument,
     window_commands::{BREAKPOINTS_KEY_CONTEXT, GO_TO_SOURCE, SEARCH, SELECT_ROW, SET_ENABLED, SORT, TOGGLE_GROUP, show_command},
     window_menus::row_menu,
-    words_form::WordsForm,
 };
 
 /// The tool window identifier of Breakpoints.
@@ -302,7 +301,7 @@ impl BreakpointsWindow {
             "message": message_of(&rows, &view.view().search),
             "contextMenu": menu_rows_state(&row_menu(view, app), app),
             "isContextMenuOpen": self.row_menu.is_some(),
-            "dialog": view.form(app).map(WordsForm::state),
+            "dialog": view.form_state(app),
         })
     }
 }

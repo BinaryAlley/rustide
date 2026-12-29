@@ -1,5 +1,5 @@
 //! Integration tests for the Breakpoints window as it is drawn: the mouse, the keys, its menus and its dialog (BREAKPOINT-041, BREAKPOINT-042, BREAKPOINT-062,
-//! BREAKPOINT-064, BREAKPOINT-066, BREAKPOINT-067).
+//! BREAKPOINT-064, BREAKPOINT-066, BREAKPOINT-067, BREAKPOINT-069).
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext};
 use serde_json::{Value, json};
@@ -66,6 +66,44 @@ fn check_boxes_and_arrow_when_clicked_should_switch_and_fold() {
     assert_eq!((single, group), (vec![(5, false), (7, true)], vec![(5, false), (7, false)]));
     assert_eq!(shell.rows(), ["Cart.cs, line 5 character 9", "Slow"]);
     assert!(window.debug_bounds("breakpoints-row-2").is_none());
+}
+
+/// Covers BREAKPOINT-069: a click on Add puts the typed label into the list, a click on a check box takes one away, Space in the list turns the chosen one
+/// around, and Enter in the box is OK, with the text in it.
+#[test]
+fn labels_dialog_when_used_with_the_mouse_and_the_keys_should_change_the_labels() {
+    // Arrange
+    let (shell, mut window) = shell_with_window().expect("the shell can be set up");
+    press(&mut window, "breakpoints-row-0-name-text", MouseButton::Left, 1);
+    shell.run("breakpoints.edit-labels", &[]);
+    let mut dialog = shell.newest_window().expect("the dialog has a window");
+    draw(&mut dialog);
+    let checks = || field(&shell, "/dialog/labels").as_array().map_or_default(|rows| rows.iter().map(|row| row["check"].clone()).collect::<Vec<_>>());
+
+    // Act
+    for label in ["alpha", "beta"] {
+        dialog.simulate_input(label);
+        draw(&mut dialog);
+        press(&mut dialog, "dialog-button-Add", MouseButton::Left, 1);
+    }
+    let added = checks();
+    press(&mut dialog, "breakpoints-dialog-label-0-check", MouseButton::Left, 1);
+    let clicked = checks();
+    // From the box, whose text is empty, so that Add is no stop.
+    press(&mut dialog, "dialog-text-box", MouseButton::Left, 1);
+    keys(&mut dialog, "tab end space");
+    let with_keys = checks();
+    keys(&mut dialog, "shift-tab");
+    dialog.simulate_input("gamma");
+    let list = dialog.debug_bounds("breakpoints-dialog-labels");
+    // The key closes the window that it is pressed in, so that this one cannot be drawn again.
+    dialog.simulate_keystrokes("enter");
+
+    // Assert
+    assert_eq!((added, clicked, with_keys), (vec![json!("on"), json!("on")], vec![json!("off"), json!("on")], vec![json!("off"), json!("off")]));
+    assert!(list.is_some(), "the list is drawn");
+    assert_eq!(field(&shell, "/dialog"), Value::Null);
+    assert_eq!(shell.breakpoints().first().and_then(|entry| entry.get("labels").cloned()), Some(json!(["gamma"])));
 }
 
 /// Covers BREAKPOINT-042: Space switches, Left and Right fold, Ctrl+A selects all and Del deletes what is selected.

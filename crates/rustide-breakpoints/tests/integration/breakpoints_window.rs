@@ -292,9 +292,110 @@ fn delete_when_rows_are_selected_should_delete_them_and_no_member_of_a_group() {
     assert!(!shell.offers("breakpoints.delete").0, "nothing is selected any more");
 }
 
-/// Covers BREAKPOINT-069: the dialog holds the labels that all selected breakpoints have, and changes only those.
+/// Returns the labels in the open dialog with their check boxes.
+fn dialog_labels(shell: &BreakpointsShell) -> Vec<(String, String)> {
+    let labels = field(shell, "/dialog/labels");
+    let text = |row: &Value, name: &str| row.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+    labels.as_array().map_or_default(|rows| rows.iter().map(|row| (text(row, "label"), text(row, "check"))).collect())
+}
+
+/// Returns the labels of each breakpoint.
+fn labels_of_breakpoints(shell: &BreakpointsShell) -> Vec<Value> {
+    shell.breakpoints().iter().map(|entry| entry.get("labels").cloned().unwrap_or_default()).collect()
+}
+
+/// Covers BREAKPOINT-069: Add puts the text into the list, checked, and empties the box; a check box takes a label away or gives it back; nothing changes
+/// before OK, and nothing at all after Cancel.
 #[test]
-fn edit_labels_when_confirmed_should_change_the_shared_labels() {
+fn edit_labels_when_labels_are_added_and_unchecked_should_change_them_only_on_ok() {
+    for is_confirmed in [true, false] {
+        // Arrange
+        let shell = shell_with_three().expect("the shell can be set up");
+        select(&shell, "7");
+        shell.run("breakpoints.edit-labels", &[]);
+        shell.run("breakpoints.set-dialog-text", &[("text", "beta")]);
+        shell.run("breakpoints.confirm-dialog", &[]);
+        let before = labels_of_breakpoints(&shell);
+
+        // Act
+        shell.run("breakpoints.edit-labels", &[]);
+        let first = (field(&shell, "/dialog/text"), field(&shell, "/dialog/canAdd"), dialog_labels(&shell));
+        shell.run("breakpoints.set-dialog-text", &[("text", " alpha ")]);
+        let added = shell.run("breakpoints.add-dialog-label", &[]);
+        let after_add = (field(&shell, "/dialog/text"), dialog_labels(&shell));
+        shell.run("breakpoints.toggle-dialog-label", &[("label", "BETA")]);
+        let after_toggle = dialog_labels(&shell);
+        let during = labels_of_breakpoints(&shell);
+        shell.run(if is_confirmed { "breakpoints.confirm-dialog" } else { "breakpoints.cancel-dialog" }, &[]);
+
+        // Assert
+        let row = |label: &str, check: &str| (label.to_owned(), check.to_owned());
+        assert_eq!(first, (json!(""), json!(false), vec![row("beta", "on")]));
+        assert_eq!((added, after_add), (CommandOutcome::Completed, (json!(""), vec![row("beta", "on"), row("alpha", "on")])));
+        assert_eq!((after_toggle, &during), (vec![row("beta", "off"), row("alpha", "on")], &before));
+        let after = labels_of_breakpoints(&shell);
+        assert_eq!(after.contains(&json!(["alpha"])), is_confirmed, "{after:?}");
+        assert_eq!(after == before, !is_confirmed, "{after:?}");
+    }
+}
+
+/// Covers BREAKPOINT-069: with several breakpoints a label that only some have is filled; it stays as it is with each of them, and a click gives it to all.
+#[test]
+fn edit_labels_when_only_some_breakpoints_have_a_label_should_leave_it_until_it_is_clicked() {
+    for is_clicked in [false, true] {
+        // Arrange
+        let shell = shell_with_three().expect("the shell can be set up");
+        select(&shell, "7");
+        shell.run("breakpoints.edit-labels", &[]);
+        shell.run("breakpoints.set-dialog-text", &[("text", "slow")]);
+        shell.run("breakpoints.confirm-dialog", &[]);
+        shell.run("breakpoints.select-all", &[]);
+
+        // Act
+        shell.run("breakpoints.edit-labels", &[]);
+        let shown = dialog_labels(&shell);
+        if is_clicked {
+            shell.run("breakpoints.toggle-dialog-label", &[("label", "slow")]);
+        }
+        shell.run("breakpoints.confirm-dialog", &[]);
+
+        // Assert
+        let with_label = labels_of_breakpoints(&shell).iter().filter(|labels| **labels == json!(["slow"])).count();
+        assert_eq!(shown, [("slow".to_owned(), "some".to_owned())]);
+        assert_eq!(with_label, if is_clicked { 3 } else { 1 });
+    }
+}
+
+/// Covers BREAKPOINT-069: what cannot be a label is neither added nor confirmed, and a label or a list that is not there is refused.
+#[test]
+fn add_dialog_label_when_the_text_is_no_label_should_be_refused_and_change_nothing() {
+    // Arrange
+    let shell = shell_with_three().expect("the shell can be set up");
+    let without = [shell.run("breakpoints.add-dialog-label", &[]), shell.run("breakpoints.toggle-dialog-label", &[("label", "slow")])];
+    shell.run("debug.new-breakpoint-group", &[]);
+    shell.run("breakpoints.set-dialog-text", &[("text", "Slow")]);
+    let for_a_group = shell.run("breakpoints.add-dialog-label", &[]);
+    shell.run("breakpoints.cancel-dialog", &[]);
+    select(&shell, "7");
+    shell.run("breakpoints.edit-labels", &[]);
+
+    // Act
+    let empty = (shell.run("breakpoints.add-dialog-label", &[]), field(&shell, "/dialog/canConfirm"));
+    shell.run("breakpoints.set-dialog-text", &[("text", &"a".repeat(101))]);
+    let too_long = (shell.run("breakpoints.add-dialog-label", &[]), field(&shell, "/dialog/canConfirm"));
+    let missing = shell.run("breakpoints.toggle-dialog-label", &[("label", "missing")]);
+
+    // Assert
+    for outcome in without.iter().chain([&for_a_group, &empty.0, &too_long.0, &missing]) {
+        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
+    }
+    assert_eq!((empty.1, too_long.1), (json!(true), json!(false)));
+    assert_eq!(dialog_labels(&shell), []);
+}
+
+/// Covers BREAKPOINT-069: OK gives the labels in the box to the breakpoints beside those that are checked.
+#[test]
+fn edit_labels_when_confirmed_should_give_the_labels_in_the_box_to_each_breakpoint() {
     // Arrange
     let shell = shell_with_three().expect("the shell can be set up");
     let edit = |text: &str| {
@@ -315,9 +416,9 @@ fn edit_labels_when_confirmed_should_change_the_shared_labels() {
 
     // Assert
     assert_eq!(first, (json!(""), CommandOutcome::Completed));
-    assert_eq!(second, (json!(""), CommandOutcome::Completed), "they share no label");
-    assert_eq!(third, (json!("cart, slow, sum"), CommandOutcome::Completed));
-    assert_eq!(labels, [Value::Null, json!(["sum", "new"]), json!(["sum"])]);
+    assert_eq!(second, (json!(""), CommandOutcome::Completed));
+    assert_eq!(third, (json!(""), CommandOutcome::Completed), "the box is for new labels");
+    assert_eq!(labels, [Value::Null, json!(["cart", "slow", "sum", "new"]), json!(["sum"])]);
 }
 
 /// Covers BREAKPOINT-067 and BREAKPOINT-069: a name or labels that cannot be used keep the dialog open, Cancel changes nothing, and there is one dialog at a
