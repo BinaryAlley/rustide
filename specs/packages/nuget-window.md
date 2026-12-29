@@ -275,6 +275,25 @@ each field.
   Nothing about the solution, its files or the user is sent. If the configuration maps packages to sources, a source is only
   asked about names that are mapped to it (`notMapped`), so that names of private packages stay private.
 
+- **NUGET-068** (stage 1) — **Sources in detail** (decision, 2026-12-29):
+  - **Failures.** A server that answers with an error, such as 404 or 500 for its index, is `invalidAnswer`; a connection that cannot be made or
+    breaks off is `unreachable`. If no package of a check could be asked about, the whole check is `failed`, with the reason of the first; that
+    includes `notMapped`. A package on this computer that cannot be read is `failed` when it is described. A source that offers no texts or
+    pictures has none: `missing`.
+  - **Mapped sources can be searched**, since a search text is no name of a package. Results that are mapped to other sources only are left out, because they
+    could not be installed from here; `mayHaveMore` and the counting of parts follow what the source said.
+  - **Redirections.** For its index, searches and versions NuGet may follow one to another place, never over a connection that is less safe. The
+    account of the source goes to no other server than its own. NUGET-052 holds for texts and pictures.
+  - **Headers.** NuGet's library also tells the operating system, the language of its messages and a random number for the process. That is allowed;
+    nothing of it names the user or the solution.
+  - **Always fresh.** The host asks the source each time and uses no answers that NuGet has kept on the disk. The window keeps what it was told while it
+    is open, and asks again with Refresh and after a change.
+  - **Names of sources are unique**: if two are the same after shortening (NUGET-061), the later ones get " (2)", " (3)" and so on. Control and
+    bidirectional characters in the name of a source are shown and taken as U+FFFD.
+  - **Packages and owners** with such characters in their names, or whose name NuGet does not allow, are left out. In descriptions, authors
+    and messages these characters stay in the message; the window shows them harmlessly, as the other lists do.
+  - **Owners, downloads and the reserved name** may be missing in the details, when only a search knows them. The window then shows what the row says.
+
 **Messages**
 
 - **NUGET-063** (stage 1) — **The requests**, each answered by one response with the same name:
