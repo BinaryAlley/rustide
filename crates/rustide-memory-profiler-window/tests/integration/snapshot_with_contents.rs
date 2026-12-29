@@ -15,7 +15,7 @@ use crate::{
     overview::with_overview,
     profiler_limits_shell::{PROFILER, REFUSED, failure},
     profiler_shell::ProfilerShell,
-    profiler_window::{click, draw, open_window},
+    profiler_window::{click, draw, open_window, resize, turn_wheel},
 };
 
 /// The state with the texts and values of the open object.
@@ -133,6 +133,63 @@ fn open_equal_strings_when_a_finding_is_opened_should_open_its_objects() {
     assert_eq!(strings, (json!("types"), Some(json!(1))));
     assert!(unknown.iter().all(|outcome| !failure(outcome).is_empty()), "{unknown:?}");
     assert_eq!((held, shell.state("/subject/address")), (json!("0x4000"), json!("0x5000")));
+}
+
+/// Covers MEMPROF-008 and MEMPROF-067: the size of each finding and of each of its rows is an element of its own, for its tooltip, and a double-click on the
+/// size opens the row like one beside it.
+#[test]
+fn simulate_click_when_the_size_of_a_finding_is_clicked_should_open_its_row() {
+    // Arrange
+    let shell = shell_with_findings();
+    let mut window = open_window(&shell);
+    draw(&mut window);
+    let sizes = [
+        ("memory-profiler-equal-strings", "memory-profiler-equal-strings-size"),
+        ("memory-profiler-equal-strings-0", "memory-profiler-equal-strings-size-0"),
+        ("memory-profiler-nearly-empty-arrays", "memory-profiler-nearly-empty-arrays-size"),
+        ("memory-profiler-nearly-empty-arrays-0", "memory-profiler-nearly-empty-arrays-size-0"),
+        ("memory-profiler-event-handlers", "memory-profiler-event-handlers-size"),
+        ("memory-profiler-event-handlers-0", "memory-profiler-event-handlers-size-0"),
+    ];
+    let places = sizes.map(|(around, size)| (size, window.debug_bounds(around), window.debug_bounds(size)));
+
+    // Act
+    click(&mut window, "memory-profiler-nearly-empty-arrays-size-0", MouseButton::Left, 2);
+    shell.settle();
+
+    // Assert
+    for (size, around, inside) in places {
+        assert!(
+            around.zip(inside).is_some_and(|(outer, inner)| inner.left() >= outer.left() && inner.right() <= outer.right()),
+            "{size}: {inside:?} in {around:?}"
+        );
+    }
+    assert_eq!(shell.state("/subject/address"), "0x5000");
+}
+
+/// Covers MEMPROF-009 and MEMPROF-067: on a low page the findings keep their heights and scroll with everything else of the overview, up to its end.
+#[test]
+fn simulate_event_when_the_overview_with_findings_is_too_low_should_scroll_them_with_the_page() {
+    // Arrange
+    let shell = shell_with_findings();
+    let mut window = open_window(&shell);
+    let names = ["memory-profiler-equal-strings", "memory-profiler-nearly-empty-arrays", "memory-profiler-event-handlers", "memory-profiler-heap"];
+    resize(&mut window, 1_400.0, 300.0);
+    let page = window.debug_bounds("memory-profiler-overview").unwrap_or_default();
+    let before = names.map(|name| window.debug_bounds(name).unwrap_or_default());
+
+    // Act
+    turn_wheel(&mut window, "memory-profiler-overview", -10_000.0);
+
+    // Assert
+    let after = names.map(|name| window.debug_bounds(name).unwrap_or_default());
+    assert!(before.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()), "nothing covers another part: {before:?}");
+    let [.., heap_before] = before;
+    let [.., heap_after] = after;
+    assert!(heap_before.bottom() > page.bottom() && heap_after.bottom() <= page.bottom(), "{heap_before:?} {heap_after:?} in {page:?}");
+    for ((name, was), is) in names.into_iter().zip(before).zip(after) {
+        assert_eq!((is.size.height, was.top() - is.top()), (was.size.height, heap_before.top() - heap_after.top()), "{name}");
+    }
 }
 
 /// Covers MEMPROF-067: without contents the overview says how to get them, and the commands say why they cannot do anything.

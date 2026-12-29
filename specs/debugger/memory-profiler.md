@@ -140,7 +140,7 @@ Each stage is useful by itself.
   size it has a unit that fits it: below 1 KB whole bytes, such as "92 bytes", then KB with one digit behind the point, MB and
   GB with two. A unit is 1,024 of the one before it, as in the legend of the graph, which itself always counts in MB. What
   would be rounded up to 1,024 of a unit is 1 of the next. That holds in the tiles, the comparison, the trail, the
-  overview, the charts, the line about a box, the tables with all their columns of bytes, and in questions. The tooltip of a
+  overview with all its findings, the charts, the line about a box, the tables with all their columns of bytes, and in questions. The tooltip of a
   size, in the questions and at the graph excepted, says the exact number of bytes. The state of the Memory Profiler keeps
   the exact numbers of bytes, and only the text of a question is told to agents as a person reads it.
 - **MEMPROF-009** (stage 3) — **Pages that scroll** (decision, 2026-12-29). The page of the session and the overview scroll as a

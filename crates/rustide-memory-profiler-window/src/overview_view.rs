@@ -63,11 +63,6 @@ impl OverviewView {
     }
 }
 
-/// Returns `bytes` as a person reads them.
-pub(crate) fn bytes_text(bytes: u64) -> String {
-    format!("{} bytes", group_digits(&bytes.to_string()))
-}
-
 /// Returns the corners of the part of a ring in `bounds` from the share `start` of the circle on up to `end`. The ring is `thickness` thick.
 fn arc_corners(bounds: Bounds<Pixels>, (start, end): (f32, f32), thickness: Pixels) -> Vec<Point<Pixels>> {
     let (center, outer) = (bounds.center(), bounds.size.width.min(bounds.size.height) / 2.0);

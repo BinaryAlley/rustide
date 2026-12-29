@@ -1,6 +1,6 @@
 //! How the overview draws what stands out in the texts and values of a snapshot (MEMPROF-067).
 
-use gpui::{AnyElement, App, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div};
+use gpui::{AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div};
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_heap_snapshot::ObjectNumber;
 use rustide_theme::Theme;
@@ -11,9 +11,10 @@ use crate::{
     command_link::command_link,
     content_findings::{ContentFinding, ContentFindings, quoted_text, unnamed},
     numbers::to_count,
-    overview_view::{WAITING, bytes_text, heading},
+    overview_view::{WAITING, heading},
     profiler_commands::run_later,
     shown_overview::ShownOverview,
+    size_label::{size_label, sizes_label},
     snapshot_commands::OPEN_OBJECT,
     table_rows::RowKey,
     type_text::TypeText,
@@ -46,6 +47,13 @@ struct DrawnFinding {
     rows: Vec<DrawnRow>,
     /// How many more there are.
     more: u64,
+}
+
+impl DrawnFinding {
+    /// Returns how much memory it is about, where `write` writes a size. The link with the number of its objects follows.
+    fn sum_text(&self, write: fn(u64) -> String) -> String {
+        format!("{} {}", write(self.bytes), self.size_words)
+    }
 }
 
 /// A group or an object of a finding.
@@ -88,11 +96,6 @@ pub(crate) fn render_content_findings(overview: &ShownOverview, theme: &Theme, a
         |drawn| render(drawn, theme, app),
     ));
     parts
-}
-
-/// Returns the size `bytes` as all of these findings write it.
-fn size_text(bytes: u64) -> String {
-    bytes_text(bytes)
 }
 
 /// Returns the finding about strings with the same text.
@@ -180,10 +183,10 @@ fn render(drawn: DrawnFinding, theme: &Theme, app: &App) -> AnyElement {
     let noun = if drawn.object_count == 1 { "object" } else { "objects" };
     let count = format!("{} {noun}", group_digits(&drawn.object_count.to_string()));
     let link = command_link(drawn.command, "found", &count, CommandArguments::default(), theme, app);
-    let sum = div().flex().gap(gap).child(format!("{} {}", size_text(drawn.bytes), drawn.size_words)).child(link);
+    let sum = div().flex().gap(gap).child(sizes_label(format!("{}-size", drawn.selector), |write| drawn.sum_text(write))).child(link);
     let text = div().flex_1().min_w_0().flex().flex_col().child(heading(title)).child(drawn.explanation).child(sum);
     let count_heading = if drawn.finding == ContentFinding::EmptyArrays { "Elements" } else { "Count" };
-    let head = columns(String::new(), drawn.size_heading.to_owned(), count_heading.to_owned(), theme).text_color(dim);
+    let head = columns(String::new(), drawn.size_heading, count_heading.to_owned(), theme).text_color(dim);
     let rows = drawn.rows.into_iter().enumerate().map(|(place, row)| render_row(drawn.selector, place, row, theme));
     let more = (drawn.more > 0).then(|| div().text_color(dim).child(format!("{} more", group_digits(&drawn.more.to_string()))));
     let list = div().flex_1().min_w_0().flex().flex_col().child(head).children(rows).children(more);
@@ -194,7 +197,7 @@ fn render(drawn: DrawnFinding, theme: &Theme, app: &App) -> AnyElement {
 fn render_row(selector: &'static str, place: usize, row: DrawnRow, theme: &Theme) -> AnyElement {
     let DrawnRow { text, bytes, count, command, argument: (name, value) } = row;
     let row_selector = format!("{selector}-{place}");
-    columns(text, size_text(bytes), group_digits(&count.to_string()), theme)
+    columns(text, size_label(format!("{selector}-size-{place}"), bytes), group_digits(&count.to_string()), theme)
         .id((selector, place))
         .debug_selector(move || row_selector)
         .on_click(move |event, _, click_app| {
@@ -206,8 +209,13 @@ fn render_row(selector: &'static str, place: usize, row: DrawnRow, theme: &Theme
 }
 
 /// Returns a line with `text` and two columns at its right.
-fn columns(text: String, size: String, count: String, theme: &Theme) -> Div {
+fn columns(text: String, size: impl IntoElement, count: String, theme: &Theme) -> Div {
     let width = to_pixels(theme.metrics.memory_profiler_finding_column_width);
-    let column = |shown: String| div().flex_none().w(width).truncate().text_right().child(shown);
-    div().flex().gap(to_pixels(theme.metrics.list_cell_inset)).child(div().flex_1().min_w_0().truncate().child(text)).child(column(size)).child(column(count))
+    let column = || div().flex_none().w(width).truncate().text_right();
+    let name = div().flex_1().min_w_0().truncate().child(text);
+    div().flex().gap(to_pixels(theme.metrics.list_cell_inset)).child(name).child(column().child(size)).child(column().child(count))
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/content_findings_view.rs"]
+mod tests;
