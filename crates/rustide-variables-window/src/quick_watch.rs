@@ -7,12 +7,19 @@ use rustide_commands::CommandOrigin;
 use rustide_user_interface::{
     CommandDispatcher, DebugPhase, DebugService, ModalDialog, StatusMessage, TextField, TextFieldEvent, agent_refusal, drop_in_background,
 };
-use rustide_workspace::characters_in_one_line;
 
 use crate::{
-    expression_box::ExpressionBox, quick_watch_dialog::QuickWatchDialog, variable_row::VariableRowKey, variables_service::VariablesService,
-    variables_window::VariablesWindow, variables_window_kind::VariablesWindowKind, watch::WatchNeed, watch_changes::expression_of, watch_holder::WatchHolder,
-    watch_lists::WatchPlace, watch_number::WatchNumber,
+    expression_box::ExpressionBox,
+    quick_watch_dialog::QuickWatchDialog,
+    variable_row::VariableRowKey,
+    variables_service::VariablesService,
+    variables_window::VariablesWindow,
+    variables_window_kind::VariablesWindowKind,
+    watch::WatchNeed,
+    watch_changes::{expression_of, line_of},
+    watch_holder::WatchHolder,
+    watch_lists::WatchPlace,
+    watch_number::WatchNumber,
 };
 
 /// Why a command for the dialog does nothing without it.
@@ -67,7 +74,7 @@ impl VariablesService {
     /// Returns what [`Self::check_can_open_quick_watch`] returns. Nothing has changed then.
     pub(crate) fn open_quick_watch(&mut self, text: &str, list: &Entity<VariablesWindow>, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_can_open_quick_watch(context)?;
-        let expression = if is_blank(text) { None } else { expression_of(text).map_err(|reason| StatusMessage::set(context, reason)).ok() };
+        let expression = line_of(text).map_err(|reason| StatusMessage::set(context, reason)).ok().filter(|line| !line.is_empty());
         let given_text = expression.clone().unwrap_or_default();
         let service = context.weak_entity();
         let typed_in = context.new(|box_context| ExpressionBox::new(VariablesWindowKind::QuickWatch, service, &given_text, true, box_context));
@@ -133,7 +140,7 @@ impl VariablesService {
     /// Returns what [`Self::use_quick_watch`] returns, or that `text` is too long.
     pub(crate) fn set_quick_expression(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let field = self.use_quick_watch(context)?;
-        let line = if is_blank(text) { String::new() } else { expression_of(text)? };
+        let line = line_of(text)?;
         if let Some(open) = &mut self.quick_watch {
             open.given_text.clone_from(&line);
         }
@@ -215,9 +222,4 @@ impl VariablesService {
     fn remember_expression(&mut self, expression: &str) {
         self.earlier_expressions = self.earlier_expressions.with_latest(expression);
     }
-}
-
-/// Returns whether there is nothing in `text` that could be an expression.
-fn is_blank(text: &str) -> bool {
-    characters_in_one_line(text).all(char::is_whitespace)
 }

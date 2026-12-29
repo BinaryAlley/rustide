@@ -13,8 +13,8 @@ fn long_sum() -> String {
     format!("total{}+ 1", " ".repeat(4_100))
 }
 
-/// Covers VARIABLES-119: an expression that is too long is refused with the reason. This one is cut off after `total` and accepted, so that a row shows the
-/// value of another expression than the one that was given.
+/// Covers VARIABLES-119 and VARIABLES-139: an expression that is too long is refused with the reason. If this one were cut off after `total`, a row would show
+/// the value of another expression than the one that was given.
 #[test]
 fn add_when_the_limit_falls_among_spaces_should_be_refused_and_not_cut_off() {
     for (command, name) in [("watch.add", "expression"), ("watch.add-text", "text")] {
@@ -32,7 +32,7 @@ fn add_when_the_limit_falls_among_spaces_should_be_refused_and_not_cut_off() {
     }
 }
 
-/// Covers VARIABLES-119: a watch keeps its expression when the new one is too long. This one is cut off and replaces it.
+/// Covers VARIABLES-119 and VARIABLES-139: a watch keeps its expression when the new one is too long.
 #[test]
 fn change_when_the_limit_falls_among_spaces_should_keep_the_watch() {
     // Arrange
@@ -51,7 +51,7 @@ fn change_when_the_limit_falls_among_spaces_should_keep_the_watch() {
     assert!(failure(&outcome).contains("4,096"), "{outcome:?}");
 }
 
-/// Covers VARIABLES-119 and VARIABLES-123: Quick Watch evaluates no part of an expression that is too long. This one is cut off and evaluated.
+/// Covers VARIABLES-119 and VARIABLES-123: Quick Watch evaluates no part of an expression that is too long.
 #[test]
 fn quick_watch_when_the_limit_falls_among_spaces_should_evaluate_nothing() {
     // Arrange
@@ -66,4 +66,23 @@ fn quick_watch_when_the_limit_falls_among_spaces_should_evaluate_nothing() {
 
     // Assert
     assert_eq!(evaluated(&program), ["count"], "{set:?}, {begun:?}");
+}
+
+/// Covers VARIABLES-139: spaces at the ends count too, and so does a line of a pasted text with nothing else in it. Nothing of the text is added then.
+#[test]
+fn add_when_there_are_too_many_spaces_around_it_should_be_refused() {
+    let spaces = " ".repeat(4_100);
+    let cases = [("watch.add", "expression", format!("total{spaces}")), ("watch.add-text", "text", format!("total\n{spaces}\ncount"))];
+    for (command, name, text) in cases {
+        // Arrange
+        let (watched, _program) = WatchShell::paused().expect("the program is paused");
+
+        // Act
+        let outcome = watched.shell.run(command, &[(name, &text), ("window", "watch-1")]);
+        watched.settle();
+
+        // Assert
+        assert!(failure(&outcome).contains("4,096"), "{command}: {outcome:?}");
+        assert!(watched.names().is_empty(), "{command}: {:?}", watched.names());
+    }
 }
