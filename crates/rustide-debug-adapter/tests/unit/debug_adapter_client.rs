@@ -120,6 +120,29 @@ fn request_when_the_debugger_answers_should_return_the_response() {
     assert_eq!(fake_adapter.wait_for(pending), Some(Ok(AdapterResponse::Threads(threads))));
 }
 
+/// Covers DEBUGRUN-161: the debugger has let go of the program once it has answered so, and not when it refuses or is to end the program.
+#[test]
+fn has_let_program_go_when_the_debugger_has_answered_should_say_whether_it_detached() {
+    for (should_end_program, is_taken, expected) in [(false, true, true), (false, false, false), (true, true, false)] {
+        // Arrange
+        let fake_adapter = FakeDebugAdapter::default();
+        let client = fake_adapter.client();
+        let pending = client.request(AdapterRequest::Disconnect { should_end_program });
+        let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+        let (sequence, request) = process.receive_request().expect("the client writes the request");
+        let before = client.has_let_program_go();
+
+        // Act
+        let answering = if is_taken { process.respond(sequence, request.command(), &json!({})) } else { process.refuse(sequence, request.command(), "no") };
+        let answer = fake_adapter.wait_for(pending);
+
+        // Assert
+        assert!(answering.is_ok() && !before);
+        assert_eq!(answer.map(|given| given.is_ok()), Some(is_taken));
+        assert_eq!(client.has_let_program_go(), expected, "should end the program: {should_end_program}, taken: {is_taken}");
+    }
+}
+
 #[test]
 fn request_when_called_twice_should_give_the_later_request_a_higher_sequence_number() {
     // Arrange

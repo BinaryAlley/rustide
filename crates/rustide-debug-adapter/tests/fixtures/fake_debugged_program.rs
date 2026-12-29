@@ -235,7 +235,10 @@ fn answer(
             process.respond(sequence, command, &json!({"supportsConfigurationDoneRequest": true})).ok()?;
             process.send_event("initialized", &json!({})).ok()
         }
-        AdapterRequest::ConfigurationDone => start_program(process, sequence, program),
+        AdapterRequest::ConfigurationDone => {
+            let process_id = behavior.lock().process_ids.pop_front().unwrap_or(PROCESS_ID);
+            start_program(process, sequence, process_id, program)
+        }
         AdapterRequest::Threads => process.respond(sequence, command, &json!({"threads": [{"id": MAIN_THREAD, "name": "Main Thread"}]})).ok(),
         AdapterRequest::Resume { .. } => {
             process.send_event("continued", &continued).ok()?;
@@ -274,11 +277,12 @@ fn answer(
     }
 }
 
-/// Answers the request `sequence`, which says that nothing more is to be set, as a debugger that starts `program` now: the program's process and its
-/// thread are reported, the breakpoints that waited for their code are bound, and the program pauses at once when it was to pause at its first statement.
-fn start_program(process: &mut FakeAdapterProcess, sequence: u64, program: &mut ServedProgram) -> Option<()> {
+/// Answers the request `sequence`, which says that nothing more is to be set, as a debugger that starts `program` now as the process `process_id`: the process
+/// and its thread are reported, the breakpoints that waited for their code are bound, and the program pauses at once when it was to pause at its first
+/// statement.
+fn start_program(process: &mut FakeAdapterProcess, sequence: u64, process_id: u32, program: &mut ServedProgram) -> Option<()> {
     let name = program.launch.as_ref().map_or("program", |launch| launch.program.as_str());
-    let started = json!({"name": name, "systemProcessId": PROCESS_ID, "isLocalProcess": true, "startMethod": "launch"});
+    let started = json!({"name": name, "systemProcessId": process_id, "isLocalProcess": true, "startMethod": "launch"});
     process.send_event("process", &started).ok()?;
     process.respond(sequence, "configurationDone", &json!({})).ok()?;
     process.send_event("thread", &json!({"reason": "started", "threadId": MAIN_THREAD})).ok()?;

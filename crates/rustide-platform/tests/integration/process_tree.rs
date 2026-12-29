@@ -320,6 +320,21 @@ fn spawn_when_there_is_no_such_program_should_fail() {
     assert!(result.is_err_and(|error| error.kind() == io::ErrorKind::NotFound));
 }
 
+/// Covers DEBUGRUN-161: a debugger that has let go of its program is ended alone, and the program runs on.
+#[test]
+fn end_alone_by_force_when_the_program_started_others_should_leave_them_running() {
+    // Arrange
+    let RunningTree { tree, input, output } = RunningTree::start(Outer::Waits).expect("the shells run");
+
+    // Act
+    let ended = [tree.end_alone_by_force(), tree.end_alone_by_force()];
+    let status = tree.wait();
+
+    // Assert
+    assert!(ended.iter().all(Result::is_ok) && status.is_ok(), "{ended:?}, {status:?}");
+    assert_ne!(last_words(input, output), "", "what the program started has ended with it");
+}
+
 /// Covers BUILDBASE-026: what a build started is ended also when the program in between is gone already.
 #[test]
 fn end_by_force_when_called_should_end_everything_that_is_left() {

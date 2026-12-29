@@ -18,7 +18,7 @@ use rustide_platform::ProcessTree;
 use crate::{
     AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions, LeftOutEvent, MAXIMUM_MESSAGE_LENGTH,
     MessageFromAdapter, PendingAdapterResponse,
-    adapter_connection::end_adapter,
+    adapter_connection::{end_adapter, end_adapter_alone},
     encode_refusal, encode_request,
     held_breakpoint_error::HeldBreakpointError,
     incoming_message::IncomingMessage,
@@ -46,7 +46,8 @@ pub const START_TIME_LIMIT: Duration = Duration::from_mins(1);
 /// [`START_TIME_LIMIT`], when its process ends or its streams break, when it sends something that is not a message of the
 /// protocol as this crate knows it, when a request waits longer than the time limit for its answer, when
 /// [`DebugAdapterClient::stop`] is called, or when the last clone is dropped. Its process is ended by force then with
-/// everything it started, every waiting request fails with [`DebugAdapterError::AdapterStopped`], one
+/// everything it started, or alone when it has detached from the program before ([`AdapterRequest::Disconnect`],
+/// DEBUGRUN-161), every waiting request fails with [`DebugAdapterError::AdapterStopped`], one
 /// [`DebugAdapterEvent::AdapterStopped`] is sent, and later requests fail at once. The client's writer thread then waits
 /// until the debugger's process is gone, so that nothing is left of it (DEBUGRUN-029);
 /// [`DebugAdapterClient::is_debugger_gone`] tells when.
@@ -82,6 +83,10 @@ struct ClientState {
     cancelled: HashSet<u64>,
     /// The debugger's process, from its start until the writer thread takes it to wait until it is gone.
     process: Option<ProcessTree>,
+    /// The sequence number of the last request to detach from the program.
+    detaching: Option<u64>,
+    /// Whether the debugger has detached from the program, so that the program is not ended with it.
+    has_let_program_go: bool,
     /// Whether nothing is left of the debugger: it stopped, and its process, if it is one, is gone.
     is_gone: bool,
     /// Why the debugger stopped, once it did.
@@ -258,6 +263,8 @@ impl DebugAdapterClient {
             waiting: HashMap::new(),
             cancelled: HashSet::new(),
             process: None,
+            detaching: None,
+            has_let_program_go: false,
             is_gone: false,
             stop_reason: None,
             writer_step: Some(WriterStep { activity: WriterActivity::Starting, deadline: Instant::now() + START_TIME_LIMIT }),
@@ -305,6 +312,9 @@ impl DebugAdapterClient {
         if let Err(error) = checked {
             sender.fail(DebugAdapterError::RequestRefused { command: command.to_owned(), message: format!("Not sent to the debugger: {error}.") });
             return pending;
+        }
+        if matches!(request, AdapterRequest::Disconnect { should_end_program: false }) {
+            state.detaching = Some(sequence);
         }
         state.waiting.insert(sequence, WaitingRequest { command, sender, deadline: None });
         drop(state);
@@ -356,8 +366,8 @@ impl DebugAdapterClient {
         state.wake_time_limit_watch();
     }
 
-    /// Ends the debugger and everything it started, the debugged program too, by force and without waiting until they are gone. Requests that wait fail,
-    /// and later ones fail at once.
+    /// Ends the debugger and everything it started, the debugged program too unless [`Self::has_let_program_go`] holds, by force and without waiting until they
+    /// are gone. Requests that wait fail, and later ones fail at once.
     pub fn stop(&self) {
         stopped(&self.state, "the debugging session was ended");
     }
@@ -369,6 +379,12 @@ impl DebugAdapterClient {
     /// debugger, but only the debugger's own process is waited for. This stays `false` when the operating system cannot tell how the process ended.
     pub fn is_debugger_gone(&self) -> bool {
         self.state.lock().is_gone
+    }
+
+    /// Returns whether the debugger has answered that it detached from the program ([`AdapterRequest::Disconnect`]). The program runs on then when the debugger
+    /// ends (DEBUGRUN-161). This holds from before the answer can be read.
+    pub fn has_let_program_go(&self) -> bool {
+        self.state.lock().has_let_program_go
     }
 
     /// Returns what cancels the request that was sent as `sequence`, if it still waits then: it waits no longer, and the debugger is told.
@@ -499,7 +515,12 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
 fn handle_message(message: MessageFromAdapter, state: &Mutex<ClientState>) -> Result<(), DebugAdapterError> {
     match message {
         MessageFromAdapter::Response { request_seq, success, message, body, .. } => {
-            let Some(waiting) = state.lock().take_answered(request_seq) else {
+            let answered = {
+                let mut current = state.lock();
+                current.has_let_program_go |= success && current.detaching == Some(request_seq);
+                current.take_answered(request_seq)
+            };
+            let Some(waiting) = answered else {
                 tracing::debug!(request_seq, "an answer came for a request that no longer waits");
                 return Ok(());
             };
@@ -600,7 +621,11 @@ fn stopped(state: &Mutex<ClientState>, reason: &str) {
         return;
     }
     current.stop_reason = Some(reason.to_owned());
-    end_adapter(current.process.as_ref());
+    if current.has_let_program_go {
+        end_adapter_alone(current.process.as_ref());
+    } else {
+        end_adapter(current.process.as_ref());
+    }
     tracing::info!(reason, "the debugger stopped");
     // The event goes first, so that whoever sees a request fail can already see why.
     current.report(DebugAdapterEvent::AdapterStopped { reason: reason.to_owned() });

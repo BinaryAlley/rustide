@@ -133,6 +133,8 @@ pub struct DebugSession {
     step_goal: Option<StepGoal>,
     /// Whether the user wants the program to pause, so that it does not go on from a breakpoint.
     is_pause_wanted: bool,
+    /// Whether the debugger was asked to let go of the program, and has neither done nor refused it.
+    is_detaching: bool,
     /// The exceptions that the program is to pause at, once they were chosen (DEBUGRUN-065).
     exception_breaks: Option<ExceptionBreaks>,
     /// How the program ended, once the debugger has told that it did.
@@ -198,6 +200,7 @@ impl DebugSession {
             left_pause: None,
             step_goal: None,
             is_pause_wanted: false,
+            is_detaching: false,
             exception_breaks: None,
             program_exit: None,
             last_pause_reason: None,
@@ -248,6 +251,11 @@ impl DebugSession {
         self.process_name.as_deref()
     }
 
+    /// Returns whether the debugger has told a thread of the program, by which it can be paused.
+    pub fn has_known_thread(&self) -> bool {
+        !self.threads.is_empty()
+    }
+
     /// Returns the identifier of the program's process, once the debugger has told it.
     pub const fn process_id(&self) -> Option<u32> {
         self.process_id
@@ -257,6 +265,11 @@ impl DebugSession {
     /// in the same pause, the debugger has refused.
     pub const fn is_resuming(&self) -> bool {
         self.is_resuming
+    }
+
+    /// Returns whether the debugger was asked to let go of the program ([`Self::detach`]) and has neither done nor refused it.
+    pub const fn is_detaching(&self) -> bool {
+        self.is_detaching
     }
 
     /// Returns whether the program stands still because of the debugger, which says that it runs (DEBUGRUN-130). The state stays that of a running program.
@@ -536,7 +549,7 @@ impl DebugSession {
             }
             DebugAdapterEvent::Output { category, text } => self.take_output(category, &text, &mut step),
             DebugAdapterEvent::Exited { exit_code } => self.program_exit = Some(ProgramExit { code: Some(exit_code) }),
-            DebugAdapterEvent::Terminated => self.end(self.exited(), &mut step),
+            DebugAdapterEvent::Terminated => self.take_end_of_debugging(&mut step),
             DebugAdapterEvent::MessageLeftOut { length, event } => self.take_left_out(DebugSessionEvent::MessageLeftOut { length }, event, &mut step),
             DebugAdapterEvent::DeepMessageLeftOut { event } => self.take_left_out(DebugSessionEvent::DeepMessageLeftOut, event, &mut step),
             DebugAdapterEvent::AdapterStopped { reason } => self.fail(&reason, &mut step),
@@ -689,6 +702,49 @@ impl DebugSession {
             Some(thread_id) => self.ask(AdapterRequest::Pause { thread_id: *thread_id }, AnswerPurpose::Pausing, &mut step),
             None => self.ask(AdapterRequest::Threads, AnswerPurpose::FindingThreadToPause, &mut step),
         }
+        Ok(step)
+    }
+
+    /// Makes the program forget the place that it was to run to, because another program of the user's session has stopped (DEBUGRUN-155). Nothing happens
+    /// without one.
+    pub fn cancel_destination(&mut self) -> DebugSessionStep {
+        let mut step = DebugSessionStep::default();
+        if !self.has_ended() {
+            self.forget_destination(&mut step);
+        }
+        step
+    }
+
+    /// Takes that nobody looks at the program any more, because the user has turned to another one (DEBUGRUN-153). The program stays as it is. What is being
+    /// evaluated is given up as by [`Self::resume`], and what was asked about scopes and variables is cancelled without an event.
+    pub fn leave(&mut self) -> DebugSessionStep {
+        let mut step = DebugSessionStep::default();
+        if !self.has_ended() {
+            self.evaluations.end(EvaluationEnd::RanOn, Some(&self.client), &mut step);
+            self.cancel_variables();
+        }
+        step
+    }
+
+    /// Asks the debugger to let go of the program, which then runs on without it (DEBUGRUN-161). The session ends as [`DebugSessionEnd::Detached`] once the
+    /// debugger has done so. When it refuses, the session goes on and says so as [`DebugSessionEvent::CommandRefused`]. Nothing more happens when it was asked
+    /// already.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugSessionError::NotRunning`] when the program was not started yet or the session has ended. Nothing changes then.
+    pub fn detach(&mut self) -> Result<DebugSessionStep, DebugSessionError> {
+        if matches!(self.state, DebugSessionState::Starting | DebugSessionState::Ended(_)) {
+            return Err(DebugSessionError::NotRunning { state: self.state.clone() });
+        }
+        let mut step = DebugSessionStep::default();
+        if self.is_detaching {
+            return Ok(step);
+        }
+        self.evaluations.end(EvaluationEnd::RanOn, Some(&self.client), &mut step);
+        let has_cancelled = self.cancel_variables();
+        self.is_detaching = true;
+        self.ask(AdapterRequest::Disconnect { should_end_program: false }, AnswerPurpose::Detaching { has_cancelled }, &mut step);
         Ok(step)
     }
 
@@ -1021,6 +1077,7 @@ impl DebugSession {
         match purpose {
             AnswerPurpose::Opening => self.begin(step),
             AnswerPurpose::Launching => self.hand_over(self.handover.when_taken(), step),
+            AnswerPurpose::Detaching { .. } => self.end(DebugSessionEnd::Detached, step),
             // The debugger lets the program go when it answers this, and some tell nothing of the program's process (DEBUGRUN-076).
             AnswerPurpose::Configuring => {
                 if self.state == DebugSessionState::Starting {
@@ -1188,6 +1245,13 @@ impl DebugSession {
             AnswerPurpose::Opening | AnswerPurpose::Launching | AnswerPurpose::Configuring => {
                 self.end_as_failed(format!("The debugger could not start the program: {message}"), step);
             }
+            AnswerPurpose::Detaching { has_cancelled } => {
+                self.is_detaching = false;
+                if has_cancelled && matches!(self.state, DebugSessionState::Paused { .. }) {
+                    step.events.push(DebugSessionEvent::VariablesCancelled);
+                }
+                step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not be detached: {message}") });
+            }
             AnswerPurpose::Resuming { pause_count, has_cancelled } => {
                 if pause_count == self.pause_count {
                     self.forget_destination(step);
@@ -1281,8 +1345,15 @@ impl DebugSession {
             LeftOutEvent::Paused => self.take_stop(DebuggerStop { reason: PauseReason::Unknown, thread_id: None, text: None }, step),
             LeftOutEvent::Resumed => self.take_running(step),
             LeftOutEvent::Exited => self.program_exit = Some(ProgramExit { code: None }),
-            LeftOutEvent::Terminated => self.end(self.exited(), step),
+            LeftOutEvent::Terminated => self.take_end_of_debugging(step),
             LeftOutEvent::Other => {}
+        }
+    }
+
+    /// Takes that the debugger says that debugging is over: the program has ended, unless the debugger is letting go of it, of which its answer tells.
+    fn take_end_of_debugging(&mut self, step: &mut DebugSessionStep) {
+        if !self.is_detaching || self.program_exit.is_some() {
+            self.end(self.exited(), step);
         }
     }
 
@@ -1292,11 +1363,13 @@ impl DebugSession {
     }
 
     /// Ends the session because the debugger stopped or refused the program, for `reason`, in which the words of the debugger are one short line
-    /// (DEBUGRUN-083). When the program had ended by then, it ended by itself; when the debugger was never handed the program, it was not started.
+    /// (DEBUGRUN-083). When the program had ended by then, it ended by itself; when the debugger was never handed the program, it was not started; and when it
+    /// had let go of the program, that runs on.
     fn end_as_failed(&mut self, reason: String, step: &mut DebugSessionStep) {
         let end = match self.program_exit {
             _ if !self.has_begun() => DebugSessionEnd::DebuggerNotStarted { reason },
             Some(_) => self.exited(),
+            None if self.client.has_let_program_go() => DebugSessionEnd::Detached,
             None => DebugSessionEnd::DebuggerFailed { reason },
         };
         self.end(end, step);

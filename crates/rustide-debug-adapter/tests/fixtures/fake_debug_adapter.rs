@@ -72,6 +72,8 @@ pub(crate) struct FakeBehavior {
     is_answering: bool,
     /// How many debuggers were started so far.
     start_count: usize,
+    /// The identifiers of the processes of the next programs of debuggers that answer by themselves, the next one first.
+    pub(crate) process_ids: VecDeque<u32>,
     /// The commands that a debugger which answers by itself refuses, each with what it says.
     pub(crate) refused: HashMap<String, String>,
     /// The commands that a debugger which answers by itself leaves without an answer.
@@ -136,6 +138,19 @@ impl FakeDebugAdapter {
     /// Makes the next start fail with [`DebugAdapterError::StartFailed`].
     pub fn fail_next_start(&self) {
         self.behavior.lock().is_next_start_failing = true;
+    }
+
+    /// Gives the next programs of the debuggers that answer by themselves the process identifiers `process_ids`, one each in the order in which the programs
+    /// start. Every other program gets the same one.
+    pub fn set_process_ids(&self, process_ids: &[u32]) {
+        self.behavior.lock().process_ids = process_ids.iter().copied().collect();
+    }
+
+    /// Makes the debuggers that answer by themselves answer the requests with the command `command` again, which they refused or left without an answer.
+    pub fn answer_again(&self, command: &str) {
+        let mut behavior = self.behavior.lock();
+        behavior.refused.remove(command);
+        behavior.unanswered.remove(command);
     }
 
     /// Makes the debuggers that answer by themselves refuse every request with the command `command`, as the protocol
