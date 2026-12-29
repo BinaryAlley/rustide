@@ -5,6 +5,7 @@
 
 mod analysis_state;
 mod analysis_table;
+mod analysis_values;
 mod analysis_views;
 mod background_work;
 mod command_link;
@@ -72,12 +73,15 @@ mod table_kind;
 mod table_menu;
 mod table_rows;
 mod table_view;
+mod text_search;
 mod tile_places;
 mod trail;
 mod trail_block;
 mod trail_view;
 mod type_groups;
 mod type_text;
+mod value_list;
+mod values_view;
 mod view_commands;
 
 pub use memory_profiler_service::{MemoryProfilerService, register_memory_profiler};

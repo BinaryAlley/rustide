@@ -59,6 +59,10 @@ pub(crate) const FILTER_KIND: CommandId = CommandId::new("memory-profiler.filter
 pub(crate) const FILTER_VALUE_TYPES: CommandId = CommandId::new("memory-profiler.filter-value-types");
 /// The same for the types of the solution, which is not built yet.
 pub(crate) const FILTER_SOLUTION_TYPES: CommandId = CommandId::new("memory-profiler.filter-solution-types");
+/// Makes the filter of a table of objects a regular expression, or takes that back (MEMPROF-062).
+pub(crate) const USE_EXPRESSIONS: CommandId = CommandId::new("memory-profiler.use-regular-expressions");
+/// The icon of that command.
+pub(crate) const EXPRESSIONS_ICON: &str = "use-regular-expressions";
 /// Opens the menu with the groupings.
 pub(crate) const OPEN_GROUPING_MENU: CommandId = CommandId::new("memory-profiler.open-grouping-menu");
 /// Opens the menu with the kinds of types.
@@ -79,6 +83,10 @@ pub(crate) const OPEN_EQUAL_STRINGS: CommandId = CommandId::new("memory-profiler
 pub(crate) const OPEN_EMPTY_ARRAYS: CommandId = CommandId::new("memory-profiler.open-nearly-empty-arrays");
 /// Opens what only delegates hold (MEMPROF-067).
 pub(crate) const OPEN_EVENT_HANDLERS: CommandId = CommandId::new("memory-profiler.open-event-handlers");
+/// Copies a value of the open object, or its text when it is a string (MEMPROF-081).
+pub(crate) const COPY_VALUE: CommandId = CommandId::new("memory-profiler.copy-value");
+/// Shows more of the text of the open string (MEMPROF-084).
+pub(crate) const SHOW_MORE_TEXT: CommandId = CommandId::new("memory-profiler.show-more-text");
 /// The view Dominators (MEMPROF-070).
 pub(crate) const SHOW_DOMINATORS: CommandId = CommandId::new("memory-profiler.show-dominators");
 /// The view Similar Retention (MEMPROF-075).
@@ -106,6 +114,12 @@ pub(crate) const MISSING_FINDINGS: [(CommandId, &str); 1] = [(CommandId::new("me
 const GROUP_PARAMETERS: &[CommandParameter] = &[parameter(
     "group",
     "The number of a group of strings with the same text, as the overview in the state debug.memory-profiler has it; 1 is the one that wastes the most. Without it, all strings that have an equal one are opened.",
+)];
+
+/// The input of [`COPY_VALUE`].
+const VALUE_PARAMETERS: &[CommandParameter] = &[parameter(
+    "row",
+    "value- and the place, from 0 on, among the values that stand above what the object refers to: the fields of an object that are no references, or refer to a string or to nothing; or the fields of all elements of an array that are no references. Without it, the whole text of a string is copied.",
 )];
 
 /// The input of [`OPEN_BLOCK`].
@@ -148,6 +162,7 @@ pub(crate) fn register_view_commands(app: &mut App, service: &Entity<MemoryProfi
     register_trail(app, service)?;
     register_views(app, service)?;
     register_openings(app, service)?;
+    register_values(app, service)?;
     register_rows(app, service)?;
     register_menus(app, service)?;
     register_retention(app, service)?;
@@ -215,6 +230,17 @@ fn register_openings(app: &mut App, service: &Entity<MemoryProfilerService>) -> 
     register_reading_contents(app, Command::new(OPEN_EVENT_HANDLERS, "Open Objects Held by Event Handlers"), handlers)
 }
 
+/// Registers the commands for the values of the open object, for which an agent needs the permission to read the memory of programs (MEMPROF-144).
+fn register_values(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let copy = acting(service, |this, arguments, context| this.copy_value(arguments.get("row"), context));
+    register_reading_contents(app, Command::new(COPY_VALUE, "Copy Value of Object").with_icon("copy").with_parameters(VALUE_PARAMETERS), copy)?;
+    enable(app, COPY_VALUE, service, MemoryAnalysis::check_has_values);
+    let more = acting(service, |this, _, context| this.show_more_text(context));
+    register_reading_contents(app, Command::new(SHOW_MORE_TEXT, "Show More of Text"), more)?;
+    enable(app, SHOW_MORE_TEXT, service, MemoryAnalysis::check_has_more_text);
+    Ok(())
+}
+
 /// Registers the commands for the rows of trees and for the paths.
 fn register_rows(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
     let toggle = acting(service, |this, arguments, context| this.toggle_row(arguments.get("row"), context));
@@ -277,6 +303,9 @@ fn register_menus(app: &mut App, service: &Entity<MemoryProfilerService>) -> Res
         this.filter_kind(kind, mode, context)
     });
     register_reading(app, Command::new(FILTER_KIND, "Filter Kind of Types in Memory Profiler").with_parameters(KIND_PARAMETERS), filter)?;
+    let expression = acting(service, |this, _, context| this.toggle_expression(context));
+    register_reading(app, Command::new(USE_EXPRESSIONS, "Use Regular Expressions in Memory Profiler").with_icon(EXPRESSIONS_ICON), expression)?;
+    enable(app, USE_EXPRESSIONS, service, MemoryAnalysis::check_can_use_expressions);
     let grouping = acting(service, |this, _, context| this.open_menu(Some(TableMenu::Grouping), context));
     register_reading(app, Command::new(OPEN_GROUPING_MENU, "Group Types By"), grouping)?;
     enable(app, OPEN_GROUPING_MENU, service, |this| this.check_can_open_menu(TableMenu::Grouping));

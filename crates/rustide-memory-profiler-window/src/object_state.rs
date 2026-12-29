@@ -1,17 +1,18 @@
 //! The values of one object as state (MEMPROF-084, MEMPROF-144). All of it can be a secret of the program, so only who may read the memory of programs gets it.
 
-use rustide_heap_snapshot::{FieldLayout, FieldValue, ObjectNumber, ObjectShape, ObjectValues};
+use rustide_heap_snapshot::{FieldLayout, FieldValue, ObjectShape, ObjectValues};
 use rustide_user_interface::StatePart;
 use rustide_workspace::KeptHeap;
 use serde_json::{Value, json};
 
-use crate::type_text::TypeText;
+use crate::{shown_object::ShownObject, type_text::TypeText};
 
-/// How many characters of a string are told in the place of a reference to it (MEMPROF-084).
-const SHORT_TEXT_LENGTH: u64 = 1_000;
+/// How many characters of a string are told in the place of a reference to it, and are shown at first and more each time (MEMPROF-084).
+pub(crate) const SHORT_TEXT_LENGTH: u64 = 1_000;
 
-/// Returns `part` of the values of `object` in `heap`: of its fields, of the elements of an array, or of the characters of a string.
-pub(crate) fn values_state(heap: &KeptHeap, object: ObjectNumber, part: StatePart) -> Value {
+/// Returns `part` of the values of the object `shown`: of its fields, of the elements of an array, or of the characters of a string.
+pub(crate) fn values_state(shown: &ShownObject, part: StatePart) -> Value {
+    let (heap, object) = (shown.heap(), shown.object());
     let address = heap.address_of(object).map(address_text);
     let Some(values) = heap.values_of(object) else {
         return json!({ "address": address, "hasValues": false });
@@ -32,7 +33,8 @@ pub(crate) fn values_state(heap: &KeptHeap, object: ObjectNumber, part: StatePar
             ("text", values.element_count(), part.read_items([json!({ "text": text })]))
         }
     };
-    json!({ "address": address, "hasValues": true, "kind": kind, "first": start, "count": count, "values": items })
+    let shown_characters = (values.shape() == ObjectShape::Text).then(|| shown.text_end().min(count));
+    json!({ "address": address, "hasValues": true, "kind": kind, "first": start, "count": count, "values": items, "shownCharacters": shown_characters })
 }
 
 /// Returns the element `index` of the array with `values` as state. One that is a structure has fields.

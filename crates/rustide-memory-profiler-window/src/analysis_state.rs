@@ -222,17 +222,33 @@ impl MemoryAnalysis {
         self.object().filter(|_| self.view() == Some(ProfilerView::WhatHoldsIt))
     }
 
-    /// Returns `part` of the rows of the table in view, or of the paths in What Holds It (MEMPROF-141).
-    pub(crate) fn rows_state(&self, part: StatePart) -> Value {
+    /// Returns `part` of the rows of the table in view, or of the paths in What Holds It (MEMPROF-141). `withheld` is what an agent is told that may not read
+    /// the texts in the memory of a program: it gets neither these nor the rows of a filter that has looked through them (MEMPROF-144).
+    pub(crate) fn rows_state(&self, part: StatePart, withheld: Option<&str>) -> Value {
         if let Some(object) = self.shown_object() {
             return object.rows_state(part);
         }
         let Some(table) = self.table() else { return Value::Null };
+        let kind = table.kind().name();
+        if let Some(reason) = withheld.filter(|_| table.tells_texts()) {
+            return json!({ "table": kind, "withheld": reason });
+        }
         let rows = table.rows();
+        let row_state = |position| {
+            let mut state = rows.state_at(position)?;
+            if let (Value::Object(fields), Some(text), None) = (&mut state, rows.text_at(position), withheld) {
+                fields.insert("text".to_owned(), text.into());
+            }
+            Some(state)
+        };
         let positions = (0..rows.row_count()).skip(part.start()).take(part.count());
-        let shown = part.read_items(positions.filter_map(|position| rows.state_at(position)));
+        let shown = part.read_items(positions.filter_map(row_state));
         let selected = table.selected().map(RowKey::text);
-        json!({ "table": table.kind().name(), "rows": shown, "firstRow": part.start(), "rowCount": rows.row_count(), "selectedRow": selected })
+        let mut state = json!({ "table": kind, "rows": shown, "firstRow": part.start(), "rowCount": rows.row_count(), "selectedRow": selected });
+        if let (Value::Object(fields), Some(reason), true) = (&mut state, withheld, table.has_texts()) {
+            fields.insert("texts".to_owned(), json!({ "withheld": reason }));
+        }
+        state
     }
 }
 

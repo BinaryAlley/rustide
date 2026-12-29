@@ -46,18 +46,30 @@ impl FakeDump {
     pub const COUNT: i32 = 42;
     /// What the file of the dump has.
     pub const DUMP_BYTES: &'static [u8] = b"a dump with a secret";
+    /// How many characters the last string of [`Self::with_long_text`] has.
+    pub const LONG_LENGTH: usize = 1_500;
     /// The text of the strings.
     pub const SECRET: &'static str = "geheim";
 
     /// Creates the dump.
     pub fn new() -> Self {
-        let text = secret_text();
+        Self::with_last_text(Self::SECRET)
+    }
+
+    /// Creates the same dump, but the string that nothing holds has [`Self::LONG_LENGTH`] times the letter x (MEMPROF-084).
+    pub fn with_long_text() -> Self {
+        Self::with_last_text(&"x".repeat(Self::LONG_LENGTH))
+    }
+
+    /// Creates the dump in which the string that nothing holds has the text `last`.
+    fn with_last_text(last: &str) -> Self {
+        let (text, last) = (secret_text(), text_of(last));
         let order = [&0x2000_u64.to_le_bytes()[..], &Self::COUNT.to_le_bytes(), &[0; 4]].concat();
         let objects = vec![
             object_at(0x2000, &text, TEXT_TYPE, 0),
             object_at(0x2100, &text, TEXT_TYPE, 0),
             object_at(0x3000, &order, ORDER_TYPE, 1),
-            object_at(0x4000, &text, TEXT_TYPE, 0),
+            object_at(0x4000, &last, TEXT_TYPE, 0),
         ];
         let field =
             ToldStaticField { object: ObjectAddress::new(0x3000), type_id: RuntimeTypeId::new(ORDER_TYPE), name: "s_order".to_owned(), is_of_thread: false };
@@ -71,7 +83,7 @@ impl FakeDump {
         ];
         Self {
             heap: FakeHeapStep::file_of(&steps),
-            contents: [&text[..], &text, &order, &text].concat(),
+            contents: [&text[..], &text, &order, &last].concat(),
             layouts: [layout_of(TEXT_TYPE, 1, &[]), layout_of(ORDER_TYPE, 0, &[(0, 1, "Next"), (8, 8, "Count")])].concat(),
             counts: (4, 1),
             refusal: None,
@@ -194,7 +206,12 @@ impl Default for FakeDump {
 
 /// Returns the bytes of a string with the text [`FakeDump::SECRET`].
 fn secret_text() -> Vec<u8> {
-    let text: Vec<u16> = FakeDump::SECRET.encode_utf16().chain([0]).collect();
+    text_of(FakeDump::SECRET)
+}
+
+/// Returns the bytes of a string with the text `words`.
+fn text_of(words: &str) -> Vec<u8> {
+    let text: Vec<u16> = words.encode_utf16().chain([0]).collect();
     let length = u32::try_from(text.len()).unwrap_or(1).saturating_sub(1);
     length.to_le_bytes().into_iter().chain(text.into_iter().flat_map(u16::to_le_bytes)).collect()
 }

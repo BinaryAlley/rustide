@@ -5239,6 +5239,7 @@ name = "rustide-memory-profiler-window"
 version = "0.0.0"
 dependencies = [
  "gpui",
+ "regex",
  "rustide-commands",
  "rustide-debug-adapter",
  "rustide-editor",
@@ -5248,6 +5249,7 @@ dependencies = [
  "rustide-platform",
  "rustide-process-diagnostics",
  "rustide-text",
+ "rustide-text-search",
  "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",

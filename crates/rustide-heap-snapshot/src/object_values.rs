@@ -82,10 +82,24 @@ impl<'contents> ObjectValues<'contents> {
     /// Returns the characters of a string that are in `range`, as far as it has them, or `None` when the object is no string. Half a pair becomes the
     /// replacement character.
     pub fn text(&self, range: Range<u64>) -> Option<String> {
+        Some(self.characters(range)?.collect())
+    }
+
+    /// Puts the whole text of a string into `buffer` in the place of what was there, and returns whether the object is a string. Reading many texts into one
+    /// buffer asks for less memory than [`Self::text`] does.
+    pub fn read_text(&self, buffer: &mut String) -> bool {
+        buffer.clear();
+        let Some(characters) = self.characters(0..u64::MAX) else { return false };
+        buffer.extend(characters);
+        true
+    }
+
+    /// Returns the characters of a string that are in `range`, as [`Self::text`] does.
+    fn characters(&self, range: Range<u64>) -> Option<impl Iterator<Item = char> + use<'contents>> {
         let units = self.text_bytes()?.chunks_exact(2).skip(usize::try_from(range.start).unwrap_or(usize::MAX));
         let count = usize::try_from(range.end.saturating_sub(range.start)).unwrap_or(usize::MAX);
         let units = units.take(count).filter_map(|unit| unit.try_into().ok().map(u16::from_le_bytes));
-        Some(char::decode_utf16(units).map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER)).collect())
+        Some(char::decode_utf16(units).map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER)))
     }
 
     /// Returns the bytes of the characters of a string, or `None` when the object is no string.

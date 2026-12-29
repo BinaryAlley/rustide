@@ -28,8 +28,8 @@ use crate::{
     table_rows::{RowKey, TableRows},
     trail::BlockId,
     view_commands::{
-        NEXT_PATH, ONLY_THIS_PATH, OPEN_DOMINATORS, OPEN_GENERATION, OPEN_GROUPING_MENU, OPEN_KINDS_MENU, OPEN_RETAINED, OPEN_SIMILAR, PREVIOUS_PATH,
-        SET_MIDDLE, SHOW_MERGED_PATHS, SHOW_PATHS, TOGGLE_ROW,
+        EXPRESSIONS_ICON, NEXT_PATH, ONLY_THIS_PATH, OPEN_DOMINATORS, OPEN_GENERATION, OPEN_GROUPING_MENU, OPEN_KINDS_MENU, OPEN_RETAINED, OPEN_SIMILAR,
+        PREVIOUS_PATH, SET_MIDDLE, SHOW_MERGED_PATHS, SHOW_PATHS, TOGGLE_ROW, USE_EXPRESSIONS,
     },
 };
 
@@ -354,6 +354,11 @@ pub(crate) fn table_items(
         let button = button.with_drop_down_arrow_menu(menu.rows(table)).drop_down_open(open == Some(menu));
         ToolbarItem::Button(button.recording_bounds(Rc::clone(buttons.button(menu))))
     };
+    // Only where there are texts can the filter be an expression (MEMPROF-062).
+    let expressions = table.has_texts().then(|| {
+        let button = ToolbarButton::new(USE_EXPRESSIONS, EXPRESSIONS_ICON, command_tooltip(USE_EXPRESSIONS, app));
+        ToolbarItem::Button(button.checked(table.is_expression()))
+    });
     let kinds = || menu_button(ToolbarButton::new(OPEN_KINDS_MENU, "column-filter", command_tooltip(OPEN_KINDS_MENU, app)), TableMenu::Kinds);
     match kind {
         TableKind::Programs => {
@@ -373,13 +378,16 @@ pub(crate) fn table_items(
                 items.push(ToolbarItem::Button(text_button(NEXT_PATH, "Next \u{2192}")));
             }
             items.push(filter);
+            items.extend(expressions);
             items
         }
         TableKind::Dominators => {
             let is_on = matches!(table.content(), TableContent::Dominators(rows) if rows.only_path().is_some());
             vec![filter, ToolbarItem::Button(text_button(ONLY_THIS_PATH, "Only This Path").checked(is_on))]
         }
-        TableKind::Objects | TableKind::Generations | TableKind::RefersTo | TableKind::ReferredToBy | TableKind::Similar => vec![filter],
+        TableKind::Objects | TableKind::Generations | TableKind::RefersTo | TableKind::ReferredToBy | TableKind::Similar => {
+            [Some(filter), expressions].into_iter().flatten().collect()
+        }
     }
 }
 

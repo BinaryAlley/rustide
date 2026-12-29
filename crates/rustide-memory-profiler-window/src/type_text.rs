@@ -38,6 +38,11 @@ impl TypeText {
         if self.namespace.is_empty() { self.name.clone() } else { format!("{}  {}", self.name, self.namespace) }
     }
 
+    /// Returns the name with `text`, that of a string, between it and the namespace (MEMPROF-084).
+    pub(crate) fn shown_with(&self, text: &str) -> String {
+        if self.namespace.is_empty() { format!("{}  {text}", self.name) } else { format!("{}  {text}  {}", self.name, self.namespace) }
+    }
+
     /// Returns where the namespace begins in what [`Self::shown`] returns, in bytes.
     pub(crate) const fn namespace_start(&self) -> usize {
         self.name.len().saturating_add(2)

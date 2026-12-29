@@ -2,12 +2,13 @@
 
 use std::{cmp::Ordering, ops::Range, sync::Arc, time::UNIX_EPOCH};
 
-use rustide_heap_snapshot::{ComparedObjects, HeapGeneration, ObjectNumber, TypeComparison, TypeNumber, TypeTotal};
+use rustide_heap_snapshot::{ComparedObjects, HeapGeneration, ObjectNumber, ObjectShape, TypeComparison, TypeNumber, TypeTotal};
 use rustide_user_interface::{ListRows, RowExpansion, SortDirection, group_digits, local_time_text};
 use rustide_workspace::{KeptHeap, SetFigures};
 use serde_json::{Map, Value, json};
 
 use crate::{
+    content_findings::quoted_text,
     dominator_rows::DominatorRows,
     numbers::to_place,
     reference_tree::{NodeKind, ReferenceTree},
@@ -172,10 +173,10 @@ impl TableContent {
         if filter.text.is_empty() {
             return Some((TableColumn::Name, Vec::new()));
         }
-        let in_text = |column| Some((column, filter.text.find(&self.value(key, column).text())?));
+        let in_text = |column| Some((column, filter.find(&self.value(key, column).text())?));
         let in_name = || {
             let CellValue::Type(text) = self.value(key, TableColumn::Name) else { return None };
-            Some((TableColumn::Name, filter.text.find(&text.name)?))
+            Some((TableColumn::Name, filter.find(&text.name)?))
         };
         match self {
             Self::Programs(_) => in_text(TableColumn::Name).or_else(|| in_text(TableColumn::Process)),
@@ -184,11 +185,41 @@ impl TableContent {
             Self::Types(_) | Self::Comparison { .. } | Self::Dominators(_) | Self::Similar(_) => in_name().or_else(|| {
                 let CellValue::Type(text) = self.value(key, TableColumn::Name) else { return None };
                 let behind = text.namespace_start();
-                let parts = filter.text.find(&text.namespace)?;
+                let parts = filter.find(&text.namespace)?;
                 let moved = parts.into_iter().map(|part| part.start.saturating_add(behind)..part.end.saturating_add(behind)).collect();
                 Some((TableColumn::Name, moved))
             }),
         }
+    }
+
+    /// Returns whether `filter` finds something in the row `key`, or in the text of the string in it. That text can be long, and is read into `buffer`.
+    pub(crate) fn is_found(&self, key: RowKey, filter: &RowFilter, buffer: &mut String) -> bool {
+        self.find(key, filter).is_some() || self.string_in(key).is_some_and(|(heap, object)| filter.texts.finds_text_of(heap, object, buffer))
+    }
+
+    /// Returns the parts that `filter` finds in the beginning of the text of the string in the row `key`, as they stand in what
+    /// [`TypeText::shown_with`] returns for the row.
+    fn find_in_text(&self, key: RowKey, filter: &RowFilter) -> Option<Vec<Range<usize>>> {
+        let quoted = self.text_in(key).filter(|_| filter.tells_texts())?;
+        let CellValue::Type(kind) = self.value(key, TableColumn::Name) else { return None };
+        let text = quoted.strip_prefix('"')?;
+        let parts = filter.texts.find(text.get(..text.rfind('"')?)?)?;
+        // Two spaces and the quotation mark stand before it.
+        let behind = kind.name.len().saturating_add(3);
+        Some(parts.into_iter().map(|part| part.start.saturating_add(behind)..part.end.saturating_add(behind)).collect())
+    }
+
+    /// Returns the string in the row `key` of a table of objects with the heap that it is in. Without contents nothing is known to be one.
+    fn string_in(&self, key: RowKey) -> Option<(&KeptHeap, ObjectNumber)> {
+        let heap = if matches!(self, Self::Objects(..) | Self::References(..) | Self::Path(_)) { self.heap()? } else { return None };
+        let object = self.object_in(key)?;
+        heap.values_of(object).filter(|values| values.shape() == ObjectShape::Text).map(|_| (heap, object))
+    }
+
+    /// Returns the beginning of the text of the string in the row `key` in quotation marks (MEMPROF-084), which only who may read the memory of programs gets
+    /// (MEMPROF-144).
+    fn text_in(&self, key: RowKey) -> Option<String> {
+        self.string_in(key).map(|(heap, object)| quoted_text(heap, object))
     }
 
     /// Returns whether the type of the row `key` is of the kinds that `filter` lists.
@@ -343,9 +374,27 @@ impl TableRows {
 
     /// Returns the parts of the text in `column` of the row at `position` that the filter has found.
     pub(crate) fn matches_at(&self, position: usize, column: TableColumn) -> Vec<Range<usize>> {
-        let key = self.key_at(position).filter(|key| !matches!(key, RowKey::Total | RowKey::Group(_)));
-        let found = key.and_then(|known| self.content.find(known, &self.filter)).filter(|(place, _)| *place == column);
-        found.map_or_default(|(_, parts)| parts)
+        let Some(key) = self.key_at(position).filter(|key| !matches!(key, RowKey::Total | RowKey::Group(_))) else { return Vec::new() };
+        match self.content.find(key, &self.filter) {
+            Some((place, parts)) if place == column => parts,
+            None if column == TableColumn::Name => self.content.find_in_text(key, &self.filter).unwrap_or_default(),
+            Some(_) | None => Vec::new(),
+        }
+    }
+
+    /// Returns the beginning of the text of the string in the row at `position` in quotation marks, if there is one (MEMPROF-084, MEMPROF-144).
+    pub(crate) fn text_at(&self, position: usize) -> Option<String> {
+        self.content.text_in(self.key_at(position)?)
+    }
+
+    /// Returns why there are no rows, if the filter cannot be used.
+    pub(crate) fn problem(&self) -> Option<&str> {
+        self.filter.texts.problem()
+    }
+
+    /// Returns whether which rows there are tells something of the texts of strings (MEMPROF-144).
+    pub(crate) fn tells_texts(&self) -> bool {
+        self.filter.tells_texts()
     }
 
     /// Returns the row at `position` as state: what commands call it, and what it says in each column.

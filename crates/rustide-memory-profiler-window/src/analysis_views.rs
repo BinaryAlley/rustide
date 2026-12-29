@@ -3,7 +3,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use gpui::{AppContext as _, Context};
+use gpui::{App, AppContext as _, Context};
 use rustide_heap_snapshot::{AnalysisProgress, ObjectChange, ObjectNumber, TypeNumber, TypeTotal};
 use rustide_user_interface::ListRows as _;
 use rustide_workspace::{
@@ -417,9 +417,10 @@ impl MemoryAnalysis {
     ///
     /// # Errors
     ///
-    /// Returns that there is no table, no such row, or that none is selected.
-    pub(crate) fn find_row(&self, row: Option<&str>, missing: &str) -> Result<(&ShownTable, RowKey), String> {
+    /// Returns that there is no table, no such row, or that none is selected, or for an agent that it may not know which there are (MEMPROF-144).
+    pub(crate) fn find_row(&self, row: Option<&str>, missing: &str, app: &App) -> Result<(&ShownTable, RowKey), String> {
         let table = self.table().ok_or("No table is in view.")?;
+        self.check_rows_told(app)?;
         let key = match row {
             Some(name) => RowKey::from_text(name).filter(|key| table.rows().position(*key).is_some()).ok_or_else(|| format!("The table has no row {name}."))?,
             None => table.selected().ok_or(missing)?,
@@ -432,7 +433,7 @@ impl MemoryAnalysis {
     /// # Errors
     ///
     /// Returns that neither is there.
-    fn subject_in_row(&self, row: Option<&str>, missing: &str) -> Result<RowSubject, String> {
+    fn subject_in_row(&self, row: Option<&str>, missing: &str, app: &App) -> Result<RowSubject, String> {
         if let (Some(ProfilerView::WhatHoldsIt), Some(shown)) = (self.view(), self.object()) {
             let selected = shown.selected().text();
             return Ok(RowSubject::Object(shown.find_box(row.unwrap_or(&selected))?.1));
@@ -449,7 +450,7 @@ impl MemoryAnalysis {
                 _ => Err(format!("The overview has no row {name}.")),
             };
         }
-        let (table, key) = self.find_row(row, missing)?;
+        let (table, key) = self.find_row(row, missing, app)?;
         if let RowKey::Type(number) = key {
             return Ok(RowSubject::Type(TypeNumber::new(number)));
         }
@@ -487,7 +488,7 @@ impl MemoryAnalysis {
     pub(crate) fn open_type(&mut self, row: Option<&str>, side: Option<ComparisonSide>, context: &mut Context<'_, Self>) -> Result<(), String> {
         const NO_TYPE: &str = "The row is of no type.";
         if self.table().is_some_and(|table| matches!(table.content(), TableContent::Comparison { .. })) {
-            let (table, key) = self.find_row(row, "No type is selected.")?;
+            let (table, key) = self.find_row(row, "No type is selected.", context)?;
             let (TableContent::Comparison { types, .. }, RowKey::Compared(number)) = (table.content(), key) else { return Err(NO_TYPE.to_owned()) };
             let compared = numbered(types, number).ok_or(NO_TYPE)?;
             let comparison = self.comparison().ok_or("There is no comparison.")?;
@@ -498,7 +499,7 @@ impl MemoryAnalysis {
             let text = self.type_way(&self.open_heap(id)?, kind);
             return self.open_whole_type((id, kind), total, text, context);
         }
-        let RowSubject::Type(kind) = self.subject_in_row(row, "No type is selected.")? else { return Err(NO_TYPE.to_owned()) };
+        let RowSubject::Type(kind) = self.subject_in_row(row, "No type is selected.", context)? else { return Err(NO_TYPE.to_owned()) };
         let (parent, snapshot, heap, set) = self.present_objects()?;
         let set = set.ok_or(NO_TYPE)?;
         let text = self.type_way(&heap, kind);
@@ -516,8 +517,8 @@ impl MemoryAnalysis {
     /// # Errors
     ///
     /// Returns that there is no such row, or that it has no such objects.
-    pub(crate) fn compared_row(&self, row: Option<&str>, change: ObjectChange) -> Result<RowKey, String> {
-        let (table, key) = self.find_row(row, "No type is selected.")?;
+    pub(crate) fn compared_row(&self, row: Option<&str>, change: ObjectChange, app: &App) -> Result<RowKey, String> {
+        let (table, key) = self.find_row(row, "No type is selected.", app)?;
         let TableContent::Comparison { objects: Some(objects), .. } = table.content() else { return Err(NO_COMPARED_OBJECTS.to_owned()) };
         let numbers = if let RowKey::Compared(number) = key { objects.row(to_place(number)) } else { Some(objects.total()) };
         let has_any = numbers.is_some_and(|known| known.of(change).object_count > 0);
@@ -581,7 +582,9 @@ impl MemoryAnalysis {
     ///
     /// Returns that there is no object there.
     pub(crate) fn open_object(&mut self, row: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let RowSubject::Object(object) = self.subject_in_row(row, "No object is selected.")? else { return Err("The row is of no object.".to_owned()) };
+        let RowSubject::Object(object) = self.subject_in_row(row, "No object is selected.", context)? else {
+            return Err("The row is of no object.".to_owned());
+        };
         let (parent, snapshot, heap, _) = self.present_objects()?;
         if self.object().is_some_and(|shown| shown.object() == object) {
             return self.show(ProfilerView::WhatHoldsIt, context);
@@ -598,7 +601,7 @@ impl MemoryAnalysis {
     ///
     /// Returns that there is no object and no type there, or that it is a whole snapshot.
     pub(crate) fn open_retained(&mut self, row: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let subject = row.map(|_| self.subject_in_row(row, "No row is selected.")).transpose()?;
+        let subject = row.map(|_| self.subject_in_row(row, "No row is selected.", context)).transpose()?;
         let (parent, snapshot, heap, set) = self.present_objects()?;
         let present = self.trail.present().map_or_default(|block| block.text.clone());
         let opening = |text: String| Opening { parent, snapshot, heap: heap.clone(), kind: None, text: format!("Retained by {text}") };
@@ -635,7 +638,7 @@ impl MemoryAnalysis {
     ///
     /// Returns that there is no such part, or nothing in it.
     pub(crate) fn open_generation(&mut self, row: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let (table, key) = self.find_row(row, "No part of the heap is selected.")?;
+        let (table, key) = self.find_row(row, "No part of the heap is selected.", context)?;
         let (TableContent::Generations(list), RowKey::Generation(number)) = (table.content(), key) else {
             return Err("The table in view has no parts of the heap.".to_owned());
         };
@@ -730,8 +733,8 @@ impl MemoryAnalysis {
     /// # Errors
     ///
     /// Returns that there is no type there.
-    pub(crate) fn type_in_row(&self, row: Option<&str>) -> Result<TypeText, String> {
-        let (table, key) = self.find_row(row, "No type is selected.")?;
+    pub(crate) fn type_in_row(&self, row: Option<&str>, app: &App) -> Result<TypeText, String> {
+        let (table, key) = self.find_row(row, "No type is selected.", app)?;
         let TableContent::Types(list) = table.content() else { return Err("The types of a snapshot are not in view.".to_owned()) };
         let RowKey::Type(number) = key else { return Err("The row is of no type.".to_owned()) };
         Ok(TypeText::of(&list.heap, TypeNumber::new(number)))

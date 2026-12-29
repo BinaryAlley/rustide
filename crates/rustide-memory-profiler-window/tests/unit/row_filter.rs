@@ -1,8 +1,11 @@
-//! Unit tests for [`KindFilters`].
+//! Unit tests for [`KindFilters`] and [`RowFilter`].
 
 use serde_json::json;
 
-use crate::row_filter::{KindFilters, KindMode, RowFilter, TypeKind};
+use crate::{
+    name_filter::NameFilter,
+    row_filter::{KindFilters, KindMode, RowFilter, TypeKind},
+};
 
 /// Covers MEMPROF-062: a kind is listed alone or left out, and the same choice once more takes it back.
 #[test]
@@ -32,6 +35,41 @@ fn is_empty_when_only_a_kind_is_chosen_should_be_false() {
 
     // Assert
     assert!(!filter.is_empty() && RowFilter::default().is_empty());
+}
+
+/// Covers MEMPROF-062: a name has to match the regular expression when the text of the box is one, and is found by its capitals when it is none.
+#[test]
+fn find_when_the_text_is_an_expression_should_go_by_it() {
+    // Arrange
+    let filter = |is_expression| {
+        let mut made = RowFilter { text: NameFilter::new("S.*r"), ..RowFilter::default() };
+        made.texts.is_expression = is_expression;
+        made.prepare();
+        made
+    };
+
+    // Act
+    let found = [filter(true), filter(false)].map(|made| made.find("StringBuilder"));
+
+    // Assert
+    assert_eq!(found, [Some(vec![0..13]), None]);
+}
+
+/// Covers MEMPROF-144: rows tell something of texts only when something was typed that was looked for in them.
+#[test]
+fn tells_texts_when_nothing_was_typed_should_be_false() {
+    // Arrange
+    let filter = |typed, looks_in_texts| {
+        let mut made = RowFilter { text: NameFilter::new(typed), ..RowFilter::default() };
+        made.texts.looks_in_texts = looks_in_texts;
+        made
+    };
+
+    // Act
+    let telling = [filter("a", true), filter("", true), filter("a", false)].map(|made| made.tells_texts());
+
+    // Assert
+    assert_eq!(telling, [true, false, false]);
 }
 
 /// Covers MEMPROF-140: every kind and mode is found by the name that the command has for it.

@@ -58,7 +58,7 @@ const PROCESS_PARAMETERS: &[CommandParameter] =
 /// The input of [`FILTER`].
 const TEXT_PARAMETERS: &[CommandParameter] = &[parameter(
     "text",
-    "What the rows have in their names: parts of a name, the capitals of its words as SB for StringBuilder, or pieces with * between them for any text. An empty one shows all. It has to be given, also when it is empty.",
+    "What the rows have in their names: parts of a name, the capitals of its words as SB for StringBuilder, or pieces with * between them for any text. Objects are found by their addresses too, and in a snapshot with contents strings by their texts, if whoever runs this may read these. It is a regular expression while memory-profiler.use-regular-expressions is on. An empty one shows all. It has to be given, also when it is empty.",
 )];
 
 /// The inputs of [`SORT`].

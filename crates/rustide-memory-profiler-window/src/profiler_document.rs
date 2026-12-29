@@ -39,6 +39,7 @@ use crate::{
     table_view::TableView,
     trail_block::Subject,
     trail_view::render_trail,
+    values_view::ValuesView,
     view_commands::{
         OPEN_TAKING_MENU, SHOW_DOMINATORS, SHOW_GENERATIONS, SHOW_MERGED_PATHS, SHOW_OVERVIEW, SHOW_PATHS, SHOW_REFERRED_TO_BY, SHOW_REFERS_TO,
         SHOW_SIMILAR_RETENTION,
@@ -71,6 +72,8 @@ pub(crate) struct ProfilerDocument {
     dominators: Entity<DominatorView>,
     /// The groups of similar objects.
     similar: Entity<SimilarView>,
+    /// The values of an object above what it refers to (MEMPROF-081).
+    values: Entity<ValuesView>,
     /// The page of the session, which is shown while nothing of a snapshot is.
     page: Entity<SessionPage>,
     /// The border between the trail and the view. The share that it has is the one of the analysis.
@@ -95,11 +98,13 @@ impl ProfilerDocument {
         let holding = context.new(|view_context| HoldingView::new(analysis, DrawnObject::Present, view_context));
         let dominators = context.new(|view_context| DominatorView::new(analysis, &table, view_context));
         let similar = context.new(|view_context| SimilarView::new(analysis, &table, view_context));
+        let values = context.new(|view_context| ValuesView::new(analysis, view_context));
         let page = context.new(|page_context| SessionPage::new(analysis, page_context));
         let shown = analysis.read(context);
         let (path, title, split) = (shown.path().to_path_buf(), shown.title().into(), ViewSplit::new(TRAIL_SPLIT, shown.snapshots_share()));
         let taking_menu = HangingMenu::default();
-        Self { path, title, analysis: analysis.clone(), table, overview, holding, dominators, similar, page, split, taking_menu, _observation: observation }
+        let analysis = analysis.clone();
+        Self { path, title, analysis, table, overview, holding, dominators, similar, values, page, split, taking_menu, _observation: observation }
     }
 
     /// Gives the keyboard to the view that is shown now when it was in one that has gone (MEMPROF-069).
@@ -179,9 +184,10 @@ impl ProfilerDocument {
             Some(ProfilerView::Table(_)) => analysis.table().map(|_| self.table.clone().into_any_element()),
             None => None,
         };
+        let values = (analysis.view() == Some(ProfilerView::Table(TableKind::RefersTo))).then(|| self.values.clone());
         let part = shown.map(|element| div().flex_1().min_h_0().child(element));
         let view = div().size_full().flex().flex_col().child(tool_window_tabs(view_tabs(analysis), app));
-        view.children(line).children(news).children(part).into_any_element()
+        view.children(line).children(news).children(values).children(part).into_any_element()
     }
 
     /// Returns the choice of a program: what this is for, the list, and what is not in it (MEMPROF-004, MEMPROF-011, MEMPROF-012).

@@ -19,7 +19,8 @@ pub(crate) fn table_content(kind: TableKind, metrics: &ThemeMetrics) -> ColumnLi
         full_text: |rows, position, id| {
             let column = rows.content().kind().column(id)?;
             let value = rows.value_at(position, column)?;
-            Some(if let CellValue::Type(text) = value { text.full_name.into() } else { value.text().into() })
+            let CellValue::Type(kind) = value else { return Some(value.text().into()) };
+            Some(rows.text_at(position).map_or_else(|| kind.full_name.clone(), |text| format!("{}  {text}", kind.full_name)).into())
         },
     }
 }
@@ -40,7 +41,12 @@ fn chart_color(rows: &TableRows, position: usize) -> Option<usize> {
 /// Returns the cell of the row at `position` in `column`.
 fn cell(rows: &TableRows, position: usize, column: TableColumn) -> ListCell {
     let Some(value) = rows.value_at(position, column) else { return ListCell::text("") };
-    let shown = ListCell::text(&value.text()).with_matches(rows.matches_at(position, column));
+    let text = if column == TableColumn::Name { rows.text_at(position) } else { None };
+    let words = match (&value, &text) {
+        (CellValue::Type(kind), Some(quoted)) => kind.shown_with(quoted),
+        _ => value.text(),
+    };
+    let shown = ListCell::text(&words).with_matches(rows.matches_at(position, column));
     let shown = match rows.tree_place(position).filter(|_| column == TableColumn::Name) {
         Some((level, expansion)) => shown.at_level(level).in_tree(expansion),
         None => shown,
@@ -50,7 +56,10 @@ fn cell(rows: &TableRows, position: usize, column: TableColumn) -> ListCell {
         None => shown,
     };
     match &value {
-        CellValue::Type(text) if !text.namespace.is_empty() => shown.with_faded_ending(text.namespace_start()),
+        CellValue::Type(kind) if !kind.namespace.is_empty() => {
+            let start = kind.namespace_start();
+            shown.with_faded_ending(text.map_or(start, |quoted| start.saturating_add(quoted.len()).saturating_add(2)))
+        }
         CellValue::Text(_) if matches!(column, TableColumn::Process | TableColumn::Address) => shown.aligned_right(),
         CellValue::Type(_) | CellValue::Text(_) => shown,
         CellValue::Number(Some(count)) if *count > 0 && is_link(rows, position, column) => shown.aligned_right().linked(),

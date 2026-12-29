@@ -12,6 +12,7 @@ use crate::{
     holding_box::{HoldingBox, HoldingStretch},
     holding_picture::{HoldingPicture, OPENED_AT_ONCE, PictureSizes, StretchParts},
     holding_spot::HoldingSpot,
+    object_state::SHORT_TEXT_LENGTH,
     profiled_session::sentence,
     profiler_view::ProfilerView,
     root_text::RootText,
@@ -46,6 +47,8 @@ pub(crate) struct ShownObject {
     selected: HoldingSpot,
     /// How many more boxes than at first are shown of a stretch, for those where the user asked for more.
     opened_counts: BTreeMap<HoldingStretch, usize>,
+    /// Up to which character its text is shown when it is a string (MEMPROF-084).
+    text_end: u64,
 }
 
 /// What is known of the paths to the roots of an object.
@@ -128,7 +131,18 @@ impl HoldingRequest {
 impl ShownObject {
     /// Creates the view of `object` in `heap`. The paths are searched once [`Self::request`] gives something to search.
     pub(crate) const fn new(heap: KeptHeap, object: ObjectNumber) -> Self {
-        Self { heap, object, holding: Holding::Waiting, selected: HoldingSpot::Object(HoldingBox::SUBJECT), opened_counts: BTreeMap::new() }
+        let selected = HoldingSpot::Object(HoldingBox::SUBJECT);
+        Self { heap, object, holding: Holding::Waiting, selected, opened_counts: BTreeMap::new(), text_end: SHORT_TEXT_LENGTH }
+    }
+
+    /// Returns up to which character its text is shown when it is a string.
+    pub(crate) const fn text_end(&self) -> u64 {
+        self.text_end
+    }
+
+    /// Shows as many characters more as are shown at first.
+    pub(crate) const fn show_more_text(&mut self) {
+        self.text_end = self.text_end.saturating_add(SHORT_TEXT_LENGTH);
     }
 
     /// Creates the view of `object` in `heap` with `path`, the shortest one from it to a root, as the only way (MEMPROF-075).

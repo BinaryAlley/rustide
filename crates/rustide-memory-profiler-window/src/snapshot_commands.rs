@@ -289,7 +289,7 @@ fn register_opening_compared(app: &mut App, service: &Entity<MemoryProfilerServi
         let change = CHANGES.into_iter().find(|(name, _)| *name == set).map(|(_, change)| change).ok_or("set must be surviving, new or dead.")?;
         let side = arguments.get("side").map(|name| ComparisonSide::from_name(name).ok_or("side must be before or after.")).transpose()?;
         // The selection can be another one when the question is answered.
-        let row = analysis.read(handler_app).compared_row(arguments.get("row"), change)?;
+        let row = analysis.read(handler_app).compared_row(arguments.get("row"), change, handler_app)?;
         match side.or_else(|| ComparisonSide::only_one_with(change)) {
             Some(known) => analysis.update(handler_app, |this, context| this.open_compared((row, change), known, context)),
             None => ask_and_open(&analysis, (row, change), handler_app),

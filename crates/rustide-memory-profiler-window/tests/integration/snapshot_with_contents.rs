@@ -216,6 +216,247 @@ fn show_refers_to_when_the_snapshot_has_contents_should_name_the_fields() {
     assert!(!line.to_string().contains("missing"), "{line}");
 }
 
+/// Returns what is on the clipboard.
+fn clipboard(shell: &ProfilerShell) -> String {
+    shell.context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default()
+}
+
+/// Covers MEMPROF-081 and MEMPROF-144: the fields of an object stand above what it refers to and are copied as they are, which no agent finds in the history
+/// of the clipboard.
+#[test]
+fn copy_value_when_an_object_has_fields_should_copy_the_value_and_keep_it_from_agents() {
+    // Arrange
+    let shell = shell_with_dump();
+    shell.run(TAKE, &[]);
+    shell.settle();
+    open_object_of(&shell, "Order");
+    shell.run("memory-profiler.show-refers-to", &[]);
+    shell.settle();
+    let mut window = open_window(&shell);
+    draw(&mut window);
+
+    // Act
+    let are_drawn = ["memory-profiler-value-0", "memory-profiler-value-1"].map(|name| window.debug_bounds(name).is_some());
+    click(&mut window, "memory-profiler.copy-value-value-1", MouseButton::Left, 1);
+    let number = clipboard(&shell);
+    shell.run("memory-profiler.copy-value", &[("row", "value-0")]);
+    let text = clipboard(&shell);
+    let unknown = [&[("row", "value-2")][..], &[("row", "0")], &[]].map(|arguments| shell.run("memory-profiler.copy-value", arguments));
+    let states = shell.states_for_an_agent(&shell.all_but(&[READ_PROGRAM_MEMORY.name]));
+
+    // Assert
+    assert_eq!(are_drawn, [true, true]);
+    assert_eq!((number, text.as_str()), (FakeDump::COUNT.to_string(), FakeDump::SECRET));
+    assert!(unknown.iter().all(|outcome| !failure(outcome).is_empty()), "{unknown:?}");
+    let telling: Vec<&str> = states.iter().filter(|(_, state)| state.to_string().contains(FakeDump::SECRET)).map(|(id, _)| *id).collect();
+    assert_eq!(telling, Vec::<&str>::new());
+}
+
+/// Covers MEMPROF-081: the simple elements of an array stand there too, and each can be copied.
+#[test]
+fn copy_value_when_the_object_is_an_array_should_copy_an_element() {
+    // Arrange
+    let shell = shell_with_findings();
+    shell.run("memory-profiler.open-nearly-empty-arrays", &[]);
+    shell.settle();
+    shell.run("memory-profiler.show-refers-to", &[]);
+    shell.settle();
+    let mut window = open_window(&shell);
+    draw(&mut window);
+
+    // Act
+    let copied = shell.run("memory-profiler.copy-value", &[("row", "value-999")]);
+    let behind = shell.run("memory-profiler.copy-value", &[("row", "value-1000")]);
+
+    // Assert
+    assert_eq!((copied, clipboard(&shell).as_str()), (CommandOutcome::Completed, "0"));
+    assert!(!failure(&behind).is_empty(), "{behind:?}");
+    // Only the rows in sight are drawn.
+    assert!(window.debug_bounds("memory-profiler-value-0").is_some() && window.debug_bounds("memory-profiler-value-999").is_none());
+}
+
+/// Covers MEMPROF-084: of a long text the first 1,000 characters are shown, and more when the user asks for them; all of it is copied.
+#[test]
+fn show_more_text_when_a_text_is_long_should_show_more_until_all_is_shown() {
+    // Arrange
+    let shell = shell_with(FakeDump::with_long_text());
+    shell.run(TAKE, &[]);
+    shell.settle();
+    shell.open_snapshot(0);
+    shell.run("memory-profiler.open-not-held", &[]);
+    shell.settle();
+    shell.run("memory-profiler.show-refers-to", &[]);
+    shell.settle();
+    let mut window = open_window(&shell);
+    draw(&mut window);
+
+    // Act
+    let first = shell.whole_state(VALUES)["shownCharacters"].clone();
+    click(&mut window, "memory-profiler.show-more-text-link", MouseButton::Left, 1);
+    let then = shell.whole_state(VALUES)["shownCharacters"].clone();
+    let refused = shell.run("memory-profiler.show-more-text", &[]);
+    click(&mut window, "memory-profiler.copy-value-text", MouseButton::Left, 1);
+
+    // Assert
+    assert_eq!((first, then), (json!(1_000), json!(FakeDump::LONG_LENGTH)));
+    assert!(!matches!(refused, CommandOutcome::Completed), "{refused:?}");
+    assert!(window.debug_bounds("memory-profiler-value-text").is_some());
+    assert_eq!(clipboard(&shell).len(), FakeDump::LONG_LENGTH);
+}
+
+/// Covers MEMPROF-081 and MEMPROF-144: without contents there are no values to copy, and an agent that may not read them copies none.
+#[test]
+fn copy_value_when_there_are_none_or_an_agent_may_not_read_them_should_leave_the_clipboard() {
+    // Arrange
+    let without_contents = with_overview();
+    let shell = shell_with_dump();
+    shell.run(TAKE, &[]);
+    shell.settle();
+    open_object_of(&shell, "Order");
+    let permissions = shell.all_but(&[READ_PROGRAM_MEMORY.name]);
+
+    // Act
+    let missing = without_contents.run("memory-profiler.copy-value", &[("row", "value-0")]);
+    let refused = [("memory-profiler.copy-value", &[("row", "value-0")][..]), ("memory-profiler.show-more-text", &[])]
+        .map(|(command, arguments)| shell.run_as_an_agent(&permissions, command, arguments));
+
+    // Assert
+    assert!(!matches!(missing, CommandOutcome::Completed), "{missing:?}");
+    assert!(refused.iter().all(|outcome| failure(outcome).contains(READ_PROGRAM_MEMORY.name)), "{refused:?}");
+    assert_eq!(clipboard(&shell), "");
+}
+
+/// Returns a shell with the objects of the snapshot of [`FakeDump::with_findings`].
+fn shell_with_objects() -> ProfilerShell {
+    let shell = shell_with_findings();
+    shell.run("memory-profiler.show-objects", &[]);
+    shell.settle();
+    shell
+}
+
+/// Filters the table of `shell` by `text`, and returns the addresses of its rows.
+fn filtered(shell: &ProfilerShell, text: &str) -> Vec<Value> {
+    shell.run("memory-profiler.filter", &[("text", text)]);
+    shell.settle();
+    let mut addresses = shell.column("address");
+    addresses.sort_by_key(Value::to_string);
+    addresses
+}
+
+/// Covers MEMPROF-062 and MEMPROF-084: a string is found by a part of its text, and has the beginning of it in its row.
+#[test]
+fn filter_when_a_string_has_the_text_should_find_it() {
+    // Arrange
+    let shell = shell_with_objects();
+    let mut window = open_window(&shell);
+
+    // Act
+    let found = ["EHEI", "ge*m", "no such text"].map(|text| filtered(&shell, text));
+    let named = filtered(&shell, "Window");
+    let text = filtered(&shell, FakeDump::SECRET);
+    draw(&mut window);
+
+    // Assert
+    let strings = vec![json!("0x2000"), json!("0x2100")];
+    assert_eq!(found, [strings.clone(), strings.clone(), Vec::new()]);
+    assert_eq!((named, text), (vec![json!("0x4000")], strings));
+    assert_eq!(shell.column("text"), vec![json!(format!("\"{}\"", FakeDump::SECRET)); 2]);
+    assert!(window.debug_bounds("memory-profiler.use-regular-expressions-button").is_some());
+}
+
+/// Covers MEMPROF-062: the text can be a regular expression, which has to match names and addresses too; a wrong one says why.
+#[test]
+fn use_regular_expressions_when_it_is_on_should_go_by_the_expression() {
+    // Arrange
+    let shell = shell_with_objects();
+
+    // Act
+    let toggled = shell.run("memory-profiler.use-regular-expressions", &[]);
+    let found = ["^g.h.+m$", "^0x[45]000$", "^Wind"].map(|text| filtered(&shell, text));
+    let wrong = filtered(&shell, "(");
+    let message = shell.state("/table/message");
+    let was_on = shell.state("/table/isExpression");
+    shell.run("memory-profiler.use-regular-expressions", &[]);
+    shell.settle();
+
+    // Assert
+    assert_eq!((toggled, was_on), (CommandOutcome::Completed, json!(true)));
+    assert_eq!(found, [vec![json!("0x2000"), json!("0x2100")], vec![json!("0x4000"), json!("0x5000")], vec![json!("0x4000")]]);
+    assert!(wrong.is_empty() && message.as_str().is_some_and(|text| !text.is_empty()), "{message}");
+    assert_eq!((shell.state("/table/filter"), shell.state("/table/isExpression")), (json!("("), json!(false)));
+}
+
+/// Covers MEMPROF-062: in the tree of what an object refers to, a string is found by its text, and other tables have no expressions.
+#[test]
+fn filter_when_an_object_refers_to_a_string_should_find_it_by_its_text() {
+    // Arrange
+    let shell = shell_with_findings();
+    let refused = shell.run("memory-profiler.use-regular-expressions", &[]);
+    shell.run("memory-profiler.open-event-handlers", &[]);
+    shell.settle();
+    shell.run("memory-profiler.show-refers-to", &[]);
+    shell.settle();
+
+    // Act
+    let (found, missing) = (filtered(&shell, "heim"), filtered(&shell, "heimlich"));
+
+    // Assert
+    assert!(!matches!(refused, CommandOutcome::Completed), "{refused:?}");
+    assert_eq!((found, missing), (vec![json!("0x2000")], Vec::new()));
+}
+
+/// Covers MEMPROF-144: what a person has filtered by texts is told to no agent that may not read these: neither the rows, nor how many, nor by a command.
+#[test]
+fn rows_when_a_person_filtered_by_a_text_should_be_withheld_from_an_agent() {
+    // Arrange
+    let shell = shell_with_objects();
+    let permissions = shell.all_but(&[READ_PROGRAM_MEMORY.name]);
+    let unfiltered = shell.rows_for_an_agent(&permissions, 0, 100);
+    let ask = |text: &str| {
+        filtered(&shell, text);
+        let commands = ["memory-profiler.select-row", "memory-profiler.open-object", "memory-profiler.open-retained", "memory-profiler.go-to-source"];
+        let answers = commands.map(|command| failure(&shell.run_as_an_agent(&permissions, command, &[("row", "object-0")])).to_owned());
+        let message = shell.state_for_an_agent(&permissions, PROFILER)["table"]["message"].clone();
+        (shell.rows_for_an_agent(&permissions, 0, 100), message, answers)
+    };
+
+    // Act
+    let (found, missing) = (ask("geh"), ask("geg"));
+
+    // Assert
+    assert_eq!((&unfiltered["rowCount"], unfiltered.to_string().contains(FakeDump::SECRET)), (&json!(5), false));
+    assert!(unfiltered["texts"]["withheld"].as_str().is_some_and(|words| words.contains(READ_PROGRAM_MEMORY.name)), "{unfiltered}");
+    assert_eq!(found, missing);
+    let (rows, message, answers) = found;
+    assert!(rows["withheld"].is_string() && rows.get("rowCount").is_none(), "{rows}");
+    assert!(message.as_str().is_some_and(|words| words.contains(READ_PROGRAM_MEMORY.name)), "{message}");
+    assert!(answers.iter().all(|answer| answer.contains(READ_PROGRAM_MEMORY.name)), "{answers:?}");
+}
+
+/// Covers MEMPROF-062 and MEMPROF-144: the filter of an agent that may not read texts goes by names and addresses only, so that it gets its rows, and a
+/// person is told that the texts were left out.
+#[test]
+fn filter_when_an_agent_may_not_read_texts_should_leave_them_out() {
+    // Arrange
+    let shell = shell_with_objects();
+    let permissions = shell.all_but(&[READ_PROGRAM_MEMORY.name]);
+    let allowed = [READ_PROGRAM_OUTPUT.name, READ_PROGRAM_MEMORY.name];
+    let count_for = |given: &[&'static str], text: &str| {
+        shell.run_as_an_agent(given, "memory-profiler.filter", &[("text", text)]);
+        shell.settle();
+        shell.rows_for_an_agent(given, 0, 100)["rowCount"].clone()
+    };
+
+    // Act
+    let counts = [count_for(&permissions, "geheim"), count_for(&permissions, "Window"), count_for(&allowed, "geheim")];
+    count_for(&permissions, "geheim");
+    let message = shell.state("/table/message");
+
+    // Assert
+    assert_eq!(counts, [json!(0), json!(1), json!(2)]);
+    assert!(message.as_str().is_some_and(|words| words.contains("agent")), "{message}");
+}
+
 /// Covers MEMPROF-106: the arrow at Take Snapshot opens a menu with both kinds of snapshots, and taking one closes it.
 #[test]
 fn open_taking_menu_when_a_program_is_attached_should_stay_open_until_a_snapshot_is_taken() {

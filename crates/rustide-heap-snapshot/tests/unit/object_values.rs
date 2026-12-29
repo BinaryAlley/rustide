@@ -52,6 +52,22 @@ fn fields_when_called_should_read_each_kind() {
     }
 }
 
+/// Covers MEMPROF-062: many texts are read into one buffer, which has only the last one, and nothing after an object that is no string.
+#[test]
+fn read_text_when_the_buffer_has_another_text_should_replace_it() {
+    // Arrange
+    let (bytes, layout) = (text_bytes("no"), text_layout());
+    let mut buffer = "another text".to_owned();
+
+    // Act
+    let is_text = ObjectValues::new(&bytes, &layout, AddressWidth::Eight).read_text(&mut buffer);
+    let read = buffer.clone();
+    let is_plain_text = ObjectValues::new(&bytes, &TypeLayout::default(), AddressWidth::Eight).read_text(&mut buffer);
+
+    // Assert
+    assert_eq!((is_text, read.as_str(), is_plain_text, buffer.as_str()), (true, "no", false, ""));
+}
+
 /// Covers MEMPROF-104: in a program of 32 bits, addresses have four bytes.
 #[test]
 fn fields_when_addresses_have_four_bytes_should_read_no_more() {

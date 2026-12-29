@@ -434,6 +434,12 @@ Each stage is useful by itself.
   (documented P8). In stage 1 the objects of one type have nothing else to be found by, so their filter finds parts of
   the address already; and when the name of a type does not match, its namespace is searched (decision). The list of
   running programs is filtered by name or process number.
+  Texts are looked through in the tables of objects of a snapshot with contents: Objects, Refers To, Referred To By and the
+  merged paths. The whole text counts, capitals do not, and `*` stands for any text, also over the ends of lines. A button
+  beside the box, "Use Regular Expressions", which only these tables have, and `memory-profiler.use-regular-expressions`
+  make what is typed a regular expression; the names of the types and the addresses have to match it then too, `^` and `$`
+  stand for the ends of lines, and an expression that is wrong has its problem in the place of the rows. The rows show what
+  was found in the part of the text that they have (MEMPROF-084) (decisions, 2026-12-29).
 - **MEMPROF-063** (stage 2) — **Open What It Retains** (documented P5 to P9), a button in the block of the present subject
   (picture P22) and in the context menu of a row, opens the set of everything that would be freed with it, as a list of
   types.
@@ -540,6 +546,11 @@ Each stage is useful by itself.
   object with more references than that. Several references to one object are one row with their number. Type is the first
   column, because it has the arrows of the tree. In a snapshot without contents the column Field is empty, and the text says why
   (decisions). Of several fields that refer to the same object the first is named (decision, 2026-12-29).
+  A field that refers to a string stands above the table too, with the beginning of the text, and so does one that refers to
+  nothing, because that is in no table. For an array these are its elements, unless they are references. Eight rows are in
+  view, and the others are scrolled to. A link in each row, and `memory-profiler.copy-value`, copies the value, of a text
+  all of it; it is not put into the history of the clipboard, because it can be a secret. An object without such values has
+  only the table (decisions, 2026-12-29).
 - **MEMPROF-082** (stage 2) — **Referred To By** (documented P12): the objects that point to it, with the same columns. More
   than 10,000 are cut off, with a line that says how many there are (decision).
 - **MEMPROF-083** (stage 2) — **Paths** has two forms (documented P13). One by One shows the shortest path from one root at a
@@ -548,6 +559,9 @@ Each stage is useful by itself.
   directly has one path, whose last row names the first of them and how many there are beside it (decision).
 - **MEMPROF-084** (stage 4) — **Values** are those at the moment of the snapshot (documented P12). Strings show their first
   1,000 characters, and more on demand (decision).
+  The text of a string that is open stands above its table in Refers To, with the number of its characters; "Show more", and
+  `memory-profiler.show-more-text`, adds 1,000, and a link copies all of it. In the tables of objects and in Paths a string has
+  the first 100 characters of its text behind the name of its type, in one line and in quotation marks (decisions, 2026-12-29).
   An agent reads the values of the open object in parts in the state `memory-profiler.values` (MEMPROF-144): the fields with
   their names, the elements of an array, or the characters of a string. A reference has the address and the type of its object,
   and the first 1,000 characters when that is a string (decision, 2026-12-29).
@@ -857,6 +871,11 @@ Each stage is useful by itself.
   which permission. The state `memory-profiler.values` tells types too, so it needs Read Program Output as well. Saving a
   snapshot that has contents to a file needs the permission too, because the agent could read the file. Taking one needs only
   Run Programs, because it tells the agent no text (decision, 2026-12-29).
+  Such an agent may filter: its filter goes by names and addresses and leaves the texts out, and when nothing is found, the
+  message says that. While the filter of somebody else has looked through the texts, the state `memory-profiler.rows` has
+  `withheld` in the place of the rows and their number, the message of the table is withheld, and commands about a row of that
+  table are refused in the same words whether there is such a row or not. Otherwise its rows have no texts, and the
+  field `texts` says so and names the permission (decisions, 2026-12-29).
 - **MEMPROF-145** (stage 1) — **Running programs that an agent sees**, with Read Program Output: name, number and start time,
   never the command line, which can hold secrets, nor the folder of the program (decision). MEMPROF-011 shows none to a
   person either.
@@ -874,7 +893,7 @@ Each stage is useful by itself.
   | `memory-profiler.delete-snapshot`; the answer "Delete" to its question; the answer that closes a document with its snapshots | Delete Files; before exiting also Exit Rustide |
   | `memory-profiler.work-out-retained-sizes` | not possible, user only |
   | `memory-profiler.save-snapshot` for a snapshot with contents | Read Program Output and Read Program Memory |
-  | `memory-profiler.open-equal-strings`, `memory-profiler.open-nearly-empty-arrays`, `memory-profiler.open-event-handlers`; the part `contents` of the overview in `debug.memory-profiler` (decision, 2026-12-29) | Read Program Output and Read Program Memory |
+  | `memory-profiler.open-equal-strings`, `memory-profiler.open-nearly-empty-arrays`, `memory-profiler.open-event-handlers`, `memory-profiler.copy-value`, `memory-profiler.show-more-text`; the part `contents` of the overview in `debug.memory-profiler` (decision, 2026-12-29) | Read Program Output and Read Program Memory |
   | every other command of the feature: what shows, searches, filters, sorts, selects, chooses, compares or renames | Read Program Output, because what comes of it tells what there is |
 
   Attaching without a process number takes the selected row. An agent without Read Program Output has to give the number then

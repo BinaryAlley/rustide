@@ -29,6 +29,7 @@ use crate::{
     profiler_columns::register_profiler_columns,
     profiler_commands::{NOT_OPEN, register_commands},
     profiler_document::{ProfilerDocument, view_tabs},
+    shown_table::ShownTable,
     snapshot_commands::register_snapshot_commands,
     snapshot_files::{kept_name, register_snapshot_files},
     source_search::{FoundDeclaration, RunningSearch, SourceSearch, WantedType},
@@ -118,7 +119,7 @@ pub fn register_memory_profiler(
     StateRegistry::register(
         app,
         PROFILER_STATE,
-        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows, and the snapshots kept from earlier sessions, each with the name by which memory-profiler.open-kept opens it and when it was taken, in seconds since 1970; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is, why one has failed, and whether it is kept in a file and why that has failed; the two chosen snapshots with their bars, whose pieces are what survived, is new and is dead, or all objects with a line that says why that is not known; the comparison, with whether it is one object by object and why not, and then how many bytes have survived, are new and are dead; the trail of what was opened from what, with the number by which the commands know each block, its size, and which is the present one, none of them while the page of the session is shown; which view is shown, of what, and which others there are; whether objects are being looked for that will be opened then, and why none were; the open menu; in the overview what is largest, what waits for a finalizer and how full each part of the heap is; which path to a root is shown and how many there are; its table with the filter, the columns in the order shown and how wide each is in pixels, with null for the one that takes the rest, what it is sorted by and the text in place of rows; and, while that is the view, what holds an object: whether that is known, the stretch that all paths share and the ways to the roots with the numbers of their objects and of those that the drawing leaves out, and the selected object.",
+        "The Memory Profiler, as its document that was in front last shows it: the identifier of the document, or null when none is open; the message in place of a session; the list of running programs while there is no session, whose rows are in memory-profiler.rows, and the snapshots kept from earlier sessions, each with the name by which memory-profiler.open-kept opens it and when it was taken, in seconds since 1970; the session with its program and whether that can still be asked; whether a snapshot can be taken now and why not; the snapshots with their sizes, how far the work on each is, why one has failed, and whether it is kept in a file and why that has failed; the two chosen snapshots with their bars, whose pieces are what survived, is new and is dead, or all objects with a line that says why that is not known; the comparison, with whether it is one object by object and why not, and then how many bytes have survived, are new and are dead; the trail of what was opened from what, with the number by which the commands know each block, its size, and which is the present one, none of them while the page of the session is shown; which view is shown, of what, and which others there are; whether objects are being looked for that will be opened then, and why none were; the open menu; in the overview what is largest, what waits for a finalizer and how full each part of the heap is; which path to a root is shown and how many there are; its table with the filter, whether that is a regular expression and looks through the texts of strings, both null where that is not possible, the columns in the order shown and how wide each is in pixels, with null for the one that takes the rest, what it is sorted by and the text in place of rows; and, while that is the view, what holds an object: whether that is known, the stretch that all paths share and the ways to the roots with the numbers of their objects and of those that the drawing leaves out, and the selected object.",
         Rc::new(move |reader_app| read.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -126,7 +127,7 @@ pub fn register_memory_profiler(
     StateRegistry::register_long(
         app,
         ROWS_STATE,
-        "The rows of the table that the Memory Profiler shows, in the order and with the filter that the user chose: programs, types, objects, comparison, generations, refers-to, referred-to-by, paths or merged-paths. In a tree a row has its level and whether it is open, or null when nothing is below it. Each row has the name by which the commands call it and a value for each column; a number that is not known yet is null. In the view what-holds-it the rows are the paths that hold the object: first the stretch shared by all, from the object itself on, each held by the next; then each way from the end of that stretch, with its root in the last row.",
+        "The rows of the table that the Memory Profiler shows, in the order and with the filter that the user chose: programs, types, objects, comparison, generations, refers-to, referred-to-by, paths or merged-paths. In a tree a row has its level and whether it is open, or null when nothing is below it. Each row has the name by which the commands call it and a value for each column; a number that is not known yet is null. In a snapshot with contents a string has the beginning of its text too. An agent that may not read texts is told so in the field texts, and in place of the rows when their filter has looked through texts. In the view what-holds-it the rows are the paths that hold the object: first the stretch shared by all, from the object itself on, each held by the next; then each way from the end of that stretch, with its root in the last row.",
         Rc::new(move |reader_app, part| listed.read(reader_app).rows_state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -337,7 +338,7 @@ impl MemoryProfilerService {
 
     /// Returns whether the selected row is a type for whose declaration can be looked now.
     pub(crate) fn can_go_to_source(&self, app: &App) -> bool {
-        self.solution.read(app).tree().is_some() && self.current().is_some_and(|analysis| analysis.read(app).type_in_row(None).is_ok())
+        self.solution.read(app).tree().is_some() && self.current().is_some_and(|analysis| analysis.read(app).type_in_row(None, app).is_ok())
     }
 
     /// Looks in the background for the declaration of the type in the row `row` or in the selected one, and opens it on behalf of whoever is behind this now
@@ -347,7 +348,7 @@ impl MemoryProfilerService {
     ///
     /// Returns at once that there is no type there, or that no solution is open.
     pub(crate) fn go_to_source(&mut self, row: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let wanted = self.current().ok_or(NOT_OPEN)?.read(context).type_in_row(row)?;
+        let wanted = self.current().ok_or(NOT_OPEN)?.read(context).type_in_row(row, context)?;
         let tree = self.solution.read(context).tree().ok_or("No solution is open, so there is no source code to go to.")?;
         let search = SourceSearch::new(WantedType::of(&wanted), tree, &self.documents, context);
         let (canceling, origin, documents) = (search.canceling(), CommandDispatcher::origin(context), self.documents.clone());
@@ -466,9 +467,16 @@ impl MemoryProfilerService {
         let Some(analysis) = self.current() else { return json!({ "document": null }) };
         let analysis = analysis.read(app);
         let mut state = analysis.state();
-        // What was found in the texts and values has some of them in it (MEMPROF-144).
-        if let (Some(contents), Err(withheld)) = (state.pointer_mut("/overview/contents"), AgentPermissions::check_reading(app, &READ_PROGRAM_MEMORY)) {
-            *contents = json!({ "withheld": withheld });
+        if let Err(withheld) = AgentPermissions::check_reading(app, &READ_PROGRAM_MEMORY) {
+            // What was found in the texts and values has some of them in it (MEMPROF-144).
+            if let Some(contents) = state.pointer_mut("/overview/contents") {
+                *contents = json!({ "withheld": withheld });
+            }
+            // Whether a filter has found anything in the texts tells of them too.
+            let is_telling = analysis.table().is_some_and(ShownTable::tells_texts);
+            if let Some(message) = state.pointer_mut("/table/message").filter(|_| is_telling) {
+                *message = withheld.into();
+            }
         }
         let well = self.documents.read(app);
         let view =
@@ -493,7 +501,8 @@ impl MemoryProfilerService {
         if let Err(withheld) = AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT) {
             return json!({ "withheld": withheld });
         }
-        self.current().map_or(Value::Null, |analysis| analysis.read(app).rows_state(part))
+        let withheld = AgentPermissions::check_reading(app, &READ_PROGRAM_MEMORY).err();
+        self.current().map_or(Value::Null, |analysis| analysis.read(app).rows_state(part, withheld.as_deref()))
     }
 
     /// Returns the graph with `part` of its points (MEMPROF-141), or for an agent that may not read it what [`Self::state`] returns then.
@@ -512,7 +521,7 @@ impl MemoryProfilerService {
             return json!({ "withheld": withheld });
         }
         let object = self.current().and_then(|analysis| analysis.read(app).object());
-        object.map_or(Value::Null, |shown| values_state(shown.heap(), shown.object(), part))
+        object.map_or(Value::Null, |shown| values_state(shown, part))
     }
 }
 

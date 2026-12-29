@@ -1,8 +1,8 @@
 //! The table in view of a document: its filter, its order, its groups and its rows (MEMPROF-061, MEMPROF-062, MEMPROF-083, MEMPROF-130).
 
-use gpui::{AppContext as _, Context};
+use gpui::{App, AppContext as _, Context};
 use rustide_heap_snapshot::HeapSnapshotError;
-use rustide_user_interface::{BackgroundDrop, ColumnSorting, ListSelection, SortDirection};
+use rustide_user_interface::{AgentPermissions, BackgroundDrop, ColumnSorting, ListSelection, READ_PROGRAM_MEMORY, SortDirection};
 use rustide_workspace::MemoryQueryError;
 
 use crate::{
@@ -55,11 +55,45 @@ impl MemoryAnalysis {
     ///
     /// Returns that there is no table.
     pub(crate) fn filter(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let may_read = AgentPermissions::check_reading(context, &READ_PROGRAM_MEMORY).is_ok();
         let change = |table: &mut ShownTable| {
-            table.set_filter(text);
+            table.set_filter(text, may_read);
             Ok(())
         };
         self.change_table(change, context)
+    }
+
+    /// Makes the filter of the table in view a regular expression, or takes that back (MEMPROF-062).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no table is in view in which that is possible.
+    pub(crate) fn toggle_expression(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let may_read = AgentPermissions::check_reading(context, &READ_PROGRAM_MEMORY).is_ok();
+        self.change_table(|table| table.toggle_expression(may_read), context)
+    }
+
+    /// Checks that the filter of the table in view can be a regular expression.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it cannot.
+    pub(crate) fn check_can_use_expressions(&self) -> Result<(), String> {
+        self.table().ok_or(NO_TABLE)?.check_has_texts()
+    }
+
+    /// Checks that whoever is behind this may know which rows the table in view has. When its filter has looked through the texts of strings, these tell
+    /// something of them (MEMPROF-144).
+    ///
+    /// # Errors
+    ///
+    /// Returns that an agent may not, and which permission is missing.
+    pub(crate) fn check_rows_told(&self, app: &App) -> Result<(), String> {
+        if !self.table().is_some_and(ShownTable::tells_texts) {
+            return Ok(());
+        }
+        let refusal = |withheld| format!("Which rows there are depends on the texts in the memory of the program. {withheld}");
+        AgentPermissions::check_reading(app, &READ_PROGRAM_MEMORY).map_err(refusal)
     }
 
     /// Lists only the types of `kind` in the table in view or leaves them out, as `mode` says, or takes that back (MEMPROF-062).
@@ -91,7 +125,7 @@ impl MemoryAnalysis {
     ///
     /// Returns that there is no such row, or that it has none below it.
     pub(crate) fn toggle_row(&mut self, row: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let (_, key) = self.find_row(row, "No row is selected.")?;
+        let (_, key) = self.find_row(row, "No row is selected.", context)?;
         self.change_table(|table| table.toggle_row(key), context)
     }
 
@@ -133,6 +167,7 @@ impl MemoryAnalysis {
         } else if let Some((path, name)) = self.example_mut(row) {
             path.select(name)?;
         } else {
+            self.check_rows_told(context)?;
             let key = RowKey::from_text(row).ok_or_else(|| format!("The table has no row {row}."))?;
             if let Some(number) = self.hidden_dominator(key) {
                 return self.reveal_dominator(number, context);
