@@ -1227,6 +1227,7 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("new-project.save-solution-file", Some(&[("save", &[&OPEN_SOLUTIONS]), ("cancel", &[])])),
     ("solution-explorer.save-project-file", Some(&[("save", &[]), ("cancel", &[])])),
     ("solutions.remove-missing", Some(&[("remove", &[]), ("keep", &[])])),
+    ("variables.value-not-set", Some(&[("edit-again", &[&READ_PROGRAM_OUTPUT, &RUN_PROGRAMS]), ("keep", &[])])),
 ];
 
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,
