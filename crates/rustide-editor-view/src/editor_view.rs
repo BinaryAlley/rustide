@@ -97,6 +97,10 @@ pub(crate) const STRUCTURE_DELAY: Duration = Duration::from_millis(150);
 /// request for every key or wheel notch. The rest of the text follows each answer at once.
 const SEMANTIC_DELAY: Duration = Duration::from_millis(300);
 
+/// How many requests for the text as it was opened do without [`SEMANTIC_DELAY`], since nobody is typing or scrolling yet (SYNTAX-093): the first, and the one
+/// that takes its place once the editor was laid out and knows how many lines are in view.
+const PROMPT_REQUESTS: usize = 2;
+
 /// How many bytes of text a classification may be about for the user interface thread to work it into the document's itself. An edit changes the colors of far
 /// less, unless it is one like opening a comment, and after the next background step the colors of more text come just as soon.
 const LARGE_CLASSIFICATION: usize = 64 * 1024;
@@ -420,6 +424,8 @@ struct DocumentSemantics {
     is_sent: bool,
     /// The requests that failed since the last answer, for that text and knowledge.
     failed: FailedRequests,
+    /// How many more requests need not wait for the text and the view to stay still; none once the text was edited.
+    prompt_requests: usize,
     /// The request waiting for its delay or its answer; dropping it cancels it.
     task: Option<Task<()>>,
 }
@@ -848,6 +854,7 @@ impl EditorView {
             requested: None,
             is_sent: false,
             failed: FailedRequests::default(),
+            prompt_requests: PROMPT_REQUESTS,
             task: None,
         });
     }
@@ -1044,9 +1051,10 @@ impl EditorView {
 
     /// Gives the language document the current text when it changed, and keeps the semantic pass classifying the whole
     /// text (SYNTAX-008): when the text changed, or the view shows text that is neither classified nor asked about,
-    /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`]. When the language services
-    /// know something else than for the last answers, it asks at once (SYNTAX-083). The counting of references, the marks of the symbol and the selected
-    /// text, the boxes about a symbol and about parameters, the fading of unnecessary code, the errors, warnings and messages, and the quick actions follow
+    /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`], or at once when the text was
+    /// just opened (SYNTAX-093). When the language services know something else than for the last answers, it asks at once
+    /// (SYNTAX-083). The counting of references, the marks of the symbol and the selected text, the boxes about a symbol and
+    /// about parameters, the fading of unnecessary code, the errors, warnings and messages, and the quick actions follow
     /// too, and a waiting command that formats.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.follow_formatting(context);
@@ -1135,6 +1143,9 @@ impl EditorView {
         let Some(semantics) = self.semantics.as_mut() else { return };
         let has_new_text = semantics.classified_version != Some(version);
         let has_new_knowledge = semantics.knowledge != knowledge;
+        if has_new_text && semantics.classified_version.is_some() {
+            semantics.prompt_requests = 0;
+        }
         if has_new_text || has_new_knowledge {
             semantics.classified_version = Some(version);
             semantics.knowledge = knowledge;
@@ -1151,7 +1162,15 @@ impl EditorView {
         }
         let Some(range) = semantics.classified.next_request(wanted, &snapshot) else { return };
         let Some(pause) = semantics.failed.pause(executor.now(), semantics.document.service_run()) else { return };
-        let delay = if has_new_knowledge && !has_new_text { Duration::ZERO } else { delay.max(pause) };
+        let is_prompt = semantics.prompt_requests > 0;
+        semantics.prompt_requests = semantics.prompt_requests.saturating_sub(1);
+        let delay = if has_new_knowledge && !has_new_text {
+            Duration::ZERO
+        } else if is_prompt {
+            pause
+        } else {
+            delay.max(pause)
+        };
         semantics.requested = Some(range.clone());
         semantics.is_sent = false;
         semantics.task = Some(context.spawn(async move |view, task_context| {

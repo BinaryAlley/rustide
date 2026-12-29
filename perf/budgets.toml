@@ -48,6 +48,18 @@ unit = "frames"
 platforms = ["windows", "linux", "macos"]
 status = "measured"
 
+# --- SYNTAX-093: an opened file gets its colors by meaning without a pause ---
+
+[[budget]]
+id = "editor.opening.colors_asked"
+description = "Opening the large reference C# file: how long the editor waits, on the clock of the harness, before it asks the language service for the colors of the lines in view."
+source = "SYNTAX-093"
+measurement = "editor.opening.colors_asked_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
 # --- TASKLIST-024: typing while the Task List follows the document ---
 
 [[budget]]

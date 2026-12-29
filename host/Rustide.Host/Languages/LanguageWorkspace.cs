@@ -22,10 +22,15 @@ namespace Rustide.Host.Languages;
 /// </summary>
 internal sealed class LanguageWorkspace : IDisposable
 {
+    // Loads the code that colors, once for the program, while the first solution is loaded (SYNTAX-093).
+    private static readonly Lazy<Task> ClassificationLoading = new(() => Task.Run(LoadClassificationAsync));
+
     private readonly Lock _lock = new();
     private readonly BackgroundWork _backgroundWork = new();
     // Quick actions give way to all that the other background work gives way to, and to diagnostics as well (QUICKACT-026).
     private readonly BackgroundWork _quickActionWork = new();
+    // Reading names ahead gives way to all that the other background work gives way to, and to the searches it is for, which read what they need themselves.
+    private readonly BackgroundWork _nameReadingWork = new();
     private readonly AdhocWorkspace _looseWorkspace = new(RoslynServices.ForWorkspaces);
     private readonly Dictionary<string, MirroredDocument> _documents = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LatestCompletionList> _completionLists = new(StringComparer.Ordinal);
@@ -50,6 +55,12 @@ internal sealed class LanguageWorkspace : IDisposable
     // The documents whose file is still to be compared with the text that earlier answers go by.
     private readonly Dictionary<DocumentId, AwaitedComparison> _awaitedComparisons = [];
     private bool _isComparing;
+    // The solution before the files that are being compared took the place of their documents' texts, and right after the last one did. When
+    // all files have the texts known before, the earlier one is taken again, with everything that Roslyn has worked out about it.
+    private (Solution Before, Solution After)? _comparedSolutions;
+    private readonly KnownCounts _knownCounts = new();
+    // Stops reading the names of the solution's files (REFHINT-018).
+    private CancellationTokenSource? _nameReading;
     private Task _comparisons = Task.CompletedTask;
     // The solution as it was when its declarations were last told whole, for telling only what changed since (GOTOALL-022).
     private ListedDeclarations? _listedDeclarations;
@@ -90,6 +101,7 @@ internal sealed class LanguageWorkspace : IDisposable
             return new EvaluationCompletion.Cancelled();
         }
         string solutionFolder = Path.GetDirectoryName(solutionPath) ?? solutionPath;
+        _ = ClassificationLoading.Value;
         try
         {
             if (!await MSBuildRegistration.TryRegisterAsync(solutionFolder, Console.Error, cancellationToken).ConfigureAwait(false))
@@ -130,6 +142,7 @@ internal sealed class LanguageWorkspace : IDisposable
                     _documents[path] = placed;
                     StartWarmUpLocked(path, placed);
                 }
+                StartReadingNamesLocked(_solution);
             }
             KnowledgeChanged?.Invoke();
             return new EvaluationCompletion.Completed();
@@ -319,6 +332,21 @@ internal sealed class LanguageWorkspace : IDisposable
                 RemoveLocked(path, document);
             }
             ReturnToFileLocked(path, document?.Text);
+        }
+    }
+
+    /// <summary>
+    /// The state of the solution's code that requests are answered from now, or <see langword="null"/> without a solution. While it stays the same
+    /// object, nothing that Roslyn has worked out is lost (SYNTAX-094).
+    /// </summary>
+    internal Solution? CurrentSolution
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _solution;
+            }
         }
     }
 
@@ -621,6 +649,7 @@ internal sealed class LanguageWorkspace : IDisposable
     /// </returns>
     public async Task<CountReferencesOutcome> CountReferencesAsync(string path, ulong version, uint position, uint limit, CancellationToken cancellationToken)
     {
+        using IDisposable waiting = _nameReadingWork.GiveWay();
         Document? roslynDocument;
         bool isLoose;
         string? missing;
@@ -650,9 +679,26 @@ internal sealed class LanguageWorkspace : IDisposable
         await Task.Yield();
         try
         {
-            CountReferencesOutcome outcome = await _backgroundWork
-                .RunAsync(stopToken => CountReferencesAsync(roslynDocument, (int)position, limit, isLoose, stopToken), cancellationToken)
-                .ConfigureAwait(false);
+            Solution solution = roslynDocument.Project.Solution;
+            KnownCounts.CountedName? name = isLoose ? null : await KnownCounts.NameAtAsync(roslynDocument, (int)position, limit, cancellationToken).ConfigureAwait(false);
+            KnownCounts.KnownPart? known = name is null ? null : await _knownCounts.FindAsync(solution, name, cancellationToken).ConfigureAwait(false);
+            CountReferencesOutcome outcome;
+            if (known is not null && (known.HasMore || known.Outdated.IsEmpty))
+            {
+                // Nothing is searched, so this need not give way to anything.
+                outcome = new CountReferencesOutcome.Completed(Math.Min((uint)known.CountByPath.Values.Sum(), limit), known.HasMore);
+            }
+            else
+            {
+                ImmutableHashSet<Document>? searched = isLoose ? [roslynDocument] : known?.Outdated;
+                (outcome, ImmutableDictionary<string, int> countByPath) = await _backgroundWork
+                    .RunAsync(stopToken => CountReferencesAsync(roslynDocument, (int)position, limit, searched, known, stopToken), cancellationToken)
+                    .ConfigureAwait(false);
+                if (name is not null && outcome is CountReferencesOutcome.Completed { Count: not null } counted)
+                {
+                    KeepCount(solution, name, countByPath, counted.HasMore);
+                }
+            }
             // What was found is there, whatever is missing. That nothing was found says nothing without all code.
             return missing is not null && outcome is CountReferencesOutcome.Completed { Count: 0 } ? new CountReferencesOutcome.Failed(missing) : outcome;
         }
@@ -820,6 +866,7 @@ internal sealed class LanguageWorkspace : IDisposable
         bool includeGlobalImports,
         CancellationToken cancellationToken)
     {
+        using IDisposable waiting = _nameReadingWork.GiveWay();
         Document? roslynDocument;
         bool isLoose;
         lock (_lock)
@@ -1469,15 +1516,25 @@ internal sealed class LanguageWorkspace : IDisposable
         bool IsInsideCharacter(uint position) => position > 0 && position < text.Length && char.IsSurrogatePair(text[(int)position - 1], text[(int)position]);
     }
 
-    private static async Task<CountReferencesOutcome> CountReferencesAsync(Document document, int position, uint limit, bool isLoose, CancellationToken cancellationToken)
+    /// <summary>
+    /// Counts the places in <paramref name="searched"/>, or in the whole solution without it, together with those that are <paramref name="known"/>.
+    /// </summary>
+    /// <returns>The outcome, and how many places each file has.</returns>
+    private static async Task<(CountReferencesOutcome Outcome, ImmutableDictionary<string, int> CountByPath)> CountReferencesAsync(
+        Document document,
+        int position,
+        uint limit,
+        ImmutableHashSet<Document>? searched,
+        KnownCounts.KnownPart? known,
+        CancellationToken cancellationToken)
     {
+        ImmutableDictionary<string, int> countByPath = known?.CountByPath ?? ImmutableDictionary.Create<string, int>(ProjectPath.Comparer);
         if (await DeclaredSymbolAsync(document, position, cancellationToken).ConfigureAwait(false) is not { } symbol)
         {
-            return new CountReferencesOutcome.Completed(null, HasMore: false);
+            return (new CountReferencesOutcome.Completed(null, HasMore: false), countByPath);
         }
         using CancellationTokenSource enough = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         ReferencePlaces places = new(limit, enough);
-        ImmutableHashSet<Document>? searched = isLoose ? [document] : null;
         try
         {
             await SymbolFinder.FindReferencesAsync(symbol, document.Project.Solution, places, searched, enough.Token).ConfigureAwait(false);
@@ -1486,7 +1543,27 @@ internal sealed class LanguageWorkspace : IDisposable
         {
             // Enough places are known, so the search was stopped.
         }
-        return new CountReferencesOutcome.Completed(places.Count, places.HasMore);
+        foreach ((string path, int count) in places.CountByPath())
+        {
+            countByPath = countByPath.SetItem(path, count);
+        }
+        uint total = (uint)countByPath.Values.Sum();
+        return (new CountReferencesOutcome.Completed(Math.Min(total, limit), places.HasMore || total > limit), countByPath);
+    }
+
+    /// <summary>
+    /// Keeps what was counted in <paramref name="solution"/>, unless another one is current by now, or this one is likely to be given up for the one
+    /// before, whose numbers are worth more (REFHINT-017).
+    /// </summary>
+    private void KeepCount(Solution solution, KnownCounts.CountedName name, ImmutableDictionary<string, int> countByPath, bool hasMore)
+    {
+        lock (_lock)
+        {
+            if (ReferenceEquals(_solution, solution) && _comparedSolutions is null)
+            {
+                _knownCounts.Keep(solution, name, countByPath, hasMore);
+            }
+        }
     }
 
     /// <summary>
@@ -1521,7 +1598,14 @@ internal sealed class LanguageWorkspace : IDisposable
             {
                 _looseSolution = _looseSolution.RemoveProject(previous.Id.ProjectId);
             }
-            _solution = _solution.WithDocumentText(inSolution, text);
+            // Opening a file seldom changes its text. A solution with another text object would make Roslyn work out everything anew that depends on
+            // the file, in every project that needs its project.
+            Solution current = _solution;
+            if (!inSolution.All(id => current.GetDocument(id) is { } known && ReadTextOf(known) is { } knownText && knownText.ContentEquals(text)))
+            {
+                _solution = current.WithDocumentText(inSolution, text);
+                _knownCounts.FollowEdit(current, _solution, inSolution);
+            }
             return new MirroredDocument(version, text, inSolution[0], IsLoose: false, opening);
         }
         if (previous is { IsLoose: true } && _looseSolution.GetDocument(previous.Id) is not null)
@@ -1612,11 +1696,16 @@ internal sealed class LanguageWorkspace : IDisposable
             _lastTexts[document.Id] = knownText;
         }
         ClosedDocumentLoader loader = new(path, _lastTexts.GetValueOrDefault(document.Id), declaresNothingWhenGone);
+        // Anything else that changed the solution since then would be lost with the earlier one.
+        Solution before = _comparedSolutions is { } compared && ReferenceEquals(compared.After, _solution) ? compared.Before : _solution;
         _solution = _solution.WithDocumentTextLoader(document.Id, loader, PreservationMode.PreserveValue);
+        _comparedSolutions = (before, _solution);
         // While a comparison waits, answers may still go by the text it was asked for with. Another object tells that the file has to be read once more.
         SourceText? answeredText = _awaitedComparisons.TryGetValue(document.Id, out AwaitedComparison? awaited) ? awaited.AnsweredText : knownText;
         if (answeredText is null)
         {
+            // Nobody compares this file, so nobody would know that the earlier solution still holds.
+            _comparedSolutions = null;
             return;
         }
         _awaitedComparisons[document.Id] = new AwaitedComparison(answeredText);
@@ -1666,10 +1755,12 @@ internal sealed class LanguageWorkspace : IDisposable
                 if (isAnother)
                 {
                     _awaitedComparisons.Clear();
+                    _comparedSolutions = null;
                 }
                 else
                 {
                     _awaitedComparisons.Remove(documentId);
+                    TakeEarlierSolutionLocked();
                 }
             }
             if (isAnother)
@@ -1677,6 +1768,23 @@ internal sealed class LanguageWorkspace : IDisposable
                 KnowledgeChanged?.Invoke();
             }
         }
+    }
+
+    /// <summary>
+    /// Goes back to the solution from before the comparisons once every file turned out to have the text known before, unless something else has
+    /// changed the solution since. Both say the same, but Roslyn has worked out much about the earlier one.
+    /// </summary>
+    private void TakeEarlierSolutionLocked()
+    {
+        if (_awaitedComparisons.Count > 0)
+        {
+            return;
+        }
+        if (_comparedSolutions is { } compared && ReferenceEquals(compared.After, _solution))
+        {
+            _solution = compared.Before;
+        }
+        _comparedSolutions = null;
     }
 
     /// <summary>Returns the text of <paramref name="document"/> if anything has read it, without reading it now.</summary>
@@ -1726,6 +1834,57 @@ internal sealed class LanguageWorkspace : IDisposable
         _listedDeclarations = null;
         _lastTexts.Clear();
         _awaitedComparisons.Clear();
+        _comparedSolutions = null;
+        _knownCounts.Clear();
+        _nameReading?.Cancel();
+        _nameReading?.Dispose();
+        _nameReading = null;
+    }
+
+    /// <summary>
+    /// Starts reading which names the files of <paramref name="solution"/> have, so that the first count does not wait for it (REFHINT-018). It gives
+    /// way to everything that somebody waits for, and ends when the solution is closed.
+    /// </summary>
+    private void StartReadingNamesLocked(Solution solution)
+    {
+        CancellationTokenSource reading = new();
+        CancellationToken cancellationToken = reading.Token;
+        _nameReading = reading;
+        _ = Task.Run(ReadNamesAsync, CancellationToken.None);
+
+        async Task ReadNamesAsync()
+        {
+            try
+            {
+                await _nameReadingWork
+                    .RunAsync(
+                        giveWayToken => _backgroundWork.RunAsync(stopToken => LanguagePreparation.ReadNamesAsync(solution, stopToken), giveWayToken),
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                // Nobody asked for this work. A request that fails the same way answers with the failure.
+                await Console.Error.WriteLineAsync($"The names in the files of the solution were not read ahead: {exception.Message}").ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // The solution was closed.
+            }
+        }
+    }
+
+    /// <summary>Loads the code that colors. A failure is told only in the diagnostics, since a request that fails the same way answers with it.</summary>
+    private static async Task LoadClassificationAsync()
+    {
+        try
+        {
+            await LanguagePreparation.LoadClassificationAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            await Console.Error.WriteLineAsync($"The code that colors was not loaded ahead: {exception.Message}").ConfigureAwait(false);
+        }
     }
 
     /// <summary>

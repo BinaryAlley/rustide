@@ -952,6 +952,49 @@ fn open_file_when_the_text_has_been_still_for_a_short_while_should_classify_the_
     assert!(range.start == ByteOffset::new(0) && range.end >= last_line_end, "every line of the sample is in view: {range:?}");
 }
 
+/// Covers SYNTAX-093: nobody types or scrolls in a file that was just opened, so there is nothing to wait for, with and without a window.
+#[test]
+fn open_file_when_no_time_has_passed_should_ask_for_the_colors_of_the_lines_in_view() {
+    for has_window in [false, true] {
+        // Arrange
+        let mut fixture = EditorFixture::new().expect("the shell can be set up");
+        let _window = has_window.then(|| fixture.open_window());
+        let semantic = sample_language_service();
+        semantic.hold_answers();
+        fixture.classify_csharp_semantically_with(&semantic);
+
+        // Act
+        fixture.open("Long.cs", &format!("class First\n{}class Last\n", "x;\n".repeat(300))).expect("the file opens");
+
+        // Assert
+        assert_eq!(semantic.pending_call_count(), 1, "has a window: {has_window}: the opened file was not asked for at once");
+        let asked_at_once = semantic.classify_calls().len();
+        fixture.wait_for_semantic_classifications();
+        assert_eq!(semantic.classify_calls().len(), asked_at_once, "has a window: {has_window}: the lines in view were asked for only after a pause");
+    }
+}
+
+/// Covers SYNTAX-093 and SYNTAX-008: once the opened text was edited, the text has to stay still again before it is asked for.
+#[test]
+fn insert_text_when_the_file_was_just_opened_should_wait_until_the_text_stays_still() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_language_service();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    let opened_version = version_of(&fixture);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "x")]);
+
+    // Assert
+    assert_eq!(classify_call_versions(&semantic), [opened_version], "the edited text was asked for at once");
+    assert!(semantic.is_cancelled(0), "the request for the old text was dropped");
+    fixture.wait_for_semantic_classifications();
+    assert_eq!(classify_call_versions(&semantic), [opened_version, version_of(&fixture)]);
+}
+
 #[test]
 fn open_file_when_the_file_is_longer_than_the_view_should_classify_only_the_lines_in_view() {
     // Arrange

@@ -32,6 +32,16 @@ internal abstract class LimitedReferences<TPlace>(uint limit, IEqualityComparer<
         }
     }
 
+    /// <summary>Returns the places found. When there are more than the limit, some may be missing.</summary>
+    /// <returns>A copy of them.</returns>
+    protected TPlace[] FoundPlaces()
+    {
+        lock (_lock)
+        {
+            return [.. _places];
+        }
+    }
+
     /// <inheritdoc/>
     public void OnReferenceFound(ISymbol symbol, ReferenceLocation location)
     {
