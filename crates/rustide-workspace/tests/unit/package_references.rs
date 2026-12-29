@@ -258,7 +258,7 @@ fn with_changes_when_the_version_is_a_range_should_only_uninstall() {
 
         // Assert
         assert!(matches!(updated, Err(PackageReferencesError::VersionRange { .. })), "unexpected result for {version}: {updated:?}");
-        assert!(uninstalled.is_ok_and(|text| !text.contains("Alpha")));
+        assert!(uninstalled.is_ok_and(|without| !without.contains("Alpha")));
     }
 }
 

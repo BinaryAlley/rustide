@@ -3,7 +3,7 @@
 use std::{fmt, mem, rc::Rc};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DisplayId, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
     Render, SharedString, Size, Styled as _, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, anchored, deferred, div, point, px, size,
 };
 use rustide_platform::NativeWindow;
@@ -400,16 +400,10 @@ impl<M: FnOnce(&Window, &App) -> DialogPlace, B> DialogWindow<M, B> {
         let Self { title, give_up, smallest, place, build, .. } = self;
         let placed = over.update(app, |_, window, over_app| {
             let wanted = place(window, over_app);
-            let middle = window.bounds().center() + wanted.offset;
-            let display = over_app.displays().into_iter().find(|display| display.bounds().contains(&middle)).or_else(|| window.display(over_app));
-            let screen = display.as_ref().map(|display| display.visible_bounds().size);
-            let fit = |wanted: Size<Pixels>| screen.map_or(wanted, |screen| wanted.min(&screen));
             // The operating system makes the active window the dialog's parent.
             window.activate_window();
-            let centered = Bounds::centered_at(middle, fit(wanted.size));
-            // In the middle of its window it is where the user looks. Elsewhere it could be out of sight, when the windows or the screens are others by now.
-            let bounds = display.as_ref().filter(|_| wanted.offset != point(px(0.0), px(0.0))).map_or(centered, |on| moved_into(centered, on.visible_bounds()));
-            (bounds, bounds.center() - window.bounds().center(), smallest.map(fit), display.map(|display| display.id()))
+            let (bounds, screen, display_id) = bounds_over(wanted, window, over_app);
+            (bounds, bounds.center() - window.bounds().center(), smallest.map(|least| screen.map_or(least, |largest| least.min(&largest))), display_id)
         });
         let Ok((bounds, offset, window_min_size, display_id)) = placed else {
             tracing::debug!("the window that asked closed before its dialog opened");
@@ -441,15 +435,13 @@ impl<M: FnOnce(&Window, &App) -> DialogPlace, B> DialogWindow<M, B> {
         });
         app.spawn(async move |task_app| {
             let opened = opening.await;
-            // Windows tells the window that it has changed while this runs, so nothing of the app is borrowed meanwhile.
             let placement = opened
                 .as_ref()
                 .ok()
                 .and_then(|handle| task_app.update(|placing_app| native_placement((*handle).into(), over, (bounds.size, offset), placing_app)));
-            if let Some((dialog, asking, shift, content)) = placement
-                && let Err(error) = dialog.center_content_over(asking, shift, content.0, content.1)
-            {
-                tracing::debug!(%error, "a dialog stays where it opened");
+            // Windows tells the window that it has changed while this runs, so nothing of the app is borrowed meanwhile.
+            if let Some(native) = placement {
+                native.take_effect();
             }
             task_app.update(|opened_app| match opened {
                 Ok(handle) if !opened_app.windows().contains(&over) => {
@@ -468,6 +460,38 @@ impl<M: FnOnce(&Window, &App) -> DialogPlace, B> DialogWindow<M, B> {
         })
         .detach();
     }
+}
+
+/// Where the content of a dialog goes, for the operating system, in physical pixels.
+struct NativePlacement {
+    /// The dialog's window.
+    dialog: NativeWindow,
+    /// The window that asked.
+    asking: NativeWindow,
+    /// How far from the middle of that window the dialog goes.
+    shift: (i32, i32),
+    /// How large its content is.
+    content: (i32, i32),
+}
+
+impl NativePlacement {
+    /// Puts the dialog there.
+    fn take_effect(self) {
+        if let Err(error) = self.dialog.center_content_over(self.asking, self.shift, self.content.0, self.content.1) {
+            tracing::debug!(%error, "a dialog stays where it opened");
+        }
+    }
+}
+
+/// Returns the bounds of a dialog that is to be as `wanted` says, seen from `window`, with the size and the identifier of the screen that it is on.
+fn bounds_over(wanted: DialogPlace, window: &Window, app: &App) -> (Bounds<Pixels>, Option<Size<Pixels>>, Option<DisplayId>) {
+    let middle = window.bounds().center() + wanted.offset;
+    let display = app.displays().into_iter().find(|display| display.bounds().contains(&middle)).or_else(|| window.display(app));
+    let screen = display.as_ref().map(|on| on.visible_bounds());
+    let centered = Bounds::centered_at(middle, screen.map_or(wanted.size, |visible| wanted.size.min(&visible.size)));
+    // In the middle of its window it is where the user looks. Elsewhere it could be out of sight, when the windows or the screens are others by now.
+    let bounds = screen.filter(|_| wanted.offset != point(px(0.0), px(0.0))).map_or(centered, |visible| moved_into(centered, visible));
+    (bounds, screen.map(|visible| visible.size), display.map(|on| on.id()))
 }
 
 /// Returns `bounds` moved no further than it takes to be inside `screen`, with its upper left corner first.
@@ -511,23 +535,26 @@ fn activate(window: Option<AnyWindowHandle>, app: &mut App) {
     }
 }
 
-/// Returns the windows of the system for `dialog` and the window `over` that asked, and how far from its middle the dialog goes and how large its content is in
-/// physical pixels, when the dialog's window did not open with the size `expected`. Windows draws an invisible frame around a window without a title bar of its
+/// Returns where the content of `dialog` goes over the window `over` that asked, when the dialog's window did not open with the size `expected`. Windows draws an invisible frame around a window without a title bar of its
 /// own, which the pinned gpui counts as part of the content while it opens the window.
 fn native_placement(
     dialog: AnyWindowHandle,
     over: AnyWindowHandle,
     (expected, offset): (Size<Pixels>, Point<Pixels>),
     app: &mut App,
-) -> Option<(NativeWindow, NativeWindow, (i32, i32), (i32, i32))> {
+) -> Option<NativePlacement> {
     let asking = over.update(app, |_, window, _| NativeWindow::of(window)).ok()??;
     dialog
         .update(app, |_, window, _| {
             let content = expected.to_device_pixels(window.scale_factor());
             let shift = size(offset.x, offset.y).to_device_pixels(window.scale_factor());
             (window.viewport_size() != expected).then(|| {
-                NativeWindow::of(window)
-                    .map(|native| (native, asking, (shift.width.into(), shift.height.into()), (content.width.into(), content.height.into())))
+                NativeWindow::of(window).map(|native| NativePlacement {
+                    dialog: native,
+                    asking,
+                    shift: (shift.width.into(), shift.height.into()),
+                    content: (content.width.into(), content.height.into()),
+                })
             })?
         })
         .ok()?

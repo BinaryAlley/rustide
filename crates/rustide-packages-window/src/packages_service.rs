@@ -8,6 +8,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, Entity, Global};
+use rustide_commands::CommandArguments;
 use rustide_user_interface::{
     CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, Evaluations, ExitWork, FileAccess, QuestionService, RegistrationError, SolutionService,
     package_turns, register_exit_work,

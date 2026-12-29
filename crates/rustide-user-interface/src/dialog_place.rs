@@ -3,7 +3,7 @@
 use gpui::{Pixels, Point, Size};
 
 /// How large a dialog is and where, seen from the window that it opens over, so that it goes along when that window is elsewhere the next time.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DialogPlace {
     /// The size.
     pub size: Size<Pixels>,
