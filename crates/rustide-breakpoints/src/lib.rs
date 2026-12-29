@@ -25,7 +25,6 @@ mod breakpoints_view;
 mod breakpoints_window;
 mod changing_all;
 mod changing_shown;
-mod checked_opening;
 mod condition_commands;
 mod condition_row;
 mod inserting_breakpoints;

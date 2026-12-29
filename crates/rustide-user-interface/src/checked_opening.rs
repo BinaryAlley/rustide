@@ -1,10 +1,11 @@
-//! Opening the file of a breakpoint for whoever asks, who may be an agent (BREAKPOINT-055).
+//! Opening the file of a breakpoint or a bookmark for whoever asks, who may be an agent (BREAKPOINT-055, BOOKMARK-061).
 
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 use gpui::{App, Entity, Subscription};
-use rustide_user_interface::{CommandDispatcher, DocumentEntry, DocumentWell, FileAccess, StatusMessage, open_at_place};
 use rustide_workspace::SourcePosition;
+
+use crate::{CommandDispatcher, DocumentEntry, DocumentWell, FileAccess, StatusMessage, open_at_place};
 
 /// Calls `open` once it is sure that whoever is behind this now may use the file at `path`: at once for a person. Where the path of a file leads now only the
 /// disk knows, and asking it takes time, so for an agent this goes on in the background, and the status bar says why nothing was opened.
@@ -12,7 +13,7 @@ use rustide_workspace::SourcePosition;
 /// # Errors
 ///
 /// Returns why `open` failed when it was called at once.
-pub(crate) fn open_if_allowed(path: &Path, app: &mut App, open: impl FnOnce(&mut App) -> Result<(), String> + 'static) -> Result<(), String> {
+pub fn open_if_allowed(path: &Path, app: &mut App, open: impl FnOnce(&mut App) -> Result<(), String> + 'static) -> Result<(), String> {
     let access = FileAccess::now(app);
     if access.is_unrestricted() {
         return open(app);
@@ -36,14 +37,14 @@ pub(crate) fn open_if_allowed(path: &Path, app: &mut App, open: impl FnOnce(&mut
 /// # Errors
 ///
 /// Returns why nothing was opened.
-pub(crate) fn open_source(documents: &Entity<DocumentWell>, path: &Path, start: SourcePosition, app: &mut App) -> Result<(), String> {
+pub fn open_source(documents: &Entity<DocumentWell>, path: &Path, start: SourcePosition, app: &mut App) -> Result<(), String> {
     let (well, opened) = (documents.clone(), path.to_path_buf());
     open_if_allowed(path, app, move |open_app| open_at_place(&well, &opened, Some(start..start), open_app))
 }
 
 /// Calls `then` once the document `entry` has its text: at once, or as soon as it is read, on behalf of whoever is behind this now. A document that closes
 /// before never does.
-pub(crate) fn when_loaded(entry: &DocumentEntry, app: &mut App, then: impl FnOnce(&mut App) + 'static) {
+pub fn when_loaded(entry: &DocumentEntry, app: &mut App, then: impl FnOnce(&mut App) + 'static) {
     if !entry.is_loading(app) {
         then(app);
         return;

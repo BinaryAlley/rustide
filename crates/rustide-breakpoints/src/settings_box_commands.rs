@@ -8,7 +8,7 @@ use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, 
 use rustide_editor_view::EditorView;
 use rustide_user_interface::{
     BreakpointId, BreakpointService, CommandDispatcher, CommandHandler, DocumentEntry, DocumentWell, ExitWork, FileAccess, RUN_PROGRAMS, RegistrationError,
-    StatusMessage, ToolWindowInUse, open_at_place, register_exit_work,
+    StatusMessage, ToolWindowInUse, open_at_place, open_if_allowed, register_exit_work, when_loaded,
 };
 
 use crate::{
@@ -16,7 +16,6 @@ use crate::{
     breakpoint_target::{BreakpointTarget, CHARACTER, FILE, FILE_PARAMETER, LINE_PARAMETER},
     breakpoints_view::BreakpointsView,
     breakpoints_window::BREAKPOINTS_WINDOW,
-    checked_opening::{open_if_allowed, when_loaded},
     condition_row::{ConditionComparison, ConditionKind},
     settings_box::{BoxStart, SettingsBox},
     window_commands::BREAKPOINTS_KEY_CONTEXT,
