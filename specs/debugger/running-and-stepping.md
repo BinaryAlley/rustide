@@ -1321,7 +1321,7 @@ arrangement of windows during the session was the operator's. The captures named
       (2026-12-29-12-58-59.png).
 18. What does the window Diagnostic Tools show with several debugged programs?
     **Observed 2026-12-29:** only the program that was started first, also after another one was chosen in the box Process.
-    From that choice on a yellow-brown bar above the window's toolbar says so and names the program with its number; it has a cross
+    From that choice on, and also from the first stop in another program on, a yellow-brown bar above the window's toolbar says so and names the program with its number; it has a cross
     (2026-12-29-12-58-59.png). *Differs from the edge case "Several programs in one session" of `diagnostic-tools.md`*,
     where the data follows the box Process.
 19. What changes when another program is chosen while the session is paused?
@@ -1362,3 +1362,11 @@ arrangement of windows during the session was the operator's. The captures named
       Process — Detach when debugging stopped — Attach to Process... (2026-12-29-13-00-12.png, 2026-12-29-13-10-58.png,
       2026-12-29-13-11-00.png). South, detached, went on running, the session stayed with North, and Stop then ended North
       only (2026-12-29-13-11-08.png).
+22. What does an exception in one of several programs do to the others?
+    **Observed 2026-12-29**, with South throwing an exception that nothing catches:
+    - **All debugged programs are paused**, and South becomes the current one, with the yellow statement, the red mark behind it
+      and the box about the exception (2026-12-29-13-12-51.png). The box does not say in which program it happened.
+    - **Choosing North** hides mark and box and shows where North stands; choosing South again shows both again
+      (2026-12-29-13-13-05.png, 2026-12-29-13-13-11.png).
+    - **Continue** lets South end from its exception, and North goes on in the session (2026-12-29-13-13-20.png,
+      2026-12-29-13-13-24.png).
