@@ -360,9 +360,14 @@ impl VariablesService {
             note: None,
             labels: vec![(EDIT_AGAIN.id, "Edit Again".into()), (KEEP.id, "Keep Old Value".into())],
         };
-        let (service, edited) = (context.weak_entity(), row.clone());
+        let (service, edited, told) = (context.weak_entity(), row.clone(), reason.clone());
         let prepared = PreparedQuestion::new(question, move |answer, app| {
-            if answer == EDIT_AGAIN.id && service.update(app, |this, answer_context| this.edit_again(&edited, answer_context)).is_err() {
+            if answer != EDIT_AGAIN.id {
+                // An agent may have gone before the question could be asked, and then nobody has read it.
+                if matches!(edited.origin, CommandOrigin::Agent(_)) {
+                    say(told, app);
+                }
+            } else if service.update(app, |this, answer_context| this.edit_again(&edited, answer_context)).is_err() {
                 tracing::debug!("a value was to be typed again after Rustide had let go of the windows");
             }
         });

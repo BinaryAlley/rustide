@@ -234,7 +234,7 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   - The state has the empty row as `emptyRow` (`id`, `name`, `isSelected`; null while it is not there), not among `rows`, and the open box as `textBox` (`row`, `text`; null without one).
   - An agent that opens a box takes the focus from nobody. While a box is open that a person opened, an agent can neither open another one in that window nor apply or cancel it.
     A box that an agent opened belongs to the person as soon as the person gives it the focus or types in it.
-- **VARIABLES-133** â€” **The text box of a value** (decision, 2026-12-29). It is the box of VARIABLES-131 in the Value column, in all six windows, and a window has one box, for a name or a value.
+- **VARIABLES-133** — **The text box of a value** (decision, 2026-12-29). It is the box of VARIABLES-131 in the Value column, in all six windows, and a window has one box, for a name or a value.
   - Whether something can be set is found out before the box opens (EXPREAD-012), so the box opens a moment after the double click; only the row is selected at once. When it cannot be set, no box opens and the
     status bar says why (VARIABLES-030, VARIABLES-093). A value of an earlier moment, an error, a value with more than 4,096 characters or with control characters, and a row for which the debugger names no
     expression open none either.

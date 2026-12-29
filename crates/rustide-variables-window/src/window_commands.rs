@@ -182,7 +182,7 @@ fn register_value_commands(app: &mut App, service: &Entity<VariablesService>) ->
         // The windows are shown while nothing of theirs is being changed.
         added?.map_or(Ok(()), |(docking, number)| show_tool_window(&docking, number.tool_window(), handler_app))
     });
-    let add_command = Command::new(ADD_WATCH, "Add Watch").with_parameters(&[CHOSEN_ROW_PARAMETER, WINDOW_PARAMETER]);
+    let add_command = Command::new(ADD_WATCH, "Add Watch").with_icon("quick-watch").with_parameters(&[CHOSEN_ROW_PARAMETER, WINDOW_PARAMETER]);
     CommandDispatcher::register(app, add_command.with_agent_access(RUNS_AND_READS_PROGRAM), Some(add))
 }
 

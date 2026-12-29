@@ -292,6 +292,29 @@ fn apply_when_the_question_is_left_should_keep_the_value() {
     assert_eq!((watched.shell.value_of("total"), watched.shell.names_with("isChanged")), ("4".to_owned(), Vec::new()));
 }
 
+/// Covers VARIABLES-092: why the value of an agent was not set stays in the status bar when the question ends, also when the agent has gone before it was
+/// asked.
+#[test]
+fn apply_when_an_agent_leaves_the_question_should_keep_the_reason_in_the_status_bar() {
+    // Arrange
+    let (watched, _program) = with_total().expect("the program is paused");
+    watched.finds_value_wrong("total", "The name 'abc' is unknown here");
+    let permissions = [READ_PROGRAM_OUTPUT.name, RUN_PROGRAMS.name];
+    let row = watched.shell.id_of("total");
+    run_as_agent(&watched, &permissions, "variables.edit-value", &[("row", &row), ("window", "locals"), ("text", "abc")]);
+    run_as_agent(&watched, &permissions, "watch.apply-edit", &[("window", "locals")]);
+    watched.settle();
+    let asked = question(&watched);
+
+    // Act
+    let answered = answer(&watched, "keep");
+
+    // Assert
+    assert!(asked.is_some(), "{asked:?}");
+    assert_eq!((answered, box_in(&watched, LOCALS)), (CommandOutcome::Completed, None));
+    assert!(status(&watched).contains("CS0103"), "{}", status(&watched));
+}
+
 /// Covers VARIABLES-092 and VARIABLES-093: what the debugger refuses is told, and so is a value that the program did not take.
 #[test]
 fn apply_when_nothing_was_set_should_say_so() {
