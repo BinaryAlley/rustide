@@ -3,14 +3,13 @@
 use std::rc::Rc;
 
 use gpui::{App, Entity};
-use rustide_user_interface::{AgentPermissions, FileAccess, ListRows as _, READ_PROGRAM_OUTPUT, RegistrationError, StatePart, StateRegistry};
+use rustide_user_interface::{AgentPermissions, FileAccess, ListRows as _, READ_PROGRAM_OUTPUT, RegistrationError, StatePart, StateRegistry, nearest_whole};
 use serde_json::{Map, Value, json};
 
 use crate::{
     diagnostic_tools::{CollectionStatus, DiagnosticTools, Measurement},
     event_column::EventColumn,
     graph_kind::GraphKind,
-    numbers::whole,
     session_event::{EventKind, SessionEvent},
 };
 
@@ -93,7 +92,7 @@ fn measurement_state(tools: &DiagnosticTools, graph: GraphKind, newest: &str) ->
             "isCollected": measurement.is_collected,
             "problem": measurement.problem,
             newest: measurement.values.latest(),
-            "scale": whole(tools.scale(graph)),
+            "scale": nearest_whole(tools.scale(graph)),
             "valueCount": measurement.values.len(),
         })
     })

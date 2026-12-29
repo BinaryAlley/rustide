@@ -2,13 +2,13 @@
 
 use std::{collections::VecDeque, ops::Range, sync::Arc};
 
+use rustide_user_interface::TimeSpan;
 use rustide_workspace::characters_in_one_line;
 
 use crate::{
     event_rows::EventRows,
     pause::EventPlace,
     session_event::{EventKind, FilterKind, NewEvent, SessionEvent},
-    time_span::TimeSpan,
 };
 
 /// How many characters of the text of an event are kept (DIAGTOOLS-135).

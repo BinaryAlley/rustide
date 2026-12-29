@@ -7,7 +7,8 @@ use std::rc::Rc;
 use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOutcome, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, FileAccess, OutputService, RUN_PROGRAMS, SettingsRegistry, open_main_at_place, register_column_commands,
+    CommandDispatcher, CommandHandler, FileAccess, OutputService, RUN_PROGRAMS, SessionTime, SettingsRegistry, TimeSpan, open_main_at_place,
+    register_column_commands,
 };
 use rustide_workspace::SourcePosition;
 
@@ -17,8 +18,6 @@ use crate::{
     diagnostic_tools_window::TITLE,
     event_column::arranged_columns,
     graph_kind::GraphKind,
-    session_time::SessionTime,
-    time_span::TimeSpan,
 };
 
 /// Debug > Windows > Show Diagnostic Tools: shows the window (DIAGTOOLS-003).

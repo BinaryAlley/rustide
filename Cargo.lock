@@ -5501,6 +5501,7 @@ dependencies = [
  "image",
  "jiff",
  "parking_lot",
+ "proptest",
  "rustide-commands",
  "rustide-debug-adapter",
  "rustide-editor",

@@ -2,14 +2,12 @@
 
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::ThemeMetrics;
-use rustide_user_interface::{DRAG_THRESHOLD, ScrollThumb};
+use rustide_user_interface::{DRAG_THRESHOLD, ScrollThumb, SessionTime, TimeSpan};
 
 use crate::{
     diagnostic_tools::DiagnosticTools,
     graph_kind::GraphKind,
     graph_pointer::GraphPointer,
-    session_time::SessionTime,
-    time_span::TimeSpan,
     window_commands::{SCROLL_TO, SELECT_STRETCH, SELECT_TIME},
 };
 

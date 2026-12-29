@@ -1,14 +1,13 @@
 use std::path::PathBuf;
 
 use rustide_theme::Theme;
-use rustide_user_interface::ListRows as _;
+use rustide_user_interface::{ListRows as _, SessionTime};
 
 use super::*;
 use crate::{
     event_log::EventLog,
     pause::{EventPlace, PauseKind},
     session_event::{EventKind, NewEvent},
-    session_time::SessionTime,
 };
 
 /// Covers DIAGTOOLS-070, DIAGTOOLS-072: every row has a cell for each column, and a cell that is cut off has its whole text for the tooltip, except in the

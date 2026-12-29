@@ -43,7 +43,7 @@ const DIVISIONS: f64 = 10.0;
 
 /// How long a mark of the ruler is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MarkSize {
+pub enum MarkSize {
     /// One of the short marks.
     Short,
     /// The longer mark in the middle between two labels.
@@ -54,31 +54,31 @@ pub(crate) enum MarkSize {
 
 /// A mark of the ruler.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct RulerMark {
+pub struct RulerMark {
     /// The time that it marks.
-    pub(crate) time: SessionTime,
+    pub time: SessionTime,
     /// How long it is.
-    pub(crate) size: MarkSize,
+    pub size: MarkSize,
 }
 
 /// How the ruler is divided.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct RulerScale(f64);
+pub struct RulerScale(f64);
 
 impl RulerScale {
     /// Returns the division that fits a scale of `milliseconds_per_pixel`.
-    pub(crate) fn at(milliseconds_per_pixel: f64) -> Self {
+    pub fn at(milliseconds_per_pixel: f64) -> Self {
         let least = LEAST_DISTANCE * milliseconds_per_pixel;
         Self(DISTANCES.into_iter().find(|distance| *distance >= least).unwrap_or(WEEK))
     }
 
     /// Returns how many milliseconds two labels are apart.
-    pub(crate) const fn label_distance(self) -> f64 {
+    pub const fn label_distance(self) -> f64 {
         self.0
     }
 
     /// Returns the marks that are in `view`, from left to right.
-    pub(crate) fn marks(self, view: &TimeView) -> Vec<RulerMark> {
+    pub fn marks(self, view: &TimeView) -> Vec<RulerMark> {
         let distance = self.0 / DIVISIONS;
         let mut marks = Vec::new();
         let mut number = (view.start().milliseconds() / distance).ceil();

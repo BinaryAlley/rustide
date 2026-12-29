@@ -3,7 +3,7 @@
 
 use std::{iter, ops::Range};
 
-use crate::{numbers::from_count, session_time::SessionTime, time_span::TimeSpan, time_view::TimeView};
+use crate::{session_time::SessionTime, time_line_numbers::number_of, time_span::TimeSpan, time_view::TimeView};
 
 /// How many extremes of one level a single one of the next level covers.
 const FAN_OUT: usize = 16;
@@ -16,38 +16,38 @@ const DOT_ROOM: f64 = 8.0;
 
 /// The lowest and the highest one of some values.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Extremes {
+pub struct Extremes {
     /// The lowest value.
-    pub(crate) lowest: f64,
+    pub lowest: f64,
     /// The highest value.
-    pub(crate) highest: f64,
+    pub highest: f64,
 }
 
 /// A value, or neighboring values that were joined to save memory.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct SeriesItem {
+pub struct SeriesItem {
     /// When the first of its values came.
-    pub(crate) time: SessionTime,
+    pub time: SessionTime,
     /// When the last of its values came.
     end: SessionTime,
     /// Its lowest value.
-    pub(crate) lowest: f64,
+    pub lowest: f64,
     /// Its highest value.
-    pub(crate) highest: f64,
+    pub highest: f64,
 }
 
 /// A corner of the line of a graph.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct GraphPoint {
+pub struct GraphPoint {
     /// How many pixels right of the left edge of the view it is.
-    pub(crate) x: f64,
+    pub x: f64,
     /// The value there.
-    pub(crate) value: f64,
+    pub value: f64,
 }
 
 /// The values of a graph in the order of their times.
 #[derive(Debug, Clone)]
-pub(crate) struct ValueSeries {
+pub struct ValueSeries {
     /// How many items are kept at most.
     capacity: usize,
     /// The values.
@@ -94,15 +94,15 @@ impl SeriesItem {
 
 impl ValueSeries {
     /// How many values are kept at most: four hours of measuring four times a second, and more than that with neighbors joined.
-    pub(crate) const CAPACITY: usize = 65_536;
+    pub const CAPACITY: usize = 65_536;
 
     /// Returns an empty series that keeps `capacity` items at most.
-    pub(crate) const fn with_capacity(capacity: usize) -> Self {
+    pub const fn with_capacity(capacity: usize) -> Self {
         Self { capacity, items: Vec::new(), levels: Vec::new(), latest: None, largest: None }
     }
 
     /// Adds `value`, which was measured at `time`. One that is no number or negative is left out.
-    pub(crate) fn push(&mut self, time: SessionTime, value: f64) {
+    pub fn push(&mut self, time: SessionTime, value: f64) {
         if !value.is_finite() || value < 0.0 {
             return;
         }
@@ -116,27 +116,27 @@ impl ValueSeries {
     }
 
     /// Returns how many items there are.
-    pub(crate) const fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.items.len()
     }
 
     /// Returns the newest value.
-    pub(crate) const fn latest(&self) -> Option<f64> {
+    pub const fn latest(&self) -> Option<f64> {
         self.latest
     }
 
     /// Returns the largest value that ever came.
-    pub(crate) const fn largest(&self) -> Option<f64> {
+    pub const fn largest(&self) -> Option<f64> {
         self.largest
     }
 
     /// Returns the item at `index`.
-    pub(crate) fn item(&self, index: usize) -> Option<&SeriesItem> {
+    pub fn item(&self, index: usize) -> Option<&SeriesItem> {
         self.items.get(index)
     }
 
     /// Returns where the items of `stretch` are, or all of them without one.
-    pub(crate) fn range(&self, stretch: Option<TimeSpan>) -> Range<usize> {
+    pub fn range(&self, stretch: Option<TimeSpan>) -> Range<usize> {
         stretch.map_or(0..self.items.len(), |span| {
             let first = self.items.partition_point(|item| span.is_before(item.time));
             first..self.items.partition_point(|item| item.time <= span.end()).max(first)
@@ -144,7 +144,7 @@ impl ValueSeries {
     }
 
     /// Returns the lowest and the highest value of the items in `range`, looking at few of them however many there are.
-    pub(crate) fn extremes(&self, range: Range<usize>) -> Option<Extremes> {
+    pub fn extremes(&self, range: Range<usize>) -> Option<Extremes> {
         let end = range.end.min(self.items.len());
         let mut found: Option<Extremes> = None;
         let mut place = range.start;
@@ -157,7 +157,7 @@ impl ValueSeries {
     }
 
     /// Returns the value at `time`, on the line between the values beside it, and nothing where the graph has none.
-    pub(crate) fn value_at(&self, time: SessionTime) -> Option<f64> {
+    pub fn value_at(&self, time: SessionTime) -> Option<f64> {
         let next_place = self.items.partition_point(|item| item.time <= time);
         let before = *self.items.get(next_place.checked_sub(1)?)?;
         if time <= before.end {
@@ -173,13 +173,13 @@ impl ValueSeries {
 
     /// Returns the corners of the lines to draw in `view`: at most two for each column of pixels, and one more item at each side, so that the line goes on
     /// to the edges. Where no value came for long, one line ends and another begins.
-    pub(crate) fn runs(&self, view: &TimeView) -> Vec<Vec<GraphPoint>> {
+    pub fn runs(&self, view: &TimeView) -> Vec<Vec<GraphPoint>> {
         let inside = self.visible(view);
         let mut runs = Runs::default();
         if let Some(before) = inside.start.checked_sub(1).and_then(|place| self.items.get(place)) {
             runs.push(*before, before.points(view));
         }
-        if from_count(inside.len()) <= view.width() {
+        if number_of(inside.len()) <= view.width() {
             for item in self.items.get(inside.clone()).unwrap_or_default() {
                 runs.push(*item, item.points(view));
             }
@@ -193,10 +193,10 @@ impl ValueSeries {
     }
 
     /// Returns whether the values in `view` are so far apart that each is drawn as a dot (DIAGTOOLS-046).
-    pub(crate) fn has_dots(&self, view: &TimeView) -> bool {
+    pub fn has_dots(&self, view: &TimeView) -> bool {
         let shown = self.items.get(self.visible(view)).unwrap_or_default();
         let (Some(first), Some(last)) = (shown.first(), shown.last()) else { return true };
-        (view.x_of(last.end) - view.x_of(first.time)) >= DOT_ROOM * from_count(shown.len().saturating_sub(1))
+        (view.x_of(last.end) - view.x_of(first.time)) >= DOT_ROOM * number_of(shown.len().saturating_sub(1))
     }
 
     /// Returns where the items are that lie in `view`.
@@ -286,7 +286,7 @@ impl ValueSeries {
         let mut items: Vec<SeriesItem> = Vec::with_capacity(self.items.len());
         let ends = self.items.first().zip(old.checked_sub(1).and_then(|last| self.items.get(last)));
         let span = ends.map_or(0.0, |(first, last)| last.end.milliseconds() - first.time.milliseconds());
-        let distance = span / from_count((old / 2).max(1));
+        let distance = span / number_of((old / 2).max(1));
         for item in self.items.iter().take(old).copied() {
             match items.last_mut() {
                 Some(before) if !before.is_apart_from(item, longest) && item.end.milliseconds() - before.time.milliseconds() <= distance => {

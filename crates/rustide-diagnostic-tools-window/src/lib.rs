@@ -4,7 +4,6 @@
 //! What the window shows is in [`DiagnosticTools`], which does not know where it comes from. A part of its own listens to the debug service, measures the
 //! program that the debugger names, and tells both to it. The behavior is specified in `specs/debugger/diagnostic-tools.md`.
 
-mod collection_marks;
 mod collection_states;
 mod diagnostic_tool;
 mod diagnostic_tools;
@@ -15,26 +14,20 @@ mod event_log;
 mod event_rows;
 mod graph_kind;
 mod graph_pointer;
-mod numbers;
 mod open_menu;
 mod output_lines;
 mod pause;
 mod place_destinations;
-mod ruler_scale;
 mod run_stretches;
 mod session_event;
 mod session_follower;
-mod session_time;
 mod summary;
 mod switching_on;
 mod time_area;
 mod time_painter;
 mod time_press;
-mod time_span;
 mod time_text;
-mod time_view;
 mod tools_toolbars;
-mod value_series;
 mod window_commands;
 
 pub use diagnostic_tool::DiagnosticTool;
