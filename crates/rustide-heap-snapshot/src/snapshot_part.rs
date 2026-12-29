@@ -25,6 +25,8 @@ pub enum SnapshotPart {
     RetainedSizes,
     /// The distances of the objects from the roots.
     RootDistances,
+    /// What has survived the collections between two snapshots.
+    Survivors,
 }
 
 impl fmt::Display for SnapshotPart {
@@ -40,6 +42,7 @@ impl fmt::Display for SnapshotPart {
             Self::Dominators => "dominators",
             Self::RetainedSizes => "retained sizes",
             Self::RootDistances => "distances from the roots",
+            Self::Survivors => "survivors of the collections",
         })
     }
 }
