@@ -21,6 +21,7 @@ mod reference_reading;
 mod reference_restoring;
 mod reference_shell;
 mod renamed_files;
+mod renaming_field;
 mod renaming_items;
 mod search_box;
 mod search_history;

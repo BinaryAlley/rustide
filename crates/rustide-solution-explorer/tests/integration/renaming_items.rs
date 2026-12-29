@@ -196,10 +196,9 @@ fn rename_when_the_node_has_no_name_that_can_change_should_refuse() {
     }
 }
 
-/// Covers FILEOP-006 and FILEOP-210: without a selection, or with a node that is not there, nothing is renamed. Without a name the command would open the
-/// field, which is still missing, and says so (NOTDONE-006).
+/// Covers FILEOP-006 and FILEOP-210: without a selection, or with a node that is not there, nothing is renamed, with or without a name.
 #[test]
-fn rename_when_the_node_or_the_name_is_missing_should_say_so() {
+fn rename_when_the_node_is_missing_should_say_so() {
     // Arrange
     let files = FileShell::new().expect("the shell can be set up");
     let before = files.everything_on_disk();
@@ -207,12 +206,12 @@ fn rename_when_the_node_or_the_name_is_missing_should_say_so() {
     // Act
     let without_selection = files.shell.run(RENAME, &[("name", "Client.cs")]);
     let unknown = files.shell.run(RENAME, &[("node", "nothing"), ("name", "Client.cs")]);
-    let without_name = files.shell.run(RENAME, &[("node", &files.key(CUSTOMER))]);
+    let without_name = files.shell.run(RENAME, &[("node", "nothing")]);
 
     // Assert
     assert!(refusal(&without_selection).is_some(), "{without_selection:?}");
     assert!(refusal(&unknown).is_some(), "{unknown:?}");
-    assert!(matches!(without_name, CommandOutcome::NotImplemented { .. }), "{without_name:?}");
+    assert!(refusal(&without_name).is_some(), "{without_name:?}");
     assert_eq!(files.everything_on_disk(), before);
 }
 

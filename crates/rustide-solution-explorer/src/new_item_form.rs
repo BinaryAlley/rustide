@@ -6,7 +6,7 @@ use rustide_user_interface::{FileAccess, ModalDialog};
 use rustide_workspace::NewItem;
 use serde_json::{Value, json};
 
-use crate::{file_operations::OUTSIDE_FOLDER, new_item_place::NewItemPlace};
+use crate::{file_operations::OUTSIDE_FOLDER, name_field::stem_length, new_item_place::NewItemPlace};
 
 /// What is said when something is to be added without a name.
 const NO_NAME: &str = "Enter a name.";
@@ -55,7 +55,7 @@ impl NewItemForm {
 
     /// Returns how long the part of the dialog's own name is that is selected at first: the name without its extension.
     pub(crate) fn first_name_stem(&self) -> usize {
-        self.first_name.rfind('.').filter(|dot| *dot > 0).unwrap_or(self.first_name.len())
+        stem_length(&self.first_name)
     }
 
     /// Returns what the text names.

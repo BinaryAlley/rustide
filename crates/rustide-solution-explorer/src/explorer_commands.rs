@@ -103,6 +103,12 @@ pub(crate) const CANCEL_REFERENCES: CommandId = CommandId::new("solution-explore
 pub(crate) const REMOVE: CommandId = CommandId::new("solution-explorer.remove");
 /// Context menus and F2: gives a file or folder another name (FILEOP-070, FILEOP-210).
 pub(crate) const RENAME: CommandId = CommandId::new("solution-explorer.rename");
+/// The field for the name of a file or folder: what was typed in it (FILEOP-210).
+pub(crate) const SET_RENAME_TEXT: CommandId = CommandId::new("solution-explorer.set-rename-text");
+/// Enter in that field, and leaving it (FILEOP-072).
+pub(crate) const CONFIRM_RENAME: CommandId = CommandId::new("solution-explorer.confirm-rename");
+/// Esc in that field (FILEOP-072).
+pub(crate) const CANCEL_RENAME: CommandId = CommandId::new("solution-explorer.cancel-rename");
 /// Context menus: Delete.
 pub(crate) const DELETE: CommandId = CommandId::new("solution-explorer.delete");
 
@@ -194,11 +200,19 @@ const RENAME_PARAMETERS: &[CommandParameter] = &[
     },
     CommandParameter {
         name: "name",
-        description: "The new name, with the extension of a file. Files that nest under the file and begin with its name follow.",
+        description: "The new name, with the extension of a file. Files that nest under the file and begin with its name follow. When left out, the name is edited in the tree.",
         kind: ParameterKind::Text,
         is_required: false,
     },
 ];
+
+/// The input of the command that types in the field for a name.
+const RENAME_TEXT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "text",
+    description: "The text for the field, in place of what is there: the new name, with the extension of a file.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
 
 /// The input of the command that types in the dialog for a new item.
 const NEW_ITEM_NAME_PARAMETERS: &[CommandParameter] = &[CommandParameter {
@@ -395,6 +409,9 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         CANCEL_REFERENCES,
         REMOVE,
         RENAME,
+        SET_RENAME_TEXT,
+        CONFIRM_RENAME,
+        CANCEL_RENAME,
         ADD_NEW_PROJECT,
         ADD_EXISTING_PROJECT,
         PROPERTIES,
@@ -453,15 +470,9 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(SET_NEW_ITEM_NAME, "Set New Item Name").with_parameters(NEW_ITEM_NAME_PARAMETERS),
         Command::new(CONFIRM_NEW_ITEM, "Add New Item").with_agent_access(ADDS_ITEMS),
         Command::new(CANCEL_NEW_ITEM, "Cancel New Item"),
-        // Without a name it opens the field in the tree, which is still missing (FILEOP-070).
-        Command::new(RENAME, "Rename")
-            .with_shortcut("F2")
-            .with_icon("rename")
-            .with_parameters(RENAME_PARAMETERS)
-            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]))
-            .implemented_only_with("name"),
         Command::new(STOP_FILE_OPERATION, "Stop File Operation").with_parameters(STOP_FILE_OPERATION_PARAMETERS),
     ];
+    commands.extend(renaming_commands());
     commands.extend(project_commands());
     commands.extend(reference_commands());
     commands.extend(forwarded_commands());
@@ -482,6 +493,17 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         .into_iter()
         .map(|command| if FOCUSED_SHORTCUTS.contains(&command.id.as_str()) { command.with_shortcut_context(TREE_CONTEXT) } else { command })
         .collect()
+}
+
+/// Returns the commands that rename a file or folder, at once or through the field in the tree (FILEOP-210).
+fn renaming_commands() -> [Command; 4] {
+    let renames = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]);
+    [
+        Command::new(RENAME, "Rename").with_shortcut("F2").with_icon("rename").with_parameters(RENAME_PARAMETERS).with_agent_access(renames),
+        Command::new(SET_RENAME_TEXT, "Set New Name").with_parameters(RENAME_TEXT_PARAMETERS),
+        Command::new(CONFIRM_RENAME, "Confirm Rename").with_agent_access(renames),
+        Command::new(CANCEL_RENAME, "Cancel Rename"),
+    ]
 }
 
 /// Returns the commands that add a project to the solution (NEWPROJ-002, NEWPROJ-050).

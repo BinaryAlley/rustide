@@ -32,22 +32,24 @@ use crate::{
     expansion::Expansion,
     explorer_commands::{
         ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
-        CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, CLOSE_TOOLBAR_OVERFLOW, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES,
-        COMPARE_WITH, CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE,
-        EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME, KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN,
-        PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE, RENAME, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES,
-        SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME,
-        SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, TOOLBAR_OVERFLOW, build_solution_placeholder,
-        configure_startup_projects_placeholder, explorer_commands, properties_placeholder, restore_packages_placeholder,
+        CANCEL_REFERENCES, CANCEL_RENAME, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, CLOSE_TOOLBAR_OVERFLOW, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE,
+        COMPARE_FILES, COMPARE_WITH, CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, CONFIRM_RENAME, COPY_FULL_PATH,
+        CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME,
+        KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE, RENAME, SEARCH, SEARCH_FOR,
+        SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM,
+        SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SET_RENAME_TEXT, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT,
+        TOGGLE_REFERENCE, TOOLBAR_OVERFLOW, build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands, properties_placeholder,
+        restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::{ExplorerTree, RowDetails},
-    file_nesting_list::{FileNestingList, file_nesting_handler},
+    file_nesting_list::FileNestingList,
     file_operations::FileOperations,
     filtered_tree::FilteredTree,
     forwarded_commands::register_forwarded,
     item_adding::NewSelection,
     menu_facts::MenuFacts,
+    name_field::{NameField, name_field_handler},
     new_item_form::NewItemForm,
     project_references::{SAVE_PROJECT_FILE, SelectedReference, needs_of_removing, remove_node},
     reference_column::{COLUMNS_SETTING, arranged_columns},
@@ -135,6 +137,10 @@ pub struct SolutionExplorer {
     pub(crate) operations: FileOperations,
     /// The item that was added last, until the tree has it and it is selected.
     pub(crate) new_selection: Option<NewSelection>,
+    /// The field for the name of a file or folder, while one is edited (FILEOP-070).
+    pub(crate) name_field: Option<NameField>,
+    /// The focus handle of the field that was closed since the explorer was drawn last; the tree gets the focus from it.
+    pub(crate) closed_name_field: Option<FocusHandle>,
     /// The focus handle of the tree, which the search box's is inside.
     pub(crate) focus_handle: FocusHandle,
     /// The subscriptions to the solution and the tree control.
@@ -189,6 +195,8 @@ impl SolutionExplorer {
                 selected_reference: None,
                 operations: FileOperations::default(),
                 new_selection: None,
+                name_field: None,
+                closed_name_field: None,
                 focus_handle,
                 _subscriptions: subscriptions,
             }
@@ -249,7 +257,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, that node's context menu, whether nodes are still being expanded, and whether the rows of a changed solution are still being worked out.",
+            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, the name being edited with its node, text and the message why it cannot be used, the selected node's context menu, whether nodes are still being expanded, and whether the rows of a changed solution are still being worked out.",
             Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).state(part, reader_app)),
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -360,7 +368,7 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 17] = [
+        let enablements: [(CommandId, ExplorerEnablement); 20] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
             // The same holds for the feature with the NuGet windows.
@@ -379,6 +387,9 @@ impl SolutionExplorer {
             (CONFIRM_REFERENCES, |this, enabled_app| this.check_can_confirm_references(enabled_app).is_ok()),
             (REMOVE, Self::can_remove),
             (RENAME, Self::can_rename_here),
+            (SET_RENAME_TEXT, |this, _enabled_app| this.is_editing_name()),
+            (CONFIRM_RENAME, |this, _enabled_app| this.is_editing_name()),
+            (CANCEL_RENAME, |this, _enabled_app| this.is_editing_name()),
             // Both have the shortcut Del, and what can be done with a reference is to remove it.
             (DELETE, |this, _enabled_app| !this.is_reference_selected()),
             (FILE_NESTING, |this, _enabled_app| this.full_tree.is_some()),
@@ -709,8 +720,8 @@ impl SolutionExplorer {
         context.notify();
     }
 
-    /// Tells the tree control how many rows there are, which one is selected and where to get those it draws.
-    pub(crate) fn refresh_rows(&self, context: &mut Context<'_, Self>) {
+    /// Tells the tree control how many rows there are, which one is selected, where to get those it draws and which has the field for a name.
+    pub(crate) fn refresh_rows(&mut self, context: &mut Context<'_, Self>) {
         let row_count = self.shown_tree().map_or(0, |tree| tree.rows().row_count());
         let selected = self.shown_tree().and_then(ExplorerTree::selected_row);
         let explorer = context.entity().downgrade();
@@ -718,6 +729,7 @@ impl SolutionExplorer {
             let build_rows = move |range: Range<usize>, app: &App| explorer.upgrade().map_or_default(|shown| shown.read(app).tree_rows(range, app));
             tree_view.set_row_source(row_count, build_rows, selected, tree_context);
         });
+        self.follow_name_field(context);
     }
 
     /// Reacts to a click in the tree control by running the command a user's click stands for (AGENTS.md rule 22).
@@ -827,6 +839,7 @@ impl SolutionExplorer {
             "rowCount": tree.map_or(0, |shown| shown.rows().row_count()),
             "selectedNode": selected.and_then(|(shown, node_id)| shown.node(node_id)).map(|node| node.key().as_str()),
             "selectedRow": tree.and_then(ExplorerTree::selected_row),
+            "editedName": self.edited_name_state(app),
             "contextMenu": selected.map(|(shown, node_id)| menu_rows_state(&self.context_menu_for(shown, node_id, app), app)),
             "isContextMenuOpen": self.context_menu.is_some(),
             "isExpandingDescendants": self.expanding.is_some(),
@@ -1241,6 +1254,9 @@ fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: 
             command,
             Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.rename(arguments, context))),
         ),
+        CONFIRM_RENAME => {
+            CommandDispatcher::register_maybe_starting(app, command, Rc::new(move |_, run_app| adding.update(run_app, SolutionExplorer::confirm_rename)))
+        }
         ADD_PROJECT_REFERENCE => CommandDispatcher::register_maybe_starting(
             app,
             command,
@@ -1354,7 +1370,7 @@ fn handler_for_references(id: CommandId, explorer: Entity<SolutionExplorer>) -> 
             Rc::new(move |arguments, app| explorer.update(app, |this, context| this.search_references(arguments.get("text").unwrap_or_default(), context)))
         }
         CANCEL_REFERENCES => Rc::new(move |_, app| cancel_references(&explorer, app)),
-        _ => return file_nesting_handler(id, explorer),
+        _ => return name_field_handler(id, explorer),
     };
     Some(handler)
 }
@@ -1523,6 +1539,7 @@ impl Render for SolutionExplorer {
         }
         self.show_file_nesting_list(window, context);
         self.follow_search_focus(window, context);
+        self.follow_name_focus(window, context);
         let focus_handle = self.focus_handle.clone();
         let progress_line = self
             .operations

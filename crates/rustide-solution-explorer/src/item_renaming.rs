@@ -15,6 +15,7 @@ use crate::{
     SolutionExplorer,
     file_operations::{FileOperationKind, NOT_RENAMED, OperationResult},
     item_creation::CreationFailure,
+    name_field::key_and_stem,
     reference_change::file_name,
     solution_explorer::no_selection,
     tree_paths::{item_in, path_at_or_above},
@@ -22,9 +23,6 @@ use crate::{
 
 /// Why nothing can be renamed while no solution is open.
 const NO_SOLUTION: &str = "No solution is open.";
-
-/// What the command says without a new name, as long as there is no field for it in the tree.
-const NO_NAME: &str = "Give the new name.";
 
 /// A file or folder that can get another name.
 #[derive(Debug)]
@@ -135,30 +133,39 @@ impl SolutionExplorer {
     }
 
     /// Returns the node with the key `key`, or the selected one, with its tree.
-    fn node_to_rename(&self, key: Option<&str>) -> Result<(&SolutionTree, NodeId), String> {
+    pub(crate) fn node_to_rename(&self, key: Option<&str>) -> Result<(&SolutionTree, NodeId), String> {
         let shown = self.shown_tree().ok_or_else(|| NO_SOLUTION.to_owned())?;
         let node_id = key.map_or_else(|| shown.selected().ok_or_else(no_selection), |known| self.find_node(known))?;
         Ok((shown.solution_tree(), node_id))
     }
 
-    /// Gives the file or folder of the node that `arguments` name, or of the selected one, the name in `arguments` (FILEOP-210). Returns the number of the
-    /// operation that this started, or `None` when it has that name already.
+    /// Gives the file or folder of the node that `arguments` name, or of the selected one, the name in `arguments`, or has the name edited in the tree when
+    /// there is none (FILEOP-070, FILEOP-210). Returns the number of the operation that this started, if it did.
     pub(crate) fn rename(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let key = arguments.get("node");
-        self.begin_renaming(key, arguments.get("name"), context).map_err(|reason| {
-            // The reason can name the item or its project, so an agent that may not use it reads another sentence (FILEOP-217).
-            let place = self.node_to_rename(key).ok().and_then(|(tree, node_id)| path_at_or_above(tree, node_id));
-            CommandDispatcher::reason_naming_files(context, reason, place.into_iter().collect(), NOT_RENAMED)
-        })
+        self.begin_renaming(key, arguments.get("name"), context).map_err(|reason| self.refused_renaming(key, reason, context))
     }
 
-    /// Does what [`Self::rename`] says.
-    fn begin_renaming(&mut self, key: Option<&str>, typed: Option<&str>, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+    /// Returns `reason`, for which the node with the key `key`, or the selected one, was not renamed, as the command's reason: it can name the item or its
+    /// project, so an agent that may not use it reads another sentence (FILEOP-217).
+    pub(crate) fn refused_renaming(&self, key: Option<&str>, reason: String, context: &mut Context<'_, Self>) -> String {
+        let place = self.node_to_rename(key).ok().and_then(|(tree, node_id)| path_at_or_above(tree, node_id));
+        CommandDispatcher::reason_naming_files(context, reason, place.into_iter().collect(), NOT_RENAMED)
+    }
+
+    /// Does what [`Self::rename`] says, for the node with the key `key` and the name `typed`.
+    pub(crate) fn begin_renaming(&mut self, key: Option<&str>, typed: Option<&str>, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         self.check_can_operate(context)?;
         let item = self.item_to_rename(key, context)?;
         let access = FileAccess::now(context);
         access.check(&item.path, None)?;
-        let name = self.check_new_name(&item, typed.ok_or_else(|| NO_NAME.to_owned())?)?;
+        let Some(typed) = typed else {
+            let (tree, node_id) = self.node_to_rename(key)?;
+            let (node, stem) = tree.node(node_id).map(|node| key_and_stem(node, item.is_folder)).ok_or_else(no_selection)?;
+            self.edit_name(&node, &item.name, stem, context)?;
+            return Ok(None);
+        };
+        let name = self.check_new_name(&item, typed)?;
         if name == item.name {
             return Ok(None);
         }

@@ -61,6 +61,8 @@ pub(crate) struct NewSelection {
     folders: Vec<String>,
     /// The file that is selected, or `None` when the last folder is the new item.
     file: Option<PathBuf>,
+    /// Whether its name is edited once it is selected (FILEOP-030).
+    edits_name: bool,
 }
 
 impl SolutionExplorer {
@@ -438,15 +440,16 @@ impl SolutionExplorer {
     pub(crate) fn follow_added_project(&mut self, event: &SolutionEvent, context: &mut Context<'_, Self>) {
         let SolutionEvent::ProjectAdded { path } = event else { return };
         let place = NodeKey::of_project(path);
-        self.new_selection = Some(NewSelection { folders_to_expand: BTreeSet::new(), place, folders: Vec::new(), file: None });
+        self.new_selection = Some(NewSelection { folders_to_expand: BTreeSet::new(), place, folders: Vec::new(), file: None, edits_name: false });
         self.select_new_item(context);
     }
 
     /// Expands the node that something was added to and the folders of the new files, and selects the item that was added last, if it was not selected yet and
     /// the tree has it now. While the results of a search are shown, it waits until they are those of the new tree, and clears the search when they do not have
-    /// it (FILEOP-190).
+    /// it (FILEOP-190). The name of a new folder is edited then, unless another one is (FILEOP-030).
     pub(crate) fn select_new_item(&mut self, context: &mut Context<'_, Self>) {
         let Some(key) = self.key_of_new_item() else { return };
+        let edits_name = self.new_selection.as_ref().is_some_and(|selection| selection.edits_name) && !self.is_editing_name();
         if let Some((selection, tree)) = self.new_selection.take().zip(self.full_tree.as_mut()) {
             let solution_tree = Arc::clone(tree.solution_tree());
             let place = solution_tree.find(&selection.place);
@@ -459,6 +462,8 @@ impl SolutionExplorer {
         self.clear_search_hiding(key.as_str(), context);
         if let Err(reason) = self.select_node(key.as_str(), context) {
             tracing::debug!(reason, "a new item could not be selected");
+        } else if edits_name && let Err(reason) = self.begin_renaming(Some(key.as_str()), None, context) {
+            tracing::debug!(reason, "the name of a new folder cannot be edited");
         }
     }
 
@@ -526,12 +531,15 @@ fn take_in(explorer: &Entity<SolutionExplorer>, creation: &ItemCreation, node: N
     let solution = explorer.read(app).solution.clone();
     solution.update(app, |service, context| service.add_items(&files, &folders, context));
     let is_complete = end == CreationEnd::Succeeded;
+    // An agent may add a folder without being allowed to rename it.
+    let edits_name = creation.has_first_free_name() && !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
     let last_file = creation.made().iter().rev().find(|item| item.file_name().is_some());
     let selection = last_file.or_else(|| creation.made().last()).map(|item| NewSelection {
         folders_to_expand: creation.made().iter().filter(|made| made.file_name().is_some()).map(|made| made.folders().to_vec()).collect(),
         place: node,
         folders: item.folders().to_vec(),
         file: item.file_name().map(|_| item.path_in(creation.root())),
+        edits_name,
     });
     explorer.update(app, |this, context| this.end_operation(end, selection, context));
     if is_complete && solution.read(app).session().is_some() {

@@ -14,6 +14,7 @@ mod item_adding;
 mod item_creation;
 mod item_renaming;
 mod menu_facts;
+mod name_field;
 mod new_item_dialog;
 mod new_item_form;
 mod new_item_place;

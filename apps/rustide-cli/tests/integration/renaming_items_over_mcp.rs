@@ -75,3 +75,30 @@ fn serve_mcp_when_an_agent_names_a_folder_like_gits_should_refuse_and_change_not
     assert!(!files.path("Sample.Library/.git").exists());
     assert_eq!(fs::read(files.path("Sample.Library/Models/Customer.cs")).ok(), Some(contents));
 }
+
+/// Covers FILEOP-210, FILEOP-211 and FILEOP-214: while a person edits a name, an agent reads the name, changes and cancels it through MCP, and is refused to
+/// confirm it without the permission.
+#[test]
+fn serve_mcp_when_a_person_edits_a_name_should_let_an_agent_type_and_cancel_but_not_confirm() {
+    // Arrange
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let session = FilesSession::with_files(&files).expect("the session can be set up");
+    let customer = node(&files, "Sample.Library", "/Models/Customer.cs");
+    let edited_name = || session.state("state_solution-explorer_tree").get("editedName").cloned().unwrap_or_default();
+    session.run_as_a_person("solution-explorer.rename", &[("node", &customer)]);
+    let opened = edited_name();
+
+    // Act
+    let typed = session.call("command_solution-explorer_set-rename-text", &json!({ "text": "Client.cs" }));
+    let changed = edited_name();
+    let confirmed = session.call("command_solution-explorer_confirm-rename", &json!({}));
+    let cancelled = session.call("command_solution-explorer_cancel-rename", &json!({}));
+
+    // Assert
+    assert_eq!(opened, json!({ "node": customer, "text": "Customer.cs", "message": null }));
+    assert_eq!(changed, json!({ "node": customer, "text": "Client.cs", "message": null }));
+    assert!(confirmed.1 && confirmed.0.contains(RENAME_AND_MOVE_FILES.name), "{confirmed:?}");
+    assert!(!typed.1 && !cancelled.1, "{typed:?} {cancelled:?}");
+    assert_eq!(edited_name(), Value::Null);
+    assert!(files.path("Sample.Library/Models/Customer.cs").is_file() && !files.path("Sample.Library/Models/Client.cs").exists());
+}

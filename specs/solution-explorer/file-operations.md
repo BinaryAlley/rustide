@@ -345,8 +345,9 @@ operations must look and work the same.
 - **FILEOP-084** (stage 3) — **The tree while a name is edited** (decision, 2026-12-29). The field stays with its text,
   its caret and the keyboard when the tree changes, is searched, or is scrolled so far that the row is out of view;
   typing brings the row back into view. When the item is not in the tree any more, because it is gone, a filter leaves it
-  out, the folder it is in is collapsed or the solution is closed, the field closes and the old name stays. Renaming
-  another item closes the field as leaving it does. The keys and menus of the tree do nothing in the field.
+  out, the folder it is in is collapsed or the solution is closed, the field closes and the old name stays. When a
+  command begins to edit another name, the field closes too, and the old name stays; a new folder that is ready while a
+  name is edited is only selected. The keys and menus of the tree do nothing in the field.
 - **FILEOP-085** (stage 3) — **After the field** (decision, 2026-12-29). Enter and Esc give the keyboard to the tree. When
   the new name is good, the field closes before the disk is changed; if that fails, the old name stays and the status bar
   says why, without a new field.
