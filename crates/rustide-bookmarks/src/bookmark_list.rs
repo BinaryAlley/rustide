@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use rustide_platform::{PathMap, is_same_path};
+use rustide_platform::{PathMap, path_after_rename};
 use rustide_workspace::{DocumentEdit, MOST_BOOKMARK_FOLDERS, MOST_BOOKMARKS, RememberedBookmark, RememberedBookmarks, SourcePosition, group_name};
 
 use crate::bookmark::{Bookmark, BookmarkFolder, BookmarkId, FolderId};
@@ -289,7 +289,7 @@ impl BookmarkList {
 
     /// Takes that the file or folder at `old` is called `new` now, and returns whether one of the files has bookmarks. Those of a file that was replaced go.
     pub(crate) fn rename(&mut self, old: &Path, new: &Path) -> bool {
-        let moved: Vec<(PathBuf, PathBuf)> = self.files.paths().filter_map(|path| Some((path.to_path_buf(), renamed(path, old, new)?))).collect();
+        let moved: Vec<(PathBuf, PathBuf)> = self.files.paths().filter_map(|path| Some((path.to_path_buf(), path_after_rename(path, old, new)?))).collect();
         for (from, to) in &moved {
             let Some(ids) = self.files.remove(from) else { continue };
             if let Some(replaced) = self.files.get(to).cloned() {
@@ -390,17 +390,6 @@ fn numbered_name<'name>(word: &str, names: impl Iterator<Item = &'name str>) -> 
     let number_of = |name: &str| name.strip_prefix(word)?.strip_prefix(' ')?.parse::<u32>().ok();
     let highest = names.filter_map(number_of).max().unwrap_or_default();
     format!("{word} {}", highest.saturating_add(1))
-}
-
-/// Returns the path that `path` has once `old` is called `new`, or `None` when it is neither that nor inside.
-fn renamed(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
-    let mut parts = path.components();
-    let above: PathBuf = parts.by_ref().take(old.components().count()).collect();
-    if !is_same_path(&above, old) {
-        return None;
-    }
-    let rest = parts.as_path();
-    Some(if rest.as_os_str().is_empty() { new.to_path_buf() } else { new.join(rest) })
 }
 
 #[cfg(test)]

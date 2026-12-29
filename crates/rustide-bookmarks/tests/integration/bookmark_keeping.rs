@@ -1,7 +1,8 @@
 //! Integration tests for keeping the bookmarks with the solution (BOOKMARK-050, BOOKMARK-051).
 
-use std::fs;
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
+use rustide_user_interface::RenamedFiles;
 use rustide_workspace::{RememberedBookmarks, fixtures::SolutionOnDisk};
 use serde_json::json;
 
@@ -79,6 +80,30 @@ fn write_when_a_document_has_unsaved_edits_should_keep_the_lines_of_the_file() {
     // Assert
     assert_eq!(unsaved, (vec![6], vec![5]));
     assert_eq!(kept_lines(&shell), [6]);
+}
+
+/// Covers BOOKMARK-012 and FILEOP-078: the bookmarks go along with a file and a folder that get another name in Rustide, also when only the letter case
+/// changes, and are kept under the new name.
+#[test]
+fn report_when_a_file_or_folder_is_renamed_should_keep_its_bookmarks() {
+    // Arrange
+    let shell = BookmarksShell::new().expect("the shell sets up");
+    shell.files.write("Shop/Models/Item.cs", CART);
+    shell.set("Cart.cs", &[5]);
+    shell.set("Order.cs", &[3]);
+    shell.set("Models/Item.cs", &[7]);
+
+    // Act
+    for (old, new) in [("Cart.cs", "Basket.cs"), ("Order.cs", "order.cs"), ("Models", "Entities")] {
+        shell.context.update(|app| RenamedFiles::report(app, &shell.path(old), &shell.path(new)));
+        shell.context.run_until_parked();
+    }
+
+    // Assert
+    let kept = RememberedBookmarks::read(&shell.files.state_folder()).expect("the bookmarks are kept");
+    let places: BTreeMap<PathBuf, u32> = kept.bookmarks.into_iter().map(|bookmark| (bookmark.path, bookmark.place.line)).collect();
+    let expected = [("Basket.cs", 5), ("Entities/Item.cs", 7), ("order.cs", 3)].map(|(name, line)| (shell.path(name), line));
+    assert_eq!(places, BTreeMap::from(expected));
 }
 
 /// Covers BOOKMARK-050: nothing is written into the user's files, and nothing is created where no bookmark was set.

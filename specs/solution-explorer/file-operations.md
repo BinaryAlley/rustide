@@ -322,7 +322,8 @@ operations must look and work the same.
   that keeps compiling the `.txt` file (observed).
 - **FILEOP-078** (stage 3) — **An open document** goes along: new name on the tab, new path, with its unsaved edits,
   carets, history, places and place among the tabs (NAVHIST-038; observed for the name and the place). It is not saved.
-  The same holds for every open document below a renamed folder (decision).
+  The same holds for every open document below a renamed folder (decision). The bookmarks and breakpoints of the files go
+  along too, whether the files are open or not (BOOKMARK-012; decision, 2026-12-29).
 - **FILEOP-079** (stage 3) — **Nested files.** Files the project itself ties to a renamed one and whose names begin with
   its name follow: renaming `Form1.cs` renames `Form1.Designer.cs` and `Form1.resx` (decision). If one of the new names
   exists, nothing is renamed. Files nested only by a rule keep their names, and move in the tree if the rule no longer
