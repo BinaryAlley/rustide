@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// The answer after which the project file is saved and then changed.
-const SAVE: QuestionAnswer = QuestionAnswer { id: "save", permissions: &[], is_default: false, is_way_out: false };
+pub(crate) const SAVE: QuestionAnswer = QuestionAnswer { id: "save", permissions: &[], is_default: false, is_way_out: false };
 
 /// The answer after which nothing happens.
 const CANCEL: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: true, is_way_out: true };
@@ -443,18 +443,24 @@ fn check_change(change: &ReferenceChange, app: &App) -> Result<(), String> {
     Ok(())
 }
 
-/// Asks whether the unsaved edits of `document`, the project file that `change` is for, are saved, and goes on after that (FILEOP-094).
-fn ask_to_save(change: ReferenceChange, document: DocumentEntry, context: &mut Context<'_, SolutionExplorer>) -> Result<(), String> {
-    let explorer = context.weak_entity();
-    let question = Question {
+/// Returns the question with the title `title` that `origin` is asked before an operation changes the project file called `file_name`, which has unsaved edits
+/// (FILEOP-094).
+pub(crate) fn question_about_unsaved_edits(title: &'static str, file_name: &str, origin: CommandOrigin) -> Question {
+    Question {
         kind: SAVE_PROJECT_FILE.id,
-        origin: CommandDispatcher::origin(context),
-        title: "Change Project References".into(),
-        text: format!("{} has unsaved edits, and this operation changes the file.", change.file_name()).into(),
+        origin,
+        title: title.into(),
+        text: format!("{file_name} has unsaved edits, and this operation changes the file.").into(),
         items: Vec::new(),
         note: None,
         labels: vec![(SAVE.id, "Save and Continue".into()), (CANCEL.id, "Cancel".into())],
-    };
+    }
+}
+
+/// Asks whether the unsaved edits of `document`, the project file that `change` is for, are saved, and goes on after that (FILEOP-094).
+fn ask_to_save(change: ReferenceChange, document: DocumentEntry, context: &mut Context<'_, SolutionExplorer>) -> Result<(), String> {
+    let explorer = context.weak_entity();
+    let question = question_about_unsaved_edits("Change Project References", &change.file_name(), CommandDispatcher::origin(context));
     let checked = change.clone();
     let answered = move |answer: &'static str, answer_app: &mut App| {
         if answer == SAVE.id {

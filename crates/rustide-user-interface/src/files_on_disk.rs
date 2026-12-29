@@ -54,6 +54,8 @@ pub(crate) struct FilesOnDisk {
     pub(crate) is_given_up: Arc<AtomicBool>,
     /// Whether a name that another program is in the way of is tried again for a second (FILEOP-181).
     pub(crate) is_patient: bool,
+    /// Whether the texts say the names, as the entries of a project file do. Then they stay when a name does that cannot be taken back (FILEOP-002).
+    pub(crate) are_names_in_texts: bool,
 }
 
 /// Why files on disk were not changed.
@@ -162,7 +164,8 @@ impl FilesOnDisk {
         outcome
     }
 
-    /// Gives the first `renamed_count` files their old names again, and then puts all texts back. A file that keeps its new name keeps its text too.
+    /// Gives the first `renamed_count` files their old names again, and then puts all texts back. A file that keeps its new name keeps its text too,
+    /// and with [`Self::are_names_in_texts`] so do all files.
     async fn put_back_from(&self, renamed_count: usize, executor: &BackgroundExecutor) -> Vec<LeftFile> {
         let mut left = Vec::new();
         let mut kept_keys = Vec::new();
@@ -171,6 +174,9 @@ impl FilesOnDisk {
                 kept_keys.push(rename.old_key());
                 left.push(LeftFile { path: rename.names().new_path().to_path_buf(), reason: format!("did not get its old name back, because {error}") });
             }
+        }
+        if self.are_names_in_texts && !left.is_empty() {
+            return left;
         }
         let places = self.files.iter().enumerate().filter(|(_, file)| !kept_keys.contains(file.file.key())).map(|(place, _)| place).collect();
         left.extend(self.put_back_at(places, executor).await);

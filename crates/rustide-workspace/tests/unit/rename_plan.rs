@@ -6,6 +6,7 @@ use std::{
 };
 
 use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectEvaluationOutcome, ProjectItem};
+use rustide_text::EncodingDetection;
 use tempfile::TempDir;
 
 use crate::{RenamePlan, RenamePlanError, SolutionFile, SolutionSession, fixtures::project_of};
@@ -73,7 +74,7 @@ fn new_when_files_nest_under_the_file_should_rename_those_with_its_name() {
     let session = session(&folder, items, true, (PLAIN, PLAIN));
 
     // Act
-    let plan = RenamePlan::new(&session, &path_in(&folder, "Customer.cs"), "Order.cs", false).expect("nothing is in the way");
+    let plan = RenamePlan::new(&session, &path_in(&folder, "Customer.cs"), "Order.cs", false, EncodingDetection::default()).expect("nothing is in the way");
 
     // Assert
     let names = [("Customer.cs", "Order.cs"), ("customer.Designer.cs", "Order.Designer.cs"), ("Customer.Designer.Texts.resx", "Order.Designer.Texts.resx")];
@@ -93,7 +94,7 @@ fn new_when_only_the_extension_changes_should_rename_the_file_alone() {
     let session = session(&folder, items, true, (PLAIN, PLAIN));
 
     // Act
-    let plan = RenamePlan::new(&session, &path_in(&folder, "Customer.cs"), "Customer.txt", false).expect("nothing is in the way");
+    let plan = RenamePlan::new(&session, &path_in(&folder, "Customer.cs"), "Customer.txt", false, EncodingDetection::default()).expect("nothing is in the way");
 
     // Assert
     assert_eq!(plan.renames(), moves(&folder, &[("Customer.cs", "Customer.txt")]));
@@ -109,7 +110,7 @@ fn new_when_a_folder_is_renamed_should_know_everything_below_it() {
     let session = session(&folder, items, true, (PLAIN, PLAIN));
 
     // Act
-    let plan = RenamePlan::new(&session, &path_in(&folder, "Models"), "Data", true).expect("nothing is in the way");
+    let plan = RenamePlan::new(&session, &path_in(&folder, "Models"), "Data", true, EncodingDetection::default()).expect("nothing is in the way");
 
     // Assert
     let paths = |names: &[&str]| names.iter().map(|name| path_in(&folder, name)).collect::<Vec<_>>();
@@ -119,48 +120,112 @@ fn new_when_a_folder_is_renamed_should_know_everything_below_it() {
     assert_eq!(plan.folder_paths(), paths(&["Models/Empty", "Data/Empty"]));
 }
 
-/// Covers FILEOP-082: what the solution file, a project file or a file that it imports names, itself or something below it, is not renamed, and the file that
-/// would have to change is told. What only sounds alike is no reason.
-#[test]
-fn new_when_another_file_names_the_item_should_say_which_would_change() {
-    let entry = |path: &str| format!(r#"<Project><ItemGroup><None Update="{path}" CopyToOutputDirectory="Always" /></ItemGroup></Project>"#);
-    let (file, nested) = (("Models/Order.cs", false), ("Models/Order.Texts.cs", false));
-    let folder_named = ("Models", true);
-    let plain = PLAIN.to_owned();
-    let cases = [
-        ("nothing", file, plain.clone(), plain.clone(), true, None),
-        ("nothing, for a folder", folder_named, plain.clone(), plain.clone(), true, None),
-        ("the solution", ("notes.md", false), plain.clone(), plain.clone(), true, Some(SOLUTION)),
-        ("the solution, for a project file", (PROJECT, false), plain.clone(), plain.clone(), true, Some(SOLUTION)),
-        ("an import", (IMPORTED, false), plain.clone(), plain.clone(), true, Some(PROJECT)),
-        ("the project", file, entry("Models/Order.cs"), plain.clone(), true, Some(PROJECT)),
-        ("the project, a file that goes along", file, entry(nested.0), plain.clone(), true, Some(PROJECT)),
-        ("the project, below the folder", folder_named, entry(r"Models\Order.cs"), plain.clone(), true, Some(PROJECT)),
-        ("the project, the folder itself", folder_named, entry(r"Models\"), plain.clone(), true, Some(PROJECT)),
-        ("the imported file", file, plain.clone(), entry("Models/Order.cs"), true, Some(IMPORTED)),
-        ("the imported file, below the folder", folder_named, plain.clone(), entry("Models/Order.cs"), true, Some(IMPORTED)),
-        ("by a property, below the folder", folder_named, entry("$(Root)Models/Order.cs"), plain.clone(), true, Some(PROJECT)),
-        ("with characters by their numbers", folder_named, entry("%4dodels/Order.cs"), plain.clone(), true, Some(PROJECT)),
-        ("another folder", folder_named, entry("Old/Models.cs"), entry("Old/Models/Order.cs"), true, None),
-        ("a broken project", folder_named, "<Project><Models".to_owned(), plain.clone(), true, Some(PROJECT)),
-        ("a broken file that is only looked for", folder_named, plain.clone(), "<Models".to_owned(), true, None),
-        ("a project that lists its files", file, plain.clone(), plain.clone(), false, Some(PROJECT)),
-        ("a project that lists its files, for a folder", folder_named, plain.clone(), plain, false, Some(PROJECT)),
-    ];
-    for (case, (name, is_folder), project_text, imported_text, has_patterns, expected) in cases {
-        // Arrange
-        let folder = TempDir::new().expect("a folder can be made");
-        let items = vec![item(&folder, "Compile", (file.0, None)), item(&folder, "Compile", (nested.0, Some("Order.cs")))];
-        let session = session(&folder, items, has_patterns, (&project_text, &imported_text));
+/// Returns a project file with an entry for `path`.
+fn entry(path: &str) -> String {
+    format!(r#"<Project><ItemGroup><None Update="{path}" CopyToOutputDirectory="Always" /></ItemGroup></Project>"#)
+}
 
+/// Returns the plan that gives `Models/Order.cs`, to which `Models/Order.Texts.cs` is tied, or whatever `name` is, the name `new_name`, with the folder that it
+/// is made in. The project takes its files by a pattern when `has_patterns`, and has the text `texts.0`; what it imports has the other one.
+fn plan_of((name, new_name): (&str, &str), has_patterns: bool, texts: (&str, &str)) -> (TempDir, Result<RenamePlan, RenamePlanError>) {
+    let folder = TempDir::new().expect("a folder can be made");
+    let items = vec![item(&folder, "Compile", ("Models/Order.cs", None)), item(&folder, "Compile", ("Models/Order.Texts.cs", Some("Order.cs")))];
+    let session = session(&folder, items, has_patterns, texts);
+    let plan = RenamePlan::new(&session, &path_in(&folder, name), new_name, name == "Models", EncodingDetection::default());
+    (folder, plan)
+}
+
+/// Covers FILEOP-082: what the solution file names and what a project imports is not renamed yet, and the file that would have to change is told.
+#[test]
+fn new_when_the_solution_or_an_import_names_the_item_should_say_which_would_change() {
+    let cases = [("the solution", "notes.md", SOLUTION), ("the solution, for a project file", PROJECT, SOLUTION), ("an import", IMPORTED, PROJECT)];
+    for (case, name, naming) in cases {
         // Act
-        let refusal = RenamePlan::new(&session, &path_in(&folder, name), "Renamed", is_folder).err();
+        let (folder, plan) = plan_of((name, "Renamed"), true, (PLAIN, PLAIN));
 
         // Assert
-        assert_eq!(refusal, expected.map(|naming| RenamePlanError::WouldChange { path: path_in(&folder, naming) }), "case: {case}");
+        assert_eq!(plan, Err(RenamePlanError::WouldChange { path: path_in(&folder, naming) }), "case: {case}");
     }
 }
 
+/// Covers FILEOP-090, FILEOP-091 and FILEOP-093: the entries that name the item, a file that goes along or something below a folder follow, and nothing else
+/// changes; without such an entry no project file does.
+#[test]
+fn new_when_the_project_file_names_the_item_should_change_its_entries() {
+    let listing = r#"<Project><ItemGroup><Compile Include="Models\Order.cs" />
+        <Compile Include="Models\Order.Texts.cs"><DependentUpon>Order.cs</DependentUpon></Compile></ItemGroup></Project>"#;
+    let listing_after = r#"<Project><ItemGroup><None Include="Models\Bill.txt" />
+        <Compile Include="Models\Bill.Texts.cs"><DependentUpon>Bill.txt</DependentUpon></Compile></ItemGroup></Project>"#;
+    let (file, folder_named) = (("Models/Order.cs", "Bill.txt"), ("Models", "Data"));
+    let cases = [
+        ("nothing", file, true, PLAIN.to_owned(), None),
+        ("nothing, for a folder", folder_named, true, PLAIN.to_owned(), None),
+        ("another folder", folder_named, true, entry("Old/Models.cs"), None),
+        ("a pattern", file, true, entry("Models/*.cs"), None),
+        ("the file", file, true, entry("Models/Order.cs"), Some(entry("Models/Bill.txt"))),
+        ("a file that goes along", file, true, entry(r"Models\Order.Texts.cs"), Some(entry(r"Models\Bill.Texts.cs"))),
+        ("below the folder", folder_named, true, entry(r"Models\Order.cs"), Some(entry(r"Data\Order.cs"))),
+        ("the folder itself", folder_named, true, entry(r"Models\"), Some(entry(r"Data\"))),
+        ("with characters by their numbers", folder_named, true, entry("%4dodels/Order.cs"), Some(entry("Data/Order.cs"))),
+        ("a project that lists its files", file, false, listing.to_owned(), Some(listing_after.to_owned())),
+    ];
+    for (case, names, has_patterns, text, expected) in cases {
+        // Act
+        let (folder, plan) = plan_of(names, has_patterns, (&text, "<Models"));
+
+        // Assert
+        let changes = plan.map(|made| made.project_files().iter().map(|change| (change.path().to_path_buf(), change.after().to_owned())).collect::<Vec<_>>());
+        let expected: Vec<_> = expected.into_iter().map(|after| (path_in(&folder, PROJECT), after)).collect();
+        assert_eq!(changes, Ok(expected), "case: {case}");
+    }
+}
+
+/// Covers FILEOP-079 and FILEOP-091: when the new name is the old one of a file that goes along, each entry gets the name of its own file.
+#[test]
+fn new_when_a_file_that_goes_along_had_the_new_name_should_not_mix_up_their_entries() {
+    // Arrange
+    let text =
+        |file: &str, nested: &str| format!(r#"<Project><ItemGroup><None Update="Models/{file}" /><None Update="Models/{nested}" /></ItemGroup></Project>"#);
+
+    // Act
+    let (_folder, plan) = plan_of(("Models/Order.cs", "Order.Texts.cs"), true, (&text("Order.cs", "Order.Texts.cs"), PLAIN));
+
+    // Assert
+    let after = plan.map(|made| made.project_files().iter().map(|change| change.after().to_owned()).collect::<Vec<_>>());
+    assert_eq!(after, Ok(vec![text("Order.Texts.cs", "Order.Texts.Texts.cs")]));
+}
+
+/// Covers FILEOP-092 and FILEOP-097: an entry in an imported file, one that only MSBuild can tell, a broken project file and an item without an entry that can
+/// be found stop the rename, with the file that is the reason.
+#[test]
+fn new_when_the_entries_cannot_follow_should_say_why() {
+    let by_property = "Shop.csproj names Models by a property, so it has to be changed there by hand first.";
+    let (file, folder_named) = ("Models/Order.cs", "Models");
+    let cases = [
+        ("the imported file", file, true, PLAIN.to_owned(), entry(file), "Order.cs is named in shared.props. Change it there first.", IMPORTED),
+        (
+            "the imported file, below the folder",
+            folder_named,
+            true,
+            PLAIN.to_owned(),
+            entry(file),
+            "Models is named in shared.props. Change it there first.",
+            IMPORTED,
+        ),
+        ("by a property", folder_named, true, entry("$(Root)Models/Order.cs"), PLAIN.to_owned(), by_property, PROJECT),
+        ("a broken project", folder_named, true, "<Project><Models".to_owned(), PLAIN.to_owned(), "Shop.csproj cannot be read as a project file: ", PROJECT),
+        ("no entry in a project that lists its files", folder_named, false, PLAIN.to_owned(), PLAIN.to_owned(), by_property, PROJECT),
+    ];
+    for (case, name, has_patterns, project_text, imported_text, expected, naming) in cases {
+        // Act
+        let (folder, plan) = plan_of((name, "Renamed"), has_patterns, (&project_text, &imported_text));
+
+        // Assert
+        let refusal = plan.expect_err(case);
+        assert!(refusal.to_string().starts_with(expected), "case: {case}: {refusal}");
+        assert_eq!(refusal.path(), path_in(&folder, naming), "case: {case}");
+    }
+}
 /// Covers FILEOP-082: the message names the file that would change.
 #[test]
 fn to_string_when_a_project_would_change_should_name_it() {

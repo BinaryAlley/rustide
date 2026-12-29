@@ -59,8 +59,8 @@ registered as not implemented and red (NOTDONE-001).
 | 9 | Rename projects | rename a project and the solution | 4, 8 |
 | 10 | Later | the requirements marked so, each with what it waits for | |
 
-In stages 1 to 3 a project file is never written. An operation that would need it (FILEOP-091) does not run, and the
-status bar says "This would change Sample.Library.csproj, which Rustide cannot do yet." (AGENTS.md rule 30).
+Of stage 4, renaming is built: the entries of the project files follow. Adding a file or a folder still does not write a
+project file. Such an operation (FILEOP-091) does not run, and the status bar says "This would change Sample.Library.csproj, which Rustide cannot do yet." (AGENTS.md rule 30).
 
 ## Requirements
 
@@ -332,10 +332,10 @@ operations must look and work the same.
 - **FILEOP-080** (stage 3) — The renamed item stays selected and expanded and moves to its place in the order
   (SETREE-029; observed). So does everything below a renamed folder: what is expanded there stays expanded, and a
   selected node there stays selected (decision, 2026-12-29).
-- **FILEOP-082** (stage 3) — **What cannot be renamed yet** (decision, 2026-12-29). Until stage 4 nothing is renamed that
-  the solution file, a project file or a file that a project imports names, or that has something below it that one of
-  these names; the message is the one above the requirements. Whether that is so is read from the files on the disk when
-  the rename begins. The solution, solution folders, the files in these and projects say "Rustide cannot rename <name>
+- **FILEOP-082** (stage 3) — **What cannot be renamed yet** (decision, 2026-12-29). Nothing is renamed that
+  the solution file names or that a project imports, or that has something like that below it; the message is the one
+  above the requirements, with the solution file or the project file that would have to change. What project files name
+  follows as FILEOP-090 to FILEOP-097 say, by what these files have on the disk when the rename begins. The solution, solution folders, the files in these and projects say "Rustide cannot rename <name>
   yet." until their stages. A linked file says "<name> is a link, which has no name of its own.", and so does a file or
   folder that is a link on the disk. Anything else in the tree says "<name> cannot be renamed.". In the menus of the
   solution, solution folders, the files in these and projects, Rename is a command of its own that is not implemented, so
@@ -389,7 +389,8 @@ operations must look and work the same.
 
 - **FILEOP-092** (stage 4) — **Entries in other places.** An entry inside a condition is changed where it is. If the
   entry lies in a file that the project imports, which other projects may use too, nothing happens, and the status bar
-  names that file: "Customer.cs is named in Directory.Build.props. Change it there first." (decision).
+  names that file: "Customer.cs is named in Directory.Build.props. Change it there first." (decision). For a folder
+  it is the name of the folder.
 - **FILEOP-093** (stage 4) — Paths are written the way the file does already, with `\` or `/`, and with `\` where there
   is no example (decision). In a `.slnx` file it is `/` where there is no example, as the SDK writes it (decision, 2026-12-26).
 - **FILEOP-094** (stage 4) — **The project file is open with unsaved edits.** Rustide asks before anything happens:
@@ -397,12 +398,16 @@ operations must look and work the same.
   and "Cancel", the default (decision). Without unsaved edits the open document follows as OUTSIDE-011 says; one that is
   edited while the file is written is asked about as in OUTSIDE-020. The same holds for the solution file when a project
   is added to it (decision, 2026-12-26). If the operation does not change the project file, nobody is asked.
+  A rename finds that out while it runs, so it counts as running while the question is open; Cancel ends it as stopped, and
+  whoever answers is behind it from then on (decision, 2026-12-29).
 - **FILEOP-095** (stage 4) — **The project file changed on disk** since it was read: OUTSIDE-076. If it is
-  write-protected, the operation does not run, and the status bar says why (decision).
+  write-protected, the operation does not run, and the status bar says why (decision). A rename is worked out again from
+  what is in the file then, up to three times, before it gives up (decision, 2026-12-29).
 - **FILEOP-097** (stage 4) — **Names that only MSBuild can tell** (decision). When an entry seems to name the item, but a
   property is in its path, such as `$(Shared)\Customer.cs`, nothing happens, and the status bar says "Sample.Library.csproj
   names Customer.cs by a property, so it has to be changed there by hand first." The same holds for a project file that is
-  no valid XML, with the reason. Patterns do not count, as FILEOP-091 says.
+  no valid XML, with the reason. Patterns do not count, as FILEOP-091 says. A project that has the item by an entry
+  that Rustide does not find is refused with the same message (decision, 2026-12-29).
 - **FILEOP-096** (stage 10) — **Exclude From Project** (capture, SECTX-018 and SECTX-020) takes a file or folder out of
   the project and leaves it on disk; **Include In Project** brings it back (public documentation). In an SDK-style
   project the first writes an entry that takes the file out of the pattern's result. Both come with Show All Files

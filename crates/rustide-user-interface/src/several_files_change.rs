@@ -319,7 +319,9 @@ impl SeveralFilesChange {
         }
         let rename = placed.map(|rename| FollowedRename::new(rename, app)).transpose()?;
         FollowedRename::check_all(rename.as_slice(), app)?;
-        let hold = hold_files(&closed, rename.as_slice(), app)?;
+        let known: Vec<_> = closed.iter().map(|file| (&file.key, file.path())).collect();
+        let hold = hold_files(&known, rename.as_slice(), app)?;
+        drop(known);
         Ok(SortedFiles { open, closed, hold, detection: SystemEncoding::detection(app), rename })
     }
 
@@ -399,8 +401,15 @@ impl SeveralFilesChange {
             Ok::<_, FileChangesError>((saves, under_way, writing))
         })?;
         let renames = rename.iter().map(|followed| followed.placed.clone()).collect();
-        let on_disk =
-            FilesOnDisk { files: files.into(), direction: UndoDirection::Redo, renames, saves, is_given_up: Arc::clone(&self.is_given_up), is_patient: false };
+        let on_disk = FilesOnDisk {
+            files: files.into(),
+            direction: UndoDirection::Redo,
+            renames,
+            saves,
+            is_given_up: Arc::clone(&self.is_given_up),
+            is_patient: false,
+            are_names_in_texts: false,
+        };
         let changed = self.write_and_change(documents, (&on_disk, rename.as_ref()), app).await;
         // It is told in any case, since it can have read the files in between.
         tell_of(&on_disk, app).await;
@@ -544,25 +553,17 @@ impl SeveralFilesChange {
     }
 }
 
-/// Holds both names of each file and folder that `renames` renames, so that nobody else in Rustide reads or changes them.
+/// Holds the files `written`, each given with its key and its path, and both names of those that `renames` renames, so that nobody else in Rustide reads or
+/// changes them.
 ///
 /// # Errors
 ///
 /// Returns which one somebody else has.
-pub(crate) fn hold_names(renames: &[FollowedRename], app: &mut App) -> Result<FileHold, FileChangesError> {
-    hold_files(&[], renames, app)
-}
-
-/// Holds the files `closed` and both names of those that `renames` renames, so that nobody else in Rustide reads or changes them.
-///
-/// # Errors
-///
-/// Returns which one somebody else has.
-fn hold_files(closed: &[Arc<WantedFile>], renames: &[FollowedRename], app: &mut App) -> Result<FileHold, FileChangesError> {
+pub(crate) fn hold_files(written: &[(&FileKey, &Path)], renames: &[FollowedRename], app: &mut App) -> Result<FileHold, FileChangesError> {
     let files_in_change = FilesInChange::of(app);
     let is_busy = |key: &FileKey| files_in_change.try_hold_keys(vec![FileKey::clone(key)]).is_err();
-    if let Some(busy) = closed.iter().find(|file| is_busy(&file.key)) {
-        return Err(busy.in_the_way(BUSY));
+    if let Some((_, path)) = written.iter().find(|(key, _)| is_busy(key)) {
+        return Err(FileChangesError::File { path: path.to_path_buf(), reason: BUSY.to_owned() });
     }
     let names = renames
         .iter()
@@ -572,7 +573,7 @@ fn hold_files(closed: &[Arc<WantedFile>], renames: &[FollowedRename], app: &mut 
     if let Some((_, path)) = renamed.iter().zip(paths).find(|(key, _)| is_busy(key)) {
         return Err(FileRenameError::Document { path: path.to_path_buf(), reason: BUSY }.into());
     }
-    let keys = closed.iter().map(|file| FileKey::clone(&file.key)).collect();
+    let keys = written.iter().map(|(key, _)| FileKey::clone(key)).collect();
     files_in_change.try_hold_with_renames(keys, renamed).map_err(|_| FileChangesError::GivenUp)
 }
 

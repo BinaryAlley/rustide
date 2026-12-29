@@ -16,6 +16,8 @@ pub struct ChangedFiles {
     present_folders: Vec<PathBuf>,
     /// Folders that are gone.
     gone_folders: Vec<PathBuf>,
+    /// What is there under another name than before, each with the path that it had and the one that it has.
+    renames: Vec<(PathBuf, PathBuf)>,
 }
 
 impl ChangedFiles {
@@ -44,9 +46,17 @@ impl ChangedFiles {
         self
     }
 
+    /// Adds the files and folders among `renames` that are there under their second path, which had the first one before. An entry of a project that names one
+    /// has been changed with it, so that the project keeps the item (FILEOP-091). This asks the disk, so it belongs on a background thread too.
+    #[must_use]
+    pub fn with_renames_on_disk<'renames>(mut self, renames: impl IntoIterator<Item = &'renames (PathBuf, PathBuf)>) -> Self {
+        self.renames.extend(renames.into_iter().filter(|(_, new)| new.exists()).cloned());
+        self
+    }
+
     /// Creates the value for files of which it is known that those at `present` are there and those at `gone` are not.
     pub(crate) fn new(present: impl IntoIterator<Item = PathBuf>, gone: impl IntoIterator<Item = PathBuf>) -> Self {
-        Self { present: NamedFile::sorted(present), gone: NamedFile::sorted(gone), present_folders: Vec::new(), gone_folders: Vec::new() }
+        Self { present: NamedFile::sorted(present), gone: NamedFile::sorted(gone), present_folders: Vec::new(), gone_folders: Vec::new(), renames: Vec::new() }
     }
 
     /// Returns the paths of all the files, whether they are there or gone.
@@ -72,6 +82,11 @@ impl ChangedFiles {
     /// Returns the folders that are gone.
     pub(crate) fn gone_folders(&self) -> &[PathBuf] {
         &self.gone_folders
+    }
+
+    /// Returns what is there under another name than before, each with the path that it had and the one that it has.
+    pub(crate) fn renames(&self) -> &[(PathBuf, PathBuf)] {
+        &self.renames
     }
 }
 

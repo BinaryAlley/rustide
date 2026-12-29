@@ -6,10 +6,10 @@
 
 use std::{iter, path::PathBuf, sync::Arc};
 
-use gpui::{App, AppContext as _, Context};
+use gpui::{App, Context};
 use rustide_commands::CommandArguments;
-use rustide_user_interface::{CommandDispatcher, FileAccess, FileChangesError, FileRenameError, StatusMessage, rename_items};
-use rustide_workspace::{NodeId, NodeKind, ProjectState, RenamePlan, SolutionNode, SolutionTree, item_name_of};
+use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage};
+use rustide_workspace::{NodeId, NodeKind, ProjectState, SolutionNode, SolutionTree, item_name_of};
 
 use crate::{
     SolutionExplorer,
@@ -17,6 +17,7 @@ use crate::{
     item_creation::CreationFailure,
     name_field::key_and_stem,
     reference_change::file_name,
+    renaming_work::{RenamingProblem, RenamingWork},
     solution_explorer::no_selection,
     tree_paths::{item_in, path_at_or_above},
 };
@@ -184,30 +185,19 @@ impl SolutionExplorer {
         let stop = Arc::default();
         let number = self.begin_operation(FileOperationKind::Rename, item.place, 1, Arc::clone(&stop), context);
         self.operations.set_target_file(item.path.clone());
-        let session = self.solution.read(context).session().cloned();
         let origin = CommandDispatcher::origin(context);
-        let (old_path, is_folder, old_name) = (item.path, item.is_folder, item.name);
-        let named = vec![old_path.clone(), new_path.clone()];
-        let planning = context.background_spawn(async move {
-            let known = session.ok_or_else(|| NO_SOLUTION.to_owned())?;
-            let new_name = new_path.file_name().unwrap_or_default().to_string_lossy();
-            RenamePlan::new(&known, &old_path, &new_name, is_folder).map_err(|error| error.to_string())
-        });
+        let old_name = item.name;
+        let work = RenamingWork { solution: self.solution.clone(), old_path: item.path, new_path, is_folder: item.is_folder, stop, origin };
         context
             .spawn(async move |explorer, task_context| {
-                let outcome = match planning.await {
-                    Ok(plan) => {
-                        let renaming = task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| rename_items(origin_app, plan, stop)));
-                        match renaming.await {
-                            Err(FileChangesError::GivenUp) => Err(None),
-                            other => other.map_err(|error| Some(message_of(&old_name, &error))),
-                        }
+                let outcome = match work.run(task_context).await {
+                    Ok(()) => Ok(()),
+                    Err(RenamingProblem::Stopped) => Err(None),
+                    Err(RenamingProblem::Refused { message, file }) => {
+                        let files = [work.old_path, work.new_path].into_iter().chain(file).collect();
+                        Err(Some(RenameFailure { failure: CreationFailure { item: old_name, reason: message.clone(), message }, files }))
                     }
-                    Err(message) => Err(Some(message)),
                 };
-                let outcome = outcome.map_err(|told| {
-                    told.map(|message| RenameFailure { failure: CreationFailure { item: old_name, reason: message.clone(), message }, files: named })
-                });
                 task_context.update(|app| {
                     if let Some(shown) = explorer.upgrade() {
                         CommandDispatcher::run_for(app, origin, |origin_app| {
@@ -255,29 +245,6 @@ fn is_part_of_solution(tree: &SolutionTree, node_id: NodeId) -> bool {
 }
 
 /// Returns what is said of the link `name` (FILEOP-082).
-fn link_text(name: &str) -> String {
+pub(crate) fn link_text(name: &str) -> String {
     format!("{name} is a link, which has no name of its own.")
 }
-
-/// Returns what is said when the item `name` was not renamed because of `error` (FILEOP-074, FILEOP-180).
-fn message_of(name: &str, error: &FileChangesError) -> String {
-    match error {
-        FileChangesError::Refused { refusal } => refusal.clone(),
-        FileChangesError::Rename(FileRenameError::AlreadyExists { path }) => format!("{} already exists here.", file_name(path)),
-        FileChangesError::Rename(FileRenameError::Name { error: reason, .. }) => reason.to_string(),
-        FileChangesError::Rename(FileRenameError::Link { path }) => link_text(&file_name(path)),
-        FileChangesError::Rename(FileRenameError::Failed { path, reason }) => format!("{} could not be renamed: {reason}.", file_name(path)),
-        FileChangesError::Rename(FileRenameError::Document { path, reason }) => {
-            format!("{name} could not be renamed, because {} {reason}.", file_name(path))
-        }
-        FileChangesError::NotPutBack { cause, left } => {
-            let kept = left.iter().map(|file| format!(" {} {}.", file_name(&file.path), file.reason.trim_end_matches('.')));
-            kept.fold(message_of(name, cause), |text, sentence| text + &sentence)
-        }
-        other => format!("{name} could not be renamed: {other}."),
-    }
-}
-
-#[cfg(test)]
-#[path = "../tests/unit/item_renaming.rs"]
-mod tests;

@@ -9,6 +9,7 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+futures-channel.workspace = true
 gpui.workspace = true
 rustide-commands.workspace = true
 rustide-editor-view.workspace = true

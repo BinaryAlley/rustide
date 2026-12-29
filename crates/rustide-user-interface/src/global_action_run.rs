@@ -218,7 +218,8 @@ async fn write_and_change(
 ) -> Result<(), String> {
     let direction = plan.direction;
     let renames = plan.renames.iter().map(|rename| rename.placed.clone()).collect();
-    let on_disk = FilesOnDisk { files: Arc::clone(&plan.files), direction, renames, saves, is_given_up: Arc::default(), is_patient: false };
+    let on_disk =
+        FilesOnDisk { files: Arc::clone(&plan.files), direction, renames, saves, is_given_up: Arc::default(), is_patient: false, are_names_in_texts: false };
     let opened: Vec<OpenedText> = plan.opened.iter().filter_map(OpenedText::of).collect();
     let checked = on_disk.clone();
     for rename in &plan.renames {

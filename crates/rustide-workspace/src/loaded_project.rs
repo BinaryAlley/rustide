@@ -12,9 +12,11 @@ use rustide_platform::{PathMap, is_same_path, normalize_lexically, path_after_re
 
 use crate::{
     ChangedFiles, ProjectChange, ProjectContents, ProjectModel,
+    entry_rename::usual_kind,
+    file_nesting::file_name_of,
     project_patterns::ProjectPatterns,
     project_tree_builder::{ShownProject, project_files},
-    solution_file::file_stem_text,
+    solution_file::{file_stem_text, resolve_path},
     solution_tree::SharedFiles,
 };
 
@@ -86,8 +88,52 @@ impl LoadedProject {
 
     /// Returns the project as it is expected to be with those of `files` that are there and without those that are gone, as far as its patterns take them, and
     /// the new files that it compiles; or `None` when nothing changes (OUTSIDE-066). An item of another type than the pattern gives the file is one that the
-    /// project names itself, so it stays.
+    /// project names itself, so it stays, under its new name when it was renamed.
     pub(crate) fn following(&self, files: &ChangedFiles) -> Option<(Self, Vec<PathBuf>)> {
+        let Some((renamed, mut renamed_sources)) = self.with_renamed_entries(files.renames()) else { return self.following_patterns(files) };
+        let Some((followed, new_sources)) = renamed.following_patterns(files) else { return Some((renamed, renamed_sources)) };
+        renamed_sources.extend(new_sources);
+        Some((followed, renamed_sources))
+    }
+
+    /// Returns the project with the second path of each of `renames` for the items that it names itself and that had the first one, and those of them that it
+    /// compiles; or `None` when it names none. In a project that lists its files an item gets the kind of its new extension, as its entry does (FILEOP-091).
+    fn with_renamed_entries(&self, renames: &[(PathBuf, PathBuf)]) -> Option<(Self, Vec<PathBuf>)> {
+        if renames.is_empty() {
+            return None;
+        }
+        let mut new_paths = PathMap::default();
+        for (old, new) in renames {
+            new_paths.insert(old, new);
+        }
+        let patterns = ProjectPatterns::of(&self.path, self);
+        let is_listing = self.item_patterns.is_empty();
+        let mut new_sources = Vec::new();
+        let mut is_any_renamed = false;
+        let mut items: Vec<ProjectItem> = self.items.iter().cloned().collect();
+        for item in &mut items {
+            let old = PathBuf::from(&item.path);
+            let tied_to = item.dependent_upon.as_deref().zip(old.parent()).and_then(|(tie, folder)| new_paths.get(&resolve_path(folder, tie)));
+            if let Some((tie, owner)) = item.dependent_upon.as_mut().zip(tied_to) {
+                let start = tie.len() - file_name_of(tie).len();
+                tie.replace_range(start.., &owner.file_name().unwrap_or_default().to_string_lossy());
+                is_any_renamed = true;
+            }
+            let Some(new) = new_paths.get(&old).filter(|_| patterns.item_type_of(&old) != Some(item.item_type.as_str())) else { continue };
+            item.path = new.to_string_lossy().into_owned();
+            if is_listing && item.item_type == usual_kind(&old) {
+                usual_kind(new).clone_into(&mut item.item_type);
+            }
+            if item.item_type == Self::COMPILED_ITEM {
+                new_sources.push(new.to_path_buf());
+            }
+            is_any_renamed = true;
+        }
+        is_any_renamed.then(|| (Self::with_contents(self.path.clone(), self.contents.with_all_items(items)), new_sources))
+    }
+
+    /// Does what [`Self::following`] says for the files that a pattern takes.
+    fn following_patterns(&self, files: &ChangedFiles) -> Option<(Self, Vec<PathBuf>)> {
         if self.item_patterns.is_empty() {
             return None;
         }

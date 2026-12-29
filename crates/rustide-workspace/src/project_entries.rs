@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use rustide_platform::is_same_path;
+use rustide_text::EncodingDetection;
 
 use crate::{
     TextFile, TextFileError,
@@ -59,7 +60,7 @@ impl ProjectEntries {
     ///
     /// Returns why they are not known.
     pub(crate) fn read(path: &Path, name: &str) -> Result<Self, EntriesProblem> {
-        read_text(path)?.map_or_else(|| Ok(Self::default()), |file| Self::parse(&file.text, name))
+        read_text(path, EncodingDetection::default())?.map_or_else(|| Ok(Self::default()), |file| Self::parse(&file.text, name))
     }
 
     /// Reads the entries that can be about a file called `name` from `text`.
@@ -94,14 +95,14 @@ impl ProjectEntries {
     }
 }
 
-/// Reads the project file, or the file that projects import, at `path`. It is `None` when nothing is there. This reads the disk, so it belongs on a background
-/// thread.
+/// Reads the project file, or the file that projects import, at `path`, whose encoding is found as `detection` says. It is `None` when nothing is there. This
+/// reads the disk, so it belongs on a background thread.
 ///
 /// # Errors
 ///
 /// Returns why its text is not known.
-pub(crate) fn read_text(path: &Path) -> Result<Option<TextFile>, EntriesProblem> {
-    match TextFile::read(path) {
+pub(crate) fn read_text(path: &Path, detection: EncodingDetection) -> Result<Option<TextFile>, EntriesProblem> {
+    match TextFile::read_as(path, detection) {
         Ok(file) => Ok(Some(file)),
         Err(TextFileError::NotText { .. }) => Err(EntriesProblem::NotAProject),
         Err(error) => {

@@ -145,6 +145,8 @@ struct UnfollowedFiles {
     files: Arc<[PathBuf]>,
     /// Folders without files.
     folders: Arc<[PathBuf]>,
+    /// The files and folders among them that Rustide has given another name, each with the path that it had and the one that it has.
+    renames: Arc<[(PathBuf, PathBuf)]>,
 }
 
 impl SolutionService {
@@ -704,15 +706,22 @@ impl SolutionService {
     /// (OUTSIDE-070). When the solution file is among them, its projects come and go with it, and what is known of the others stays (OUTSIDE-073). Tell the
     /// language host of changed files by [`LanguageHost::tell_of_changed_files`]; this does not.
     pub fn follow_files(&mut self, paths: Arc<[PathBuf]>, context: &mut Context<'_, Self>) {
-        self.follow_files_and_folders(paths, Arc::default(), context);
+        self.follow_renamed_files(paths, Arc::default(), Arc::default(), context);
     }
 
-    /// Does what [`Self::follow_files`] does, for the empty folders at `folders` too, which the projects show by themselves (FILEOP-012).
-    pub(crate) fn follow_files_and_folders(&mut self, files: Arc<[PathBuf]>, folders: Arc<[PathBuf]>, context: &mut Context<'_, Self>) {
+    /// Does what [`Self::follow_files`] does, for the empty folders at `folders` too, which the projects show by themselves (FILEOP-012). Those of `renames`,
+    /// each given with the path that it had and the one that it has, stay in the projects that name them in entries, which have been changed (FILEOP-091).
+    pub(crate) fn follow_renamed_files(
+        &mut self,
+        files: Arc<[PathBuf]>,
+        folders: Arc<[PathBuf]>,
+        renames: Arc<[(PathBuf, PathBuf)]>,
+        context: &mut Context<'_, Self>,
+    ) {
         if (files.is_empty() && folders.is_empty()) || (self.session.is_none() && self.load.is_none()) {
             return;
         }
-        self.unfollowed_files.push(UnfollowedFiles { files, folders });
+        self.unfollowed_files.push(UnfollowedFiles { files, folders, renames });
         self.compare_files(context);
     }
 
@@ -726,6 +735,7 @@ impl SolutionService {
         let compared = context.background_spawn(async move {
             let changed = ChangedFiles::on_disk(files.iter().flat_map(|unfollowed| unfollowed.files.iter()).map(PathBuf::as_path));
             let changed = changed.with_folders_on_disk(files.iter().flat_map(|unfollowed| unfollowed.folders.iter()).map(PathBuf::as_path));
+            let changed = changed.with_renames_on_disk(files.iter().flat_map(|unfollowed| unfollowed.renames.iter()));
             (OutsideChange::find(&session, &changed), session, files)
         });
         self.follow_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {

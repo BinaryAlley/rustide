@@ -992,15 +992,37 @@ pub enum EntryRenameError {
     },
 }
 
-/// Why a file or folder cannot get another name (FILEOP-082). The text is the one the user sees.
+/// Why a file or folder cannot get another name (FILEOP-082, FILEOP-092, FILEOP-097). The texts are the ones the user sees.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RenamePlanError {
-    /// Another file names it, or something below it, and would have to follow.
+    /// The solution file names it or something below it, or a project imports that, and would have to follow.
     #[error("This would change {}, which Rustide cannot do yet.", name_of(path))]
     WouldChange {
-        /// That file: the solution file, a project file or one that projects import.
+        /// That file: the solution file or a project file.
         path: PathBuf,
     },
+    /// An entry in a file that a project imports names it, which other projects may use too.
+    #[error("{item} is named in {}. Change it there first.", name_of(path))]
+    NamedInImport {
+        /// The name of the file or folder.
+        item: String,
+        /// The imported file.
+        path: PathBuf,
+    },
+    /// The entries of a project file cannot follow.
+    #[error(transparent)]
+    Entry(#[from] EntryRenameError),
+}
+
+impl RenamePlanError {
+    /// Returns the file that the message names beside the item, which an agent may read only when it may use the file.
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::WouldChange { path }
+            | Self::NamedInImport { path, .. }
+            | Self::Entry(EntryRenameError::NotAProject { path, .. } | EntryRenameError::Unclear { path, .. }) => path,
+        }
+    }
 }
 
 /// Why the references to packages in a project file could not be changed (NUGET-057). The texts are the ones the user sees.

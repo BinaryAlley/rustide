@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -13,6 +14,7 @@ use std::{
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectEvaluationOutcome, ProjectItem};
 use rustide_testkit::link_folder;
+use rustide_text::EncodingDetection;
 use rustide_user_interface::{
     AgentFolders, FileChangesError, FileRenameError, FolderPlace, OUTSIDE_REFUSAL, RENAME_AND_MOVE_FILES,
     fixtures::{switch_agent_permissions_on, switch_mcp},
@@ -77,7 +79,7 @@ fn plan(shell: &GlobalShell, old: &str, new_name: &str) -> RenamePlan {
     });
     session.apply_project_outcome(&shell.path("Shop.csproj"), ProjectEvaluationOutcome::Evaluated { project });
     let path = shell.path(old);
-    RenamePlan::new(&session, &path, new_name, path.is_dir()).expect("no other file names it")
+    RenamePlan::new(&session, &path, new_name, path.is_dir(), EncodingDetection::default()).expect("no other file names it")
 }
 
 /// Starts to give `old` of `shell` the name `new_name`, on behalf of `origin`.
@@ -394,7 +396,7 @@ fn rename_items_when_the_folder_may_not_be_changed_should_say_so() {
     let disk = SolutionOnDisk::new();
     let old = disk.write("Shop/old.txt", BEFORE);
     let solution = SolutionFile::parse(&shell.path("Shop.slnx"), "<Solution />").expect("the solution is valid");
-    let plan = RenamePlan::new(&SolutionSession::new(solution), &old, "new.txt", false).expect("no other file names it");
+    let plan = RenamePlan::new(&SolutionSession::new(solution), &old, "new.txt", false, EncodingDetection::default()).expect("no other file names it");
     let is_kept_out = disk.refuse_new_entries("Shop", true);
 
     // Act
@@ -509,4 +511,134 @@ fn rename_items_when_another_rename_runs_should_lose_nothing() {
             break;
         }
     }
+}
+
+/// The project file of the tests in which it names files, with a byte order mark, two kinds of line breaks and no line break at its end.
+const PROJECT_TEXT: &str =
+    "\u{feff}<Project>\r\n  <ItemGroup>\n\t<None Update='old.txt'   Pack=\"true\" />\r\n    <None Update=\"data\\a.txt\" />\r\n  </ItemGroup>\r\n</Project>";
+
+/// Writes [`PROJECT_TEXT`] as the project file of `shell`.
+///
+/// # Panics
+///
+/// Panics when it cannot be written, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a project file that cannot be written must fail the test")]
+fn write_project(shell: &GlobalShell) {
+    fs::write(shell.path("Shop.csproj"), PROJECT_TEXT).expect("the project file can be written");
+}
+
+/// Covers FILEOP-002, FILEOP-090, FILEOP-091 and FILEOP-094: the project file gets the new name and keeps every other byte, and a tab with it shows that.
+#[test]
+fn rename_items_when_the_project_file_names_them_should_change_only_the_names_in_it() {
+    for (old, new, (from, to)) in [("old.txt", "new.txt", ("old.txt", "new.txt")), ("data", "kept", ("data\\", "kept\\"))] {
+        // Arrange
+        let shell = shell();
+        write_project(&shell);
+        shell.open("Shop.csproj");
+
+        // Act
+        let outcome = rename(&shell, old, new);
+
+        // Assert
+        let expected = PROJECT_TEXT.replace(from, to);
+        assert_eq!((outcome, shell.path(old).exists(), shell.path(new).exists()), (Ok(()), false, true), "case: {new}");
+        assert_eq!(fs::read(shell.path("Shop.csproj")).ok(), Some(expected.clone().into_bytes()), "case: {new}");
+        assert_eq!(shell.texts(["Shop.csproj"]), [expected.trim_start_matches('\u{feff}').to_owned()], "case: {new}");
+    }
+}
+
+/// Covers FILEOP-094 and FILEOP-095: a project file that has unsaved edits, was changed since the plan was made or is write-protected stops everything.
+#[test]
+fn rename_items_when_the_project_file_cannot_be_changed_should_change_nothing() {
+    let in_the_way = |shell: &GlobalShell, reason: &str| FileChangesError::File { path: shell.path("Shop.csproj"), reason: reason.to_owned() };
+    for case in ["unsaved", "changed", "write-protected"] {
+        // Arrange
+        let shell = shell();
+        write_project(&shell);
+        let path = shell.path("Shop.csproj");
+        let made = plan(&shell, "old.txt", "new.txt");
+        let expected = match case {
+            "unsaved" => {
+                shell.open("Shop.csproj");
+                shell.type_at_start("Shop.csproj", " ");
+                in_the_way(&shell, "has unsaved edits")
+            }
+            "changed" => {
+                fs::write(&path, format!("{PROJECT_TEXT}\n")).expect("the file can be written");
+                FileChangesError::Outdated { path: path.clone() }
+            }
+            _ => {
+                set_write_protected(&path, true);
+                in_the_way(&shell, "is write-protected")
+            }
+        };
+        let before = fs::read(&path).ok();
+
+        // Act
+        let outcome = end(&shell, &shell.start_renaming_items(CommandOrigin::User, made, Arc::default()));
+
+        // Assert
+        set_write_protected(&path, false);
+        assert_eq!((outcome, fs::read(&path).ok()), (Err(expected), before), "case: {case}");
+        assert_unchanged(&shell, Some("Shop.csproj"), case);
+    }
+}
+
+/// Makes the file at `path` write-protected, or not any more.
+///
+/// # Panics
+///
+/// Panics when that cannot be done, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a file that cannot be prepared must fail the test")]
+fn set_write_protected(path: &Path, is_protected: bool) {
+    let mut permissions = fs::metadata(path).expect("the file is there").permissions();
+    permissions.set_readonly(is_protected);
+    fs::set_permissions(path, permissions).expect("the file can be changed");
+}
+
+/// Covers FILEOP-002: whenever something else takes the new name, the project file has its old text again with the old name, byte for byte.
+#[test]
+fn rename_items_when_the_name_is_taken_meanwhile_should_put_the_project_file_back() {
+    let mut refused_count = 0;
+    for step_count in 0..MOST_STEPS {
+        // Arrange
+        let shell = shell();
+        write_project(&shell);
+        let started = start(&shell, CommandOrigin::User, "old.txt", "new.txt");
+        let has_more = (0..step_count).all(|_| shell.context.executor().tick());
+        let was_made = fs::File::create_new(shell.path("new.txt")).is_ok();
+
+        // Act
+        let outcome = end(&shell, &started);
+
+        // Assert
+        let text = fs::read(shell.path("Shop.csproj")).ok();
+        if was_made && outcome.is_err() {
+            refused_count += 1;
+            assert_eq!(text, Some(PROJECT_TEXT.into()), "after {step_count} steps: {outcome:?}");
+        } else {
+            assert_eq!((outcome, text), (Ok(()), Some(PROJECT_TEXT.replace("old.txt", "new.txt").into_bytes())), "after {step_count} steps");
+        }
+        if !has_more {
+            break;
+        }
+    }
+    assert!(refused_count > 1, "{refused_count} were refused");
+}
+
+/// Covers FILEOP-212: an agent cannot rename a file when that changes a project file outside of its folders.
+#[test]
+fn rename_items_when_the_project_file_is_outside_the_folders_of_an_agent_should_refuse() {
+    // Arrange
+    let shell = shell();
+    write_project(&shell);
+    let origin = agent(&shell, "data", true);
+
+    // Act
+    let outcome = end(&shell, &start(&shell, origin, "data/a.txt", "b.txt"));
+
+    // Assert
+    assert_eq!(outcome, Err(FileChangesError::Refused { refusal: OUTSIDE_REFUSAL.to_owned() }));
+    assert_eq!(fs::read(shell.path("Shop.csproj")).ok(), Some(PROJECT_TEXT.into()));
+    assert_unchanged(&shell, Some("Shop.csproj"), "an agent");
 }

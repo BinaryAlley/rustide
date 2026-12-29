@@ -3,14 +3,15 @@
 use std::path::{Path, PathBuf};
 
 use rustide_platform::{is_same_path, path_after_rename};
+use rustide_text::EncodingDetection;
 
-use crate::{RenamePlanError, SolutionSession, file_nesting::file_name_of, loaded_project::FOLDER_ITEM};
+use crate::{ProjectFileChange, RenamePlanError, SolutionSession, file_nesting::file_name_of, loaded_project::FOLDER_ITEM};
 
 /// A path as it is, and as it will be.
 type Move = (PathBuf, PathBuf);
 
 /// What gets another name when a file or folder of the solution does: the item itself, the files that nest under it, and everything that the projects have
-/// below a folder.
+/// below a folder. The project files that name one of these change with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenamePlan {
     /// Whether the item is a folder.
@@ -21,24 +22,28 @@ pub struct RenamePlan {
     files: Vec<Move>,
     /// The folders without files that the projects have, as far as they have another path afterwards.
     folders: Vec<Move>,
+    /// What is written into project files.
+    project_files: Vec<ProjectFileChange>,
 }
 
 impl RenamePlan {
     /// Creates the plan for the file at `old`, or the folder when `is_folder`, which gets the name `new_name`. Files that a project ties to it and whose names
-    /// begin with its name without the extension go along (FILEOP-079). This reads the project files, so it belongs on a background thread, with a clone of the
-    /// session.
+    /// begin with its name without the extension go along (FILEOP-079). The entries of the project
+    /// files follow (FILEOP-091); how the encoding of these is found is up to `detection`. This reads them, so it belongs on a background thread, with a clone
+    /// of the session.
     ///
     /// # Errors
     ///
-    /// Returns the file that would have to change with it, as long as Rustide cannot do that (FILEOP-082).
-    pub fn new(session: &SolutionSession, old: &Path, new_name: &str, is_folder: bool) -> Result<Self, RenamePlanError> {
+    /// Returns the file that would have to change with it when Rustide cannot do that (FILEOP-082, FILEOP-092, FILEOP-097).
+    pub fn new(session: &SolutionSession, old: &Path, new_name: &str, is_folder: bool, detection: EncodingDetection) -> Result<Self, RenamePlanError> {
         let main = (old.to_path_buf(), old.with_file_name(new_name));
         let renames = if is_folder { vec![main] } else { with_nested(session, main) };
-        if let Some(path) = renames.iter().find_map(|(path, _)| session.file_that_names(path, is_folder)) {
+        if let Some(path) = renames.iter().find_map(|(path, _)| session.file_that_names(path)) {
             return Err(RenamePlanError::WouldChange { path });
         }
+        let project_files = ProjectFileChange::of_renames(session, &renames, is_folder, detection)?;
         if !is_folder {
-            return Ok(Self { is_folder, files: renames.clone(), renames, folders: Vec::new() });
+            return Ok(Self { is_folder, files: renames.clone(), renames, folders: Vec::new(), project_files });
         }
         let (mut files, mut folders) = (Vec::new(), Vec::new());
         for item in session.evaluated_projects().flat_map(|project| project.items.iter()) {
@@ -53,7 +58,7 @@ impl RenamePlan {
             list.sort_unstable();
             list.dedup();
         }
-        Ok(Self { is_folder, renames, files, folders })
+        Ok(Self { is_folder, renames, files, folders, project_files })
     }
 
     /// Returns whether the item is a folder.
@@ -64,6 +69,16 @@ impl RenamePlan {
     /// Returns what is renamed on the disk, each with the path that it has and the one that it gets: the item itself, then the files that nest under it.
     pub fn renames(&self) -> &[(PathBuf, PathBuf)] {
         &self.renames
+    }
+
+    /// Returns what is written into project files, in the order of their paths.
+    pub fn project_files(&self) -> &[ProjectFileChange] {
+        &self.project_files
+    }
+
+    /// Returns the files and the folders without files that the projects have and the rename changes, each with the path that it has and the one that it gets.
+    pub fn moves(&self) -> Vec<(PathBuf, PathBuf)> {
+        self.files.iter().chain(&self.folders).cloned().collect()
     }
 
     /// Returns the paths of all files of the projects that the rename changes, those that they have and those that they get.

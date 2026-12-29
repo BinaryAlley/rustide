@@ -4,16 +4,22 @@
 use std::{collections::BTreeSet, fs};
 
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, RENAME_AND_MOVE_FILES};
+use rustide_user_interface::{CommandDispatcher, RENAME_AND_MOVE_FILES, StateRegistry};
 use serde_json::{Value, json};
 
-use crate::file_shell::{ADD_NEW_FOLDER, FileShell};
+use crate::{
+    file_shell::{ADD_NEW_FOLDER, FileShell},
+    reference_shell::ReferenceShell,
+};
 
 /// The command that renames.
 const RENAME: &str = "solution-explorer.rename";
 
 /// The file that most of these tests rename.
 const CUSTOMER: &str = "Sample.Library/Models/Customer.cs";
+
+/// The project file that lists its files.
+const LISTING: &str = "Sample.Listing/Sample.Listing.csproj";
 
 /// Gives the node of `place` the name `name`, and lets it finish.
 fn rename(files: &FileShell, place: &str, name: &str) -> CommandOutcome {
@@ -154,11 +160,31 @@ fn rename_when_the_disk_has_the_name_already_should_fail_and_leave_both_files() 
     assert_eq!((files.text("Sample.Library/Models/Client.cs").as_deref(), files.text(CUSTOMER)), (Some("theirs"), contents));
 }
 
-/// Covers FILEOP-079 and FILEOP-082: a file that its project file names is not renamed, since the project would lose it, and the project file is named.
+/// Covers FILEOP-080, FILEOP-090 and FILEOP-091: in a project that lists its files the entry follows, and the file stays in the tree and selected.
 #[test]
-fn rename_when_the_project_file_names_the_file_should_say_so_and_change_nothing() {
+fn rename_when_the_project_file_names_the_file_should_change_its_entry_and_keep_it_selected() {
     // Arrange
     let files = FileShell::new().expect("the shell can be set up");
+    let project_file = files.text(LISTING).unwrap_or_default();
+    files.shell.run("solution-explorer.select-node", &[("node", &files.key("Sample.Listing/Program.cs"))]);
+
+    // Act
+    rename(&files, "Sample.Listing/Program.cs", "Start.cs");
+
+    // Assert
+    assert_eq!(files.results(), ["succeeded"], "{}", files.shell.status());
+    assert!(files.path_exists("Sample.Listing/Start.cs") && !files.path_exists("Sample.Listing/Program.cs"));
+    assert_eq!(files.text(LISTING), Some(project_file.replace("Program.cs", "Start.cs")));
+    assert_eq!(files.shell.selected().as_deref(), Some("Start.cs"));
+}
+
+/// Covers FILEOP-092 and FILEOP-097: what only MSBuild can tell stops the rename with the reason, and nothing changes.
+#[test]
+fn rename_when_the_entry_has_a_property_should_say_so_and_change_nothing() {
+    // Arrange
+    let files = FileShell::new().expect("the shell can be set up");
+    let text = r#"<Project><ItemGroup><Compile Include="$(Here)\Program.cs" /></ItemGroup></Project>"#;
+    fs::write(files.files.path(LISTING), text).expect("the file can be written");
     let before = files.everything_on_disk();
 
     // Act
@@ -166,8 +192,56 @@ fn rename_when_the_project_file_names_the_file_should_say_so_and_change_nothing(
 
     // Assert
     assert_eq!(files.results(), ["failed"]);
-    assert_eq!(files.shell.status(), "This would change Sample.Listing.csproj, which Rustide cannot do yet.");
-    assert_eq!(files.everything_on_disk(), before);
+    assert_eq!(files.shell.status(), "Sample.Listing.csproj names Program.cs by a property, so it has to be changed there by hand first.");
+    assert_eq!((files.everything_on_disk(), files.text(LISTING).as_deref()), (before, Some(text)));
+}
+
+/// Covers FILEOP-094: a project file with unsaved edits that the rename changes is asked about first; Save keeps both, Cancel changes nothing.
+#[test]
+fn rename_when_the_project_file_has_unsaved_edits_should_ask_first() {
+    for (answer, is_renamed) in [("save", true), ("cancel", false)] {
+        // Arrange
+        let shell = ReferenceShell::new(0, &[]).expect("the shell can be set up");
+        let files = &shell.files;
+        let path = shell.path("Sample.Listing");
+        let before = files.text(LISTING);
+        shell.run("file.open-file", &[("path", &path)]);
+        files.shell.edit(&path, "<Project><!-- edited --><ItemGroup><Compile Include=\"Program.cs\" /></ItemGroup></Project>\n");
+
+        // Act
+        rename(files, "Sample.Listing/Program.cs", "Start.cs");
+        let question = files.shell.context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default();
+        let while_asking = (files.text(LISTING), files.path_exists("Sample.Listing/Program.cs"));
+        let number = question.get("id").and_then(Value::as_u64).unwrap_or_default().to_string();
+        shell.run("window.answer-question", &[("question", &number), ("answer", answer)]);
+
+        // Assert
+        let asked = question.to_string();
+        assert!(asked.contains("Sample.Listing.csproj has unsaved edits, and this operation changes the file."), "{asked}");
+        assert_eq!(while_asking, (before, true), "nothing happens before the answer");
+        let text = files.text(LISTING).unwrap_or_default();
+        assert_eq!((text.contains("<!-- edited -->"), text.contains("Start.cs")), (is_renamed, is_renamed), "answer: {answer}: {text}");
+        assert_eq!(files.path_exists("Sample.Listing/Start.cs"), is_renamed, "answer: {answer}");
+        assert_eq!(files.results(), [if is_renamed { "succeeded" } else { "stopped" }], "answer: {answer}: {}", files.shell.status());
+    }
+}
+
+/// Covers FILEOP-094: when the rename does not change the project file, nobody is asked about its unsaved edits, and they stay unsaved.
+#[test]
+fn rename_when_the_project_file_stays_should_not_ask_about_its_unsaved_edits() {
+    // Arrange
+    let shell = ReferenceShell::new(0, &[]).expect("the shell can be set up");
+    let path = shell.path("Sample.Library");
+    let before = shell.text("Sample.Library");
+    shell.run("file.open-file", &[("path", &path)]);
+    shell.files.shell.edit(&path, "<Project Sdk=\"Microsoft.NET.Sdk\"><!-- edited --></Project>\n");
+
+    // Act
+    rename(&shell.files, CUSTOMER, "Client.cs");
+
+    // Assert
+    assert_eq!(shell.files.results(), ["succeeded"]);
+    assert_eq!(shell.text("Sample.Library"), before);
 }
 
 /// Covers FILEOP-007 and FILEOP-082: what is no file or folder of a project is refused with a sentence that names it.

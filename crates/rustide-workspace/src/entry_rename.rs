@@ -207,7 +207,7 @@ fn plain(written: &str) -> String {
 }
 
 /// Returns the type of the item that a file with the name of `path` usually is.
-fn usual_kind(path: &Path) -> &'static str {
+pub(crate) fn usual_kind(path: &Path) -> &'static str {
     let extension = path.extension().unwrap_or_default();
     if extension.eq_ignore_ascii_case("cs") {
         LoadedProject::COMPILED_ITEM

@@ -221,6 +221,12 @@ pub enum FileChangesError {
         /// Why, as the end of a sentence that begins with the name of the file.
         reason: String,
     },
+    /// A file has another text than the one that the change was worked out for, so that it has to be worked out again (FILEOP-095).
+    #[error("'{}' has changed meanwhile", name_of(.path))]
+    Outdated {
+        /// The file.
+        path: PathBuf,
+    },
     /// The file that belongs to the change cannot get its new name.
     #[error(transparent)]
     Rename(#[from] FileRenameError),

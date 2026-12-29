@@ -9,6 +9,7 @@ use std::{
 
 use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectItem, StartTarget};
 use rustide_platform::is_same_path;
+use tempfile::TempDir;
 
 use crate::{ChangedFiles, LoadedProject};
 
@@ -244,4 +245,40 @@ fn following_when_an_empty_folder_was_renamed_should_show_the_new_one() {
     let (after, new_sources) = followed.expect("the project changes");
     let items: Vec<PathBuf> = after.items.iter().map(|item| PathBuf::from(&item.path)).collect();
     assert_eq!((items, new_sources), (vec![new], Vec::new()));
+}
+
+/// Covers FILEOP-091 and FILEOP-012: what a project names in entries stays in it under the new name, with the kind that its entry gets and with the ties to it;
+/// what a pattern takes follows as any file that comes and goes.
+#[test]
+fn following_when_files_were_renamed_should_rename_the_items_of_entries() {
+    // Arrange
+    let folder = TempDir::new().expect("a folder can be made");
+    let path = |name: &str| folder.path().join(name);
+    let item = |item_type: &str, name: &str, tie: Option<&str>| ProjectItem {
+        item_type: item_type.to_owned(),
+        path: path(name).to_string_lossy().into_owned(),
+        link: None,
+        dependent_upon: tie.map(str::to_owned),
+    };
+    let names = [("Order.cs", "Order.txt"), ("Line.cs", "Row.cs"), ("Empty", "Void")];
+    let renames = names.map(|(old, new)| (path(old), path(new)));
+    for (_, new) in &renames {
+        fs::write(new, "").expect("the file can be written");
+    }
+    let files = ChangedFiles::new([], []).with_renames_on_disk(&renames);
+    let mut evaluation = evaluation_of(&[]);
+    evaluation.items =
+        vec![item("Compile", "Order.cs", None), item("Compile", "Line.cs", Some("Order.cs")), item("Folder", "Empty", None), item("None", "a.md", None)];
+    let project = LoadedProject::new(path("App.csproj"), evaluation);
+
+    // Act
+    let followed = project.following(&files);
+    let without_renames = project.following(&ChangedFiles::new([path("New.cs")], [path("Line.cs")]));
+
+    // Assert
+    let (renamed, sources) = followed.expect("the project changes");
+    let expected = [item("None", "Order.txt", None), item("Compile", "Row.cs", Some("Order.txt")), item("Folder", "Void", None), item("None", "a.md", None)];
+    assert_eq!(renamed.items.iter().cloned().collect::<Vec<_>>(), expected);
+    assert_eq!(sources, [path("Row.cs")]);
+    assert_eq!(without_renames, None, "a project that lists its files follows nothing else");
 }
