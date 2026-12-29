@@ -10,7 +10,7 @@ use gpui::App;
 use rustide_commands::{AgentPermission, CommandArguments, CommandError, CommandId, CommandOrigin};
 use rustide_user_interface::{DISCARD_UNSAVED_WORK, DocumentEntry, PUSH, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
 
-use crate::{COMMIT, IndexPart, operation_command::OperationCommand};
+use crate::{AcceptedMerge, COMMIT, IndexPart, operation_command::OperationCommand};
 
 /// The answer that saves the listed documents and goes on.
 pub(crate) const SAVE: QuestionAnswer = QuestionAnswer { id: "save", permissions: &[], is_default: true, is_way_out: false };
@@ -183,6 +183,8 @@ pub(crate) struct WantedOperation {
     pub(crate) arguments: CommandArguments,
     /// The lines of the active comparison that it was run for, which stay the same when another tab is active by now (COMPARE-086).
     pub(crate) part: Option<Arc<IndexPart>>,
+    /// The result of the merge editor that it was run for, as it was then (MERGEEDITOR-060).
+    pub(crate) merge: Option<Arc<AcceptedMerge>>,
     /// The folder of the solution that was open.
     pub(crate) folder: Option<PathBuf>,
     /// The top folder of the repository that was shown.
@@ -297,6 +299,7 @@ fn question_words(command: OperationCommand) -> QuestionWords {
         | OperationCommand::Unstage
         | OperationCommand::UnstageAll
         | OperationCommand::StageDifference
+        | OperationCommand::AcceptMerge
         | OperationCommand::UnstageDifference
         | OperationCommand::SetIdentity
         | OperationCommand::DeleteChangedFile

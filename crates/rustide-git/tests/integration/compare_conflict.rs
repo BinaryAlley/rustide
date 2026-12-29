@@ -131,8 +131,8 @@ fn compare_conflict_when_there_is_no_such_conflict_should_say_so() {
 fn context_menu_when_a_file_is_in_conflict_should_compare_its_versions() {
     let cases = [
         ("Compare Current and Incoming", ["ours\n", "theirs\n"]),
-        ("Compare Current (Local)", ["common\n", "ours\n"]),
-        ("Compare Incoming (Remote)", ["common\n", "theirs\n"]),
+        ("Compare Current (main)", ["common\n", "ours\n"]),
+        ("Compare Incoming (topic)", ["common\n", "theirs\n"]),
     ];
     for (label, texts) in cases {
         // Arrange

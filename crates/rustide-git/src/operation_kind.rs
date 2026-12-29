@@ -71,6 +71,8 @@ pub(crate) enum OperationKind {
     SkipCommit,
     /// It replaces a file in conflict by one side's version.
     ResolveConflict,
+    /// It writes the result of a merge editor into the file in conflict.
+    AcceptMerge,
     /// It adds a remote.
     AddRemote,
     /// It changes a remote.
@@ -140,6 +142,7 @@ impl OperationKind {
             GitOperation::ContinueOperation { .. } => Self::ContinueOperation,
             GitOperation::SkipCommit { .. } => Self::SkipCommit,
             GitOperation::ResolveConflict { .. } => Self::ResolveConflict,
+            GitOperation::AcceptMerge { .. } => Self::AcceptMerge,
             GitOperation::AddRemote { .. } => Self::AddRemote,
             GitOperation::EditRemote { .. } => Self::EditRemote,
             GitOperation::RemoveRemote { .. } => Self::RemoveRemote,
@@ -194,6 +197,7 @@ impl OperationKind {
             Self::ContinueOperation => "continue-operation",
             Self::SkipCommit => "skip-commit",
             Self::ResolveConflict => "resolve-conflict",
+            Self::AcceptMerge => "accept-merge",
             Self::AddRemote => "add-remote",
             Self::EditRemote => "edit-remote",
             Self::RemoveRemote => "remove-remote",
@@ -246,6 +250,7 @@ impl OperationKind {
             Self::ContinueOperation => "Continuing",
             Self::SkipCommit => "Skipping",
             Self::ResolveConflict => "Resolving the conflict",
+            Self::AcceptMerge => "Accepting the merge",
             Self::AddRemote => "Adding the remote",
             Self::EditRemote => "Changing the remote",
             Self::RemoveRemote => "Removing the remote",
@@ -298,6 +303,7 @@ impl OperationKind {
             Self::ContinueOperation => "Could not continue the operation",
             Self::SkipCommit => "Could not skip the commit",
             Self::ResolveConflict => "Could not resolve the conflict",
+            Self::AcceptMerge => "Could not accept the merge",
             Self::AddRemote => "Could not add the remote",
             Self::EditRemote => "Could not change the remote",
             Self::RemoveRemote => "Could not remove the remote",

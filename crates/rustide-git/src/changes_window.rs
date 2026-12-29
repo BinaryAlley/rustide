@@ -50,6 +50,8 @@ use crate::{
         CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, OPEN_FILE_AS_DEFAULT_ACTION, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC,
     },
     named_places::NamedPlaces,
+    merge_commands::MERGE_FILE,
+    merge_reading::check_can_merge,
     operation_command::STASHES_KEY_CONTEXT,
     repository_state::{FileCounts, RepositoryState},
     stash_details::{STASH_DETAILS_WINDOW, register_stash_details_window},
@@ -1455,17 +1457,21 @@ impl GitChangesWindow {
     }
 
     /// Returns what Enter or a double click does with the changed file at `path` in `section`: it is compared with its unmodified version, or opened when
-    /// the setting says so and when there is no pair to compare: it is new, in conflict (GITCONFLICT-012), or deleted, which opening says.
+    /// the setting says so and when there is no pair to compare: it is new, or deleted, which opening says. One in conflict is merged when both sides have it, and
+    /// opened otherwise (GITCONFLICT-012, MERGEEDITOR-001).
     fn default_action(&self, section: ChangeSection, path: &str, app: &App) -> CommandId {
         let state = self.service.read(app).state();
         let place = state.snapshot().and_then(|snapshot| Some((snapshot, snapshot.named_place(path).ok()??)));
-        let has_both = place.is_some_and(|(snapshot, named)| {
+        let has_both = place.as_ref().is_some_and(|(snapshot, named)| {
             snapshot
                 .files
                 .iter()
-                .filter(|file| file.section == section && file.path == named)
+                .filter(|file| file.section == section && file.path == *named)
                 .all(|file| !matches!(file.kind, ChangeKind::Added | ChangeKind::Deleted | ChangeKind::InConflict(_)))
         });
+        if section == ChangeSection::Unmerged && place.is_some_and(|(snapshot, named)| check_can_merge(snapshot, &named).is_ok()) {
+            return MERGE_FILE;
+        }
         if has_both && !SettingsRegistry::get(app, &OPEN_FILE_AS_DEFAULT_ACTION) { COMPARE_WITH_UNMODIFIED } else { OPEN_CHANGED_FILE }
     }
 

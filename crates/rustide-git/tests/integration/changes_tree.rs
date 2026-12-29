@@ -128,7 +128,7 @@ fn rows_when_there_are_all_kinds_of_changes_should_say_what_happened() {
     ];
     let cases = [
         ("unmerged", "Clash.cs", "C", "conflict [both modified]"),
-        ("unmerged", "Gone.cs", "C", "conflict [deleted by incoming]"),
+        ("unmerged", "Gone.cs", "C", "conflict [deleted in incoming]"),
         ("staged", "New.cs", "R", "renamed from "),
         ("staged", "Twice.cs", "M", "modified"),
         ("changes", "Twice.cs", "M", "modified"),

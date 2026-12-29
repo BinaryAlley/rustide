@@ -9,7 +9,7 @@ use rustide_platform::path_from_bytes;
 use rustide_workspace::AgentChange;
 
 use crate::{
-    GitMessage, IndexPart, OngoingOperationKind, RepositoryPath,
+    AcceptedMerge, GitMessage, IndexPart, OngoingOperationKind, RepositoryPath,
     compared_commits_read::REMOTE_BRANCHES,
     history_types::{LOCAL_BRANCHES, TAGS},
 };
@@ -295,6 +295,11 @@ pub enum GitOperation {
         /// The side whose version is kept.
         side: ConflictSide,
     },
+    /// Writes the result of a merge editor into the file and resolves it (MERGEEDITOR-060).
+    AcceptMerge {
+        /// The file and its merged text.
+        merge: Arc<AcceptedMerge>,
+    },
     /// Adds a remote to the repository (GITREMOTE-060).
     AddRemote {
         /// The remote's name.
@@ -475,6 +480,7 @@ impl GitOperation {
             Self::UndoChanges { restore, delete } => restore.iter().chain(delete).map(path_of).collect(),
             Self::Ignore { .. } => vec![Some(top_folder.join(".gitignore"))],
             Self::DeleteFile { path } | Self::ResolveConflict { path, .. } => vec![path_of(path)],
+            Self::AcceptMerge { merge } => vec![path_of(&merge.path)],
             Self::Stage { .. }
             | Self::Unstage { .. }
             | Self::StagePart { .. }
@@ -532,7 +538,7 @@ impl GitOperation {
     /// when it leaves the work tree alone (MCPOPTIONS-061).
     pub(crate) fn work_tree_change(&self, top_folder: &Path) -> Option<AgentChange> {
         match self {
-            Self::UndoChanges { .. } | Self::Ignore { .. } | Self::DeleteFile { .. } | Self::ResolveConflict { .. } => {
+            Self::UndoChanges { .. } | Self::Ignore { .. } | Self::DeleteFile { .. } | Self::ResolveConflict { .. } | Self::AcceptMerge { .. } => {
                 Some(AgentChange::of_files(self.changed_paths(top_folder)))
             }
             Self::Stage { .. }

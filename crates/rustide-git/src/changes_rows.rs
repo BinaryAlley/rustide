@@ -16,6 +16,7 @@ use rustide_workspace::FileKind;
 use serde_json::{Value, json};
 
 use crate::{
+    merge_commands::MERGE_FILE,
     ChangeKind, ChangeSection, RepositoryPath, RepositorySnapshot,
     changes_commands::{
         COLLAPSE_ALL_CHANGES, COMPARE_WITH_UNMODIFIED, DELETE_CHANGED_FILE, EXPAND_ALL_CHANGES, IGNORE_AND_UNTRACK, IGNORE_EXTENSION, IGNORE_FILE,
@@ -354,14 +355,14 @@ fn folder_menu(section: ChangeSection, on_row: &impl Fn(CommandId) -> MenuItem, 
 
 /// Returns the context menu of a file in conflict (GITCONFLICT-020, GITCONFLICT-022, GITCONFLICT-023).
 fn conflict_menu(path: &str, snapshot: Option<&RepositorySnapshot>) -> Vec<MenuItem> {
-    let later = |id: &'static str, label: &'static str| MenuItem::CommandRow(MenuCommandRow::new(CommandId::new(id)).with_label(label));
-    let compare = |sides: ConflictSides, label: &'static str| {
+    let compare = |sides: ConflictSides, label: String| {
         let row = MenuCommandRow::new(COMPARE_CONFLICT).with_argument("path", path).with_argument("sides", sides.name());
-        MenuItem::CommandRow(row.with_label(label))
+        MenuItem::CommandRow(row.with_own_label(label))
     };
     let ongoing = snapshot.and_then(|snapshot| snapshot.ongoing_operation.as_ref());
-    let keep = MenuCommandRow::new(KEEP_CURRENT).with_argument("path", path).with_label("Keep Current (Local)");
-    let take = MenuCommandRow::new(TAKE_INCOMING).with_argument("path", path).with_label("Take Incoming (Remote)");
+    let (current, incoming) = ongoing.map_or(("Local", "Remote"), |operation| (operation.current.as_str(), operation.incoming.as_str()));
+    let keep = MenuCommandRow::new(KEEP_CURRENT).with_argument("path", path).with_own_label(format!("Keep Current ({current})"));
+    let take = MenuCommandRow::new(TAKE_INCOMING).with_argument("path", path).with_own_label(format!("Take Incoming ({incoming})"));
     let (keep, take) = match ongoing {
         Some(operation) => (
             keep.with_tooltip(format!("Replace the file with the current version, from {}.", operation.current)),
@@ -372,11 +373,11 @@ fn conflict_menu(path: &str, snapshot: Option<&RepositorySnapshot>) -> Vec<MenuI
     vec![
         MenuItem::CommandRow(MenuCommandRow::new(OPEN_CHANGED_FILE).with_argument("path", path)),
         MenuItem::Separator,
-        later("git.merge", "Merge..."),
+        MenuItem::CommandRow(MenuCommandRow::new(MERGE_FILE).with_argument("path", path).with_label("Merge...")),
         MenuItem::Separator,
-        compare(ConflictSides::CurrentAndIncoming, "Compare Current and Incoming"),
-        compare(ConflictSides::Current, "Compare Current (Local)"),
-        compare(ConflictSides::Incoming, "Compare Incoming (Remote)"),
+        compare(ConflictSides::CurrentAndIncoming, "Compare Current and Incoming".to_owned()),
+        compare(ConflictSides::Current, format!("Compare Current ({current})")),
+        compare(ConflictSides::Incoming, format!("Compare Incoming ({incoming})")),
         MenuItem::Separator,
         MenuItem::CommandRow(keep),
         MenuItem::CommandRow(take),

@@ -58,6 +58,7 @@ fn started(changes: &ChangesWindow) -> Option<(&'static str, Vec<String>)> {
         | GitOperation::ContinueOperation { .. }
         | GitOperation::SkipCommit { .. }
         | GitOperation::ResolveConflict { .. }
+            | GitOperation::AcceptMerge { .. }
         | GitOperation::AddRemote { .. }
         | GitOperation::EditRemote { .. }
         | GitOperation::RemoveRemote { .. }

@@ -134,7 +134,7 @@ impl BarMessage {
             | OperationKind::ForcePush
             | OperationKind::CommitAndPush
             | OperationKind::AbortOperation
-            | OperationKind::ResolveConflict
+            | OperationKind::ResolveConflict | OperationKind::AcceptMerge
             | OperationKind::AddRemote
             | OperationKind::EditRemote
             | OperationKind::RemoveRemote
@@ -229,7 +229,7 @@ impl BarMessage {
                 | OperationKind::AbortOperation
                 | OperationKind::ContinueOperation
                 | OperationKind::SkipCommit
-                | OperationKind::ResolveConflict
+                | OperationKind::ResolveConflict | OperationKind::AcceptMerge
                 | OperationKind::AddRemote
                 | OperationKind::EditRemote
                 | OperationKind::RemoveRemote
@@ -347,7 +347,7 @@ fn conflict_text(kind: OperationKind) -> String {
         | OperationKind::AbortOperation
         | OperationKind::ContinueOperation
         | OperationKind::SkipCommit
-        | OperationKind::ResolveConflict
+        | OperationKind::ResolveConflict | OperationKind::AcceptMerge
         | OperationKind::AddRemote
         | OperationKind::EditRemote
         | OperationKind::RemoveRemote
@@ -420,7 +420,7 @@ fn failure_text(kind: OperationKind, reason: &FailureReason, message: &GitMessag
             | OperationKind::AbortOperation
             | OperationKind::ContinueOperation
             | OperationKind::SkipCommit
-            | OperationKind::ResolveConflict
+            | OperationKind::ResolveConflict | OperationKind::AcceptMerge
             | OperationKind::AddRemote
             | OperationKind::EditRemote
             | OperationKind::RemoveRemote

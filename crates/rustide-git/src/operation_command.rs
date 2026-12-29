@@ -7,7 +7,7 @@ use rustide_editor_view::DIFFERENCE_ARGUMENTS;
 use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH as PUSH_PERMISSION};
 
 use crate::{
-    BranchList, BranchReference, COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, ConflictSide, GitOperation, IdentityScope, IndexPart,
+    AcceptedMerge, BranchList, BranchReference, COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, ConflictSide, GitOperation, IdentityScope, IndexPart,
     OngoingOperationKind, RepositoryPath, RepositorySnapshot, ResetMode, Stash, StashApplyMode, StashKind,
     branch_name::name_rules_problem,
     changes_filter::ChangesFilter,
@@ -329,6 +329,8 @@ pub(crate) struct OperationContext<'a> {
     pub(crate) places: &'a NamedPlaces<'a>,
     /// The lines that a command acts on that stages or unstages a difference.
     pub(crate) part: Option<Arc<IndexPart>>,
+    /// The result of the merge editor in the active tab, for the command that accepts it.
+    pub(crate) merge: Option<Arc<AcceptedMerge>>,
 }
 
 /// A command that starts an operation (GITCHANGES-090, GITBASE-096, GITREMOTE-070, GITCONFLICT-050).
@@ -390,6 +392,8 @@ pub(crate) enum OperationCommand {
     KeepCurrent,
     /// Takes the incoming side of a file in conflict (GITCONFLICT-022).
     TakeIncoming,
+    /// Writes the result of the merge editor in the active tab into its file and resolves it (MERGEEDITOR-060).
+    AcceptMerge,
     /// Adds a remote (GITREMOTE-060).
     AddRemote,
     /// Changes a remote (GITREMOTE-060).
@@ -454,7 +458,7 @@ pub(crate) enum OperationCommand {
 
 impl OperationCommand {
     /// Every command.
-    pub(crate) const ALL: [Self; 51] = [
+    pub(crate) const ALL: [Self; 52] = [
         Self::Stage,
         Self::StageAll,
         Self::Unstage,
@@ -492,6 +496,7 @@ impl OperationCommand {
         Self::SkipCommit,
         Self::KeepCurrent,
         Self::TakeIncoming,
+        Self::AcceptMerge,
         Self::AddRemote,
         Self::EditRemote,
         Self::RemoveRemote,
@@ -544,6 +549,7 @@ impl OperationCommand {
             | Self::SkipCommit
             | Self::KeepCurrent
             | Self::TakeIncoming
+            | Self::AcceptMerge
             | Self::AddRemote
             | Self::EditRemote
             | Self::RemoveRemote
@@ -600,6 +606,7 @@ impl OperationCommand {
             Self::SkipCommit => ("git.skip-commit", "Skip", NOTHING, NEEDS_COMMIT),
             Self::KeepCurrent => ("git.keep-current", "Keep Current (Local)", PATH, REPLACES_CONFLICTED_FILE),
             Self::TakeIncoming => ("git.take-incoming", "Take Incoming (Remote)", PATH, REPLACES_CONFLICTED_FILE),
+            Self::AcceptMerge => ("git.accept-merge", "Accept Merge", NOTHING, AgentAccess::Harmless),
             Self::AddRemote => ("git.add-remote", "Add Remote", ADD_REMOTE, USER_MANAGES_REMOTES),
             Self::EditRemote => ("git.edit-remote", "Edit Remote", EDIT_REMOTE, USER_MANAGES_REMOTES),
             Self::RemoveRemote => ("git.remove-remote", "Remove Remote", REMOVE_REMOTE, USER_MANAGES_REMOTES),
@@ -669,6 +676,7 @@ impl OperationCommand {
             Self::ContinueOperation => OperationKind::ContinueOperation,
             Self::SkipCommit => OperationKind::SkipCommit,
             Self::KeepCurrent | Self::TakeIncoming => OperationKind::ResolveConflict,
+            Self::AcceptMerge => OperationKind::AcceptMerge,
             Self::AddRemote => OperationKind::AddRemote,
             Self::EditRemote => OperationKind::EditRemote,
             Self::RemoveRemote => OperationKind::RemoveRemote,
@@ -766,6 +774,7 @@ impl OperationCommand {
             | Self::SkipCommit
             | Self::KeepCurrent
             | Self::TakeIncoming
+            | Self::AcceptMerge
             | Self::AddRemote
             | Self::EditRemote
             | Self::RemoveRemote
@@ -873,7 +882,7 @@ impl OperationCommand {
                 Some(OngoingOperationKind::Merge) => Some(OperationProblem::other("A merge has no commit to skip.")),
                 Some(OngoingOperationKind::Rebase | OngoingOperationKind::CherryPick | OngoingOperationKind::Revert) => None,
             },
-            Self::KeepCurrent | Self::TakeIncoming => (counts.unmerged == 0).then(|| OperationProblem::other("There are no files in conflict.")),
+            Self::KeepCurrent | Self::TakeIncoming | Self::AcceptMerge => (counts.unmerged == 0).then(|| OperationProblem::other("There are no files in conflict.")),
             Self::Stage
             | Self::StageAll
             | Self::Unstage
@@ -1018,6 +1027,7 @@ impl OperationCommand {
             commits_after_merge,
             places,
             part,
+            merge,
         } = context;
         let path = arguments.get("path");
         let filter = (!filter.is_empty()).then(|| ChangesFilter::new(filter));
@@ -1050,6 +1060,7 @@ impl OperationCommand {
             Self::SkipCommit => skip_commit_operation(snapshot),
             Self::KeepCurrent => resolve_conflict_operation(places, path, selected, ConflictSide::Current),
             Self::TakeIncoming => resolve_conflict_operation(places, path, selected, ConflictSide::Incoming),
+            Self::AcceptMerge => named_merge(places, merge).map(|merge| GitOperation::AcceptMerge { merge }),
             Self::AddRemote => add_remote_operation(arguments),
             Self::EditRemote => edit_remote_operation(snapshot, arguments),
             Self::RemoveRemote => remove_remote_operation(snapshot, arguments),
@@ -1150,6 +1161,13 @@ fn named_part(places: &NamedPlaces<'_>, part: Option<Arc<IndexPart>>) -> Result<
     places.check(Some(&part.path))?;
     places.check(Some(&part.committed_path))?;
     Ok(part)
+}
+
+/// Returns `merge` when its file may be named (MERGEEDITOR-071).
+fn named_merge(places: &NamedPlaces<'_>, merge: Option<Arc<AcceptedMerge>>) -> Result<Arc<AcceptedMerge>, String> {
+    let merge = merge.ok_or_else(|| "The active tab is no merge editor.".to_owned())?;
+    places.check(Some(&merge.path))?;
+    Ok(merge)
 }
 
 /// Returns the operation that stages everything in Changes that `filter` matches.

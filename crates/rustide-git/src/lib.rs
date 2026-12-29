@@ -4,6 +4,7 @@
 //! [`RepositoryReader`] and [`OperationRunner`] are where the rest of the crate meets Git. Everything that shows something about the repository takes it from
 //! one [`RepositorySnapshot`], so all parts show the same state (GITBASE-010).
 
+mod accepted_merge;
 mod agent_operations;
 mod agent_paths;
 mod agent_reach;
@@ -100,7 +101,13 @@ mod index_part;
 mod index_part_run;
 mod index_stage;
 mod known_repository;
+mod merge_commands;
+mod merge_editor_tab;
+mod merge_questions;
+mod merge_reading;
 mod merge_result;
+mod merge_run;
+mod merge_state;
 mod named_places;
 mod ongoing_operation;
 mod operation_command;
@@ -152,6 +159,7 @@ mod work_tree_before;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
+pub use accepted_merge::AcceptedMerge;
 pub use annotated_lines::{AnnotatedCommit, AnnotatedLines, AnnotationRequest, PreviousVersion};
 pub use author_image_downloader::AuthorImageDownloader;
 pub use branch::{Branch, BranchCommit, UniqueCommits};

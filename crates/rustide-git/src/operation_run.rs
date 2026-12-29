@@ -220,6 +220,7 @@ impl OperationRun {
             GitOperation::ContinueOperation { operation } => self.continue_operation(*operation).map(|()| None),
             GitOperation::SkipCommit { operation } => self.skip_commit(*operation).map(|()| None),
             GitOperation::ResolveConflict { path, side } => self.resolve_conflict(path, *side).map(|()| None),
+            GitOperation::AcceptMerge { merge } => self.accept_merge(merge).map(|()| None),
             GitOperation::AddRemote { name, fetch_address, push_address } => self.add_remote(name, fetch_address, push_address.as_deref()).map(|()| None),
             GitOperation::EditRemote { remote, name, fetch_address, push_address } => {
                 self.edit_remote(remote, name, fetch_address, push_address.as_deref()).map(|()| None)
@@ -1437,7 +1438,7 @@ impl OperationRun {
     }
 
     /// Returns whether the index has a version of `path` in `stage`, which is 2 for Git's "ours" and 3 for its "theirs".
-    fn has_stage(&self, path: &RepositoryPath, stage: u8) -> Result<bool, OperationOutcome> {
+    pub(crate) fn has_stage(&self, path: &RepositoryPath, stage: u8) -> Result<bool, OperationOutcome> {
         self.ask(&["ls-files", "--unmerged", "-z"], |output| {
             let mut found = false;
             let mut record = Vec::new();
@@ -1530,7 +1531,7 @@ fn checked_argument<'argument>(argument: &'argument str, what: &str) -> Result<&
 }
 
 /// Returns `paths` as Git reads them from its input: each followed by a zero byte, so that a name can hold anything.
-fn zero_separated(paths: &[RepositoryPath]) -> Vec<u8> {
+pub(crate) fn zero_separated(paths: &[RepositoryPath]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(paths.iter().map(|path| path.as_bytes().len().saturating_add(1)).sum());
     for path in paths {
         bytes.extend_from_slice(path.as_bytes());

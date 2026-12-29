@@ -24,7 +24,7 @@ use rustide_workspace::{AgentWriting, OutputEntry, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
-    ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, BranchReference, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitFile, CommitScope,
+    ALLOW_FORCE_PUSH, AcceptedMerge, ASK_BEFORE_USING_UNSAVED_FILES, BranchReference, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitFile, CommitScope,
     DOWNLOAD_AUTHOR_IMAGES, FailureReason, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome, OperationProgress, OperationReport,
     OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, RunningRead, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
     SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind,
@@ -71,6 +71,10 @@ use crate::{
     identity_form::PendingCommit,
     index_comparison::FollowedComparison,
     known_repository::{KnownRepository, is_same_repository, scan_known_repositories},
+    merge_commands::{NO_MERGE_EDITOR, OTHER_REPOSITORY, active_merge_tab, register_merge_commands},
+    merge_editor_tab::MergeQuestion,
+    merge_questions::{ACCEPT_ANSWER, AcceptMergeFacts, accept_merge_question, register_merge_questions},
+    merge_state::register_merge_state,
     named_places::NamedPlaces,
     operation_command::{OperationCommand, OperationContext, OperationProblem, delete_branch_agent_needs, find_stash, is_newest_commit},
     operation_kind::OperationKind,
@@ -242,6 +246,8 @@ pub struct GitService {
     confirmed_marker_stages: BTreeSet<u64>,
     /// The remote and branch that a push-like operation that runs will push to, for the question after a refused push (GITREMOTE-042).
     running_push_target: Option<PushTarget>,
+    /// The merge that the running operation accepts, whose editor waits for the end (MERGEEDITOR-060).
+    running_merge: Option<Arc<AcceptedMerge>>,
     /// The dialog for the repository's remotes (GITREMOTE-060).
     pub(crate) remotes: RemotesState,
     /// The text of the message box, for each repository.
@@ -467,6 +473,8 @@ enum ConfirmationFacts {
     DeleteRemoteBranch(DeleteRemoteBranchFacts),
     /// The files in conflict that still hold conflict markers and are staged anyway (GITCONFLICT-021).
     StageMarkers(StageMarkersFacts),
+    /// The file whose merge is accepted with open conflicts (MERGEEDITOR-061).
+    AcceptMerge(AcceptMergeFacts),
 }
 
 impl ConfirmationFacts {
@@ -493,6 +501,7 @@ impl ConfirmationFacts {
                 | (Self::RemoveRemote(_), Self::RemoveRemote(_))
                 | (Self::DeleteRemoteBranch(_), Self::DeleteRemoteBranch(_))
                 | (Self::StageMarkers(_), Self::StageMarkers(_))
+                | (Self::AcceptMerge(_), Self::AcceptMerge(_))
         )
     }
 
@@ -518,6 +527,7 @@ impl ConfirmationFacts {
             Self::RemoveRemote(_) => REMOVE_REMOTE_ANSWER,
             Self::DeleteRemoteBranch(_) => DELETE_REMOTE_BRANCH_ANSWER,
             Self::StageMarkers(_) => STAGE_ANYWAY_ANSWER,
+            Self::AcceptMerge(_) => ACCEPT_ANSWER,
         }
     }
 }
@@ -824,6 +834,7 @@ impl GitService {
             followed_comparisons: Vec::new(),
             confirmed_marker_stages: BTreeSet::new(),
             running_push_target: None,
+            running_merge: None,
             remotes: RemotesState::default(),
             messages: CommitMessages::new(message_folder, context.background_executor()),
             selected_rows: SelectedRows::default(),
@@ -905,11 +916,15 @@ impl GitService {
         register_annotate(app, service)?;
         register_compare_with_previous(app, service)?;
         register_compare_conflict(app, service)?;
+        register_merge_commands(app, service)?;
         register_undo_difference(app, service)?;
         register_peek_difference(app, service)?;
         register_compared_commits(app, service)?;
         register_commit_files(app)?;
         register_tabs_that_return(app, service);
+        if let Err(reason) = register_merge_state(app) {
+            tracing::error!(%reason, "the state of the merge editor could not be registered");
+        }
         if let Err(reason) = register_compared_commits_state(app) {
             tracing::error!(reason, "the state of compared commits could not be registered");
         }
@@ -1352,6 +1367,7 @@ impl GitService {
         AgentPermissions::register(app, COMMIT_ENTRY)?;
         register_saving_questions(app)?;
         register_change_questions(app)?;
+        register_merge_questions(app)?;
         register_history_questions(app)?;
         register_stash_questions(app)?;
         register_server_questions(app)?;
@@ -1410,6 +1426,7 @@ impl GitService {
         CommandDispatcher::register_maybe_starting(app, command.command(), start)?;
         set_check(app, command.command().id, service, move |this, check_app| {
             this.check_difference_command(command, check_app)?;
+            this.check_merge_command(command, check_app)?;
             this.check_can_run(command, check_app)
         });
         Self::set_operation_agent_needs(service, app, command);
@@ -1456,6 +1473,7 @@ impl GitService {
             | OperationCommand::CommitStaged
             | OperationCommand::SetIdentity
             | OperationCommand::UndoChanges
+            | OperationCommand::AcceptMerge
             | OperationCommand::DeleteChangedFile
             | OperationCommand::StageRename
             | OperationCommand::Fetch
@@ -2252,10 +2270,12 @@ impl GitService {
             arguments = arguments.with("oldPath", pending.old.to_string_lossy().into_owned()).with("path", pending.new.to_string_lossy().into_owned());
         }
         let part = self.chosen_part(command, &arguments, context)?;
+        let merge = self.chosen_merge(command, context)?;
         let wanted = WantedOperation {
             command,
             arguments,
             part,
+            merge,
             folder: self.folder.clone(),
             top_folder: self.state.usable_snapshot()?.top_folder.clone(),
             origin: CommandDispatcher::origin(context),
@@ -2264,6 +2284,52 @@ impl GitService {
         };
         self.check_repository_of_tab(&wanted.arguments, context)?;
         self.start_or_ask(wanted, None, context)
+    }
+
+    /// Returns the result of the merge editor in the active tab when `command` accepts it (MERGEEDITOR-060).
+    fn chosen_merge(&self, command: OperationCommand, context: &mut Context<'_, Self>) -> Result<Option<Arc<AcceptedMerge>>, String> {
+        if command != OperationCommand::AcceptMerge {
+            return Ok(None);
+        }
+        let tab = active_merge_tab(context).ok_or_else(|| NO_MERGE_EDITOR.to_owned())?;
+        tab.update(context, |merging, tab_context| merging.begin_accept(MergeQuestion::Asks, tab_context)).map(Some)
+    }
+
+    /// Accepts `merge` for `origin`, whose editor has made it ready: saving or closing the tab does what the command does (MERGEEDITOR-062, MERGEEDITOR-064).
+    ///
+    /// # Errors
+    ///
+    /// Returns why it cannot be accepted now.
+    pub(crate) fn accept_merge(&mut self, merge: Arc<AcceptedMerge>, origin: CommandOrigin, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_can_run(OperationCommand::AcceptMerge, context)?;
+        let top_folder = self.state.usable_snapshot()?.top_folder.clone();
+        if top_folder != merge.top_folder {
+            return Err(OTHER_REPOSITORY.to_owned());
+        }
+        let wanted = WantedOperation {
+            command: OperationCommand::AcceptMerge,
+            arguments: CommandArguments::default(),
+            part: None,
+            merge: Some(merge),
+            folder: self.folder.clone(),
+            top_folder,
+            origin,
+            message: None,
+            from_dialog: false,
+        };
+        self.start_or_ask(wanted, None, context).map(|_| ())
+    }
+
+    /// Returns why the merge in the active tab cannot be accepted now, when `command` accepts it.
+    fn check_merge_command(&self, command: OperationCommand, app: &App) -> Result<(), String> {
+        if command != OperationCommand::AcceptMerge {
+            return Ok(());
+        }
+        let tab = active_merge_tab(app).ok_or_else(|| NO_MERGE_EDITOR.to_owned())?;
+        let merging = tab.read(app);
+        merging.check_acceptable()?;
+        let is_shown = self.state.snapshot().is_some_and(|snapshot| snapshot.top_folder == merging.top_folder());
+        if is_shown { Ok(()) } else { Err(OTHER_REPOSITORY.to_owned()) }
     }
 
     /// Starts what `wanted` says and returns its number, unless documents it reads have unsaved changes: then it asks first whether to save them, and returns
@@ -2641,7 +2707,9 @@ impl GitService {
                 Some(ConfirmationFacts::DeleteRemoteBranch(DeleteRemoteBranchFacts::new(snapshot, remote, branch)))
             }
             GitOperation::Stage { paths } => StageMarkersFacts::of(snapshot, paths).map(ConfirmationFacts::StageMarkers),
+            GitOperation::AcceptMerge { merge } if merge.asks && merge.open_conflicts > 0 => Some(ConfirmationFacts::AcceptMerge(AcceptMergeFacts::of(merge))),
             GitOperation::ResolveConflict { .. }
+            | GitOperation::AcceptMerge { .. }
             | GitOperation::Unstage { .. }
             | GitOperation::StagePart { .. }
             | GitOperation::UnstagePart { .. }
@@ -2722,6 +2790,7 @@ impl GitService {
             ConfirmationFacts::RemoveRemote(facts) => remove_remote_question(facts, origin),
             ConfirmationFacts::DeleteRemoteBranch(facts) => delete_remote_branch_question(facts, origin),
             ConfirmationFacts::StageMarkers(facts) => stage_markers_question(facts, origin),
+            ConfirmationFacts::AcceptMerge(facts) => accept_merge_question(facts, origin),
         }
     }
 
@@ -2926,6 +2995,7 @@ impl GitService {
                 commits_after_merge: SettingsRegistry::get(context, &COMMIT_CHANGES_AFTER_MERGE),
                 places: &places,
                 part: wanted.part.clone(),
+                merge: wanted.merge.clone(),
             },
         )?;
         self.check_branch_argument(wanted.command, snapshot, &wanted.arguments)?;
@@ -3045,6 +3115,7 @@ impl GitService {
             | OperationCommand::SkipCommit
             | OperationCommand::KeepCurrent
             | OperationCommand::TakeIncoming
+            | OperationCommand::AcceptMerge
             | OperationCommand::AddRemote
             | OperationCommand::EditRemote
             | OperationCommand::RemoveRemote
@@ -3327,6 +3398,7 @@ impl GitService {
                 | GitOperation::DeleteTag { .. }
                 | GitOperation::PushTag { .. }
                 | GitOperation::UnsetUpstream { .. }
+                | GitOperation::AcceptMerge { .. }
                 | GitOperation::AmendMessage { .. } => false,
                 GitOperation::UndoChanges { restore, delete } => restore.iter().chain(delete).any(|changed| changed.is_same_ignoring_case(&path)),
                 GitOperation::Ignore { .. } => path.is_same_ignoring_case(&gitignore),
@@ -3484,6 +3556,7 @@ impl GitService {
         let top_folder = turn.top_folder.as_path();
         let commit = pending_commit_of(&operation);
         self.running_push_target = push_target_of(&operation);
+        self.running_merge = if let GitOperation::AcceptMerge { merge } = &operation { Some(Arc::clone(merge)) } else { None };
         self.pending_drop = None;
         self.pending_switch = None;
         if let GitOperation::DropStash { stash } = &operation
@@ -3600,6 +3673,9 @@ impl GitService {
             .and_then(|kind| BarMessage::for_outcome(kind, outcome.as_ref(), false))
             .filter(BarMessage::is_warning)
             .map(|message| message.text().to_owned());
+        if let Some(merge) = self.running_merge.take() {
+            merge.tell_end(if is_done { Ok(()) } else { Err(failure_text.clone().unwrap_or_else(|| "The merge was not accepted.".to_owned())) });
+        }
         let changes_working_folder = self.operations.running().is_some_and(|running| running.is_followed_by_documents);
         let is_changes_in_the_way = matches!(&outcome, Some(OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay { .. }, .. }));
         if kind == Some(OperationKind::DropStash) {
@@ -3734,6 +3810,7 @@ impl GitService {
         };
         let wanted = WantedOperation {
             part: None,
+            merge: None,
             command,
             arguments,
             folder: info.folder.clone(),
@@ -4398,6 +4475,7 @@ fn success_message_of(operation: &GitOperation, snapshot: &RepositorySnapshot) -
         | GitOperation::ContinueOperation { .. }
         | GitOperation::SkipCommit { .. }
         | GitOperation::ResolveConflict { .. }
+        | GitOperation::AcceptMerge { .. }
         | GitOperation::AddRemote { .. }
         | GitOperation::EditRemote { .. }
         | GitOperation::RemoveRemote { .. }
@@ -4499,6 +4577,7 @@ fn pending_commit_of(operation: &GitOperation) -> Option<PendingCommit> {
         | GitOperation::ContinueOperation { .. }
         | GitOperation::SkipCommit { .. }
         | GitOperation::ResolveConflict { .. }
+        | GitOperation::AcceptMerge { .. }
         | GitOperation::AddRemote { .. }
         | GitOperation::EditRemote { .. }
         | GitOperation::RemoveRemote { .. }
@@ -4560,6 +4639,7 @@ fn push_target_of(operation: &GitOperation) -> Option<PushTarget> {
         | GitOperation::ContinueOperation { .. }
         | GitOperation::SkipCommit { .. }
         | GitOperation::ResolveConflict { .. }
+        | GitOperation::AcceptMerge { .. }
         | GitOperation::AddRemote { .. }
         | GitOperation::EditRemote { .. }
         | GitOperation::RemoveRemote { .. }
