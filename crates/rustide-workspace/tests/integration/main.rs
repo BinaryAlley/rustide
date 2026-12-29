@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-workspace`.
 
+mod allocation_recording;
 mod breakpoint_settings;
 mod debug_session;
 mod debug_session_limits;

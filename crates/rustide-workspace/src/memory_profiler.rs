@@ -48,6 +48,8 @@ pub(crate) struct ProfilerCore {
     pub(crate) storage: SnapshotStorage,
     /// Whether the objects of the next snapshots are followed through the collections (MEMPROF-044).
     follows_objects: AtomicBool,
+    /// Whether the allocations of the next sessions are recorded from their beginning on (MEMPROF-097).
+    records_allocations: AtomicBool,
     /// The folder for temporary files.
     temporary_folder: PathBuf,
     /// The thread that deletes what a crash has left, until somebody has waited for it.
@@ -75,7 +77,8 @@ impl MemoryProfiler {
         let cleaning = thread::Builder::new().name("snapshot leftovers".to_owned()).spawn(move || delete_leftovers(&folder));
         let cleaning = cleaning.inspect_err(|error| tracing::warn!(%error, "leftovers of heap snapshots stay")).ok();
         let (storage, follows_objects, cleaning) = (SnapshotStorage::default(), AtomicBool::new(false), Mutex::new(cleaning));
-        Self { core: Arc::new(ProfilerCore { tools, budget, storage, follows_objects, temporary_folder, cleaning }) }
+        let records_allocations = AtomicBool::new(false);
+        Self { core: Arc::new(ProfilerCore { tools, budget, storage, follows_objects, records_allocations, temporary_folder, cleaning }) }
     }
 
     /// Starts to list the running .NET programs of the user. This Rustide is not among them, and neither are the processes for whose numbers `is_left_out`
@@ -87,7 +90,13 @@ impl MemoryProfiler {
     /// Begins a session for `program`. Whoever controls the program pauses `clock` when the program pauses; one that nobody debugs has a clock that always
     /// goes.
     pub fn begin_session(&self, program: ProfiledProgram, clock: &SessionClock) -> MemorySession {
-        MemorySession::new(Arc::clone(&self.core), program, clock.clone())
+        let mut session = MemorySession::new(Arc::clone(&self.core), program, clock.clone());
+        if self.core.records_allocations.load(Ordering::Relaxed)
+            && let Err(error) = session.record_allocations()
+        {
+            tracing::warn!(%error, "the allocations are not recorded");
+        }
+        session
     }
 
     /// Tells where snapshots are kept when the user chose no other folder. Without this and without a choice none is kept.
@@ -132,6 +141,12 @@ impl MemoryProfiler {
     /// costs the program time at each collection.
     pub fn set_follows_objects(&self, follows_objects: bool) {
         self.core.follows_objects.store(follows_objects, Ordering::Relaxed);
+    }
+
+    /// Records the allocations of every session that begins from now on, or no longer (MEMPROF-097). It is off at first. That costs the program time at some
+    /// of its allocations.
+    pub fn set_records_allocations(&self, records_allocations: bool) {
+        self.core.records_allocations.store(records_allocations, Ordering::Relaxed);
     }
 
     /// Deletes the kept snapshots that the limits do not allow. This belongs on a background thread.

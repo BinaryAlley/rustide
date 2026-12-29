@@ -3,6 +3,7 @@
 
 mod added_project;
 mod agent_notes;
+mod allocation_recorder;
 mod arrived_links;
 mod arrived_objects;
 mod background_drop;
@@ -124,6 +125,7 @@ mod named_file;
 mod navigation_history;
 mod navigation_place;
 mod new_item;
+mod new_object_bytes;
 mod node_id;
 mod node_key;
 mod node_kind;
@@ -256,6 +258,7 @@ mod xml_elements;
 pub mod fixtures;
 
 pub use added_project::AddedProject;
+pub use allocation_recorder::{AllocationStatus, AllocationStretch, RecordedAllocations, RecordedShare};
 pub use breakpoint::Breakpoint;
 pub use breakpoint_binding::BreakpointBinding;
 pub use breakpoint_expression::{BreakpointExpression, ExpressionKind};
@@ -353,6 +356,7 @@ pub use name_renames::{ConfigurationRenames, NameRenames};
 pub use navigation_history::NavigationHistory;
 pub use navigation_place::NavigationPlace;
 pub use new_item::{NewItem, check_item_name, item_name_of};
+pub use new_object_bytes::NewObjectBytes;
 pub use node_id::NodeId;
 pub use node_key::NodeKey;
 pub use node_kind::{DependencyGroupKind, NodeKind};

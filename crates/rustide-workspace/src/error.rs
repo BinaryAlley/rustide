@@ -329,6 +329,30 @@ pub enum MemorySessionError {
     /// The program is asked to do something already.
     #[error("the program is still collecting its garbage")]
     Collecting,
+    /// The allocations are being recorded already (MEMPROF-097).
+    #[error("the allocations of the program are being recorded already")]
+    Recording,
+    /// Nobody records the allocations.
+    #[error("the allocations of the program are not being recorded")]
+    NotRecording,
+    /// There is no room for more allocations.
+    #[error("the record of the allocations is full: {limit}")]
+    RecordFull {
+        /// The limit that was reached.
+        limit: rustide_heap_snapshot::AllocationLimit,
+    },
+    /// The snapshot comes from a file, so its time is none of the session.
+    #[error("the snapshot comes from a file, so nobody has recorded what was allocated before it")]
+    NotOfSession,
+    /// The present comparison is not a finished one of the two snapshots.
+    #[error("the two snapshots have to be compared before it is known what was collected between them")]
+    NotCompared,
+    /// Nobody knows which objects came between the two snapshots (MEMPROF-043).
+    #[error("it is not known what was collected: {error}")]
+    Unfollowed {
+        /// Why not.
+        error: UnfollowedError,
+    },
     /// The session has no such snapshot.
     #[error("there is no such snapshot")]
     UnknownSnapshot,

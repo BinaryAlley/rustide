@@ -9,8 +9,8 @@ use std::{
 use rustide_heap_snapshot::{MAXIMUM_OBJECT_COUNT, MAXIMUM_REFERENCE_COUNT};
 use rustide_platform::{ProcessMeter, RuntimeProgram, end_process, free_memory, free_space, runtime_programs};
 use rustide_process_diagnostics::{
-    HeapSnapshotCapture, HeapSnapshotError, HeapSnapshotEvents, ProcessDiagnostics, ProcessDiagnosticsError, ProcessDiagnosticsEvents, SessionClock,
-    SurvivalEvent, SurvivalWatch, collect_garbage, entry_assembly_file, write_heap_dump,
+    AllocationEvent, AllocationWatch, HeapSnapshotCapture, HeapSnapshotError, HeapSnapshotEvents, ProcessDiagnostics, ProcessDiagnosticsError,
+    ProcessDiagnosticsEvents, SessionClock, SurvivalEvent, SurvivalWatch, collect_garbage, entry_assembly_file, write_heap_dump,
 };
 
 use crate::{HostConnection, HostLaunchOptions, ProfiledProgram, WorkspaceError};
@@ -27,10 +27,15 @@ const DUMP_SILENCE_LIMIT: Duration = Duration::from_secs(60);
 
 /// Where a watch tells what survives the collections of a program. It is called on another thread.
 pub(crate) type TellSurvival = Box<dyn Fn(SurvivalEvent) + Send + Sync>;
-/// What listens to the collections of a program until it is dropped.
+/// Where a watch tells what a program allocates. It is called on other threads, and returns whether samples have calls whose methods are not known.
+pub(crate) type TellAllocations = Box<dyn Fn(AllocationEvent) -> bool + Send + Sync>;
+/// What listens to a program until it is dropped.
 pub(crate) type RunningWatch = Box<dyn fmt::Debug + Send>;
 /// Starts to listen to what survives the collections of the process with a number, by a clock.
 type StartSurvivalWatch = Box<dyn Fn(u32, &SessionClock, TellSurvival) -> RunningWatch + Send + Sync>;
+
+/// Starts to listen to what the process with a number allocates, by a clock.
+type StartAllocationWatch = Box<dyn Fn(u32, &SessionClock, TellAllocations) -> RunningWatch + Send + Sync>;
 
 /// How long the runtime has to tell the collection of a snapshot after that was taken (MEMPROF-124).
 const SURVIVAL_LIMIT: Duration = Duration::from_secs(30);
@@ -45,7 +50,7 @@ type EndProgram = Box<dyn Fn(u32, &dyn Fn() -> bool) -> io::Result<()> + Send + 
 pub(crate) type FreeSpace = dyn Fn(&Path) -> io::Result<u64> + Send + Sync;
 
 /// What the Memory Profiler asks the operating system and the runtimes of other programs, and how much it may keep. All of these calls but
-/// [`Self::start_measuring`] and [`Self::start_survival_watch`] block.
+/// [`Self::start_measuring`], [`Self::start_survival_watch`] and [`Self::start_allocation_watch`] block.
 pub(crate) struct MemoryTools {
     /// Starts to take a heap snapshot.
     pub(crate) start_capture: StartCapture,
@@ -57,6 +62,8 @@ pub(crate) struct MemoryTools {
     pub(crate) end_program: EndProgram,
     /// Starts to listen to what survives collections (MEMPROF-044).
     pub(crate) start_survival_watch: StartSurvivalWatch,
+    /// Starts to listen to what is allocated (MEMPROF-097).
+    pub(crate) start_allocation_watch: StartAllocationWatch,
     /// How long the runtime has to tell the collection of a snapshot after that was taken.
     pub(crate) survival_limit: Duration,
     /// Has a program write a dump with its heap (MEMPROF-106).
@@ -119,6 +126,7 @@ impl Default for MemoryTools {
             collect_garbage: Box::new(collect_garbage),
             end_program: Box::new(end_process),
             start_survival_watch: Box::new(|process_id, clock, tell| Box::new(SurvivalWatch::start(process_id, clock, tell))),
+            start_allocation_watch: Box::new(|process_id, clock, tell| Box::new(AllocationWatch::start(process_id, clock, tell))),
             survival_limit: SURVIVAL_LIMIT,
             write_dump: Box::new(write_heap_dump),
             spawn_dump_reader: Box::new(|| HostLaunchOptions::from_environment().for_dumps().spawn()),

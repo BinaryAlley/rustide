@@ -26,9 +26,9 @@ const ARRAY: u64 = 0x12;
 const HEAP: [(HeapPart, u64, u64); 2] = [(HeapPart::Generation0, 0x1000, 0x2000), (HeapPart::Large, 0x10_0000, 0x1_0000)];
 
 /// The objects of the first snapshot, each with its address, type and size.
-const FIRST: [(u64, u64, u64); 3] = [(0x2000, LIST, 32), (0x2020, ACTION, 24), (0x10_0000, ARRAY, 1_000)];
+pub(crate) const FIRST: [(u64, u64, u64); 3] = [(0x2000, LIST, 32), (0x2020, ACTION, 24), (0x10_0000, ARRAY, 1_000)];
 /// The objects of the second one: the list has moved, there is another delegate, and the array is where it was.
-const SECOND: [(u64, u64, u64); 3] = [(0x1000, LIST, 32), (0x1020, ACTION, 24), (0x10_0000, ARRAY, 1_000)];
+pub(crate) const SECOND: [(u64, u64, u64); 3] = [(0x1000, LIST, 32), (0x1020, ACTION, 24), (0x10_0000, ARRAY, 1_000)];
 
 /// Returns what a runtime tells for a snapshot with the collection `number` that finds `objects`.
 fn snapshot_steps(number: u32, objects: &[(u64, u64, u64)]) -> Vec<FakeHeapStep> {
@@ -59,18 +59,18 @@ fn collected(number: u32, survivors: &[(u64, u64, u64)]) -> SurvivalEvent {
 }
 
 /// The collections up to that of the first snapshot.
-fn before_first() -> Vec<SurvivalEvent> {
+pub(crate) fn before_first() -> Vec<SurvivalEvent> {
     vec![collected(6, &[]), collected(7, &[(0x2000, 0x2000, 56), (0x10_0000, 0x10_0000, 1_000)])]
 }
 
 /// The collections from the first snapshot to the second one.
-fn before_second() -> Vec<SurvivalEvent> {
+pub(crate) fn before_second() -> Vec<SurvivalEvent> {
     let large = (0x10_0000, 0x10_0000, 1_000);
     vec![collected(8, &[(0x2000, 0x1800, 32), large]), collected(9, &[(0x1800, 0x1000, 32), (0x2800, 0x1020, 24), large])]
 }
 
 /// Starts a session on `computer` that follows objects if `follows_objects` holds.
-fn begin(computer: &FakeMemoryProfiler, follows_objects: bool) -> (MemoryProfiler, MemorySession) {
+pub(crate) fn begin(computer: &FakeMemoryProfiler, follows_objects: bool) -> (MemoryProfiler, MemorySession) {
     let program = computer.add_program(PROCESS_ID, "Shop", FakeHeapRuntime::telling(&[]));
     let profiler = computer.start();
     profiler.set_follows_objects(follows_objects);
@@ -79,7 +79,7 @@ fn begin(computer: &FakeMemoryProfiler, follows_objects: bool) -> (MemoryProfile
 }
 
 /// Takes a snapshot with the collection `number` that finds `objects`, while the runtime tells `events` of its collections.
-fn take_with(
+pub(crate) fn take_with(
     computer: &FakeMemoryProfiler,
     (profiler, session): (&MemoryProfiler, &mut MemorySession),
     (number, objects): (u32, &[(u64, u64, u64)]),

@@ -11,7 +11,7 @@ use std::{
 use parking_lot::{Condvar, Mutex};
 use rustide_platform::RuntimeProgram;
 use rustide_process_diagnostics::{
-    HeapSnapshotError, ProcessDiagnosticsError, SurvivalEvent,
+    AllocationEvent, HeapSnapshotError, ProcessDiagnosticsError, SurvivalEvent,
     fixtures::{FakeHeapRuntime, FakeMeasuredProcess},
 };
 use tempfile::TempDir;
@@ -19,7 +19,7 @@ use tempfile::TempDir;
 use crate::{
     MemoryComparisonState, MemoryProfiler, MemorySession, MemorySnapshotState, ProfiledProgram, WorkspaceError,
     fixtures::FakeDump,
-    memory_tools::{MemoryTools, ProcessMemory, TellSurvival},
+    memory_tools::{MemoryTools, ProcessMemory, TellAllocations, TellSurvival},
 };
 
 /// How many bytes each process has, unless a test says otherwise.
@@ -52,6 +52,25 @@ struct SurvivalListener(TellSurvival);
 impl fmt::Debug for SurvivalListener {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("SurvivalListener")
+    }
+}
+
+/// Where a watch of the allocations tells them.
+struct AllocationListener(TellAllocations);
+
+impl fmt::Debug for AllocationListener {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AllocationListener")
+    }
+}
+
+/// A watch of the allocations. Nobody listens any more when it is dropped.
+#[derive(Debug)]
+struct FakeAllocationWatch(Arc<FakeComputer>);
+
+impl Drop for FakeAllocationWatch {
+    fn drop(&mut self) {
+        self.0.content.lock().allocation_listener = None;
     }
 }
 
@@ -92,6 +111,8 @@ struct ComputerContent {
     survival_listener: Option<SurvivalListener>,
     /// How often somebody has begun to listen to the survivors.
     survival_watch_count: usize,
+    /// Where the present watch of the allocations tells them, if there is one.
+    allocation_listener: Option<AllocationListener>,
     /// How long the runtime has to tell the collection of a snapshot, unless it has as long as a real one.
     survival_limit: Option<Duration>,
     /// How many objects and references all snapshots have at most.
@@ -219,6 +240,18 @@ impl FakeMemoryProfiler {
         self.computer.content.lock().survival_watch_count
     }
 
+    /// Lets the runtime tell `events` about its allocations now, and returns for each whether somebody wants to know the methods of calls after it. Returns
+    /// nothing when nobody listens.
+    pub fn tell_allocations(&self, events: Vec<AllocationEvent>) -> Vec<bool> {
+        let content = self.computer.content.lock();
+        content.allocation_listener.as_ref().map_or_default(|listener| events.into_iter().map(|event| (listener.0)(event)).collect())
+    }
+
+    /// Returns whether somebody listens to what is allocated.
+    pub fn is_watching_allocations(&self) -> bool {
+        self.computer.content.lock().allocation_listener.is_some()
+    }
+
     /// Gives the runtime only `limit` to tell the collection of a snapshot, in a profiler that is started after this.
     pub fn set_survival_limit(&self, limit: Duration) {
         self.computer.content.lock().survival_limit = Some(limit);
@@ -233,7 +266,7 @@ impl FakeMemoryProfiler {
     pub fn start(&self) -> MemoryProfiler {
         let of = || Arc::clone(&self.computer);
         let (runtimes, programs, files, processes, memory) = (of(), of(), of(), of(), of());
-        let (dumps, hosts) = (of(), of());
+        let (dumps, hosts, allocating) = (of(), of(), of());
         let (measured, collecting, ending, listeners, drive) = (of(), of(), of(), of(), of());
         let standard = MemoryTools::default();
         let mut tools = MemoryTools {
@@ -247,6 +280,12 @@ impl FakeMemoryProfiler {
                 let listener = content.survival_listener.insert(SurvivalListener(tell));
                 (listener.0)(SurvivalEvent::Listening);
                 Box::new(())
+            }),
+            start_allocation_watch: Box::new(move |_, _, tell| {
+                let mut content = allocating.content.lock();
+                let listener = content.allocation_listener.insert(AllocationListener(tell));
+                (listener.0)(AllocationEvent::Listening);
+                Box::new(FakeAllocationWatch(Arc::clone(&allocating)))
             }),
             start_measuring: Box::new(move |process_id, clock| measured.measured(process_id).start_for_memory(clock)),
             collect_garbage: Box::new(move |process_id| collecting.collect_garbage(process_id)),
