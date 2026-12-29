@@ -12,8 +12,9 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{
-    CancelRequestNotification, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest,
-    MessageFromHost, MessageToHost, OpenWorkspaceRequest, ReferencesTakenNotification, RequestId, SourceFilesAddedNotification, SourceFilesChangedNotification,
+    CancelRequestNotification, DeclarationsFoundNotification, DeclarationsTakenNotification, DocumentChange, DocumentChangedNotification,
+    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, MessageFromHost, MessageToHost, OpenWorkspaceRequest,
+    ReferencesFoundNotification, ReferencesTakenNotification, RequestId, SourceFilesAddedNotification, SourceFilesChangedNotification,
     WorkspaceClosedNotification,
 };
 use rustide_platform::ProcessTree;
@@ -297,6 +298,13 @@ impl LanguageHostClient {
         self.send(Outgoing::OnlyWhenRunning(MessageToHost::ReferencesTakenNotification(notification)));
     }
 
+    /// Tells the host that one more batch of the declarations that the request `request_id` asks for was taken, so that it goes on (GOTOALL-022). Without a
+    /// running host nothing is sent.
+    pub fn take_declarations(&self, request_id: RequestId) {
+        let notification = DeclarationsTakenNotification { request_id, batch_count: NonZeroU32::MIN };
+        self.send(Outgoing::OnlyWhenRunning(MessageToHost::DeclarationsTakenNotification(notification)));
+    }
+
     /// Sends the request `make` builds with a new identifier, and returns what `wait` makes to wait for the answer with, from the identifier and what cancels
     /// the request.
     fn send_request<Pending>(
@@ -491,8 +499,10 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
         {
             tracing::debug!("nobody listens to the language host's events");
         }
-        if let MessageFromHost::ReferencesFoundNotification(notification) = &message {
-            let request_id = notification.request_id;
+        if let MessageFromHost::ReferencesFoundNotification(ReferencesFoundNotification { request_id, .. })
+        | MessageFromHost::DeclarationsFoundNotification(DeclarationsFoundNotification { request_id, .. }) = &message
+        {
+            let request_id = *request_id;
             tell_before_response(state, request_id, message);
             continue;
         }
@@ -526,6 +536,7 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         MessageFromHost::InheritanceMarginResponse(response) => Some(response.request_id),
         MessageFromHost::SymbolLocationResponse(response) => Some(response.request_id),
         MessageFromHost::FindReferencesResponse(response) => Some(response.request_id),
+        MessageFromHost::ListDeclarationsResponse(response) => Some(response.request_id),
         MessageFromHost::UnnecessaryCodeResponse(response) => Some(response.request_id),
         MessageFromHost::DiagnosticsResponse(response) => Some(response.request_id),
         MessageFromHost::QuickActionsResponse(response) => Some(response.request_id),
@@ -551,7 +562,8 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         | MessageFromHost::TestResultsNotification(_)
         | MessageFromHost::TestOutputNotification(_)
         | MessageFromHost::ProjectCreationPlannedNotification(_)
-        | MessageFromHost::ReferencesFoundNotification(_) => None,
+        | MessageFromHost::ReferencesFoundNotification(_)
+        | MessageFromHost::DeclarationsFoundNotification(_) => None,
     }
 }
 
@@ -614,6 +626,8 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
         | MessageToHost::CountReferencesRequest(_)
         | MessageToHost::FindReferencesRequest(_)
         | MessageToHost::ReferencesTakenNotification(_)
+        | MessageToHost::ListDeclarationsRequest(_)
+        | MessageToHost::DeclarationsTakenNotification(_)
         | MessageToHost::HighlightSymbolRequest(_)
         | MessageToHost::DescribeSymbolRequest(_)
         | MessageToHost::InheritanceMarginRequest(_)
@@ -654,6 +668,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::InheritanceMarginRequest(request) => request.request_id,
         MessageToHost::SymbolLocationRequest(request) => request.request_id,
         MessageToHost::FindReferencesRequest(request) => request.request_id,
+        MessageToHost::ListDeclarationsRequest(request) => request.request_id,
         MessageToHost::UnnecessaryCodeRequest(request) => request.request_id,
         MessageToHost::DiagnosticsRequest(request) => request.request_id,
         MessageToHost::QuickActionsRequest(request) => request.request_id,
@@ -675,6 +690,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         | MessageToHost::SourceFilesAddedNotification(_)
         | MessageToHost::SourceFilesChangedNotification(_)
         | MessageToHost::ReferencesTakenNotification(_)
+        | MessageToHost::DeclarationsTakenNotification(_)
         | MessageToHost::BuildOutputTakenNotification(_) => return,
     };
     let sender = state.lock().pending.remove(&request_id);
