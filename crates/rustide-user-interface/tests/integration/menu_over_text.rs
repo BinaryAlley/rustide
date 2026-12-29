@@ -90,6 +90,38 @@ fn simulate_keystrokes_when_the_menu_is_over_a_text_should_go_round_and_through_
     }
 }
 
+/// Covers MENUBAR-060 and MENUBAR-062: in a menu with a title the access key of a row chooses it, and any other character does nothing. The title stands above
+/// the menu, which is as wide as such a menu is at least.
+#[test]
+fn with_title_when_a_character_is_typed_should_only_choose_a_row() {
+    for (keys, expected) in [("2", vec!["2: last"]), ("x 3 enter", vec!["1: first"]), ("up enter", vec!["2: last"])] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let happened = Happened::default();
+        context.update(|app| register(&happened, app));
+        let numbered = [('1', "1: first"), ('2', "2: last")].map(|(key, label)| {
+            MenuItem::CommandRow(MenuCommandRow::new(CHOOSE).with_own_label(label.to_owned()).with_argument("row", label).with_access_key(key))
+        });
+        let typed = Rc::clone(&happened);
+        let (_, window) = context.add_window_view(move |window, popup_context| {
+            let type_text = move |text: &str, _: &mut gpui::Window, _: &mut App| typed.borrow_mut().push(format!("typed {text}"));
+            let popup = MenuPopup::new(numbered.to_vec(), point(px(10.0), px(120.0)), window, popup_context);
+            popup.over_text(px(100.0), type_text, popup_context).with_title("Numbers")
+        });
+        window.run_until_parked();
+        let (title, menu) = (window.debug_bounds("menu-title"), window.debug_bounds("menu-0"));
+
+        // Act
+        window.simulate_keystrokes(keys);
+        window.run_until_parked();
+
+        // Assert
+        let (title, menu) = (title.expect("the title is drawn"), menu.expect("the menu is drawn"));
+        assert!(title.top() >= px(120.0) && title.top() < menu.top() && title.right() < menu.right(), "{title:?}, {menu:?}");
+        assert_eq!(happened.borrow().as_slice(), expected, "keys: {keys}");
+    }
+}
+
 /// Covers QUICKACT-009: a shortcut is no character that is typed.
 #[test]
 fn simulate_keystrokes_when_a_key_types_nothing_should_leave_the_menu_open() {

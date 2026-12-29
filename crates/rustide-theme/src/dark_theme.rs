@@ -78,6 +78,8 @@ const fn dark_colors() -> ThemeColors {
         menu_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
         menu_border: ThemeColor::rgb(0x42, 0x42, 0x42),
         menu_shadow: ThemeColor::rgb(0x16, 0x16, 0x16),
+        titled_menu_border: ThemeColor::rgb(0xAC, 0xAC, 0xAC),            // THEMEDARK-811
+        titled_menu_side_fill: ThemeColor::rgb(0x42, 0x42, 0x42),         // THEMEDARK-811
         quick_action_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),           // QUICKACT-004
         quick_action_arrow_border: ThemeColor::rgb(0x64, 0x56, 0xBF),     // QUICKACT-010
         quick_action_heading_line: ThemeColor::rgb(0xA0, 0xA0, 0xA0),     // QUICKACT-010
@@ -608,6 +610,13 @@ const fn dark_metrics() -> ThemeMetrics {
         menu_shortcut_gap: LogicalPixels::new(38.0),
         menu_trailing_space: LogicalPixels::new(20.0),
         menu_separator_height: LogicalPixels::new(5.0),
+        menu_vertical_padding: LogicalPixels::new(2.0),
+        titled_menu_tab_height: LogicalPixels::new(22.0),
+        titled_menu_tab_inset: LogicalPixels::new(12.0),
+        titled_menu_least_width: LogicalPixels::new(358.0),
+        titled_menu_icon_column: LogicalPixels::new(35.0),
+        titled_menu_vertical_padding: LogicalPixels::new(5.0),
+        titled_menu_side_gap: LogicalPixels::new(2.0),
         menu_shadow: LogicalPixels::new(4.0),
         tab_strip_height: LogicalPixels::new(20.0),
         tab_pull_distance: LogicalPixels::new(20.0),

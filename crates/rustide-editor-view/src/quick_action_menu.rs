@@ -198,7 +198,7 @@ impl EditorView {
             })
         });
         let Ok(Some((Some(rows), press_beside))) = prepared else { return };
-        let popup = Self::create_text_menu(view, (rows, press_beside), origin, window, app);
+        let popup = Self::create_text_menu(view, (rows, press_beside), origin, None, window, app);
         let kept = view.update(app, |editor, view_context| {
             let closing = view_context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
                 MenuPopupEvent::Dismissed => {
@@ -219,11 +219,12 @@ impl EditorView {
     }
 
     /// Creates a popup with `rows` over the text of the editor `view`, at `origin`. A character that is typed closes it and goes into the text, and a press
-    /// beside it goes to `press_beside`.
+    /// beside it goes to `press_beside`. With a `title` it is a list of numbered rows, in which characters only choose ([`MenuPopup::with_title`]).
     pub(crate) fn create_text_menu(
         view: &gpui::WeakEntity<Self>,
         (rows, press_beside): (Vec<MenuItem>, PressBeside),
         origin: MenuOrigin,
+        title: Option<&'static str>,
         window: &mut Window,
         app: &mut App,
     ) -> Entity<MenuPopup> {
@@ -235,7 +236,9 @@ impl EditorView {
             }
         };
         app.new(|popup_context| {
-            MenuPopup::new(rows, origin.below, window, popup_context).handing_on(press_beside).over_text(origin.line_top, type_text, popup_context)
+            let popup = MenuPopup::new(rows, origin.below, window, popup_context).handing_on(press_beside);
+            let popup = popup.over_text(origin.line_top, type_text, popup_context);
+            if let Some(title) = title { popup.with_title(title) } else { popup }
         })
     }
 

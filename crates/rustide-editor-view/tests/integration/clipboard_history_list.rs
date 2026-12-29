@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::{editor_fixture::EditorFixture, text_surface_shell::SurfaceShell};
 
-/// The command that opens the list and goes through it.
+/// The command that opens the list.
 const SHOW: &str = "edit.show-clipboard-history";
 
 /// The command that pastes a text of the history.
@@ -68,7 +68,8 @@ fn press(shell: &mut SurfaceShell, keys: &str) {
     shell.draw();
 }
 
-/// Covers MENUBAR-060 and MENUBAR-063: the keys open the list at the caret, below its line, with the newest text selected. The text stays as it is.
+/// Covers MENUBAR-060 and MENUBAR-063: the keys open the list at the caret, below its line, with its title above it, with the newest text selected and with the
+/// whole of that beside it, level with its row. The text stays as it is.
 #[test]
 fn show_clipboard_history_when_pressed_should_open_the_list_with_the_newest_selected() {
     // Arrange
@@ -82,36 +83,80 @@ fn show_clipboard_history_when_pressed_should_open_the_list_with_the_newest_sele
     assert_eq!(shell.fixture.text(), "one\ntwo\n");
     let menu = shell.window.debug_bounds("menu-0").expect("the list is drawn");
     assert!(menu.size.height > px(0.0) && shell.window.debug_bounds(SECOND_ROW).is_some(), "{menu:?}");
+    let title = shell.window.debug_bounds("menu-title").expect("the title is drawn");
+    assert!(title.top() < menu.top() && title.left() == menu.left() && title.right() < menu.right(), "{title:?}, {menu:?}");
+    let level = |shell: &mut SurfaceShell, row: &'static str| {
+        let whole = shell.window.debug_bounds("clipboard-history-text").expect("the whole text is drawn");
+        let row = shell.window.debug_bounds(row).expect("the row is drawn");
+        (whole.left() > menu.right() || whole.right() < menu.left(), (whole.top() - row.top()).abs() < row.size.height)
+    };
+    assert_eq!(level(&mut shell, "menu-0-row-0"), (true, true));
+    press(&mut shell, "down");
+    assert_eq!(level(&mut shell, SECOND_ROW), (true, true));
 }
 
-/// Covers MENUBAR-061: the same keys go to the next older text, and after the oldest to the newest again; the arrow keys go through it too.
+/// Covers MENUBAR-061: the same keys leave the list as it is; the arrow keys go through it, and on at the other end.
 #[test]
-fn show_clipboard_history_when_pressed_again_should_go_through_the_texts() {
+fn show_clipboard_history_when_pressed_again_should_leave_the_list_as_it_is() {
     // Arrange
     let mut shell = shell_with("text", &["first", "second", "third"]).expect("the file opens");
     press(&mut shell, "ctrl-shift-v");
 
     // Act
     let mut seen = Vec::new();
-    for keys in ["ctrl-shift-v", "ctrl-shift-v", "ctrl-shift-v", "down", "ctrl-shift-v"] {
+    for keys in ["ctrl-shift-v", "down", "ctrl-shift-v", "down", "down", "up"] {
         press(&mut shell, keys);
         seen.push(selected_text(&shell.fixture).unwrap_or_default());
     }
 
     // Assert
-    assert_eq!(seen, ["second", "first", "third", "second", "first"]);
+    assert_eq!(seen, ["third", "second", "second", "first", "third", "first"]);
     assert_eq!(shell.fixture.text(), "text");
 }
 
-/// Covers MENUBAR-062: Enter pastes the selected text in place of the selection as one step to undo, and closes the list. The clipboard and the order of the
-/// history stay.
+/// Covers MENUBAR-060 and MENUBAR-062: opening the list and closing it with Esc leaves on the clipboard what another program put there.
+#[test]
+fn show_clipboard_history_when_another_program_copied_should_leave_the_clipboard() {
+    // Arrange
+    let mut shell = shell_with("text", &["first"]).expect("the file opens");
+    shell.fixture.context.write_to_clipboard(ClipboardItem::new_string("from elsewhere".to_owned()));
+    let on_clipboard = |shell: &SurfaceShell| shell.fixture.context.read_from_clipboard().and_then(|item| item.text());
+
+    // Act
+    press(&mut shell, "ctrl-shift-v");
+    let while_open = (selected_text(&shell.fixture), on_clipboard(&shell));
+    press(&mut shell, "escape");
+
+    // Assert
+    assert_eq!(while_open, (Some("first".to_owned()), Some("from elsewhere".to_owned())));
+    assert_eq!(on_clipboard(&shell).as_deref(), Some("from elsewhere"));
+}
+
+/// Covers MENUBAR-062: a digit pastes the text of its row at once and closes the list. One without a row and a letter do nothing, and the list stays.
+#[test]
+fn show_clipboard_history_when_a_character_is_typed_should_take_only_the_digits_of_rows() {
+    for (keys, expected, is_open) in [("1", "third", false), ("3", "first", false), ("4", "", true), ("0", "", true), ("x", "", true)] {
+        // Arrange
+        let mut shell = shell_with("", &["first", "second", "third"]).expect("the file opens");
+        press(&mut shell, "ctrl-shift-v");
+
+        // Act
+        press(&mut shell, keys);
+
+        // Assert
+        assert_eq!((shell.fixture.text().as_str(), selected_text(&shell.fixture).is_some()), (expected, is_open), "case: {keys}");
+    }
+}
+
+/// Covers MENUBAR-062: Enter pastes the selected text in place of the selection as one step to undo, and closes the list. The text is on the clipboard then and
+/// first in the history.
 #[test]
 fn show_clipboard_history_when_enter_is_pressed_should_paste_the_selected_text() {
     // Arrange
     let mut shell = shell_with("one two", &["first", "second"]).expect("the file opens");
     shell.fixture.run("editor.set-selection", &[("anchor", "0"), ("head", "3")]);
     press(&mut shell, "ctrl-shift-v");
-    press(&mut shell, "ctrl-shift-v");
+    press(&mut shell, "down");
 
     // Act
     press(&mut shell, "enter");
@@ -121,8 +166,8 @@ fn show_clipboard_history_when_enter_is_pressed_should_paste_the_selected_text()
     let newest = history(&shell.fixture).pointer("/entries/0/text").cloned();
     shell.fixture.run("edit.undo", &[]);
     assert_eq!((pasted.as_str(), shell.fixture.text().as_str()), ("first two", "one two"));
-    assert_eq!((selected_text(&shell.fixture), newest), (None, Some(json!("second"))));
-    assert_eq!(shell.fixture.context.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("second"));
+    assert_eq!((selected_text(&shell.fixture), newest), (None, Some(json!("first"))));
+    assert_eq!(shell.fixture.context.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("first"));
 }
 
 /// Covers MENUBAR-062: a click on a row pastes its text.
@@ -141,23 +186,21 @@ fn show_clipboard_history_when_a_row_is_clicked_should_paste_its_text() {
     assert_eq!((shell.fixture.text().as_str(), selected_text(&shell.fixture)), ("first", None));
 }
 
-/// Covers MENUBAR-062: Esc closes the list and changes nothing, a typed character closes it and goes into the text, and the keyboard is in the text again.
+/// Covers MENUBAR-062: Esc closes the list and changes nothing, and the keyboard is in the text again.
 #[test]
-fn show_clipboard_history_when_another_key_is_pressed_should_close_the_list() {
-    for (keys, expected) in [("escape", ""), ("x", "x")] {
-        // Arrange
-        let mut shell = shell_with("", &["first"]).expect("the file opens");
-        press(&mut shell, "ctrl-shift-v");
+fn show_clipboard_history_when_escape_is_pressed_should_close_the_list() {
+    // Arrange
+    let mut shell = shell_with("", &["first"]).expect("the file opens");
+    press(&mut shell, "ctrl-shift-v");
 
-        // Act
-        press(&mut shell, keys);
+    // Act
+    press(&mut shell, "escape");
 
-        // Assert
-        let after = (shell.fixture.text(), selected_text(&shell.fixture));
-        press(&mut shell, "y");
-        assert_eq!(after, (expected.to_owned(), None), "case: {keys}");
-        assert_eq!(shell.fixture.text(), format!("{expected}y"), "case: {keys}");
-    }
+    // Assert
+    let after = (shell.fixture.text(), selected_text(&shell.fixture));
+    press(&mut shell, "y");
+    assert_eq!(after, (String::new(), None));
+    assert_eq!(shell.fixture.text(), "y");
 }
 
 /// Covers MENUBAR-060 and MENUBAR-063: with an empty history the command is enabled, opens nothing and says why.

@@ -6,9 +6,6 @@ use rustide_theme::ThemeMetrics;
 /// The menu border's width.
 const BORDER: f32 = 1.0;
 
-/// The space between the border and the first and last rows.
-const VERTICAL_PADDING: f32 = 2.0;
-
 /// The space between the icon column and the labels.
 const LABEL_GAP: f32 = 4.0;
 
@@ -41,7 +38,7 @@ impl MenuGeometry {
     /// Lays out a menu with rows of `shapes`, whose longest label and longest shortcut text are `longest_label` and
     /// `longest_shortcut` wide.
     pub fn new(shapes: &[MenuRowShape], longest_label: f32, longest_shortcut: f32, metrics: &ThemeMetrics) -> Self {
-        let padding = VERTICAL_PADDING * metrics.zoom_factor;
+        let padding = metrics.menu_vertical_padding.get();
         let label_left = BORDER + metrics.menu_icon_column.get() + LABEL_GAP * metrics.zoom_factor;
         let shortcut_left = label_left + longest_label + metrics.menu_shortcut_gap.get();
         let width = shortcut_left + longest_shortcut + metrics.menu_trailing_space.get() + BORDER;

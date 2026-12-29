@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::VecDeque, fmt, sync::Arc};
 use gpui::{App, ClipboardItem, Global};
 
 /// The most texts that the history holds (MENUBAR-058).
-const MOST_TEXTS: usize = 20;
+const MOST_TEXTS: usize = 9;
 
 /// The most bytes that a text can have to be recorded (MENUBAR-058).
 const LONGEST_TEXT: usize = 1024 * 1024;
@@ -43,6 +43,20 @@ impl ClipboardHistory {
     pub fn text(app: &App, number: u64) -> Option<CopiedEntry> {
         app.try_global::<Self>()?.recorded.borrow().entries.iter().find(|entry| entry.number == number).cloned()
     }
+
+    /// Puts the text with the number `number` on the clipboard after it was chosen, and turns the history round so that it begins with it: those that were
+    /// above it stand at the end, in their order (MENUBAR-062). Does nothing when it is not in the history any more.
+    pub fn choose(app: &App, number: u64) {
+        let Some(history) = app.try_global::<Self>() else { return };
+        let chosen = history.recorded.borrow_mut().begin_with(number);
+        if let Some(CopiedEntry { text, metadata, .. }) = chosen {
+            let text = text.to_string();
+            app.write_to_clipboard(match metadata {
+                Some(metadata) => ClipboardItem::new_string_with_metadata(text, metadata),
+                None => ClipboardItem::new_string(text),
+            });
+        }
+    }
 }
 
 /// A text of the [`ClipboardHistory`]. Its debug output leaves the text out, since it can be a secret.
@@ -67,28 +81,28 @@ impl fmt::Debug for CopiedEntry {
 struct RecordedTexts {
     /// The texts, the newest first.
     entries: VecDeque<CopiedEntry>,
-    /// The number of the newest text that was new.
+    /// The number of the text that was recorded last.
     last_number: u64,
 }
 
 impl RecordedTexts {
-    /// Records `text` with `metadata` as the newest one. A text that is there already keeps its number.
+    /// Records `text` with `metadata` as the newest one, also when the same text is there already.
     fn record(&mut self, text: String, metadata: Option<String>) {
         if text.is_empty() || text.len() > LONGEST_TEXT {
             return;
         }
-        let known = self.entries.iter().position(|entry| *entry.text == *text).and_then(|position| self.entries.remove(position));
-        let entry = known.map_or_else(
-            || {
-                self.last_number = self.last_number.saturating_add(1);
-                CopiedEntry { number: self.last_number, text: text.into(), metadata: metadata.clone() }
-            },
-            |entry| CopiedEntry { metadata: metadata.clone(), ..entry },
-        );
-        self.entries.push_front(entry);
+        self.last_number = self.last_number.saturating_add(1);
+        self.entries.push_front(CopiedEntry { number: self.last_number, text: text.into(), metadata });
         while self.entries.len() > MOST_TEXTS || self.entries.iter().map(|kept| kept.text.len()).sum::<usize>() > MOST_BYTES {
             self.entries.pop_back();
         }
+    }
+
+    /// Turns the texts round so that they begin with the one with the number `number`, and returns it, or `None` when there is none.
+    fn begin_with(&mut self, number: u64) -> Option<CopiedEntry> {
+        let position = self.entries.iter().position(|entry| entry.number == number)?;
+        self.entries.rotate_left(position);
+        self.entries.front().cloned()
     }
 }
 
