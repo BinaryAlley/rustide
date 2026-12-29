@@ -46,10 +46,10 @@ as not implemented (BUILDBASE-040).
 | Stage | Name | What the user can do after it |
 |---|---|---|
 | 1 | Build and see errors | build the solution, stop the build, watch the output, see errors and warnings, open their line |
-| 2 | Every day | rebuild, clean, build one project, choose configuration and platform, step through errors, sort, search and copy them, clear and wrap the output |
+| 2 | Every day | rebuild, clean, build and pack one project, choose configuration and platform, step through errors, sort, search and copy them, clear and wrap the output |
 | 3 | Large solutions | narrow and group the Error List, choose its columns, find in the output and save it, output by project |
 | 4 | Change how a solution builds | Configuration Manager, project dependencies and build order, Batch Build |
-| 5 | Later | Pack, Publish, code analysis, settings pages |
+| 5 | Later | Publish, code analysis, settings pages |
 | A | Live analysis | errors found while typing, in the same Error List; needs stage 1 and the language services |
 | R1 | Start without the debugger | choose what Start starts, and start it without the debugger; needs stage 2 |
 | R2 | Start with the debugger | Start, and applying changes to the running program; needs stage R1 and the debugger |
@@ -262,7 +262,7 @@ What has to arrive at the frontend, not how it is produced. The number in bracke
 18. (4) The build order, and the dependencies written in the solution file, readable and changeable.
 19. (4) Build a list of projects, each with its own configuration and platform, in one build.
 20. (5) The level of detail of the output, from quiet to diagnostic.
-21. (5) Pack and publish a project.
+21. (2) Pack a project; (5) publish one.
 22. (R) Which projects can be started, and the solution's launch profiles.
 
 ## Edge cases

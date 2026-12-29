@@ -482,6 +482,9 @@ text a semicolon stands for a separator.
 
   | Item | On | What it runs |
   |---|---|---|
+  | Rebuild Solution, Clean Solution | the solution | `build.rebuild-solution`, `build.clean-solution` (BUILD-013, BUILD-014) |
+  | Build, Rebuild, Clean, Pack | a project | `build.build-project`, `build.rebuild-project`, `build.clean-project`, `build.pack` with `projects`, the path of the project file (BUILD-015, BUILD-019) |
+  | Build, Rebuild | a solution folder | the same with the paths of all projects in it, at any depth (BUILD-006) |
   | Run Tests | the solution | `test.run-all` |
   | Run Tests | a project | `test.run` with `project`, the path of the project file: the tests of that project, of all its frameworks |
   | Run Tests | a file | `test.run` with `file`, its path: the tests whose source is in it |
@@ -538,8 +541,7 @@ Menu sizes and colors are in `specs/shell/context-menu.md`.
 Milestone 1 shows the items of features in the backlog, marked unsupported (AGENTS.md rule 30), and does not implement
 them. From the menus above, those are:
 
-- Builds: Build Solution, Rebuild Solution, Clean Solution, Batch Build..., Configuration Manager..., Build, Rebuild,
-  Clean, Pack, Build Dependencies ▸, Project Dependencies..., Project Build Order....
+- Builds: Batch Build..., Build Dependencies ▸, Project Dependencies..., Project Build Order....
 - Code analysis and language services: Analyze and Code Cleanup ▸, Code Cleanup ▸, Sync Namespaces, Remove Unused
   References....
 - Package management: Manage NuGet Packages for Solution.... Update... works (SECTX-045). Restore NuGet
