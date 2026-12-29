@@ -26,7 +26,7 @@ internal sealed record PackageChangeCase(string Name, string Project, string[] C
         new("update up", "Simple", ["update River/2.0.0"], Reference("River/2.0.0"), ["River 1.2.0>2.0.0 net11.0", "Water 1.0.0>2.0.0 net11.0"]),
         new("update down", "Simple", ["update River/1.0.0"], Reference("River/1.0.0"), ["River 1.2.0>1.0.0 net11.0"]),
         new("uninstall", "Simple", ["uninstall River"], "", ["River 1.2.0> net11.0", "Water 1.0.0> net11.0"]),
-        new("uninstall a range and a floating version", "Ranges", ["uninstall River", "uninstall Pond"], "", ["Pond 1.4.0> net11.0", "River 1.0.0> net11.0", "Water 1.0.0> net11.0"]),
+        new("uninstall a range and a floating version", "Ranges", ["uninstall River", "uninstall Brook"], "", ["Brook 1.4.0> net11.0","River 1.0.0> net11.0", "Water 1.0.0> net11.0"]),
         new("several at once", "Several", ["update River/1.3.0", "uninstall Pool", "install Pond/1.4.0"], Reference("River/1.3.0", "Water/2.0.0", "Pond/1.4.0"),
             ["Pond >1.4.0 net11.0", "Pool 1.0.0> net11.0", "River 1.2.0>1.3.0 net11.0"]),
         new("uninstall one that others need in a lower version", "Several", ["uninstall Water"], Reference("River/1.2.0", "Pool/1.0.0"), ["Water 2.0.0>1.0.0 net11.0"]),

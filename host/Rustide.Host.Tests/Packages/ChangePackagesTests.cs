@@ -44,15 +44,18 @@ public sealed class ChangePackagesTests : IClassFixture<ChangeableProjects>
     public async Task Change_WhenPackagesAreNew_ShouldDownloadThem()
     {
         // Arrange
-        bool wasThere = _projects.IsUnpacked("Ferry") || _projects.IsUnpacked("Weir");
+        // Pond comes with Varied. Water, which comes with Weir, is there already, since other projects have it.
+        string[] names = ["Ferry", "Weir", "Varied", "Pond"];
+        string[] before = [.. names.Where(name => _projects.IsUnpacked(name))];
 
         // Act
-        PackageChangeReport report = await _projects.ChangeAsync("Bare", "install Ferry/1.0.0", "install Weir/1.0.0");
+        PackageChangeReport report = await _projects.ChangeAsync("Bare", "install Ferry/1.0.0", "install Weir/1.0.0", "install Varied/1.0.0");
 
         // Assert
         report.Answer.AssertKind("prepared");
-        Assert.False(wasThere, "the packages were there before");
-        Assert.True(_projects.IsUnpacked("Ferry") && _projects.IsUnpacked("Weir") && _projects.IsUnpacked("Water", "2.0.0"), "a package was not unpacked");
+        Assert.Empty(before);
+        Assert.All(names, name => Assert.True(_projects.IsUnpacked(name), $"{name} was not unpacked"));
+        Assert.True(_projects.IsUnpacked("Water", "2.0.0"), "a package was not unpacked");
     }
 
     /// <summary>Covers NUGET-053: the folder that the configuration file chooses is the one that packages are unpacked into, and no other.</summary>

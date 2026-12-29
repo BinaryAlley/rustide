@@ -31,12 +31,15 @@ public class ChangeableProjects : IAsyncLifetime
         ["Above"] = ("""<ProjectReference Include="../Simple/Simple.csproj" />""" + PackageChangeCase.Reference("River/1.3.0"), null),
         ["Several"] = (PackageChangeCase.Reference("River/1.2.0", "Pool/1.0.0", "Water/2.0.0"), null),
         ["Same"] = (PackageChangeCase.Reference("River/1.2.0", "Water/1.0.0"), null),
-        ["Ranges"] = (PackageChangeCase.Reference("River/[1.0.0,2.0.0)", "Pond/1.*"), null),
+        ["Ranges"] = (PackageChangeCase.Reference("River/[1.0.0,2.0.0)", "Brook/1.*"), null),
         ["FromSdk"] = ("""<PackageReference Include="River" Version="1.2.0" IsImplicitlyDefined="true" />""", null),
         ["Frameworks"] = (PackageChangeCase.Reference("River/1.2.0"), TwoFrameworks),
         ["Licensed"] = (PackageChangeCase.Reference("Toll/1.0.0"), null),
         ["Crowded"] = (PackageChangeCase.Reference([.. Enumerable.Range(0, 33).Select(number => $"Bulk{number:D2}/1.0.0"), "Water/2.0.0"]), null),
     };
+
+    // The packages that tests expect to be downloaded. All projects share one folder of packages, so none of them may bring one of these.
+    private readonly MadePackage[] _downloaded;
 
     private HashSet<string> _restored = [];
 
@@ -45,9 +48,10 @@ public class ChangeableProjects : IAsyncLifetime
     {
     }
 
-    /// <param name="more">More packages for the server.</param>
+    /// <param name="more">More packages for the server, which no project has.</param>
     private protected ChangeableProjects(MadePackage[] more)
     {
+        _downloaded = [new("Pond"), new("Pond", "1.4.0"), new("Pond", "2.0.0-beta.1"), new("Ferry"), new("Weir"), new("Varied"), .. more];
         Server = new PackageServer([.. Packages(), .. more]) { Account = ("user-secret", "pass-secret") };
         Places = new PackagePlaces([.. Projects.Keys]);
         Places.Configure([(PackagePlaces.SourceName, Server.Address)], Credentials);
@@ -69,6 +73,8 @@ public class ChangeableProjects : IAsyncLifetime
         }
         BuildReport report = await Places.RestoreAsync();
         Assert.True(report.Response.Outcome == "succeeded", string.Join('\n', report.Outputs.Select(output => output.Text)));
+        string[] present = [.. _downloaded.Where(package => IsUnpacked(package.Name, package.Version)).Select(package => $"{package.Name} {package.Version}")];
+        Assert.True(present.Length == 0, $"tests wait for the download of packages that the restore of the fixture has already brought: {string.Join(", ", present)}");
         _restored = [.. Directory.GetDirectories(Places.UnpackedFolder, "*", SearchOption.AllDirectories)];
     }
 
@@ -128,6 +134,7 @@ public class ChangeableProjects : IAsyncLifetime
             river, river with { Version = "1.2.0" }, river with { Version = "1.3.0" }, new MadePackage("River", "2.0.0").Needing("Water/2.0.0"),
             new("Water", "0.9.0"), new("Water"), new("Water", "2.0.0"),
             new("Pond"), new("Pond", "1.4.0"), new("Pond", "2.0.0-beta.1"),
+            new("Brook"), new("Brook", "1.4.0"), new("Brook", "2.0.0-beta.1"),
             new MadePackage("Pool").Needing("Water/1.0.0"),
             new MadePackage("Dam").Needing("Water/[1.0.0]"), new MadePackage("Weir").Needing("Water/[2.0.0]"),
             new("Foreign") { Files = [("lib/net99.0/Foreign.dll", Encoding.ASCII.GetBytes("no program"))] },
