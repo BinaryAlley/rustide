@@ -11,7 +11,7 @@ for the Edit menu's submenus, https://learn.microsoft.com/en-us/visualstudio/ide
 https://learn.microsoft.com/en-us/visualstudio/ide/using-intellisense,
 https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text and
 https://learn.microsoft.com/en-us/visualstudio/ide/writing-code-in-the-code-and-text-editor;
-for the clipboard history, which no capture shows open (MENUBAR-057 to MENUBAR-064, written by the implementing session,
+for the clipboard history (MENUBAR-057 to MENUBAR-064, first written by the implementing session and then observed,
 2026-12-29), the page of keyboard shortcuts above,
 https://learn.microsoft.com/en-us/visualstudio/releases/2019/release-notes-v16.0 and
 https://devblogs.microsoft.com/visualstudio/tips-and-tricks-clipboard-ring-and-toolbox-snippets/
