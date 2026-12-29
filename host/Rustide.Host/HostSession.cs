@@ -108,6 +108,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case DescribeSymbolRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerDescribeSymbolAsync(request, cancellationToken), readsDocuments: true);
                 break;
+            case ParameterInfoRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerParameterInfoAsync(request, cancellationToken), readsDocuments: true);
+                break;
             case InheritanceMarginRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerInheritanceMarginAsync(request, cancellationToken), readsDocuments: true);
                 break;
@@ -308,6 +311,20 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new DescribeSymbolOutcome.Failed(exception.Message);
         }
         output.Write(new DescribeSymbolResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerParameterInfoAsync(ParameterInfoRequest request, CancellationToken cancellationToken)
+    {
+        ParameterInfoOutcome outcome;
+        try
+        {
+            outcome = await _workspace.DescribeCallAsync(request.Path, request.Version, request.Position, request.TypedCharacter, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new ParameterInfoOutcome.Failed(exception.Message);
+        }
+        output.Write(new ParameterInfoResponse(request.RequestId, outcome));
     }
 
     private async Task AnswerSymbolLocationsAsync(SymbolLocationRequest request, CancellationToken cancellationToken)

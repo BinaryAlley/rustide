@@ -44,6 +44,12 @@ internal static class SymbolLabels
         return CompletionEntries.PartsOf(keywords.Concat(display));
     }
 
+    /// <summary>Returns the description parts of Roslyn's <paramref name="display"/>.</summary>
+    /// <param name="display">The display parts of a symbol.</param>
+    /// <returns>The parts, with shared classification names on the code.</returns>
+    public static IReadOnlyList<DescriptionPart> PartsOf(IEnumerable<SymbolDisplayPart> display) =>
+        CompletionEntries.PartsOf(display.Select(part => new TaggedText(TagOf(part.Kind), part.ToString())));
+
     /// <summary>Returns the completion entry kind of <paramref name="symbol"/>.</summary>
     /// <param name="symbol">The symbol.</param>
     /// <returns>One of <see cref="CompletionEntryKinds"/>.</returns>

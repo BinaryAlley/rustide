@@ -43,6 +43,7 @@ internal static class MessageCodec
             CountReferencesResponse => ("countReferencesResponse", ProtocolJsonContext.Default.CountReferencesResponse),
             HighlightSymbolResponse => ("highlightSymbolResponse", ProtocolJsonContext.Default.HighlightSymbolResponse),
             DescribeSymbolResponse => ("describeSymbolResponse", ProtocolJsonContext.Default.DescribeSymbolResponse),
+            ParameterInfoResponse => ("parameterInfoResponse", ProtocolJsonContext.Default.ParameterInfoResponse),
             InheritanceMarginResponse => ("inheritanceMarginResponse", ProtocolJsonContext.Default.InheritanceMarginResponse),
             SymbolLocationResponse => ("symbolLocationResponse", ProtocolJsonContext.Default.SymbolLocationResponse),
             UnnecessaryCodeResponse => ("unnecessaryCodeResponse", ProtocolJsonContext.Default.UnnecessaryCodeResponse),
@@ -112,6 +113,7 @@ internal static class MessageCodec
                 "countReferencesRequest" => body.Deserialize(ProtocolJsonContext.Default.CountReferencesRequest),
                 "highlightSymbolRequest" => body.Deserialize(ProtocolJsonContext.Default.HighlightSymbolRequest),
                 "describeSymbolRequest" => body.Deserialize(ProtocolJsonContext.Default.DescribeSymbolRequest),
+                "parameterInfoRequest" => body.Deserialize(ProtocolJsonContext.Default.ParameterInfoRequest),
                 "inheritanceMarginRequest" => body.Deserialize(ProtocolJsonContext.Default.InheritanceMarginRequest),
                 "symbolLocationRequest" => body.Deserialize(ProtocolJsonContext.Default.SymbolLocationRequest),
                 "unnecessaryCodeRequest" => body.Deserialize(ProtocolJsonContext.Default.UnnecessaryCodeRequest),
@@ -174,6 +176,10 @@ internal static class MessageCodec
             if (message is CompletionCommitRequest { CommitCharacter: { } committing } && !IsOneCharacter(committing))
             {
                 throw new InvalidMessageException("the field `commitCharacter` is not one character");
+            }
+            if (message is ParameterInfoRequest { TypedCharacter: { } typedCharacter } && !IsOneCharacter(typedCharacter))
+            {
+                throw new InvalidMessageException("the field `typedCharacter` is not one character");
             }
             if (message is BuildSolutionRequest { MaximumParallelProjectCount: 0 } or BuildSolutionRequest { MaximumPendingBatchCount: 0 } or BuildOutputTakenNotification { BatchCount: 0 }
                 or ReferencesTakenNotification { BatchCount: 0 })
