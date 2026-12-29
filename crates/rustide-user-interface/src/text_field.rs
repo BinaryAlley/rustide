@@ -8,7 +8,7 @@ use gpui::{
     point, size,
 };
 use rustide_commands::{CommandOrigin, Guarded, ReadingNeeds};
-use rustide_editor::{Movement, character_length_after, character_length_before, word_deletion_length_after, word_step_before};
+use rustide_editor::{Movement, character_length_after, character_length_before, word_deletion_length_after, word_deletion_length_before};
 use rustide_text::LineEnding;
 
 use crate::{
@@ -516,7 +516,7 @@ impl TextField {
                     self.give_back_focus(window, context);
                     context.emit(TextFieldEvent::Cancelled);
                 }
-                ("backspace", _) if is_control => self.delete_before(word_step_before(self.text_before_caret().chars().rev()), DELETE_WORD, context),
+                ("backspace", _) if is_control => self.delete_before(word_deletion_length_before(self.text_before_caret().chars().rev()), DELETE_WORD, context),
                 ("backspace", _) => self.delete_before(character_length_before(self.text_before_caret().chars().rev()), "Delete", context),
                 ("delete", _) if is_control => self.delete_after(word_deletion_length_after(self.text_after_caret().chars()), DELETE_WORD, context),
                 ("delete", _) => self.delete_forward(context),

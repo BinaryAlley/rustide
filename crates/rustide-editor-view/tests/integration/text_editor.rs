@@ -219,6 +219,41 @@ fn delete_word_forward_when_run_should_delete_up_to_the_next_word_or_sign() {
     }
 }
 
+/// Covers EDITOR-065: the cases that were observed (question 40), and that one Undo takes each back.
+#[test]
+fn delete_word_backward_when_run_should_delete_back_to_the_start_of_the_word_or_signs() {
+    // Arrange
+    let cases = [
+        ("one two three", "4", "two three"),
+        ("one two three", "5", "one wo three"),
+        ("one two three", "3", " two three"),
+        ("one two three", "13", "one two "),
+        ("one two   ", "10", "one "),
+        ("one    two three", "7", "two three"),
+        ("one(two) three", "4", "onetwo) three"),
+        ("one(two) three", "8", "one(two three"),
+        ("one, two", "5", "onetwo"),
+        ("zero\n   one two", "8", "zero\none two"),
+        ("one two three\none two three", "14", "one two one two three"),
+        ("zero\n\none two", "6", "zero\none two"),
+    ];
+
+    for (text, caret, expected) in cases {
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        fixture.open("notes.txt", text).expect("the file opens");
+        fixture.run("editor.set-selection", &[("anchor", caret)]);
+
+        // Act
+        fixture.run("editor.delete-word-backward", &[]);
+        let deleted = fixture.text();
+        fixture.run("edit.undo", &[]);
+
+        // Assert
+        assert_eq!(deleted, expected, "text: {text:?}, caret: {caret}");
+        assert_eq!(fixture.text(), text, "caret: {caret}");
+    }
+}
+
 #[test]
 fn copy_cut_and_paste_when_nothing_is_selected_should_move_whole_lines() {
     // Arrange

@@ -510,7 +510,7 @@ fn control_backspace_and_delete_when_pressed_should_delete_a_word() {
     let cases = [
         ("ctrl-end ctrl-backspace", ("one two\n", 8..8)),
         ("ctrl-end home ctrl-delete", ("one two\n", 8..8)),
-        ("ctrl-end home ctrl-backspace", ("one twosix", 7..7)),
+        ("ctrl-end home ctrl-backspace", ("one six", 4..4)),
         ("ctrl-home end ctrl-delete", ("one twosix", 7..7)),
     ];
 

@@ -685,10 +685,13 @@ All keys below are the documented defaults of the General profile (public docume
 - **EDITOR-064** — Typing a character inserts it at the caret; with a non-empty selection, the typed character replaces
   the selection (replacement inferred).
 - **EDITOR-065** — Backspace deletes the character before the caret, Delete the character after it; with a non-empty
-  selection, either deletes the selection (inferred). Ctrl+Backspace deletes to the start of the word, Ctrl+Delete to
-  its end. *Revised (observed 2026-12-23, question 38):* Ctrl+Delete deletes up to where the next word or sign begins:
+  selection, either deletes the selection (inferred). *Revised (observed 2026-12-29, question 40):* Ctrl+Backspace
+  deletes the spaces and tabs before the caret, if any, and the word or run of signs before them, back to where that
+  begins. Where only the indentation is before the caret it deletes that, and the line break before it stays. With the
+  caret at the start of a line it deletes the line break and does the same at the end of the line before, so that line
+  loses its last word; when it is empty, only the line break goes. *Revised (observed 2026-12-23, question 38):* Ctrl+Delete deletes up to where the next word or sign begins:
   the rest of the word or run of signs after the caret, if any, and the spaces and tabs after it. The line break after
-  them stays. With the caret at the end of a line it deletes the line break and the next line's indentation; when that
+  them stays. A bracket beside a word is a run of signs of its own (observed 2026-12-29). With the caret at the end of a line it deletes the line break and the next line's indentation; when that
   line is empty or blank, its own line break stays (inferred). All text fields do the same (TEXTFIELD-001).
 - **EDITOR-066** — Enter breaks the line at the caret. The new line is indented like the line above (public
   documentation: "Block" indenting matches the previous line; "Smart" indenting by language comes with language
@@ -1471,7 +1474,10 @@ captured item. Single-pixel samples as above.
       line with one word, which went whole.
     - **Ctrl+Delete beside brackets,** which question 38 had not tried: `one\|(two) three` became `one\|two) three`, and
       `one(\|two) three` became `one(\|) three`. A bracket alone, or a word alone, as question 38 has it for a comma.
-    - EDITOR-065 says "to the start of the word"; what it leaves open are the spaces, signs and the start of a line.
+    - Several brackets side by side, such as `()`, were not tried: they count as one run of signs, as other signs do
+      (decision).
+    - EDITOR-065 says so since 2026-12-30; before, it had "to the start of the word" and left open the spaces, signs and
+      the start of a line.
       Captures 2026-12-29-23-08-08.png (before), 2026-12-29-23-08-37.png, 2026-12-29-23-08-38.png,
       2026-12-29-23-08-59.png (more lines), 2026-12-29-23-09-04.png, 2026-12-29-23-09-16.png and
       2026-12-29-23-09-27.png.
