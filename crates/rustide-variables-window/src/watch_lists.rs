@@ -48,6 +48,8 @@ pub(crate) struct WatchedSolution {
     pub(crate) folder: SolutionStateFolder,
     /// Reads what was kept; `None` once that is done. Nothing is written before.
     pub(crate) reading: Option<Task<()>>,
+    /// Whether what was added before that was handed over to be kept, so that it is not kept twice.
+    pub(crate) is_handed_over: bool,
 }
 
 /// What the watches need of the rest of Rustide.
