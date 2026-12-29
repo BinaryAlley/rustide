@@ -224,6 +224,7 @@ mod output_scroll;
 mod output_service;
 mod output_viewport;
 mod package_restore;
+mod package_turns;
 mod path_dialog;
 mod pause_places;
 mod paused_call;
@@ -611,6 +612,7 @@ pub use output_viewport::OutputViewport;
 pub use package_restore::{
     MANAGE_PACKAGES, RESTORE_PACKAGES, RestoreReminder, restore_packages, restore_packages_after_change, set_restore_reminder, with_restore_refusal,
 };
+pub use package_turns::{PackageRestoreEnd, PackageTurn, PackageTurns, package_turns, set_package_turns};
 pub use path_dialog::PathDialog;
 #[cfg(any(test, feature = "fixtures"))]
 pub use path_dialog::fail_path_dialogs;

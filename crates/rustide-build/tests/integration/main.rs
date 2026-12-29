@@ -69,6 +69,7 @@ mod restoring_after_changes;
 mod restoring_and_refusals;
 mod restoring_for_agents;
 mod restoring_for_others;
+mod restoring_in_turns;
 mod restoring_later;
 mod restoring_later_for_agents;
 mod restoring_shell;

@@ -8,15 +8,15 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use async_channel::Sender;
+use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use parking_lot::Mutex;
 use rustide_commands::{Command, CommandError, CommandId, CommandOrigin, Guarded, ReadingNeeds};
 use rustide_host_protocol::{BuildSolutionRequest, RestoreChoice};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, ExitProgress, ExitWork, GroupPlace, OPEN_SOLUTIONS, RESTORE_PACKAGES, RegistrationError,
+    AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, ExitProgress, ExitWork, GroupPlace, OPEN_SOLUTIONS, PackageRestoreEnd, PackageTurn, RESTORE_PACKAGES, RegistrationError,
     SettingsRegistry, SolutionEvent, SolutionService, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, drop_in_background,
-    exit_progress, register_exit_work, register_status_bar_group, set_restore_reminder,
+    exit_progress, register_exit_work, register_status_bar_group, set_package_turns, set_restore_reminder,
 };
 use rustide_workspace::{EvaluationClearance, EvaluationRefusal, EvaluationWork, OutputText, ProjectState, SolutionSession};
 use serde_json::{Value, json};
@@ -33,11 +33,13 @@ use crate::{
     build_state::BuildState,
     build_status_bar::{CROSS_ICON, CROSS_PRIORITY, PROGRESS_PRIORITY},
     build_windows::VIEW_ERROR_LIST,
+    change_turns::ChangeTurns,
     failed_project::FailedProject,
     later_restore::LaterRestore,
     restore_lines::{RESTORING, SWITCHED_OFF, failure_text},
     restore_need::{RestoreNeed, restore_need},
     restore_options::DOWNLOAD_MISSING,
+    restore_turns::RestoreTurns,
     restored_packages::{RestoredPackages, projects_to_restore, unread_projects},
 };
 
@@ -103,6 +105,8 @@ pub(crate) struct RestoreService {
     later: LaterRestore,
     /// The part of that in whose place the build that runs restores.
     in_build: LaterRestore,
+    /// Who changes the packages of the solution, and who waits for that (NUGET-058).
+    turns: ChangeTurns,
     /// Whether something else has changed what the projects are made from while the build that runs did (RESTORE-004).
     is_changed_in_build: bool,
     /// The projects that nobody had read yet when packages last came. Whether some came for them is found out once they are read (RESTORE-054).
@@ -157,6 +161,7 @@ impl RestoreService {
             build_start: None,
             later: LaterRestore::default(),
             in_build: LaterRestore::default(),
+            turns: ChangeTurns::default(),
             is_changed_in_build: false,
             unread: Vec::new(),
             reading_look: None,
@@ -212,9 +217,60 @@ impl RestoreService {
         )
     }
 
-    /// Returns whether a restore of the open solution runs, for which a build waits.
+    /// Returns whether a restore of the open solution runs.
     pub(crate) fn is_running(&self) -> bool {
         self.current.as_ref().is_some_and(|restore| !restore.is_over)
+    }
+
+    /// Returns whether a build has to wait: a restore runs (RESTORE-020), or the packages of the open solution are being changed (NUGET-058).
+    pub(crate) fn is_busy(&self) -> bool {
+        self.is_running() || self.turns.is_taken()
+    }
+
+    /// Puts a change of packages into the queue, and returns what gives it its turn: at once unless a build, a restore or another change runs (NUGET-058).
+    pub(crate) fn take_turn(&mut self, context: &mut Context<'_, Self>) -> Receiver<PackageTurn> {
+        let turn = self.turns.wait();
+        self.give_turn(context);
+        turn
+    }
+
+    /// Lets the next change of packages begin, if one waits and nothing else runs or was asked for before.
+    fn give_turn(&mut self, context: &mut Context<'_, Self>) {
+        if self.is_busy() || self.build_start.is_some() || !self.later.is_empty() || exit_progress(context) != ExitProgress::Running {
+            return;
+        }
+        let Some((number, released)) = self.turns.give() else { return };
+        let ending = context.spawn(async move |service, task_context| {
+            let _closed = released.recv().await;
+            let ended = service.update(task_context, |this, update_context| {
+                if this.turns.end(number) {
+                    this.take_over(update_context);
+                }
+            });
+            if ended.is_err() {
+                tracing::debug!("a change of packages ended after the build feature was gone");
+            }
+        });
+        ending.detach();
+        context.notify();
+    }
+
+    /// Returns what finds out in the background whether packages are missing or out of date (RESTORE-003).
+    pub(crate) fn needs_restore(&self, context: &Context<'_, Self>) -> Task<bool> {
+        let Some(session) = self.solution.read(context).session().cloned() else { return Task::ready(false) };
+        context.background_spawn(async move { restore_need(&projects_to_restore(&session)).is_some() })
+    }
+
+    /// Restores the packages for the change whose turn it is, on behalf of `origin`, and returns what tells how that ended. A person has asked for it a while
+    /// ago, so what an agent has written meanwhile is not restored with it (RESTORE-045); an agent is asked for what it needs now (NUGET-067).
+    pub(crate) fn restore_in_turn(&mut self, origin: CommandOrigin, context: &mut Context<'_, Self>) -> Result<Receiver<PackageRestoreEnd>, String> {
+        self.check_can_restore(context)?;
+        let (origin, clearance) = match origin {
+            CommandOrigin::Agent(_) => (origin, Evaluations::clear_for(context, origin, EvaluationWork::Build)?),
+            CommandOrigin::User | CommandOrigin::Rustide => (CommandOrigin::Rustide, Evaluations::clear_for_rustide(context, EvaluationWork::Build)?),
+        };
+        self.start(RestoreCause::Command, origin, clearance, context);
+        Ok(self.turns.wait_for_restore())
     }
 
     /// Returns whether the last restore of the open solution brought all packages that it needs now: Rustide has added no project and changed no reference
@@ -230,6 +286,8 @@ impl RestoreService {
         self.check_can_restore(app)?;
         let refusal = if self.is_running() {
             "The packages are being restored already."
+        } else if self.turns.is_taken() {
+            "The packages of a project are being changed, which restores them too."
         } else if self.build_start.is_some() {
             "A build is running, so no packages can be restored until it has ended."
         } else {
@@ -239,7 +297,7 @@ impl RestoreService {
     }
 
     /// Returns what keeps the packages from being restored whatever runs.
-    fn check_can_restore(&self, app: &App) -> Result<(), String> {
+    pub(crate) fn check_can_restore(&self, app: &App) -> Result<(), String> {
         if !SettingsRegistry::get(app, &DOWNLOAD_MISSING) {
             Err("Restoring packages is switched off in Tools > Options.".to_owned())
         } else if self.solution.read(app).session().is_none() {
@@ -293,7 +351,7 @@ impl RestoreService {
     /// Remembers that whoever is behind what runs right now wants the packages restored after the restore or build that runs, and returns whether that is so.
     /// An agent that lacks something for it now is not remembered (RESTORE-045).
     fn remember(&mut self, context: &mut Context<'_, Self>) -> bool {
-        let has_to_wait = self.check_can_restore(context).is_ok() && (self.is_running() || self.build_start.is_some());
+        let has_to_wait = self.check_can_restore(context).is_ok() && (self.is_busy() || self.build_start.is_some());
         if !has_to_wait || exit_progress(context) != ExitProgress::Running {
             return false;
         }
@@ -413,7 +471,7 @@ impl RestoreService {
 
     /// Cancels the running restore (RESTORE-010), and with it the one that was remembered, though not what a person has asked for when an agent cancels
     /// (RESTORE-045).
-    fn cancel(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn cancel(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         let Some(restore) = self.current.as_mut().filter(|restore| restore.record.start_cancelling()) else {
             return Err("No packages are being restored.".to_owned());
         };
@@ -455,6 +513,7 @@ impl RestoreService {
         self.look = Look::Done;
         self.later = LaterRestore::default();
         self.in_build = LaterRestore::default();
+        self.turns = ChangeTurns::default();
         self.end_current();
         let (waiter, idle) = async_channel::bounded::<()>(1);
         self.idle_waiters.push(waiter);
@@ -484,6 +543,7 @@ impl RestoreService {
             self.build_start = None;
             self.later = LaterRestore::default();
             self.in_build = LaterRestore::default();
+            self.turns.close();
             self.is_changed_in_build = false;
             self.unread.clear();
             self.reading_look = None;
@@ -518,7 +578,7 @@ impl RestoreService {
             Look::PutOff => Evaluations::clear_for_rustide(context, EvaluationWork::Build).is_ok(),
             Look::Running | Look::Done => false,
         };
-        let is_something_first = self.build_start.is_some() || self.is_running() || !self.later.is_empty();
+        let is_something_first = self.build_start.is_some() || self.is_busy() || !self.later.is_empty();
         if !is_waiting || is_something_first || !self.is_all_shown(context) {
             return;
         }
@@ -549,7 +609,7 @@ impl RestoreService {
         tracing::info!(?project, ?reason, "the solution lacks packages");
         if !SettingsRegistry::get(context, &DOWNLOAD_MISSING) {
             StatusMessage::set(context, SWITCHED_OFF);
-        } else if self.build_start.is_some() || self.is_running() {
+        } else if self.build_start.is_some() || self.is_busy() {
             // It has started meanwhile. What it leaves behind is looked at afterwards.
             self.look = Look::Due;
         } else {
@@ -573,9 +633,10 @@ impl RestoreService {
             self.show_end(context);
         }
         self.release_waiters();
-        if !self.is_running() && self.build_start.is_none() {
+        if !self.is_busy() && self.build_start.is_none() {
             self.start_later(context);
         }
+        self.give_turn(context);
         self.look_when_ready(context);
         context.notify();
     }
@@ -587,6 +648,13 @@ impl RestoreService {
         restore.run = None;
         restore.limit = None;
         let (state, before) = (restore.record.state(), restore.before.take());
+        self.turns.tell_restore_end(|| match state {
+            BuildState::Succeeded => PackageRestoreEnd::Succeeded,
+            BuildState::Cancelled => PackageRestoreEnd::Cancelled,
+            BuildState::Failed | BuildState::NotStarted | BuildState::Waiting | BuildState::Running | BuildState::Cancelling => {
+                PackageRestoreEnd::Failed { reasons: restore.record.failed_projects().into_iter().flat_map(|project| project.reasons).collect() }
+            }
+        });
         if state == BuildState::Failed {
             show_failure(&restore.record.failed_projects(), context);
         } else {
@@ -701,6 +769,7 @@ impl RestoreService {
         if !self.later.is_empty() && self.changes.try_send(()).is_err() {
             tracing::trace!("the remembered restore is about to be started already");
         }
+        self.give_turn(context);
         context.notify();
         let Some(session) = self.solution.read(context).session().cloned().filter(|_| has_restored) else {
             self.look_when_ready(context);
@@ -768,6 +837,7 @@ pub(crate) fn register_restore(
     RestoreService::register_commands(&service, app)?;
     RestoreService::register_status_bar(&service, app)?;
     RestoreService::register_state(&service, app).map_err(|id| RegistrationError::DuplicateState { id })?;
+    set_package_turns(app, Rc::new(RestoreTurns::new(service.clone())));
     let finished = service.clone();
     let finish = Rc::new(move |finish_app: &mut App| finished.update(finish_app, RestoreService::finish_restores));
     register_exit_work(app, ExitWork { name: PACKAGES, limit: EXIT_PATIENCE, finish })?;
