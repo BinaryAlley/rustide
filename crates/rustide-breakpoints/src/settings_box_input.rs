@@ -24,7 +24,7 @@ const DOCUMENT_PREFIXES: [&str; 2] = ["editor.", "quick-find."];
 
 /// The other commands with a shortcut that works everywhere which act on that text, on its caret or on its breakpoints. Those that act on the text box in use,
 /// such as Paste, are none of them.
-const DOCUMENT_COMMANDS: [&str; 20] = [
+const DOCUMENT_COMMANDS: [&str; 21] = [
     "edit.close-quick-info",
     "edit.collapse-to-definitions",
     "edit.find-all-references",
@@ -40,6 +40,7 @@ const DOCUMENT_COMMANDS: [&str; 20] = [
     "edit.remove-and-sort-usings",
     "edit.rename",
     "edit.reverse-incremental-search",
+    "edit.show-clipboard-history",
     TOGGLE.as_str(),
     SWITCH.as_str(),
     CONDITIONS.as_str(),

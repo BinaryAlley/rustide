@@ -452,7 +452,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
 - **MCPOPTIONS-060** (stage 1) — **The clipboard** (operator, 2026-12-19). Every command that brings what is on the clipboard into
   Rustide needs Read the Clipboard when an agent runs it: `edit.paste` and all other ways to paste. No state shows
   what is on the clipboard. When a person pastes, the text is part of the document and can be read like the rest of it.
-  Copying and cutting stay harmless.
+  Copying and cutting stay harmless. *Revised (2026-12-29):* the clipboard history is covered by the same permission
+  (MENUBAR-064). Its commands need it, and its state `edit.clipboard-history`, the only one that shows copied texts, is
+  withheld as a whole without it.
 - **MCPOPTIONS-058** (stage 1) — Switching permissions off is closed to agents too, although it would be harmless: what
   is on these pages is only ever what the user chose (decision).
 

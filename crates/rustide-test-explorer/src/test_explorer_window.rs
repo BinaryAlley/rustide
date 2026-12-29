@@ -17,7 +17,7 @@ use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
     MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SettingsRegistry, SolutionService, SplitAxis,
     StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarItem, ToolbarOverflow, ViewSplit, ViewSplitBorder, ViewSplitLayout,
-    ViewSplitStyle, follow_column_setting, icon, menu_rows_state, moving_line, open_main_at_place, overflowing_toolbar, pointer_capture,
+    ViewSplitStyle, copy_to_clipboard, follow_column_setting, icon, menu_rows_state, moving_line, open_main_at_place, overflowing_toolbar, pointer_capture,
     register_column_commands, register_tool_window, severity_icon, share_argument, share_number, to_color, to_pixels, tool_window, tool_window_toolbar,
     toolbar_state,
 };
@@ -245,7 +245,7 @@ impl TestExplorerWindow {
         let copy_details: CommandHandler = Rc::new(move |_, handler_app| {
             let shown = copied.read(handler_app);
             let text = shown.details_selection.text(&shown.shown_details(handler_app).1).ok_or("No text of the details is selected.")?;
-            handler_app.write_to_clipboard(ClipboardItem::new_string(text));
+            copy_to_clipboard(ClipboardItem::new_string(text), handler_app);
             Ok(())
         });
         let select_all_details: CommandHandler = Rc::new(move |_, handler_app| {

@@ -248,8 +248,16 @@ fn run_when_the_row_of_the_command_is_left_out_should_say_why_it_does_nothing() 
     let opened = Opened::new(Situation::NoSolution).expect("the situation can be set up");
 
     // Act
-    let working = ["edit.duplicate", "edit.go-to-base", "edit.toggle-all-outlining", "find-in-files.show-results"].map(|id| (id, opened.run(id)));
-    let unfinished = ["edit.insert-file-as-text", "view.open", "view.open-with"].map(|id| (id, opened.run(id)));
+    let working = [
+        "edit.duplicate",
+        "edit.go-to-base",
+        "edit.insert-file-as-text",
+        "edit.show-clipboard-history",
+        "edit.toggle-all-outlining",
+        "find-in-files.show-results",
+    ]
+    .map(|id| (id, opened.run(id)));
+    let unfinished = ["view.open", "view.open-with"].map(|id| (id, opened.run(id)));
 
     // Assert
     for (id, outcome) in working {

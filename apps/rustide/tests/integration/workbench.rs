@@ -84,6 +84,7 @@ const STATES: &[&str] = &[
     "debug.watch-3",
     "debug.watch-4",
     "diagnostic-tools.window",
+    "edit.clipboard-history",
     "editor.agent-commands",
     "editor.formatting",
     "editor.previewed-changes",

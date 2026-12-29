@@ -12,6 +12,7 @@ use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, QuestionService, VersionComparison, character_width,
+    clipboard_history::copy_to_clipboard,
     comparison_commands::{NEXT_DIFFERENCE, PREVIOUS_DIFFERENCE},
     comparison_line::ComparisonLine,
     comparison_row::{ComparisonRowStyle, render_comparison_row, sign_width},
@@ -125,7 +126,7 @@ impl ComparisonView {
             selection.text(comparison.rows(), text)
         });
         if let Some(text) = copied {
-            app.write_to_clipboard(ClipboardItem::new_string(text));
+            copy_to_clipboard(ClipboardItem::new_string(text), app);
         }
     }
 

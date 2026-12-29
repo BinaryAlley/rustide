@@ -12,6 +12,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Line break**: LF, CRLF or CR. A text's **line ending** is the kind of line break new lines get (`LineEnding`).
 - **Encoding**: how a file's bytes stand for its text: UTF-8, UTF-8 with a byte order mark, UTF-16 little-endian or
   UTF-16 big-endian (`TextEncoding`). Saving keeps the encoding a file was read in.
+- **Clipboard history**: the texts that were copied or cut in Rustide, the newest first, kept in memory only
+  (`ClipboardHistory`). A **copied entry** is one of them with its number (`CopiedEntry`).
 - **Snapshot**: the text at one version, which never changes (`TextSnapshot`).
 - **Version**: the number of a snapshot; each applied set of edits makes the next one (`TextVersion`).
 - **Edit**: a replacement of a range of text with other text (`TextEdit`). Results worked out for an older version are

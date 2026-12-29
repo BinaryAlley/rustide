@@ -633,7 +633,9 @@ pub(crate) fn not_written(UnchangedFiles { cause, left }: UnchangedFiles) -> Fil
         DiskProblem::Text(path, error) => {
             let reason = match error {
                 TextFileError::Changed { .. } => CHANGED_SINCE_SEARCHED.to_owned(),
-                TextFileError::Unreadable { .. } | TextFileError::NotText { .. } => format!("cannot be read: {}", error.reason()),
+                TextFileError::Unreadable { .. } | TextFileError::NotText { .. } | TextFileError::TooLarge { .. } => {
+                    format!("cannot be read: {}", error.reason())
+                }
                 TextFileError::Unwritable { .. } => format!("cannot be written: {}", error.reason()),
             };
             FileChangesError::File { path, reason }

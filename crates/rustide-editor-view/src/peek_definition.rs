@@ -15,8 +15,8 @@ use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, Sy
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, SAVE_RESULT_NOTE, Setting, SettingsRegistry, StatusMessage, TooltipView, main_document_well,
-    menu_rows_state, open_at_place, open_document, save_document, text_width, to_color,
+    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, SAVE_RESULT_NOTE, Setting, SettingsRegistry, StatusMessage, TooltipView, copy_to_clipboard,
+    main_document_well, menu_rows_state, open_at_place, open_document, save_document, text_width, to_color,
 };
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
@@ -273,7 +273,7 @@ fn register_tab_menu(app: &mut App) -> Result<(), CommandError> {
     enable_with_view(app, PEEK_COPY_FULL_PATH, |view| view.peek.is_some());
     let copy = Rc::new(|_: &CommandArguments, run_app: &mut App| {
         let text = peeked_file(run_app)?.path.display().to_string();
-        run_app.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        copy_to_clipboard(ClipboardItem::new_string(text.clone()), run_app);
         StatusMessage::set(run_app, format!("Copied {text}"));
         Ok(())
     });

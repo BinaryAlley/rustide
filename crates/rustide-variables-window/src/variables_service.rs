@@ -12,7 +12,8 @@ use gpui::{App, ClipboardItem, Context, Entity, EntityId, Subscription, Task};
 use rustide_debug_adapter::{CallFrameId, DebuggedVariable, VariableScope, VariableSetId};
 use rustide_editor_view::{CurrentCall, PlaceInDocument};
 use rustide_user_interface::{
-    DebugPhase, DebugService, DebuggedVariables, DocumentWell, EarlierTexts, PausePlace, SelectionChange, Setting, SettingsRegistry, drop_in_background,
+    DebugPhase, DebugService, DebuggedVariables, DocumentWell, EarlierTexts, PausePlace, SelectionChange, Setting, SettingsRegistry, copy_to_clipboard,
+    drop_in_background,
 };
 use rustide_workspace::{PausedFrames, SourcePosition};
 
@@ -532,7 +533,7 @@ impl VariablesService {
         let text = self.view(kind).selected_text(columns)?;
         let has_names = columns.first() == Some(&VariableColumn::Name);
         let item = if has_names { ClipboardItem::new_string_with_metadata(text, COPIED_ROWS.to_owned()) } else { ClipboardItem::new_string(text) };
-        app.write_to_clipboard(item);
+        copy_to_clipboard(item, app);
         Ok(())
     }
 

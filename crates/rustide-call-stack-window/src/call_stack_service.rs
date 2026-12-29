@@ -4,7 +4,7 @@ use std::{mem, path::Path};
 
 use gpui::{App, ClipboardItem, Context, Entity, Subscription};
 use rustide_user_interface::{
-    BreakpointService, DebugService, FileAccess, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry, StatePart,
+    BreakpointService, DebugService, FileAccess, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry, StatePart, copy_to_clipboard,
 };
 use serde_json::{Map, Value, json};
 
@@ -217,7 +217,7 @@ impl CallStackService {
     pub(crate) fn copy(&self, app: &App) -> Result<(), String> {
         let rows = self.copied_rows(app).ok_or_else(|| NOTHING_SELECTED.to_owned())?;
         let lines: Vec<String> = rows.iter().map(|row| format!("{}\t{}", row.name, row.language)).collect();
-        app.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        copy_to_clipboard(ClipboardItem::new_string(lines.join("\n")), app);
         Ok(())
     }
 

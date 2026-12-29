@@ -1,7 +1,7 @@
 //! What the [`ContainersService`] does to the container engine: the actions of CONTAINERS-061 to CONTAINERS-068, each asked for by a command.
 
 use gpui::{App, AsyncApp, ClipboardItem, Context, WeakEntity};
-use rustide_user_interface::{CommandDispatcher, QuestionService, Setting, SettingsRegistry, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, QuestionService, Setting, SettingsRegistry, StatusMessage, copy_to_clipboard};
 
 use crate::{
     containers_questions::{REMOVE_ANSWER, question_before},
@@ -107,7 +107,7 @@ impl ContainersService {
     /// Returns a sentence when there is no such image.
     pub(crate) fn copy_full_tag(&self, argument: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let full_tag = self.image_for(argument)?.full_tag().to_owned();
-        context.write_to_clipboard(ClipboardItem::new_string(full_tag));
+        copy_to_clipboard(ClipboardItem::new_string(full_tag), context);
         Ok(())
     }
 

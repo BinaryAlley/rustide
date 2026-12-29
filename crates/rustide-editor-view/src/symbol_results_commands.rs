@@ -6,7 +6,7 @@ use gpui::{App, ClipboardItem, Context, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DocumentFocus, FileAccess, ListUsedLast, SelectionChange, Setting, SettingsRegistry, SortDirection, StatusMessage,
-    ToolWindowCommandEnablement, go_to_name, main_document_well, register_column_commands,
+    ToolWindowCommandEnablement, copy_to_clipboard, go_to_name, main_document_well, register_column_commands,
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -183,7 +183,7 @@ fn register_row_commands(app: &mut App) -> Result<(), CommandError> {
     }
     let copy: CommandHandler = Rc::new(|_, run_app| {
         let text = used_last(run_app)?.read(run_app).text_to_copy(&FileAccess::now(run_app))?;
-        run_app.write_to_clipboard(ClipboardItem::new_string(text));
+        copy_to_clipboard(ClipboardItem::new_string(text), run_app);
         Ok(())
     });
     let copy_command = Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_shortcut_context(RESULTS_KEY_CONTEXT).with_icon("copy");

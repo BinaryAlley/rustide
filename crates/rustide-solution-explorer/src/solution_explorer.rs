@@ -20,9 +20,9 @@ use rustide_user_interface::{
     MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast, QuestionService,
     REOPEN_DOCUMENTS, RegistrationError, RenamedFiles, SelectedItems, SelectedKind, SelectedProject, Setting, SettingsRegistry, SolutionEvent,
     SolutionExplorerProviders, SolutionService, StartupMark, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
-    ToolWindowSaving, ToolbarButton, ToolbarItem, ToolbarOverflow, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background,
-    menu_rows_state, moving_line, outside_text, overflowing_toolbar, register_column_commands, register_exit_work, register_menu_group, register_options_page,
-    register_tool_window, show_in_preview, tool_window, toolbar_state,
+    ToolWindowSaving, ToolbarButton, ToolbarItem, ToolbarOverflow, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, copy_to_clipboard,
+    drop_in_background, menu_rows_state, moving_line, outside_text, overflowing_toolbar, register_column_commands, register_exit_work, register_menu_group,
+    register_options_page, register_tool_window, show_in_preview, tool_window, toolbar_state,
 };
 use rustide_workspace::{LoadedProject, NodeId, NodeKey, NodeKind, ProjectState, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -955,7 +955,7 @@ impl SolutionExplorer {
         match path {
             Some(path) => {
                 let text = path.display().to_string();
-                context.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                copy_to_clipboard(ClipboardItem::new_string(text.clone()), context);
                 StatusMessage::set(context, format!("Copied {text}"));
                 Ok(())
             }

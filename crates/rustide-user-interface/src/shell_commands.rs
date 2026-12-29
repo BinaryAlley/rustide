@@ -10,6 +10,7 @@ use crate::{
     NavigationService, OPEN_FILE, OPEN_SOLUTIONS, PathDialog, RUN_PROGRAMS, SAVE, SAVE_ALL, SelectedKind, SolutionService, StatusMessage, ToolbarButton,
     ToolbarItem, TopLevelMenu, active_document,
     agent_permissions::register_agent_permissions,
+    clipboard_history::ClipboardHistory,
     closing_solution::open_solution_at,
     document_commands::register_document_commands,
     document_well_settings::register_document_well_settings,
@@ -120,6 +121,7 @@ const VIEW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer
 /// permissions is.
 pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     SolutionService::set_main(app, solution);
+    ClipboardHistory::start(app);
     register_question_commands(app)?;
     register_new_project_commands(app)?;
     register_document_commands(app, documents)?;

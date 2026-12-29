@@ -340,6 +340,14 @@ pub enum TextFileError {
         /// Why its bytes are not text.
         source: TextError,
     },
+    /// The file has more bytes than are read.
+    #[error("cannot read {path:?}: it has more than {most_bytes} bytes")]
+    TooLarge {
+        /// The file.
+        path: PathBuf,
+        /// The most bytes that it may have.
+        most_bytes: u64,
+    },
     /// The file could not be written.
     #[error("cannot save {path:?}: {reason}")]
     Unwritable {
@@ -362,6 +370,7 @@ impl TextFileError {
         match self {
             Self::Unreadable { reason, .. } | Self::Unwritable { reason, .. } => reason.clone(),
             Self::NotText { source, .. } => source.to_string(),
+            Self::TooLarge { most_bytes, .. } => format!("it has more than {most_bytes} bytes"),
             Self::Changed { .. } => "its text was changed meanwhile".to_owned(),
         }
     }

@@ -210,7 +210,7 @@ impl EditorView {
         let model = self.model()?;
         let trigger = if let Some(character) = typed {
             FormattingTrigger::Typed(character)
-        } else if action == EditorAction::Edit(EditAction::Paste) {
+        } else if matches!(action, EditorAction::Edit(EditAction::Paste | EditAction::PasteFromHistory)) {
             FormattingTrigger::Pasted
         } else if action == EditorAction::Edit(EditAction::NewLine) && model.is_between_braces() {
             FormattingTrigger::NewLineBetweenBraces

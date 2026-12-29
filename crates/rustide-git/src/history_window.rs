@@ -22,8 +22,8 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, FileAccess, ListScrollBar, MenuPopup,
     MenuPopupEvent, ModalDialog, RowExpansion, SecondView, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, TextPart,
-    ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeRow, TreeRowButton, TreeView, TreeViewEvent, dialog_text_field_style, icon, icon_of_size,
-    is_context_menu_key, menu_rows_state, pointer_capture, show_row_for_menu, to_color, to_pixels, toolbar_state,
+    ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeRow, TreeRowButton, TreeView, TreeViewEvent, copy_to_clipboard, dialog_text_field_style,
+    icon, icon_of_size, is_context_menu_key, menu_rows_state, pointer_capture, show_row_for_menu, to_color, to_pixels, toolbar_state,
 };
 
 use crate::{
@@ -2084,7 +2084,7 @@ impl GitRepositoryWindow {
     /// Copies the whole id of a commit to the clipboard (GITHISTORY-050).
     fn copy_commit_id(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let commit = self.target_commit(arguments, context)?;
-        context.write_to_clipboard(ClipboardItem::new_string(commit.id));
+        copy_to_clipboard(ClipboardItem::new_string(commit.id), context);
         Ok(())
     }
 
@@ -2093,7 +2093,7 @@ impl GitRepositoryWindow {
         let commit = self.target_commit(arguments, context)?;
         let text =
             format!("Commit: {}\nAuthor: {} <{}>\nDate: {}\n\n{}", commit.id, commit.author.name, commit.author.email, commit.author_date, commit.message);
-        context.write_to_clipboard(ClipboardItem::new_string(text));
+        copy_to_clipboard(ClipboardItem::new_string(text), context);
         Ok(())
     }
 

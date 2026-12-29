@@ -7,7 +7,7 @@ use rustide_commands::{CommandArguments, CommandOutcome};
 use rustide_text::ByteOffset;
 use rustide_user_interface::{
     CommandDispatcher, DocumentFocus, FileAccess, ListRows as _, SHOW_TOOL_WINDOW, SelectionChange, TextSurfaceFocus, TextSurfaceHandle, ToolWindowId,
-    drop_in_background, go_to_place,
+    copy_to_clipboard, drop_in_background, go_to_place,
 };
 
 use crate::{result_columns::result_line, result_row_key::ResultRowKey, result_set::ResultSet, search_access::SearchAccess};
@@ -121,7 +121,7 @@ impl ResultSet {
         if lines.is_empty() {
             return Err("No result is selected.".to_owned());
         }
-        app.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        copy_to_clipboard(ClipboardItem::new_string(lines.join("\n")), app);
         Ok(())
     }
 
