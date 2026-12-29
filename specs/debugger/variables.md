@@ -320,6 +320,12 @@ These settle what the observations of 2026-12-28 answered (open questions 3 to 8
   - What is taken can be undone in the box as one step.
   - The list runs nothing and asks the debugger nothing, also behind a period.
   - **For agents** IMMEDIATE-027 holds here too: no state tells an agent that a person has such a list open or what is in it, whatever its permissions are; the commands of the list never act on it for an agent.
+- **VARIABLES-138** (stage 2) — **An expression runs only where it was asked for** (decision, 2026-12-29). A watch that the user has asked for, with Enter, Reevaluate or the button of its row, belongs to the
+  pause and the call that were current then. When another call is chosen before its evaluation has begun, one without effects is evaluated in the new call as every other watch; one with effects, or of which it is not
+  known yet whether it has any, does not run there: it waits for its button again. What has begun goes on, and its value is not shown for the other call.
+- **VARIABLES-139** (stage 2) — **Nothing is left out in silence** (decision, 2026-12-29). An expression that is too long is refused as a whole, whatever its characters are, also white space at its ends and lines of a pasted
+  text; nothing of it is evaluated. When watches that were kept with the solution no longer fit beside those added meanwhile, the status bar says how many were left out. A value box that is still being opened in one window goes on when another is
+  opened in a second window.
 - **VARIABLES-041** (stage 1) — **With the pointer on a name** in the editor, while paused, a small box shows the row of
   this spec for it: triangle, icon, name and value (observed). The triangle opens the members below it (inferred). It
   takes the place of the usual tooltip (observed). Keeping it open with a pin is stage 3. VARIABLES-100 to
