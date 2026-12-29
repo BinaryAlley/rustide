@@ -71,11 +71,22 @@ Each requirement names its source: **documented** or **decision**.
 
 - **TEXTDRAG-030** — Within a document, and between the two panes of a split editor (SPLIT-005), whose text is one: the
   pane that gets the text has the focus afterwards (decision).
-- **TEXTDRAG-031** — Between two documents that can both be seen. In Rustide these are a document and the peek view in it
+- **TEXTDRAG-031** — Between two documents that can both be seen (for others see TEXTDRAG-034). In Rustide these are a document and the peek view in it
   (PEEK-004). The text in the peek view is read-only (PEEK-007), so text dragged out of it is always copied, with or
   without Ctrl, and none can be dropped into it (decision).
 - **TEXTDRAG-033** — Onto the list of a Watch window (VARIABLES-114, VARIABLES-135): the text is always copied, with or without Ctrl, and the document keeps its text, its selection and the focus. The editor does not
   scroll while the pointer is there. The state of the drag has the field `dropArea` then, with the name of the window, and `place` is null.
+- **TEXTDRAG-034** — Into another open document, over its tab (observed 2026-12-29, `specs/shell/document-well.md`, question 20):
+  as soon as the pointer with the text is over the tab of a document that is not in view, that document comes to the front,
+  with the button still held, and the drag goes on in it. The caret of TEXTDRAG-010 is then in that document, whose own
+  caret and selection stay as they are. Letting go moves or copies the text there as TEXTDRAG-011 to TEXTDRAG-024 say; the
+  text stands there selected, and a move takes it out of the document it is from. Esc, or letting go where nothing can be
+  dropped, changes neither text, and the document that was reached stays in front.
+  - The pointer may go over further tabs, back to that of the first document too.
+  - The tab of a tool window does nothing (observed for one at the edge of the window; decision for one beside others).
+  - Text out of a peek view stays in the document of that view: a tab does nothing then (decision).
+  - Over the tab of a document that is no text, such as an image, the document comes to the front and the drag is over
+    (decision).
 - **TEXTDRAG-032** — Files dragged onto the editor, from the system or from the Solution Explorer, do what they did before
   this feature.
 
@@ -99,15 +110,15 @@ Each requirement names its source: **documented** or **decision**.
   default (the default is a decision; OPTEDITOR-001), takes effect at once in every open editor, both panes and the peek
   view. When it is off, a press on a selection begins a new one (EDITOR-059). Switching it off ends a drag under way.
 - **TEXTDRAG-044** — The state of a document has `textDrag`: null while nothing is dragged, otherwise
-  `{ source, isCopy, place }`. `source` is `document` or `peekView`, `place` is null where nothing can be dropped and
+  `{ source, isCopy, place }`. `source` is `document`, `peekView` or, in a
+  document that text of another one is dragged into, `otherDocument`; `place` is null where nothing can be dropped and
   otherwise `{ pane, offset }`, with a `pane` of null in an editor that is not split. The text is not in it.
 
 ## Out of scope
 
 - Dragging text to and from other programs. The toolkit at the pinned revision hands over only files, in both directions
   (its external drag has files as its only content).
-- Dragging with the right button, dragging text into boxes and tool windows, and opening another document's tab by holding the
-  text over it.
+- Dragging with the right button, and dragging text into boxes and tool windows.
 - Scrolling on while the pointer rests at an edge; selecting does not do that either.
 
 ## Open questions

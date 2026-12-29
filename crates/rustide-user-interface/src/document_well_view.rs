@@ -92,10 +92,11 @@ impl DocumentWellView {
                 }
             }),
         ];
+        let tab_bounds = documents.read(context).tab_places();
         Self {
             documents,
             measurer: TabMeasurer::default(),
-            tab_bounds: Rc::default(),
+            tab_bounds,
             row_width: Rc::default(),
             tab_list_button: Rc::default(),
             drag: None,

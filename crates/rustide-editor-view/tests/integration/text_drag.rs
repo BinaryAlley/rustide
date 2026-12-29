@@ -263,6 +263,138 @@ fn drag_when_it_is_given_up_should_change_nothing() {
     }
 }
 
+/// The text of the document that [`shell_with_two_documents`] opens behind the other one, with a caret at its beginning.
+const BEHIND: &str = "alpha beta\ngamma\n";
+
+/// The tab of that document.
+const TAB_BEHIND: &str = "document-tab-Behind.txt";
+
+/// Opens [`BEHIND`] and, in front of it, [`TEXT`] with "two " selected.
+///
+/// # Errors
+///
+/// Returns why the window or a file could not be opened.
+fn shell_with_two_documents() -> Result<SurfaceShell, String> {
+    let mut shell = SurfaceShell::new("Behind.txt", BEHIND)?;
+    shell.fixture.open("Text.txt", TEXT)?;
+    shell.draw();
+    select(&mut shell, 4..8);
+    Ok(shell)
+}
+
+/// Takes the selected text over the tab `tab` with the button held, and returns where the pointer is then.
+fn drag_over_tab(shell: &mut SurfaceShell, from: Point<Pixels>, tab: &'static str) -> Point<Pixels> {
+    press(shell, from, Modifiers::none());
+    let over = bounds(shell, tab).map_or_default(|drawn| drawn.center());
+    move_to(shell, over, Modifiers::none());
+    over
+}
+
+/// Returns the file name of the document in front.
+fn document_in_front(shell: &SurfaceShell) -> String {
+    let path = shell.fixture.active_path().unwrap_or_default();
+    path.rsplit(['/', '\\']).next().unwrap_or_default().to_owned()
+}
+
+/// Returns the text of the document `name` once it is in front.
+fn text_in(shell: &mut SurfaceShell, name: &str) -> String {
+    let path = shell.fixture.active_path().unwrap_or_default().replace(&document_in_front(shell), name);
+    shell.run("window.activate-document", &[("path", &path)]);
+    shell.fixture.text()
+}
+
+/// Covers TEXTDRAG-034, TEXTDRAG-010 and TEXTDRAG-044: over the tab of another document that document comes to the front at once, and shows where the text
+/// would go while its own caret stays; letting go moves the text there, selected, and takes it out of the first one. With Ctrl held it stays there too.
+#[test]
+fn drag_when_the_pointer_comes_over_the_tab_of_another_document_should_go_on_in_that_document() {
+    for (modifiers, is_copy, left) in [(Modifiers::none(), false, "one three\nfour five\n"), (Modifiers::control(), true, TEXT)] {
+        // Arrange
+        let mut shell = shell_with_two_documents().expect("the window can be set up");
+        let from = place_of(&mut shell, 5..6);
+
+        // Act
+        drag_over_tab(&mut shell, from, TAB_BEHIND);
+        let reached = (document_in_front(&shell), dragged(&shell)["source"].clone());
+        let to = beginning_of(&mut shell, 6);
+        move_to(&mut shell, to, modifiers);
+        let during = (shell.fixture.text(), shell.fixture.selection(), dragged(&shell), bounds(&mut shell, DROP_CARET).is_some());
+        release(&mut shell, to, modifiers);
+
+        // Assert
+        let state = json!({ "source": "otherDocument", "isCopy": is_copy, "place": { "pane": null, "offset": 6 } });
+        assert_eq!(reached, ("Behind.txt".to_owned(), json!("otherDocument")), "copy: {is_copy}");
+        assert_eq!(during, (BEHIND.to_owned(), (0, 0), state, true), "copy: {is_copy}");
+        assert_eq!((shell.fixture.text().as_str(), shell.fixture.selection()), ("alpha two beta\ngamma\n", (6, 10)), "copy: {is_copy}");
+        assert_eq!(dragged(&shell), Value::Null, "copy: {is_copy}");
+        assert_eq!(text_in(&mut shell, "Text.txt"), left, "copy: {is_copy}");
+    }
+}
+
+/// Covers TEXTDRAG-034: Esc, and letting go over the tab, move nothing, and the document that was reached stays in front.
+#[test]
+fn drag_when_it_is_given_up_in_another_document_should_change_neither_text_and_stay_there() {
+    for is_escape in [true, false] {
+        // Arrange
+        let mut shell = shell_with_two_documents().expect("the window can be set up");
+        let from = place_of(&mut shell, 5..6);
+        let over = drag_over_tab(&mut shell, from, TAB_BEHIND);
+
+        // Act
+        if is_escape {
+            shell.window.simulate_keystrokes("escape");
+            shell.draw();
+        }
+        release(&mut shell, over, Modifiers::none());
+
+        // Assert
+        assert_eq!((document_in_front(&shell).as_str(), dragged(&shell)), ("Behind.txt", Value::Null), "Esc: {is_escape}");
+        assert_eq!(shell.fixture.text(), BEHIND, "Esc: {is_escape}");
+        assert_eq!(text_in(&mut shell, "Text.txt"), TEXT, "Esc: {is_escape}");
+    }
+}
+
+/// Covers TEXTDRAG-034 and TEXTDRAG-022: over the tab of its own document the text comes back, and is dropped there as if it had never left.
+#[test]
+fn drag_when_the_pointer_comes_back_over_the_first_tab_should_go_on_as_a_drag_of_that_document() {
+    // Arrange
+    let mut shell = shell_with_two_documents().expect("the window can be set up");
+    let (from, to) = (place_of(&mut shell, 5..6), beginning_of(&mut shell, 19));
+    drag_over_tab(&mut shell, from, TAB_BEHIND);
+    let back = bounds(&mut shell, "document-tab-Text.txt").expect("the tab is drawn").center();
+
+    // Act
+    move_to(&mut shell, back, Modifiers::none());
+    let source = dragged(&shell)["source"].clone();
+    move_to(&mut shell, to, Modifiers::none());
+    release(&mut shell, to, Modifiers::none());
+
+    // Assert
+    assert_eq!((document_in_front(&shell).as_str(), source), ("Text.txt", json!("document")));
+    assert_eq!((shell.fixture.text().as_str(), shell.fixture.selection()), ("one three\nfour two five\n", (15, 19)));
+    assert_eq!(text_in(&mut shell, "Behind.txt"), BEHIND);
+}
+
+/// Covers TEXTDRAG-034 and TEXTDRAG-014: a change of the text that is dragged from ends the drag, also while another document is in front.
+#[test]
+fn drag_when_the_first_text_changes_meanwhile_should_end_in_the_other_document() {
+    // Arrange
+    let mut shell = shell_with_two_documents().expect("the window can be set up");
+    let first = shell.fixture.active_path().expect("a document is open");
+    let from = place_of(&mut shell, 5..6);
+    drag_over_tab(&mut shell, from, TAB_BEHIND);
+    let to = beginning_of(&mut shell, 6);
+    move_to(&mut shell, to, Modifiers::none());
+    let during = dragged(&shell)["source"].clone();
+
+    // Act
+    shell.run("editor.set-selection", &[("path", &first), ("anchor", "0"), ("head", "3")]);
+    release(&mut shell, to, Modifiers::none());
+
+    // Assert
+    assert_eq!((during, dragged(&shell)), (json!("otherDocument"), Value::Null));
+    assert_eq!(shell.fixture.text(), BEHIND);
+}
+
 /// Covers TEXTDRAG-014: when something else changes the text, the places that the drag knows are of another text.
 #[test]
 fn drag_when_the_text_changes_meanwhile_should_give_up() {

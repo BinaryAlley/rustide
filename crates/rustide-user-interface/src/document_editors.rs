@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{App, Entity, Global, SharedString};
+use gpui::{App, Entity, Global, Pixels, Point, SharedString};
 
 use crate::{DocumentEntry, DocumentError, DocumentWell};
 
@@ -36,6 +36,12 @@ pub fn active_document(app: &App) -> Option<DocumentEntry> {
 /// open or no document well has been set up.
 pub fn open_document(app: &App, path: &Path) -> Option<DocumentEntry> {
     app.try_global::<MainDocumentWell>()?.0.read(app).find(path).cloned()
+}
+
+/// Returns the path of the open document whose tab is at `position` in the main window, as the tab strip drew it last. A drag asks this to bring the document
+/// to the front that something is dragged into (TEXTDRAG-034).
+pub fn document_tab_at(position: Point<Pixels>, app: &App) -> Option<PathBuf> {
+    app.try_global::<MainDocumentWell>()?.0.read(app).tab_at(position)
 }
 
 /// Gives the focus to the active document of the main window's document well, as if it had just become the active one.

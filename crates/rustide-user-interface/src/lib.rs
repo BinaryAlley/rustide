@@ -518,7 +518,7 @@ pub use document_commands::{
     save_document,
 };
 pub use document_editors::{
-    DocumentEditorFactory, DocumentOpener, NewDocumentOpener, active_document, main_document_well, open_document, register_document_editor,
+    DocumentEditorFactory, DocumentOpener, NewDocumentOpener, active_document, document_tab_at, main_document_well, open_document, register_document_editor,
     register_new_document_opener,
 };
 pub use document_edits::{DocumentEdits, DocumentEditsEvent, DocumentEditsFollower};
