@@ -82,6 +82,42 @@ fn read_when_the_file_is_missing_or_not_text_should_say_why() {
     assert!(matches!(unreadable, Err(TextFileError::Unreadable { .. })), "{unreadable:?}");
 }
 
+/// Covers MENUBAR-068: a file of the largest size is read, and one byte more is too much.
+#[test]
+fn read_limited_when_the_file_has_more_bytes_should_refuse_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("notes.txt");
+    fs::write(&path, "12345").expect("the file can be written");
+
+    // Act
+    let [fitting, too_large] = [5, 4].map(|most_bytes| TextFile::read_limited(&path, EncodingDetection::default(), most_bytes));
+
+    // Assert
+    assert_eq!(fitting.map(|file| file.text), Ok("12345".to_owned()));
+    let refusal = too_large.expect_err("the file is too large");
+    assert_eq!(refusal.reason(), "it has more than 4 bytes");
+    assert_eq!(refusal, TextFileError::TooLarge { path, most_bytes: 4 });
+}
+
+/// Covers MENUBAR-068: a folder, a missing file and bytes that are no text are refused.
+#[test]
+fn read_limited_when_there_is_no_text_should_say_why() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let binary = folder.path().join("image.bin");
+    fs::write(&binary, [0x89, b'P', b'N', b'G', 0xFF]).expect("the file can be written");
+    let read = |path: &Path| TextFile::read_limited(path, EncodingDetection::default(), 100);
+
+    // Act
+    let (of_folder, missing, not_text) = (read(folder.path()), read(&folder.path().join("missing.txt")), read(&binary));
+
+    // Assert
+    assert_eq!(of_folder.map_err(|error| error.reason()), Err("it is not a file".to_owned()));
+    assert!(matches!(missing, Err(TextFileError::Unreadable { .. })), "{missing:?}");
+    assert!(matches!(not_text, Err(TextFileError::NotText { .. })), "{not_text:?}");
+}
+
 #[test]
 fn write_when_read_back_should_give_the_same_text_in_the_same_encoding() {
     // Arrange

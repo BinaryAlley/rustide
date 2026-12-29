@@ -65,7 +65,7 @@ impl AgentOperations {
         StateRegistry::register(
             app,
             AGENT_COMMANDS_STATE,
-            "The last commands of the agent that reads this which looked at the disk before they opened a comparison, or acted on one, on a text with notes beside its lines or on the list of files of commits, or that asked for quick actions or chose one, oldest first: the number that the command returned as its operation, its status (running, finished or failed), and why nothing changed when it failed. A person reads those of every agent.",
+            "The last commands of the agent that reads this which looked at the disk before they opened a comparison, or acted on one, on a text with notes beside its lines or on the list of files of commits, that asked for quick actions or chose one, or that inserted a file, oldest first: the number that the command returned as its operation, its status (running, finished or failed), and why nothing changed when it failed. A person reads those of every agent.",
             Rc::new(Self::state),
         )
     }

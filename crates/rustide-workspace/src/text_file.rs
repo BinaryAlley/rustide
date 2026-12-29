@@ -1,6 +1,10 @@
 //! The [`TextFile`] type.
 
-use std::{fs, path::Path};
+use std::{
+    fs::{self, File},
+    io::{self, Read as _},
+    path::Path,
+};
 
 use rustide_text::{EncodingDetection, LineEnding, TextEdit, TextEncoding, apply_edits};
 
@@ -48,6 +52,26 @@ impl TextFile {
     /// Returns what [`Self::read`] returns.
     pub fn read_as(path: &Path, detection: EncodingDetection) -> Result<Self, TextFileError> {
         Self::read_marked(path, detection).map(|(file, _)| file)
+    }
+
+    /// Reads the file at `path` as [`Self::read_as`] does, but only a file, and only one that has at most `most_bytes`, however many it says it has.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextFileError::TooLarge`] when it has more, and what [`Self::read`] returns.
+    pub fn read_limited(path: &Path, detection: EncodingDetection, most_bytes: u64) -> Result<Self, TextFileError> {
+        let unreadable = |error: io::Error| TextFileError::Unreadable { path: path.to_path_buf(), reason: error.to_string() };
+        // A pipe or a device could answer never or without an end.
+        if !path.metadata().map_err(unreadable)?.is_file() {
+            return Err(TextFileError::Unreadable { path: path.to_path_buf(), reason: "it is not a file".to_owned() });
+        }
+        let mut bytes = Vec::new();
+        let limit = most_bytes.saturating_add(1);
+        let count = File::open(path).and_then(|file| file.take(limit).read_to_end(&mut bytes)).map_err(unreadable)?;
+        if u64::try_from(count).unwrap_or(u64::MAX) > most_bytes {
+            return Err(TextFileError::TooLarge { path: path.to_path_buf(), most_bytes });
+        }
+        Self::decode(path, &bytes, detection)
     }
 
     /// Reads the file at `path` as [`Self::read_as`] does, and returns the fingerprint of what it holds too, by which [`SolutionSaves::save`] knows later

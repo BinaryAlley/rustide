@@ -276,7 +276,6 @@ fn agent_access(id: &str) -> AgentAccess {
         | "edit.clear-bookmarks"
         | "edit.encapsulate-field"
         | "edit.extract-interface"
-        | "edit.insert-file-as-text"
         | "edit.remove-parameters"
         | "edit.reorder-parameters" => AgentAccess::UNDECIDED,
         _ => AgentAccess::Harmless,

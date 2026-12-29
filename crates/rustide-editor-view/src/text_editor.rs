@@ -16,6 +16,7 @@ use crate::{
     EditorView, LanguageSupport,
     change_mark_press::register_open_from_margin,
     change_tracking::register_change_tracking,
+    clipboard_history_list::register_clipboard_history,
     code_formatting::register_code_formatting,
     comparison_document::register_comparisons,
     comparison_files::register_comparing_files,
@@ -37,6 +38,7 @@ use crate::{
     held_documents::held_document,
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     inheritance_margin::register_inheritance_margin,
+    inserted_file::register_inserted_file,
     invisible_characters::register_white_space_command,
     language_support::{data_file_contents, has_slash_line_comments, is_brace_language, is_data_file},
     last_zoom::LAST_ZOOM,
@@ -180,6 +182,8 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_sticky_scroll(app)?;
     register_followed_settings(app)?;
     register_text_drag(app)?;
+    register_clipboard_history(app)?;
+    register_inserted_file(app)?;
     register_editor_options(app)?;
     if can_add_html_to_clipboard() {
         register_rich_copy(app)?;

@@ -21,6 +21,7 @@ use crate::{
     caret_position::{caret_position_text, longest_caret_position},
     change_mark_press::change_mark_elements,
     change_tracking::{FrameChangeMark, ScrollBarChangeMark, ScrollBarLayout},
+    clipboard_history_list::ClipboardList,
     comparison_frame::{ComparisonFrame, ComparisonMetrics, removed_lines_of},
     comparison_modes::DISPLAY_MODE,
     completion_commands::OPEN_LIST_KEY_CONTEXT,
@@ -642,7 +643,12 @@ impl EditorView {
     fn render_drawn_over(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Div {
         let lines = self.render_text_area(theme, window, context);
         let information = self.render_information(theme, window, context);
-        div().size_full().child(lines).children(self.context_menu.as_ref().map(|(popup, _)| popup.clone())).children(information)
+        div()
+            .size_full()
+            .child(lines)
+            .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(information)
+            .children(self.clipboard_list.as_ref().and_then(ClipboardList::popup))
     }
 }
 
@@ -655,6 +661,8 @@ impl Render for EditorView {
         self.refresh_semantics(context);
         self.follow_window(window.is_window_active(), context);
         self.take_wanted_focus(window, context);
+        // Behind that, so that the list keeps the keyboard when it opens in the place of another menu.
+        self.sync_clipboard_list(window, context);
         self.sync_inheritance_menu(window, context);
         self.sync_quick_action_menu(window, context);
         self.follow_navigation_focus(self.focus_handle.is_focused(window));
@@ -711,6 +719,7 @@ impl Render for EditorView {
             .children(self.render_rename_box(&theme, window, context))
             .children(inheritance_menu)
             .children(self.quick_action_popup.as_ref().map(|open| open.popup.clone()))
+            .children(self.clipboard_list.as_ref().and_then(ClipboardList::popup))
     }
 }
 

@@ -145,6 +145,8 @@ pub(crate) enum EditAction {
     Copy,
     /// Pastes.
     Paste,
+    /// Pastes the text of the clipboard history that the argument `entry` names (MENUBAR-062).
+    PasteFromHistory,
     /// Inserts the argument `text` as typing does (EDITOR-064).
     InsertText,
     /// Switches between inserting and overwriting (OVERWRITE-001).

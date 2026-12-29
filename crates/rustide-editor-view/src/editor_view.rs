@@ -20,9 +20,9 @@ use gpui::{
 use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
-    BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, OpeningBraceStyle,
-    PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, TypingMode,
-    VirtualSpace, ZoomLevel,
+    BracketPair, CommentAction, CopiedText, DisplayRow, EditorError, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement,
+    OpeningBraceStyle, PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange,
+    TypingMode, VirtualSpace, ZoomLevel,
 };
 use rustide_language::{DocumentDiagnostics, FormattingTrigger, LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::{PathDestination, with_own_separators};
@@ -32,7 +32,7 @@ use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentSave, DocumentSaveAs, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup,
     OpenSolutionSaves, ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField,
     TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, UnsavedText,
-    WaitingAccess, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
+    WaitingAccess, copy_to_clipboard, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
 use rustide_workspace::{DocumentPlace, FileFingerprint, FileSave, RecoveredSave, TextFile, TextFileError};
 use serde_json::{Value, json};
@@ -41,6 +41,7 @@ use crate::{
     ReadyText,
     change_tracking::ChangeTracking,
     classified_ranges::ClassifiedRanges,
+    clipboard_history_list::{ClipboardList, copied_entry},
     code_formatting::EditorFormatting,
     coming_back::{ComingBack, put_selections},
     compared_editor::next_version_text,
@@ -244,6 +245,8 @@ pub struct EditorView {
     pub(crate) quick_actions: QuickActions,
     /// The popup that shows their menu, while it is open.
     pub(crate) quick_action_popup: Option<QuickActionPopup>,
+    /// The list of the clipboard history, while it is open.
+    pub(crate) clipboard_list: Option<ClipboardList>,
     /// The rename that is under way.
     pub(crate) rename: Option<RunningRename>,
     /// The open rename, whose new name is typed into its box.
@@ -558,6 +561,7 @@ impl EditorView {
                 inheritance: InheritanceMargin::new(context),
                 quick_actions: QuickActions::default(),
                 quick_action_popup: None,
+                clipboard_list: None,
                 rename: None,
                 rename_box: None,
                 left_rename_controls: Vec::new(),
@@ -2194,6 +2198,7 @@ fn edit_lines(model: &mut EditorModel, action: EditAction, line_comment: Option<
         | EditAction::Cut
         | EditAction::Copy
         | EditAction::Paste
+        | EditAction::PasteFromHistory
         | EditAction::InsertText
         | EditAction::ToggleOverwriteMode => return None,
     };
@@ -2255,9 +2260,10 @@ fn apply_edit(model: &mut EditorModel, action: EditAction, arguments: &CommandAr
             add_colors(&copied, model.colored_copy(false), app);
             Ok(())
         }
-        EditAction::Paste => {
-            let (copied, is_box) = read_clipboard(app).ok_or_else(|| "The clipboard holds no text.".to_owned())?;
-            if is_box { model.paste_box(&copied) } else { model.paste(&copied) }
+        EditAction::Paste => paste_marked(model, read_clipboard(app).ok_or_else(|| "The clipboard holds no text.".to_owned())?),
+        EditAction::PasteFromHistory => {
+            let entry = copied_entry(arguments, app)?;
+            paste_marked(model, marked_text(entry.text.to_string(), entry.metadata.as_deref()))
         }
         EditAction::InsertText => model.insert_text(arguments.get("text").ok_or_else(|| "The text to insert is missing.".to_owned())?),
         EditAction::ToggleOverwriteMode => {
@@ -2332,18 +2338,27 @@ fn write_clipboard(copied: &CopiedText, app: &mut App) {
 fn write_copied(copied: &CopiedText, is_box: bool, app: &mut App) {
     let metadata = if copied.is_whole_line { Some(WHOLE_LINE_METADATA) } else { is_box.then_some(BOX_METADATA) };
     let text = copied.text.clone();
-    app.write_to_clipboard(match metadata {
+    let item = match metadata {
         Some(metadata) => ClipboardItem::new_string_with_metadata(text, metadata.to_owned()),
         None => ClipboardItem::new_string(text),
-    });
+    };
+    copy_to_clipboard(item, app);
 }
 
 /// Returns the text on the clipboard with whether it is a whole line that the editor copied, and whether it is a box that it copied.
 fn read_clipboard(app: &App) -> Option<(CopiedText, bool)> {
     let item = app.read_from_clipboard()?;
-    let text = item.text()?;
-    let is_marked = |mark: &str| item.metadata().is_some_and(|metadata| metadata == mark);
-    Some((CopiedText { text, is_whole_line: is_marked(WHOLE_LINE_METADATA) }, is_marked(BOX_METADATA)))
+    Some(marked_text(item.text()?, item.metadata().map(String::as_str)))
+}
+
+/// Returns `text`, beside which the clipboard had `metadata`, with whether it is a whole line that the editor copied, and whether it is a box that it copied.
+fn marked_text(text: String, metadata: Option<&str>) -> (CopiedText, bool) {
+    (CopiedText { text, is_whole_line: metadata == Some(WHOLE_LINE_METADATA) }, metadata == Some(BOX_METADATA))
+}
+
+/// Pastes `copied` into `model`, as a box if it `is_box`.
+fn paste_marked(model: &mut EditorModel, (copied, is_box): (CopiedText, bool)) -> Result<(), EditorError> {
+    if is_box { model.paste_box(&copied) } else { model.paste(&copied) }
 }
 
 impl Focusable for EditorView {
@@ -2421,6 +2436,7 @@ impl rustide_user_interface::DocumentView for EditorView {
                 self.pause_inheritance();
                 self.pause_symbol();
                 self.forget_quick_actions(context);
+                self.clipboard_list = None;
                 self.close_rename_box("The document is not on the screen any more.", context);
                 self.close_information(context);
                 self.close_parameter_info(context);

@@ -120,6 +120,7 @@ const WITHHELD_WHOLE: &[&str] = &[
     "debug.memory-profiler",
     "debug.quick-watch",
     "debug.value-at-pointer",
+    "edit.clipboard-history",
     "debug.watch-1",
     "debug.watch-2",
     "debug.watch-3",

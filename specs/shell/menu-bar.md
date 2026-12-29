@@ -432,7 +432,7 @@ Row 11 of the Edit menu. "Documented" means one of the pages named at the top; t
   the other pane coming to the front close it too.
 - **MENUBAR-063** — **When it is enabled.** While a document that the text editor shows is in use, also with an empty
   history (captured: enabled while Paste is disabled). In a text field and in a tool window it is disabled, as is Duplicate
-  (decision). In a text that cannot be changed it says so and opens nothing.
+  (decision). In a text that cannot be changed, and in a document that is not on the screen, it says so and opens nothing.
 - **MENUBAR-064** — **Agents and headless.** `edit.show-clipboard-history` opens the list and goes through it,
   `edit.paste-from-clipboard-history` pastes the text with the number `entry`, open list or not, and
   `edit.close-clipboard-history` closes the list. All three need Read the Clipboard, because the history can hold secrets

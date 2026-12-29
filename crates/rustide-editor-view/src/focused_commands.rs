@@ -6,7 +6,7 @@ use rustide_user_interface::{EditTarget, TextField};
 
 use crate::{
     EditorView,
-    editor_commands::{CaretAction, EditAction, EditorAction, editor_in_use, previewed_code, text_with_notes},
+    editor_commands::{CaretAction, EditAction, EditorAction, editor_in_use, previewed_code, target_editor, text_with_notes},
     embedded_editor::editor_with_keyboard,
 };
 
@@ -26,6 +26,12 @@ pub(crate) enum FocusedAction {
     Delete,
     /// Edit > Select All.
     SelectAll,
+}
+
+/// Returns whether the user works in the text of a document that can be changed there, and not in a text field, a tool window or the dialog that previews
+/// changes. A command that puts something at the caret of a document without naming it is enabled then (MENUBAR-063).
+pub(crate) fn is_document_in_use(app: &App) -> bool {
+    matches!(EditTarget::current(app), Some(EditTarget::Document(_))) && matches!(previewed_code(app), Ok(None)) && target_editor(None, app).is_ok()
 }
 
 impl FocusedAction {

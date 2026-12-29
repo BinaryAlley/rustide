@@ -43,11 +43,11 @@ pub(crate) struct QuickActionPopup {
 
 /// Where the menu opens in the window.
 #[derive(Debug, Clone, Copy)]
-struct MenuOrigin {
-    /// Its top left corner when it opens below the glyph.
-    below: Point<Pixels>,
+pub(crate) struct MenuOrigin {
+    /// Its top left corner when it opens below the glyph, or below the line of the caret.
+    pub(crate) below: Point<Pixels>,
     /// The top of the glyph and its line, above which it opens when it has room only there.
-    line_top: Pixels,
+    pub(crate) line_top: Pixels,
 }
 
 /// Registers the commands of the quick actions.
@@ -194,20 +194,11 @@ impl EditorView {
             let is_wanted = editor.quick_actions.menu.as_ref().is_some_and(|menu| menu.id == list.id) && editor.quick_action_popup.is_none();
             is_wanted.then(|| {
                 window.focus(&editor.focus_handle, view_context);
-                (editor.menu_rows(), Self::press_beside_quick_actions(view_context))
+                (editor.menu_rows(), Self::press_beside_text_menu(view_context))
             })
         });
         let Ok(Some((Some(rows), press_beside))) = prepared else { return };
-        let typed_view = view.clone();
-        let type_text = move |text: &str, _: &mut Window, typing_app: &mut App| {
-            let typed = typed_view.update(typing_app, |editor, view_context| editor.type_from_platform(text, false, view_context));
-            if let Ok(Err(message)) = typed {
-                report(typing_app, message);
-            }
-        };
-        let popup = app.new(|popup_context| {
-            MenuPopup::new(rows, origin.below, window, popup_context).handing_on(press_beside).over_text(origin.line_top, type_text, popup_context)
-        });
+        let popup = Self::create_text_menu(view, (rows, press_beside), origin, window, app);
         let kept = view.update(app, |editor, view_context| {
             let closing = view_context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
                 MenuPopupEvent::Dismissed => {
@@ -225,6 +216,27 @@ impl EditorView {
         if kept.is_err() {
             tracing::debug!("an editor closed before its quick actions opened");
         }
+    }
+
+    /// Creates a popup with `rows` over the text of the editor `view`, at `origin`. A character that is typed closes it and goes into the text, and a press
+    /// beside it goes to `press_beside`.
+    pub(crate) fn create_text_menu(
+        view: &gpui::WeakEntity<Self>,
+        (rows, press_beside): (Vec<MenuItem>, PressBeside),
+        origin: MenuOrigin,
+        window: &mut Window,
+        app: &mut App,
+    ) -> Entity<MenuPopup> {
+        let typed_view = view.clone();
+        let type_text = move |text: &str, _: &mut Window, typing_app: &mut App| {
+            let typed = typed_view.update(typing_app, |editor, view_context| editor.type_from_platform(text, false, view_context));
+            if let Ok(Err(message)) = typed {
+                report(typing_app, message);
+            }
+        };
+        app.new(|popup_context| {
+            MenuPopup::new(rows, origin.below, window, popup_context).handing_on(press_beside).over_text(origin.line_top, type_text, popup_context)
+        })
     }
 
     /// Returns the rows of the open menu, or `None` when none is open.
@@ -245,8 +257,8 @@ impl EditorView {
         Some(MenuOrigin { below: point(bounds.origin.x + px(place.left), top + px(place.side)), line_top: top })
     }
 
-    /// Returns what this editor does with a press beside the menu: one in the text puts the caret there (QUICKACT-009).
-    fn press_beside_quick_actions(context: &Context<'_, Self>) -> PressBeside {
+    /// Returns what this editor does with a press beside a menu over its text: one in the text puts the caret there (QUICKACT-009, MENUBAR-062).
+    pub(crate) fn press_beside_text_menu(context: &Context<'_, Self>) -> PressBeside {
         let editor = context.weak_entity();
         let other_pane = Self::press_beside_menus(context);
         PressBeside::new(move |event, window, app| {

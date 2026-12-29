@@ -20,6 +20,7 @@ mod caret_notes_for_agents;
 mod changed_by_rustide;
 mod changing_large_texts;
 mod choosing_versions;
+mod clipboard_history;
 mod closed_folders;
 mod closed_output_searches;
 mod commit_comparison_for_agents;

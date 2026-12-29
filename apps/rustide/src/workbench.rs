@@ -20,7 +20,7 @@ use rustide_csharp::register_csharp;
 use rustide_debug_adapter::{AdapterConnection, DebugAdapterError};
 use rustide_debug_console::ConsoleWindowOpener;
 use rustide_diagnostic_tools_window::register_diagnostic_tools_window;
-use rustide_editor_view::{register_symbol_results_window, register_text_editor};
+use rustide_editor_view::{register_symbol_results_window, register_text_editor, use_inserted_file_picker};
 use rustide_error_list_window::register_error_list_window;
 use rustide_exception_settings_window::register_exception_settings_window;
 use rustide_find_in_files::{FindInFiles, register_find_windows};
@@ -154,6 +154,7 @@ impl Workbench {
         SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
         SolutionExplorer::register_options(app)?;
         register_text_editor(app)?;
+        use_inserted_file_picker(app, Rc::new(|picker_app, take| PathDialog::File("Insert").ask(picker_app, take)));
         register_symbol_results_window(app, &docking)?;
         register_csharp(app)?;
         register_error_list_window(app, &solution, &docking)?;

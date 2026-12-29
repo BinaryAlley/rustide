@@ -11,7 +11,7 @@ use gpui::{ClipboardItem, TestAppContext};
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, StateRegistry, fixtures::with_mcp_on};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, StateRegistry, copy_to_clipboard, fixtures::with_mcp_on};
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionFileFixture};
 use serde_json::{Value, json};
 
@@ -362,6 +362,8 @@ fn serve_mcp_when_an_agent_pastes_should_refuse_and_show_nothing_of_the_clipboar
         ("command_edit_paste", json!({})),
         ("command_edit_paste", json!({ "path": path })),
         ("command_edit_show-clipboard-history", json!({})),
+        ("command_edit_paste-from-clipboard-history", json!({ "entry": "1" })),
+        ("command_edit_close-clipboard-history", json!({})),
         ("command_solution-explorer_paste", json!({})),
     ] {
         // Act
@@ -374,6 +376,48 @@ fn serve_mcp_when_an_agent_pastes_should_refuse_and_show_nothing_of_the_clipboar
         assert_eq!(session.text().as_deref(), Some(CHANGED), "{tool} {arguments}");
     }
     assert_eq!(session.clipboard().as_deref(), Some(SECRET), "the clipboard stays as it is");
+}
+
+/// Covers MENUBAR-064 and MCPOPTIONS-060: what a person copied in Rustide is in the history, of which an agent without the permission reads nothing in any
+/// state and in no answer.
+#[test]
+fn serve_mcp_when_a_person_copied_a_secret_should_withhold_the_clipboard_history() {
+    // Arrange
+    let session = AgentSession::with_changed_file().expect("the session can be set up");
+    session.context.read(|app| copy_to_clipboard(ClipboardItem::new_string(SECRET.to_owned()), app));
+
+    // Act
+    let results = session.call(&[("state_edit_clipboard-history", json!({})), ("command_edit_show-clipboard-history", json!({}))]);
+
+    // Assert
+    let told = format!("{results:?}");
+    assert!(told.contains("Withheld from AI agents") && told.contains("Read the Clipboard") && !told.contains(SECRET), "{told}");
+    assert_eq!(session.states_with(SECRET), ["edit.clipboard-history"], "no other state has it, for a person either");
+    let of_person = session.context.read(|app| StateRegistry::read(app, "edit.clipboard-history")).unwrap_or_default();
+    assert_eq!(of_person.pointer("/entries/0/text"), Some(&json!(SECRET)));
+}
+
+/// Covers MENUBAR-069 and AGENTS.md rules 62 and 63: an agent inserts a file of its folder through MCP, and none from outside.
+#[test]
+fn serve_mcp_when_an_agent_inserts_a_file_should_stay_in_its_folder() {
+    // Arrange
+    let session = AgentSession::with_changed_file().expect("the session can be set up");
+    let outside = tempfile::tempdir().expect("a temporary folder can be created");
+    let (inner, outer) = (session.folder.path().join("Insert.txt"), outside.path().join("Secret.txt"));
+    fs::write(&inner, "inserted").expect("the file can be written");
+    fs::write(&outer, SECRET).expect("the file can be written");
+
+    // Act
+    let results = session.call(&[
+        ("command_edit_insert-file-as-text", json!({ "file": outer.display().to_string() })),
+        ("command_edit_insert-file-as-text", json!({})),
+        ("command_edit_insert-file-as-text", json!({ "file": inner.display().to_string() })),
+    ]);
+
+    // Assert
+    let text = session.text().unwrap_or_default();
+    assert_eq!((text.matches("inserted").count(), text.contains(SECRET)), (1, false), "{text}: {results:?}");
+    assert!(!format!("{results:?}").contains(SECRET), "{results:?}");
 }
 
 /// Covers MCPOPTIONS-060: pasting works for a person, who needs nothing, and for an agent that has the permission and was given the folder of the file. The
