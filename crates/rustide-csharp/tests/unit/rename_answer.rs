@@ -5,11 +5,11 @@ use std::env;
 use rustide_host_protocol::{
     DocumentChange, FileEdits, FilePlaces, RenameConflict as ProtocolRenameConflict, RenameObstacle as ProtocolRenameObstacle, RenameOutcome,
     RenameOverloads as ProtocolRenameOverloads, RenamePlace as ProtocolRenamePlace, RenamePlaceKind as ProtocolRenamePlaceKind, RenamePlacesOutcome,
-    Utf16Offset,
+    RenameTypeFile as ProtocolRenameTypeFile, Utf16Offset,
 };
 use rustide_language::{
     ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, RenameChanges, RenameConflict, RenameObstacle, RenameOverloads, RenamePlace, RenamePlaceKind,
-    RenamePlaces, RenamedFile, RenamedSymbol, Utf16Place,
+    RenamePlaces, RenameTypeFile, RenamedFile, RenamedSymbol, Utf16Place,
 };
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 
@@ -87,7 +87,8 @@ fn rename_places_when_they_fit_the_text_should_take_over_all_files() {
         RenamedFile { path: own, text: ChangedText::Open(TextVersion::new(4)), places: vec![place(0, 1), place(4, 7)] },
         RenamedFile { path: env::temp_dir().join("Closed.cs"), text: ChangedText::Closed(hash()), places: vec![place(90, 93)] },
     ];
-    let symbol = RenamedSymbol { name: "abc".to_owned(), range: ByteOffset::new(7)..ByteOffset::new(10), overloads: RenameOverloads::None, files };
+    let symbol =
+        RenamedSymbol { name: "abc".to_owned(), range: ByteOffset::new(7)..ByteOffset::new(10), overloads: RenameOverloads::None, type_file: None, files };
     assert_eq!(answer, Ok(RenamePlaces::Found(symbol)));
 }
 
@@ -111,6 +112,29 @@ fn rename_places_when_there_are_overloads_should_say_so() {
 
         // Assert
         assert!(matches!(&answer, Ok(RenamePlaces::Found(symbol)) if symbol.overloads == expected), "{told:?}: {answer:?}");
+    }
+}
+
+/// Covers RENAME-027 and RENAME-037: whether the file has the name of the type comes along.
+#[test]
+fn rename_places_when_it_is_a_type_should_say_whether_its_file_has_the_name() {
+    let cases = [
+        (None, None),
+        (Some(ProtocolRenameTypeFile::Same), Some(RenameTypeFile::Same)),
+        (Some(ProtocolRenameTypeFile::Different), Some(RenameTypeFile::Different)),
+    ];
+    for (told, expected) in cases {
+        // Arrange
+        let mut outcome = found(4, 7, vec![places("Shelf.cs", Some(4), None, &[(4, 7)])]);
+        if let RenamePlacesOutcome::Found { type_file, .. } = &mut outcome {
+            *type_file = told;
+        }
+
+        // Act
+        let answer = rename_places(&env::temp_dir().join("Shelf.cs"), (&snapshot(), POSITION), outcome);
+
+        // Assert
+        assert!(matches!(&answer, Ok(RenamePlaces::Found(symbol)) if symbol.type_file == expected), "{told:?}: {answer:?}");
     }
 }
 

@@ -92,6 +92,7 @@ mod rename_box_for_agents;
 mod rename_for_agents;
 mod rename_marks;
 mod rename_options;
+mod rename_type_file;
 mod rich_copy;
 mod saving_as;
 mod saving_as_for_agents;

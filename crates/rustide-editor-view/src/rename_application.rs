@@ -1,7 +1,10 @@
 //! Making a rename once the new name is known (specs/editor/rename.md): asking for the name and the changes, looking at the limits of agents and at conflicts,
 //! and changing the files.
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use gpui::{App, AppContext as _, AsyncApp, Context, WeakEntity};
 use rustide_commands::CommandOrigin;
@@ -12,7 +15,8 @@ use rustide_language::{
 use rustide_platform::PathDestination;
 use rustide_text::{TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    AgentConnections, AgentPermissions, CHANGE_CLOSED_FILES, CommandDispatcher, FileAccess, FileChangesError, GlobalActions, TextByReader,
+    AgentConnections, AgentPermissions, CHANGE_CLOSED_FILES, CommandDispatcher, FileAccess, FileChangesError, FileRename, GlobalActions, RENAME_AND_MOVE_FILES,
+    TextByReader,
 };
 use rustide_workspace::TextFile;
 
@@ -22,16 +26,20 @@ use crate::{
     quick_action_application::file_edits,
     quick_action_failures::{change_failure, service_failure},
     rename::{NOT_A_VALID_NAME, check_solution},
+    rename_type_file::{TypeFileCheck, TypeFileWish, question_for},
 };
 
 /// The beginning of what is said about a rename that failed, before the reason.
-const NOTHING_RENAMED: &str = "Nothing was renamed";
+pub(crate) const NOTHING_RENAMED: &str = "Nothing was renamed";
 
 /// What is said when an answer cannot be used, or the language service could give none (RENAME-033). The log has the reason.
 const NOT_WORKED_OUT: &str = "The rename could not be worked out.";
 
 /// What is said when there are too many places (RENAME-027).
 const TOO_MANY: &str = "Too many places to rename at once.";
+
+/// What an agent is told besides the permission that it needs for the file of a type (RENAME-037).
+const FILE_CAN_STAY: &str = "With renameFile false the file keeps its name.";
 
 /// The most places of conflicts that are named (RENAME-034).
 const MAXIMUM_NAMED_COUNT: usize = 10;
@@ -54,6 +62,8 @@ pub(crate) struct WantedRename {
     pub(crate) target: RenameTarget,
     /// The new name, without white space around it and without the sign before a keyword.
     pub(crate) new_name: String,
+    /// Whether the file of a type gets the new name too.
+    pub(crate) type_file: TypeFileWish,
     /// Who wants it, on whose behalf the files are changed whenever the changes are known (RENAME-034).
     pub(crate) origin: CommandOrigin,
     /// What happens when the new name is taken.
@@ -76,8 +86,8 @@ pub(crate) async fn rename_symbol(view: &WeakEntity<EditorView>, wanted: WantedR
 
 /// Makes the changes of `answer`, which rename `symbol` as `wanted` says.
 ///
-/// The limits of an agent are looked at before the conflicts, so that a conflict tells it nothing about files that it may not use (RENAME-034). No file is
-/// changed before everything has passed.
+/// The limits of an agent are looked at before the conflicts, so that a conflict tells it nothing about files that it may not use (RENAME-034), and its folders
+/// before the disk is asked about the new name of the file (RENAME-037). No file is changed before everything has passed.
 ///
 /// # Errors
 ///
@@ -89,14 +99,20 @@ pub(crate) async fn apply_changes(
     answer: AnsweredChanges,
     context: &mut AsyncApp,
 ) -> Result<(), TextByReader> {
-    let access = check_limits(&answer.files, wanted.origin, context).await?;
+    let question = question_for(view, symbol, (&wanted.new_name, wanted.type_file), context).await?;
+    let access = check_folders(&answer.files, question.as_ref().map(TypeFileCheck::new_path), wanted.origin, context).await?;
+    let file_rename = match question {
+        Some(check) => check.settle(wanted.type_file, context).await?,
+        None => None,
+    };
+    check_permissions(&answer.files, file_rename.is_some(), wanted.origin, context)?;
     if wanted.at_conflicts == AtConflicts::Stop && !answer.conflicts.is_empty() {
         return Err(conflict_failure(&wanted.new_name, answer, access, context).await);
     }
     if answer.files.is_empty() {
         return Err(not_worked_out());
     }
-    change_files(view, wanted, symbol, answer.files, context).await
+    change_files(view, wanted, symbol, (answer.files, file_rename), context).await
 }
 
 /// The changes of a rename, and what is in its way.
@@ -180,40 +196,59 @@ async fn check_text(view: &WeakEntity<EditorView>, wanted: &WantedRename, contex
     }
 }
 
-/// Checks that `origin` may change all of `files`, and returns what it may use, with where its folders lead now. A person may use everything.
+/// Checks that `origin` may use all of `files` and `new_path`, which one of them gets, and returns what it may use, with where its folders lead now. A person
+/// may use everything.
 ///
 /// # Errors
 ///
-/// Returns how many files an agent may not use, without a name, or else which permission is missing (RENAME-034).
-async fn check_limits(files: &[ChangedFile], origin: CommandOrigin, context: &mut AsyncApp) -> Result<FileAccess, TextByReader> {
+/// Returns how many files an agent may not use, without a name (RENAME-034).
+async fn check_folders(files: &[ChangedFile], new_path: Option<&Path>, origin: CommandOrigin, context: &mut AsyncApp) -> Result<FileAccess, TextByReader> {
     let access = context.update(|app| FileAccess::of(app, origin));
     if access.is_unrestricted() {
         return Ok(access);
     }
     let paths: Vec<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
+    let new_path = new_path.map(Path::to_path_buf);
     let (access, refused_count) = context
         .background_spawn(async move {
             let followed = access.with_followed_folders();
             let refused_count = paths.iter().filter(|path| followed.follow_in_folders(path).is_err()).count();
-            (followed, refused_count)
+            // The file with the new path is one of the others, so it counts only when all of these may be used.
+            let is_new_refused = new_path.is_some_and(|path| followed.follow_in_folders(&path).is_err());
+            (followed, refused_count.max(usize::from(is_new_refused)))
         })
         .await;
     match refused_count {
-        0 => {}
-        1 => return Err(TextByReader::new("Nothing was renamed: 1 file that would change is outside the folders AI agents may use, or closed to them.")),
+        0 => Ok(access),
+        1 => Err(TextByReader::new("Nothing was renamed: 1 file that would change is outside the folders AI agents may use, or closed to them.")),
         count => {
             let message = format!("Nothing was renamed: {count} files that would change are outside the folders AI agents may use, or closed to them.");
-            return Err(TextByReader::new(message));
+            Err(TextByReader::new(message))
         }
     }
-    if files.iter().any(|file| matches!(file.text, ChangedText::Closed(_))) {
-        let check = |app: &mut App| AgentPermissions::check_going_on(app, &[&CHANGE_CLOSED_FILES]);
-        context.update(|app| CommandDispatcher::run_for(app, origin, check)).map_err(TextByReader::new)?;
-    }
-    Ok(access)
 }
 
-/// Changes `files`, which rename `symbol` as `wanted` says, as one step, and puts the caret behind the new name.
+/// Checks that `origin` has the permissions to change `files`, and to rename one of them if `is_file_renamed`. A person needs none.
+///
+/// # Errors
+///
+/// Returns which permission an agent does not have (RENAME-034).
+fn check_permissions(files: &[ChangedFile], is_file_renamed: bool, origin: CommandOrigin, context: &mut AsyncApp) -> Result<(), TextByReader> {
+    context.update(|app| {
+        CommandDispatcher::run_for(app, origin, |asked: &mut App| {
+            if files.iter().any(|file| matches!(file.text, ChangedText::Closed(_))) {
+                AgentPermissions::check_going_on(asked, &[&CHANGE_CLOSED_FILES]).map_err(TextByReader::new)?;
+            }
+            if is_file_renamed {
+                AgentPermissions::check_going_on(asked, &[&RENAME_AND_MOVE_FILES])
+                    .map_err(|refusal| TextByReader::new(format!("{refusal} {FILE_CAN_STAY}")))?;
+            }
+            Ok(())
+        })
+    })
+}
+
+/// Changes `files`, which rename `symbol` as `wanted` says, and renames a file as `file_rename` says, as one step, and puts the caret behind the new name.
 ///
 /// # Errors
 ///
@@ -222,7 +257,7 @@ async fn change_files(
     view: &WeakEntity<EditorView>,
     wanted: &WantedRename,
     symbol: &RenamedSymbol,
-    files: Vec<ChangedFile>,
+    (files, file_rename): (Vec<ChangedFile>, Option<FileRename>),
     context: &mut AsyncApp,
 ) -> Result<(), TextByReader> {
     let title = format!("Rename '{}' to '{}'", symbol.name.trim_start_matches('@'), wanted.new_name);
@@ -237,7 +272,10 @@ async fn change_files(
         this.mark_rename_changing();
         let own_edits = files.iter().find(|file| file.path == this.file_path()).map_or_default(|file| file.edits.clone());
         let edits = files.into_iter().map(file_edits).collect();
-        let change = |origin_app: &mut App| GlobalActions::change_and_write_files(origin_app, title.into(), edits);
+        let change = |origin_app: &mut App| match file_rename {
+            Some(rename) => GlobalActions::change_files_and_rename(origin_app, title.into(), edits, rename),
+            None => GlobalActions::change_and_write_files(origin_app, title.into(), edits),
+        };
         Ok((own_edits, CommandDispatcher::run_for(app, wanted.origin, change)))
     });
     let (own_edits, change) = changing.map_err(|_| not_worked_out())??;

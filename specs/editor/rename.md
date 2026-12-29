@@ -212,6 +212,15 @@ Each requirement names its source: **observed**, **documented** (public document
     reason, and nothing is renamed. The state `editor.rename` has `renameFile`: `kind`, which is `none`, `same` or `different`, `isOn`, `isEnabled` and `newPath`.
   - **Agents** need Rename and Move Files as soon as the file would be renamed (RENAME-034). Without it the rename is refused as a whole, and the message says that `renameFile` `false` leaves the file's name alone. The new path must lie in the
     agent's folders too. That a file of the new name exists is told only for folders that the agent may read.
+  - **Smaller decisions** (2026-12-29):
+    - With an empty new name, or one that surely is none, the box is about the name that the file has. While a new name is looked at, the box stays as it was drawn, and an Enter waits for the answer.
+    - A project file that is not there names nothing. One that cannot be read counts as naming the file. Of a project that was never evaluated only its own file is looked at, not what it imports.
+    - `edit.rename` without `newName` opens the box with it on or off as `renameFile` says; that the file cannot be renamed is not known then, and is no failure. `edit.set-rename-options` with `renameFile` `false` never
+      fails for the file, and `true` is taken while the new name is looked at.
+    - `renameFile` in the state is `null` in all four parts while the places are searched, and in all but `kind` while the new name is looked at and for an agent that may not use the new path. `newPath` is `null` unless
+      `kind` is `same`.
+    - Where the new path is a link that leads out of an agent's folders, its rename is refused as one that would change a file there.
+    - While the pending changes filter or a search is shown in the Solution Explorer, a renamed file can lose the selection to the node beside it.
 - **RENAME-024** — **Settings** (decision). Kept between runs: whether the check boxes are folded away, Include comments and
   Include strings, as `rename.show-options` (on), `rename.include-comments` (off) and `rename.include-strings` (off), which are on no page of the options window. OPTCSHARP-004 has two rows about rename: "Rename asynchronously" is left out there, and "Where
   should the rename UI be shown?" has only its value "Show UI Inline", which is what this spec describes, so the row is not

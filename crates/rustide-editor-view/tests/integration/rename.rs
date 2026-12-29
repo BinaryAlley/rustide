@@ -6,7 +6,7 @@ use gpui::VisualTestContext;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_language::{
     ChangedFile, ChangedPlace, ChangedText, LanguageServiceError, RenameChanges, RenameConflict, RenameObstacle, RenameOverloads, RenamePlace, RenamePlaceKind,
-    RenamePlaces, RenameTarget, RenamedFile, RenamedSymbol, Utf16Place, fixtures::FakeLanguageService,
+    RenamePlaces, RenameTarget, RenameTypeFile, RenamedFile, RenamedSymbol, Utf16Place, fixtures::FakeLanguageService,
 };
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_user_interface::{CommandDispatcher, LanguageKnowledge};
@@ -94,8 +94,13 @@ impl Renaming {
 
     /// Answers the call `call` for the places with the class.
     pub(crate) fn answer_places(&self, call: usize) {
-        let symbol =
-            RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), overloads: RenameOverloads::None, files: Vec::new() };
+        let symbol = RenamedSymbol {
+            name: "Cart".to_owned(),
+            range: ByteOffset::new(6)..ByteOffset::new(10),
+            overloads: RenameOverloads::None,
+            type_file: None,
+            files: Vec::new(),
+        };
         self.service.answer_rename_places_with(call, Ok(RenamePlaces::Found(symbol)));
         self.fixture.settle();
     }
@@ -107,13 +112,18 @@ impl Renaming {
 
     /// Does what [`Self::answer_all_places`] does for a name of which there are `overloads`.
     pub(crate) fn answer_all_places_with(&self, call: usize, overloads: RenameOverloads) {
+        self.answer_all_places_of(call, overloads, None);
+    }
+
+    /// Does what [`Self::answer_all_places_with`] does for a name whose file is as `type_file` says, if it is that of a type.
+    pub(crate) fn answer_all_places_of(&self, call: usize, overloads: RenameOverloads, type_file: Option<RenameTypeFile>) {
         let version = self.service.rename_places_calls().get(call).map_or(TextVersion::new(0), |(snapshot, _)| snapshot.version());
         let place = |start: u32| RenamePlace { range: Utf16Place::new(start)..Utf16Place::new(start + 4), kind: RenamePlaceKind::Code };
         let files = vec![
             RenamedFile { path: self.cart.clone(), text: ChangedText::Open(version), places: vec![place(6), place(17)] },
             RenamedFile { path: self.shelf.clone(), text: ChangedText::Closed(HASH_OF_SHELF.to_owned()), places: vec![place(14)] },
         ];
-        let symbol = RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), overloads, files };
+        let symbol = RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), overloads, type_file, files };
         self.service.answer_rename_places_with(call, Ok(RenamePlaces::Found(symbol)));
         self.fixture.settle();
     }
@@ -240,11 +250,10 @@ fn rename_when_done_should_put_the_caret_behind_the_name_unless_it_was_moved() {
 #[test]
 fn rename_when_the_arguments_are_wrong_should_fail_without_asking() {
     let long_name = "a".repeat(513);
-    let cases: [(&[(&str, &str)], &str); 6] = [
+    let cases: [(&[(&str, &str)], &str); 5] = [
         (&[("newName", "  ")], NOT_VALID),
         (&[("newName", "@")], NOT_VALID),
         (&[("newName", &long_name)], NOT_VALID),
-        (&[("newName", "Hamper"), ("renameFile", "true")], "Renaming the type's file is not available in Rustide yet."),
         (&[("newName", "Hamper"), ("renameFile", "maybe")], "renameFile must be true or false, not \"maybe\"."),
         (&[("newName", "Hamper"), ("includeStrings", "1")], "includeStrings must be true or false, not \"1\"."),
     ];

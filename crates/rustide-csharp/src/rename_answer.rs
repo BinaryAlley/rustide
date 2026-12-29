@@ -5,11 +5,11 @@ use std::path::Path;
 
 use rustide_host_protocol::{
     FilePlaces, RenameConflict as ProtocolRenameConflict, RenameObstacle as ProtocolRenameObstacle, RenameOutcome, RenameOverloads as ProtocolRenameOverloads,
-    RenamePlace as ProtocolRenamePlace, RenamePlaceKind as ProtocolRenamePlaceKind, RenamePlacesOutcome,
+    RenamePlace as ProtocolRenamePlace, RenamePlaceKind as ProtocolRenamePlaceKind, RenamePlacesOutcome, RenameTypeFile as ProtocolRenameTypeFile,
 };
 use rustide_language::{
-    LanguageServiceError, RenameChanges, RenameConflict, RenameObstacle, RenameOverloads, RenamePlace, RenamePlaceKind, RenamePlaces, RenamedFile,
-    RenamedSymbol, Utf16Place,
+    LanguageServiceError, RenameChanges, RenameConflict, RenameObstacle, RenameOverloads, RenamePlace, RenamePlaceKind, RenamePlaces, RenameTypeFile,
+    RenamedFile, RenamedSymbol, Utf16Place,
 };
 use rustide_text::{ByteOffset, TextSnapshot};
 
@@ -34,7 +34,7 @@ pub(crate) fn rename_places(
     outcome: RenamePlacesOutcome,
 ) -> Result<RenamePlaces, LanguageServiceError> {
     match outcome {
-        RenamePlacesOutcome::Found { name, start, end, overloads, files, .. } => {
+        RenamePlacesOutcome::Found { name, start, end, overloads, type_file, files } => {
             let range = exact_range(snapshot, start, end)
                 .filter(|range| range.start <= position && position <= range.end)
                 .ok_or_else(|| refused(format!("the name at {start}..{end} is not where it was asked about")))?;
@@ -43,7 +43,13 @@ pub(crate) fn rename_places(
             if !files.iter().any(|file| file.path == path && file.places.iter().any(|place| place.range == own)) {
                 return Err(refused("the name that was asked about is not among the places".to_owned()));
             }
-            Ok(RenamePlaces::Found(RenamedSymbol { name, range, overloads: accepted_overloads(overloads), files }))
+            Ok(RenamePlaces::Found(RenamedSymbol {
+                name,
+                range,
+                overloads: accepted_overloads(overloads),
+                type_file: type_file.map(accepted_type_file),
+                files,
+            }))
         }
         RenamePlacesOutcome::NotRenamable { reason, name } => obstacle(reason, name).map(RenamePlaces::NotRenamable),
         RenamePlacesOutcome::TooMany {} => Ok(RenamePlaces::TooMany),
@@ -101,6 +107,14 @@ const fn accepted_overloads(overloads: ProtocolRenameOverloads) -> RenameOverloa
         ProtocolRenameOverloads::None => RenameOverloads::None,
         ProtocolRenameOverloads::Optional => RenameOverloads::Optional,
         ProtocolRenameOverloads::Always => RenameOverloads::Always,
+    }
+}
+
+/// Returns what the editor calls `type_file`.
+const fn accepted_type_file(type_file: ProtocolRenameTypeFile) -> RenameTypeFile {
+    match type_file {
+        ProtocolRenameTypeFile::Same => RenameTypeFile::Same,
+        ProtocolRenameTypeFile::Different => RenameTypeFile::Different,
     }
 }
 

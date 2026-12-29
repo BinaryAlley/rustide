@@ -161,7 +161,7 @@ fn check_box(open: &RenameBox, option: RenameOption, theme: &Theme, window: &Win
         .gap(to_pixels(metrics.rename_box_check_box_label_gap))
         .text_color(to_color(text))
         .child(outlined_check_box(open.options.is_on(option), option.selector(), (size, size), outline, mark))
-        .child(option.label());
+        .child(open.options.label(option));
     let drawn = control(open, (RenameControl::Option(option), option.selector(), is_enabled), inside, theme, window, context);
     div().flex_none().h(to_pixels(metrics.rename_box_check_row_height)).flex().items_center().child(drawn)
 }

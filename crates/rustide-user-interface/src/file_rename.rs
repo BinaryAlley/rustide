@@ -48,7 +48,8 @@ impl FileRename {
     /// # Errors
     ///
     /// Returns what is in the way: the new path is in another folder, no file may have such a name (FILEOP-075), the file is a link, it is not there or no
-    /// file, or something has the name already. A link to a folder above the file is followed. A name that differs in its letter case only is free (FILEOP-076).
+    /// file, or something has the name already. A link to a folder above the file is followed. A name that differs in its letter case only is free
+    /// (FILEOP-076).
     pub fn check(&self) -> Result<(), FileRenameError> {
         self.place().map(drop)
     }

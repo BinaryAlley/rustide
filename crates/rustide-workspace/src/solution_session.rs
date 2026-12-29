@@ -204,10 +204,10 @@ impl SolutionSession {
         projects
     }
 
-    /// Returns whether a project has the file at `path` in an entry of its own, or in one of a file that it imports, so that another name of the file would have
-    /// to be written there (FILEOP-091). A pattern that covers the file is no such entry. A project file that is there and cannot be read counts as naming the
-    /// file. Of a project that was never evaluated only its own file is known. It reads the project files, so it belongs on a background thread, with a clone
-    /// of the session.
+    /// Returns whether a project has the file at `path` in an entry of its own, or in one of a file that it imports, so that another name of the file would
+    /// have to be written there (FILEOP-091). A pattern that covers the file is no such entry. A project file that is there and cannot be read counts as naming
+    /// the file. Of a project that was never evaluated only its own file is known. It reads the project files, so it belongs on a background thread, with a
+    /// clone of the session.
     pub fn has_entry_for(&self, path: &Path) -> bool {
         let Some(name) = path.file_name().map(|name| name.to_string_lossy().into_owned()) else { return false };
         // Every project of a solution can import the same files.

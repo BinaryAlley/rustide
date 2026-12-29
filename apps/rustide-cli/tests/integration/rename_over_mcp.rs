@@ -40,7 +40,13 @@ fn change(path: PathBuf, text: ChangedText, starts: &[u32]) -> ChangedFile {
 /// entry of its operation.
 fn rename(agent: &Agent, service: &FakeLanguageService, path: &str, others: Vec<ChangedFile>) -> Value {
     let (started, _) = agent.call(RENAME, &json!({ "path": path, "newName": "Hamper" }));
-    let symbol = RenamedSymbol { name: "Cart".to_owned(), range: ByteOffset::new(6)..ByteOffset::new(10), overloads: RenameOverloads::None, files: Vec::new() };
+    let symbol = RenamedSymbol {
+        name: "Cart".to_owned(),
+        range: ByteOffset::new(6)..ByteOffset::new(10),
+        overloads: RenameOverloads::None,
+        type_file: None,
+        files: Vec::new(),
+    };
     let call = service.rename_places_calls().len().saturating_sub(1);
     service.answer_rename_places_with(call, Ok(RenamePlaces::Found(symbol)));
     agent.context.run_until_parked();

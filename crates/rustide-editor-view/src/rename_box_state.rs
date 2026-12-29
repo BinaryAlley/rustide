@@ -110,6 +110,7 @@ impl EditorView {
             "includeOverloads": open.options.is_on(RenameOption::Overloads),
             "includeComments": open.options.is_on(RenameOption::Comments),
             "includeStrings": open.options.is_on(RenameOption::Strings),
+            "renameFile": open.type_file().state(symbol.is_none(), &access),
             "overloads": symbol.map(|known| overloads_name(known.overloads)),
             "areOptionsShown": open.options.are_shown(),
             "arePlacesListed": open.listed.is_some(),
