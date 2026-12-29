@@ -93,10 +93,5 @@ public sealed class RestoredProjects : IAsyncLifetime
 
     internal string ProjectOf(string name) => Places.Solution.PathOf($"{name}/{name}.csproj");
 
-    private string Write(string name, string items, string? properties = null) => Places.Solution.WriteFile($"{name}/{name}.csproj", $"""
-        <Project Sdk="Microsoft.NET.Sdk">
-          <PropertyGroup>{properties ?? $"<TargetFramework>{BuildSolution.TargetFramework}</TargetFramework>"}</PropertyGroup>
-          <ItemGroup>{items}</ItemGroup>
-        </Project>
-        """);
+    private string Write(string name, string items, string? properties = null) => Places.WriteProject(name, items, properties);
 }

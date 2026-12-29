@@ -30,6 +30,9 @@ internal abstract record ServerAnswer
     /// <summary>The usual answer, once <paramref name="Gate"/> has ended.</summary>
     public sealed record Later(Task Gate) : ServerAnswer;
 
+    /// <summary>The first half of <paramref name="Body"/>, after which nothing more comes, but the connection stays.</summary>
+    public sealed record Half(byte[] Body) : ServerAnswer;
+
     private sealed record Broken : ServerAnswer;
 
     private sealed record Endless : ServerAnswer;

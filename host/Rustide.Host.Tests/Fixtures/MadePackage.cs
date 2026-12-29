@@ -52,6 +52,14 @@ internal sealed record MadePackage(string Name, string Version = "1.0.0")
         Files = [("docs/README.md", Encoding.UTF8.GetBytes(readme)), ("LICENSE.txt", Encoding.UTF8.GetBytes(license)), ("images/icon.png", icon ?? Png)],
     };
 
+    /// <summary>Returns the same package, which needs others, in every framework that a test uses.</summary>
+    /// <param name="packages">The others, each as its name, a slash and the version or the range.</param>
+    public MadePackage Needing(params string[] packages)
+    {
+        IEnumerable<string> dependencies = packages.Select(package => $"""<dependency id="{package.Split('/')[0]}" version="{package.Split('/')[1]}" />""");
+        return this with { Metadata = $"""{Metadata}<dependencies><group targetFramework="netstandard2.0">{string.Concat(dependencies)}</group></dependencies>""" };
+    }
+
     /// <summary>Returns the package as a file.</summary>
     public byte[] ToArchive()
     {

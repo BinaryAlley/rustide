@@ -152,6 +152,12 @@ internal sealed class PackageServer : IDisposable
             await later.Gate.WaitAsync(_end.Token);
             answer = null;
         }
+        if (answer is ServerAnswer.Half half)
+        {
+            await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {half.Body.Length}\r\n\r\n"), _end.Token);
+            await stream.WriteAsync(half.Body.AsMemory(0, half.Body.Length / 2), _end.Token);
+            await Task.Delay(Timeout.Infinite, _end.Token);
+        }
         if (answer == ServerAnswer.BreakOff)
         {
             await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{ \"ver"u8.ToArray(), _end.Token);

@@ -54,6 +54,22 @@ internal sealed record PackageRequest(string Kind, JsonObject Fields)
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "no request that asks a source"),
     };
 
+    /// <summary>Returns a request to try <paramref name="changes"/> out on a project.</summary>
+    /// <param name="projectPath">The project file.</param>
+    /// <param name="restoreFolder">The folder with the notes of the last restore.</param>
+    /// <param name="changes">Each as <c>install River/1.2.0</c>, <c>update River/1.2.0</c> or <c>uninstall River</c>.</param>
+    /// <param name="pending">How many batches of output may come before one is taken.</param>
+    public static PackageRequest Change(string projectPath, string restoreFolder, string[] changes, uint pending = 16) =>
+        Make("preparePackageChange", new { projectPath, restoreFolder, changes = changes.Select(ChangeOf), maximumPendingBatchCount = pending });
+
+    // The first blank ends the word, and the first slash behind it the name, so that a test can also give names and versions that are none.
+    private static object ChangeOf(string change) => change.Split(' ', 2) switch
+    {
+        ["uninstall", var packageName] => new { kind = "uninstall", packageName },
+        [var kind, var package] => new { kind, package = Identity(package) },
+        _ => throw new ArgumentException($"no change: {change}", nameof(change)),
+    };
+
     private static object Identity(string package) => new { name = package.Split('/')[0], version = package.Split('/')[1] };
 
     private static PackageRequest Make(string kind, object fields) => new(kind, JsonSerializer.SerializeToNode(fields)!.AsObject());

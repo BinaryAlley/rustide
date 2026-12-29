@@ -78,6 +78,30 @@ internal sealed class PackagePlaces : IDisposable
             """);
     }
 
+    /// <summary>Writes the project <c>name/name.csproj</c>.</summary>
+    /// <param name="name">Its name.</param>
+    /// <param name="items">Its references, as XML.</param>
+    /// <param name="properties">Its properties, as XML, or <see langword="null"/> for the framework of the SDK that runs these tests.</param>
+    /// <returns>The project file's absolute path.</returns>
+    public string WriteProject(string name, string items, string? properties = null) => Solution.WriteFile($"{name}/{name}.csproj", $"""
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>{properties ?? $"<TargetFramework>{BuildSolution.TargetFramework}</TargetFramework>"}</PropertyGroup>
+          <ItemGroup>{items}</ItemGroup>
+        </Project>
+        """);
+
+    /// <summary>Copies the project <paramref name="from"/> with the notes about it, which name the copy instead.</summary>
+    /// <returns>The folder of the notes about the copy.</returns>
+    public string CopyProject(string from, string to)
+    {
+        foreach (string path in FolderContents.Files(Solution.PathOf(from)))
+        {
+            string file = Path.GetRelativePath(Folder, path).Replace(from, to, StringComparison.Ordinal);
+            Solution.WriteFile(file, File.ReadAllText(path).Replace(from, to, StringComparison.Ordinal));
+        }
+        return Solution.PathOf($"{to}/obj");
+    }
+
     /// <summary>Puts <paramref name="packages"/> where a restore unpacks them.</summary>
     public void Unpack(params MadePackage[] packages)
     {

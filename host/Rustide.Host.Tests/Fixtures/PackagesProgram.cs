@@ -67,11 +67,48 @@ internal sealed class PackagesProgram : HostProgram
     public async Task<PackageAnswer> ReceiveAsync()
     {
         (string type, JsonNode body) = await ReceiveEnvelopeAsync();
+        return AnswerOf(type, body);
+    }
+
+    /// <summary>Receives the next message, which is either an answer, as <see cref="ReceiveAsync"/> does, or a part of what a change that is tried out says.</summary>
+    public async Task<(PackageAnswer? Answer, BuildOutputNotification? Batch)> ReceiveAnyAsync()
+    {
+        (string type, JsonNode body) = await ReceiveEnvelopeAsync();
+        if (type != "buildOutputNotification")
+        {
+            return (AnswerOf(type, body), null);
+        }
         AssertHoldsNoSecret(body.ToJsonString());
-        Assert.Equal(["outcome", "requestId"], body.AsObject().Select(field => field.Key).Order(StringComparer.Ordinal));
-        PackageAnswer answer = new(body["requestId"]!.GetValue<ulong>(), type, body["outcome"]!.AsObject());
-        Assert.True(_open.Remove(answer.RequestId), $"nobody waits for the answer to request {answer.RequestId}");
-        return answer;
+        BuildOutputNotification batch = Read<BuildOutputNotification>(body);
+        Assert.Contains(batch.RequestId, _open);
+        Assert.All(batch.Outputs, output => Assert.Null(output.ProjectNumber));
+        Assert.All(batch.Outputs, output => Assert.InRange(output.Text.EnumerateRunes().Count(), 0, PackageMessageLimits.DescriptionLength));
+        return (null, batch);
+    }
+
+    /// <summary>Tells the host that a batch of output was taken.</summary>
+    public void SendTaken(ulong requestId) =>
+        SendLine(JsonSerializer.Serialize(new { type = "buildOutputTakenNotification", body = new { requestId, batchCount = 1 } }));
+
+    /// <summary>Asks for a change to be tried out, and receives everything about it.</summary>
+    public Task<PackageChangeReport> ChangeAsync(PackageRequest request) => FollowAsync(Send(request));
+
+    /// <summary>Receives until the answer to the change <paramref name="requestId"/>, which has to be the next answer, and takes each batch as soon as it comes.</summary>
+    public async Task<PackageChangeReport> FollowAsync(ulong requestId)
+    {
+        List<BuildOutputNotification> batches = [];
+        while (true)
+        {
+            (PackageAnswer? answer, BuildOutputNotification? batch) = await ReceiveAnyAsync();
+            if (answer is not null)
+            {
+                Assert.Equal((requestId, "preparePackageChangeResponse"), (answer.RequestId, answer.Type));
+                return new PackageChangeReport(answer, batches);
+            }
+            Assert.Equal(requestId, batch!.RequestId);
+            batches.Add(batch);
+            SendTaken(requestId);
+        }
     }
 
     /// <summary>Ends the program's input and waits until the program has ended.</summary>
@@ -123,6 +160,15 @@ internal sealed class PackagesProgram : HostProgram
         {
             return false;
         }
+    }
+
+    private PackageAnswer AnswerOf(string type, JsonNode body)
+    {
+        AssertHoldsNoSecret(body.ToJsonString());
+        Assert.Equal(["outcome", "requestId"], body.AsObject().Select(field => field.Key).Order(StringComparer.Ordinal));
+        PackageAnswer answer = new(body["requestId"]!.GetValue<ulong>(), type, body["outcome"]!.AsObject());
+        Assert.True(_open.Remove(answer.RequestId), $"nobody waits for the answer to request {answer.RequestId}");
+        return answer;
     }
 
     private string LineOf(PackageRequest request, ulong requestId)
