@@ -4,6 +4,7 @@
 //! list, and the edits that format it. A [`NewFilePlace`] tells a language what it needs to write the contents of a new
 //! file.
 
+mod call_information;
 mod completion_commit;
 mod completion_description;
 mod completion_item;
@@ -38,6 +39,7 @@ mod symbol_location;
 mod unnecessary_code;
 mod utf16_column;
 
+pub use call_information::{CallInformation, CallOverload, CallParameter};
 pub use completion_commit::CompletionCommit;
 pub use completion_description::{CompletionDescription, DescriptionPart};
 pub use completion_item::{Accessibility, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind};
@@ -55,8 +57,8 @@ pub use inheritance_place::InheritancePlace;
 pub use inheritance_relationship::InheritanceRelationship;
 pub use inheritance_target::InheritanceTarget;
 pub use language_document::{
-    LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingRename, PendingRenamePlaces,
+    LanguageDocument, PendingCallInformation, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights,
+    PendingInformation, PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingRename, PendingRenamePlaces,
     PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification,
 };
 pub use language_service::LanguageService;

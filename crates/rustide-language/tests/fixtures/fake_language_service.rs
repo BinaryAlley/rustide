@@ -13,11 +13,11 @@ use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, ChangedPlaces, TextEdit, TextSnapshot};
 
 use crate::{
-    CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
-    DocumentDiagnostics, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, InheritanceRelationship,
-    LanguageDocument, LanguageService, LanguageServiceError, QuickAction, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId,
-    ReferenceCount, ReferenceSearchStep, RenameChanges, RenamePlaces, RenameTarget, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation,
-    SymbolLocations, SymbolRelation,
+    CallInformation, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger,
+    DescriptionPart, DocumentDiagnostics, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem,
+    InheritanceRelationship, LanguageDocument, LanguageService, LanguageServiceError, QuickAction, QuickActionChanges, QuickActionId, QuickActionList,
+    QuickActionListId, ReferenceCount, ReferenceSearchStep, RenameChanges, RenamePlaces, RenameTarget, SymbolHighlight, SymbolHighlightKind, SymbolInformation,
+    SymbolLocation, SymbolLocations, SymbolRelation,
     fixtures::{FakeLanguageDocument, fake_reference_search::FakeReferenceSearchCall},
 };
 
@@ -258,6 +258,34 @@ impl FakeLanguageService {
     /// Answers the describe symbol call numbered `call` with `answer`. A call whose future was dropped never gives it.
     pub fn answer_information_with(&self, call: usize, answer: Result<Option<SymbolInformation>, LanguageServiceError>) {
         let waker = self.shared.lock().information_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
+    }
+
+    /// Makes every later describe call answer `call` for a caret between the bracket that it opens with in the text asked about and the `closing` that ends it.
+    /// The one told last wins, so that inner calls are told after outer ones.
+    pub fn describe_call(&self, call: CallInformation, closing: char) {
+        self.shared.lock().calls.push((call, closing));
+    }
+
+    /// Makes every later describe call wait until the test answers it.
+    pub fn hold_calls(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::DescribeCall);
+    }
+
+    /// Returns every describe call, oldest first, as the number of the document it was made on, the text, the caret and the typed character.
+    pub fn call_requests(&self) -> Vec<(usize, TextSnapshot, ByteOffset, Option<char>)> {
+        let shared = self.shared.lock();
+        shared.call_calls.iter().map(|call| (call.document, call.request.snapshot.clone(), call.request.caret, call.request.typed)).collect()
+    }
+
+    /// Returns whether the future of the describe call numbered `call` was dropped before it gave its answer, which cancels the call.
+    pub fn is_call_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().call_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the describe call numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_call_with(&self, call: usize, answer: Result<Option<CallInformation>, LanguageServiceError>) {
+        let waker = self.shared.lock().call_calls.get_mut(call).and_then(|found| found.give(answer));
         wake(waker);
     }
 
@@ -753,6 +781,10 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) rename_calls: Vec<FakeCall<FakeRenameRequest, RenameChanges>>,
     /// Every describe symbol call, oldest first.
     pub(crate) information_calls: Vec<FakeCall<FakeInformationRequest, Option<SymbolInformation>>>,
+    /// The calls that there are to tell about, each with the bracket that closes it.
+    pub(crate) calls: Vec<(CallInformation, char)>,
+    /// Every describe call, oldest first.
+    pub(crate) call_calls: Vec<FakeCall<FakeCallRequest, Option<CallInformation>>>,
     /// The short name of the symbol that symbol location calls answer with.
     pub(crate) symbol_name: String,
     /// The places chosen for each relation, oldest first; the last one chosen for a relation wins.
@@ -869,6 +901,21 @@ impl FakeLanguageServiceShared {
     /// Returns what there is to tell about `position`.
     pub(crate) fn information_at(&self, position: ByteOffset) -> Option<SymbolInformation> {
         self.information.iter().find(|known| known.range.start <= position && position <= known.range.end).cloned()
+    }
+
+    /// Returns the describe calls, for the future of one of them.
+    pub(crate) const fn call_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeCallRequest, Option<CallInformation>>> {
+        &mut self.call_calls
+    }
+
+    /// Returns the call told last whose brackets in `snapshot` hold `caret`.
+    pub(crate) fn call_at(&self, snapshot: &TextSnapshot, caret: ByteOffset) -> Option<CallInformation> {
+        let holds = |(call, closing): &&(CallInformation, char)| {
+            let inside = if call.open < caret { snapshot.text_in(call.open..caret).unwrap_or_default() } else { "".into() };
+            let opening = inside.chars().next().filter(|first| matches!(first, '(' | '[' | '<'));
+            opening.is_some_and(|opening| inside.matches(*closing).count() < inside.matches(opening).count())
+        };
+        self.calls.iter().rev().find(holds).map(|(call, _)| call.clone())
     }
 
     /// Returns the symbol location calls, for the future of one of them.
@@ -1062,6 +1109,8 @@ pub(crate) enum FakeCallKind {
     InheritanceMargin,
     /// [`LanguageDocument::describe_symbol`].
     DescribeSymbol,
+    /// [`LanguageDocument::describe_call`].
+    DescribeCall,
     /// [`LanguageDocument::format`].
     Format,
     /// [`LanguageDocument::find_quick_actions`].
@@ -1167,6 +1216,17 @@ pub(crate) struct FakeInformationRequest {
     pub(crate) snapshot: TextSnapshot,
     /// The place asked about.
     pub(crate) position: ByteOffset,
+}
+
+/// What a describe call asked.
+#[derive(Debug)]
+pub(crate) struct FakeCallRequest {
+    /// The text it was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// The caret.
+    pub(crate) caret: ByteOffset,
+    /// The typed character.
+    pub(crate) typed: Option<char>,
 }
 
 /// What a symbol location call asked.

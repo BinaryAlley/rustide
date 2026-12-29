@@ -62,7 +62,8 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   beside the other items (observed). Typing a space after `as` or `is` opens a filtered list (public documentation).
 - **COMPLETION-005** — Typing `(` after a method name, or `[` after an expression, opens the list for the first
   argument or index, after the closing bracket has been inserted (observed: `Plant(`, `plot.Water(`, `plot[`). After
-  `(` the parameter information box also opens, above the line; it is a separate feature (out of scope).
+  `(` the parameter information box also opens, directly below the line, and the list begins below the box
+  ([parameter-info.md](parameter-info.md), PARAMINFO-011).
 - **COMPLETION-006** — In an attribute list, typing `[` alone does not open the list; typing the first letter of the
   name does. Attribute classes are offered without their `Attribute` suffix (`Marker` for `MarkerAttribute`, `MarshalAs`)
   (observed).
@@ -506,7 +507,8 @@ glyphs, checked against the exact code colors where they occur in the descriptio
 
 ## Out of scope
 
-- The parameter information box shown after `(`, and quick information on hover.
+- The parameter information box shown after `(`, which [parameter-info.md](parameter-info.md) describes, and quick information
+  on hover.
 - Snippet expansion and its fields; automatic closing of brackets and quotes; formatting on `;`.
 - Gray inline suggestions of whole lines from an AI assistant (an extension that offers them was installed in the
   product observed; none appeared during these observations).

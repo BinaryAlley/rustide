@@ -275,6 +275,7 @@ impl FakeHostProcess {
                 | MessageToHost::CountReferencesRequest(_)
                 | MessageToHost::HighlightSymbolRequest(_)
                 | MessageToHost::DescribeSymbolRequest(_)
+                | MessageToHost::ParameterInfoRequest(_)
                 | MessageToHost::InheritanceMarginRequest(_)
                 | MessageToHost::SymbolLocationRequest(_)
                 | MessageToHost::FindReferencesRequest(_)

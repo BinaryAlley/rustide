@@ -24,7 +24,7 @@ Each requirement names its source: **observed**, **documented**, **inferred** or
 - **PARAMINFO-002** — **By command** (observed; documented). `edit.parameter-info` "Parameter Info" (MENUBAR-031),
   Ctrl+Shift+Space, and Ctrl+K, P as the shortcut that the menu shows. It opens the box for the innermost call whose
   brackets the caret stands in, also in a finished call and also with the caret inside a text such as `"x"`
-  (2026-12-25-03-27-34.png). Outside of brackets it does nothing (inferred).
+  (2026-12-25-03-27-34.png). Outside of brackets it opens nothing (inferred), and the status bar says so (decision).
 - **PARAMINFO-003** — **Closing** (observed). The box closes
   - with Esc; when the completion list is open too, the first Esc closes only the list, the second the box;
   - when the `)` of the call is typed, or the caret leaves the brackets in another way, or the line by Up or Down with a
@@ -64,10 +64,13 @@ Each requirement names its source: **observed**, **documented**, **inferred** or
   comes 3 of 3 (observed). A click on an arrow does the same (inferred). **While the completion list is open the keys
   belong to the list** (observed); after Esc they change the overload. With a single overload the keys move the caret as
   usual, which closes the box (observed, 2026-12-25-03-28-10.png).
-- **PARAMINFO-009** — **Which one is shown** (observed). First the overload with the fewest parameters, in the order of the
-  declaration here. When the arguments typed so far do not fit the one shown any more, the box goes on by itself to the
-  first that takes so many: `basket.Add("x", ` shows 2 of 3. One that the user has chosen with the keys stays as long as
-  it can take the arguments (2026-12-25-03-27-28.png). In a finished call the overload that is really called is shown.
+- **PARAMINFO-009** — **Which one is shown** (observed). First the overload with the fewest parameters. The overloads are in
+  the order of the number of their parameters, and those with equally many in the alphabetical order of the types of these
+  (open question 2: of `Console.WriteLine`, the 8th is that for `int` and the 9th that for `long`). When the arguments
+  typed so far do not fit the one shown any more, the box goes on by itself to the first that takes so many:
+  `basket.Add("x", ` shows 2 of 3. One that the user has chosen with the keys stays as long as it can take the arguments
+  (2026-12-25-03-27-28.png). When the command opens the box in a finished call, or the `)` of an inner call brings back a
+  finished one, the overload that is really called is shown.
 
 ### Together with other things
 
@@ -76,14 +79,24 @@ Each requirement names its source: **observed**, **documented**, **inferred** or
   (2026-12-25-03-27-57.png, 2026-12-25-03-27-59.png). The `)` of the outermost call closes it.
 - **PARAMINFO-011** — **With the completion list** (observed). Both are open after `(`. The box is directly below the line, and the
   list begins below the box (2026-12-25-03-26-33.png). Where there is no room for the list below, it opens above the line
-  and the box stays below (2026-12-25-03-28-44.png). *COMPLETION-005 says that the box opens above the line; here it was
-  always below.* The list's own information box is not affected.
+  and the box stays below (2026-12-25-03-28-44.png). The list's own information box is not affected.
 - **PARAMINFO-012** — **Never in the way of typing** (decision; AGENTS.md rules 24 to 26). The box comes when the language
   service has answered; the request carries the snapshot's version, is cancelled when a further character makes it
   useless, and a late answer for brackets that the caret has left is dropped. Which argument the caret is in is worked
   out in the editor at once, so that the bold parameter does not lag behind.
-- **PARAMINFO-013** — **State and command** (decision). The state gives the overloads with their parameters and documentation, which
-  one is shown, and which parameter is current. The command works headless and answers with that state.
+- **PARAMINFO-013** — **State and command** (decision). The state `parameterInfo` of a text document, `null` while no box is open,
+  gives the overloads with their parameters and documentation, which one is shown, and which parameter is current. The
+  commands work headless: `edit.parameter-info` opens the box, `parameter-info.next-overload` (Down) and
+  `parameter-info.previous-overload` (Up) change the overload, `parameter-info.close` (Esc) closes the box. The box can open
+  after the command has ended, because the language service answers later.
+- **PARAMINFO-014** — **What the language service tells** (decision). The request names the document, the version of its text, the
+  caret, and the character that was typed, if one was. The answer is the innermost call whose brackets the caret stands
+  in: where the called expression begins, where its bracket opens, the overloads that can be used from there in the order
+  of PARAMINFO-009, and which one a finished call calls. A character typed into a text or a comment asks for nothing, and a
+  block of statements inside of the brackets, such as the body of a function without a name, is not inside of the call.
+- **PARAMINFO-015** — **Other brackets than those of the call** (decision). `[` and `<` that are typed as something else, such as
+  the comparison in `basket.Add(a < b`, do not open a box that the user has closed. In an attribute, `Name = value` is no
+  argument of the constructor: no parameter is bold there, and it does not count for PARAMINFO-009.
 
 ## Measurements
 

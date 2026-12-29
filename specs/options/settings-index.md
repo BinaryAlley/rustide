@@ -111,7 +111,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Run Code Cleanup profile on Save | [Text Editor > Code Cleanup](pages/text-editor.md), OPTEDITOR-003 | — | — | off | behavior missing | the button is out of scope in EDITOR-045 |
 | Completion list | Auto list members | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | COMPLETION-001 | on | on | fixed in the spec | for each language |
 | Completion list | Hide advanced members | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | off for C# | behavior missing | for each language |
-| Completion list | Parameter information | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | on | behavior missing | a feature of its own, out of scope in completion-list.md |
+| Completion list | Parameter information | [Text Editor > C# > General](pages/text-editor-csharp.md), OPTCSHARP-001 | PARAMINFO-004 | on | on | setting exists | `parameter-info.show-while-typing`; other languages have no such box |
 | Completion list | Default completion mode | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | COMPLETION-080 | Automatic | Automatic | setting exists | `completion-list.default-mode` |
 | Completion list | Show completion list after a character is typed | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-001 | on | on | fixed in the spec | — |
 | Completion list | Show completion list after a character is deleted | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-012 | off | off | setting exists | `completion-list.show-after-deleting` |

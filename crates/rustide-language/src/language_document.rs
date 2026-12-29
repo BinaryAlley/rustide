@@ -10,10 +10,10 @@ use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot};
 
 use crate::{
-    CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, EndedReferenceSearch, FormattedCode,
-    FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError, QuickActionChanges, QuickActionId,
-    QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearch, RenameChanges, RenamePlaces, RenameTarget, SymbolHighlight, SymbolInformation,
-    SymbolLocations, SymbolRelation, UnnecessaryCode,
+    CallInformation, CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, EndedReferenceSearch,
+    FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError, QuickActionChanges,
+    QuickActionId, QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearch, RenameChanges, RenamePlaces, RenameTarget, SymbolHighlight,
+    SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -39,6 +39,9 @@ pub type PendingHighlights = Pin<Box<dyn Future<Output = Result<Vec<SymbolHighli
 
 /// The answer to [`LanguageDocument::describe_symbol`], or `None` where there is nothing to describe. Dropping it before it is ready cancels the request.
 pub type PendingInformation = Pin<Box<dyn Future<Output = Result<Option<SymbolInformation>, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::describe_call`], or `None` where no call is known. Dropping it before it is ready cancels the request.
+pub type PendingCallInformation = Pin<Box<dyn Future<Output = Result<Option<CallInformation>, LanguageServiceError>> + Send>>;
 
 /// The answer to [`LanguageDocument::inheritance_margin`]. Dropping it before it is ready cancels the request.
 pub type PendingInheritanceMargin = Pin<Box<dyn Future<Output = Result<Vec<InheritanceMarginItem>, LanguageServiceError>> + Send>>;
@@ -146,6 +149,16 @@ pub trait LanguageDocument: Send {
     /// A language that describes nothing leaves the default, which answers `None`.
     fn describe_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingInformation {
         _ = (snapshot, position);
+        Box::pin(ready(Ok(None)))
+    }
+
+    /// Describes the innermost call whose brackets `caret` stands in, in `snapshot`, the version last given (specs/editor/parameter-info.md). `typed` is the
+    /// character that was typed just before the caret, if that is why the editor asks; one typed into a text or a comment asks for nothing. The editor asks
+    /// on the typing path, for each bracket and comma, and drops the answer when it is not needed any more.
+    ///
+    /// A language that describes no calls leaves the default, which answers `None`.
+    fn describe_call(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, typed: Option<char>) -> PendingCallInformation {
+        _ = (snapshot, caret, typed);
         Box::pin(ready(Ok(None)))
     }
 
