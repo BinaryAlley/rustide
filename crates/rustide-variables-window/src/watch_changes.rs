@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use gpui::{App, Context};
+use gpui::{App, ClipboardItem, Context};
 use rustide_user_interface::{CommandDispatcher, DebugPhase, DebugService, EffectsRule, SelectionChange};
 use rustide_workspace::{LONGEST_WATCH, MOST_WATCHES, characters_in_one_line};
 
@@ -21,6 +21,9 @@ const ONLY_WITHOUT_RUNNING: &str = "The program is running. Watches can be chang
 
 /// Why a watch is not evaluated without a pause.
 const ONLY_IN_A_PAUSE: &str = "An expression can be evaluated only while the program is paused.";
+
+/// What marks rows of a window on the clipboard, each a line that begins with the name and a tab (VARIABLES-113).
+pub(crate) const COPIED_ROWS: &str = "rustide-variable-rows";
 
 /// The most watches that are pasted at once (VARIABLES-113).
 const MOST_PASTED: usize = 100;
@@ -102,13 +105,20 @@ impl VariablesService {
         if self.is_paused || self.awaits_frames { WatchNeed::Run } else { WatchNeed::Look }
     }
 
-    /// Adds a watch for each line on the clipboard with something in it to the end of the window `number`, and selects the first of them (VARIABLES-113).
+    /// Adds a watch for each line on the clipboard with something in it to the end of the window `number`, and selects the first of them (VARIABLES-113). Of
+    /// rows that were copied in one of the windows it takes the names alone.
     ///
     /// # Errors
     ///
     /// Returns why nothing was added, as [`Self::add_lines`] does.
     pub(crate) fn paste_watches(&mut self, number: WatchNumber, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let text = context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+        let item = context.read_from_clipboard();
+        let has_columns = item.as_ref().and_then(ClipboardItem::metadata).is_some_and(|mark| mark == COPIED_ROWS);
+        let text = item.and_then(|copied| copied.text()).unwrap_or_default();
+        if has_columns {
+            let names: Vec<&str> = text.split('\n').map(name_in_copied_row).collect();
+            return self.add_lines(number, &names.join("\n"), LinesSource::Clipboard, context);
+        }
         self.add_lines(number, &text, LinesSource::Clipboard, context)
     }
 
@@ -364,6 +374,11 @@ pub(crate) fn check_lists_can_change(app: &App) -> Result<(), String> {
 pub(crate) fn expression_of(text: &str) -> Result<String, String> {
     let expression = line_of(text)?;
     if expression.is_empty() { Err("An expression must not be empty.".to_owned()) } else { Ok(expression) }
+}
+
+/// Returns the name in `line`, a row as Copy puts it on the clipboard. The name comes first, and there is no tab inside of it (VARIABLES-067).
+fn name_in_copied_row(line: &str) -> &str {
+    line.split_once('\t').map_or(line, |(name, _)| name)
 }
 
 /// Returns `text` as one line without spaces around it, which is empty when there is nothing in it that could be an expression.

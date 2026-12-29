@@ -278,6 +278,31 @@ fn paste_when_there_are_several_lines_should_add_a_watch_for_each() {
     assert_eq!((watched.names(), selected(&watched)), (names(&["one", "first", "second", "third"]), names(&["first"])));
 }
 
+/// Covers VARIABLES-113: rows that were copied become watches of their names alone, whatever their values are, and other text keeps what is behind a tab.
+#[test]
+fn paste_when_rows_were_copied_should_add_watches_of_their_names() {
+    // Arrange
+    let (watched, _program) = WatchShell::paused().expect("the program is paused");
+    let long = format!("\"{}\"", "pear ".repeat(1_000));
+    watched.knows_variable("weight", &["8", "8"]);
+    watched.knows_variable("fruit", &[&long, &long]);
+    watched.add("weight");
+    watched.add("fruit");
+    watched.shell.run("variables.select-all", &[("window", "watch-1")]);
+
+    // Act
+    watched.shell.run("variables.copy", &[("window", "watch-1")]);
+    let of_rows = watched.shell.run("watch.paste", &[("window", "watch-2")]);
+    let names_of_rows: Vec<String> = watched.shell.rows(SECOND_WATCH).iter().map(|row| text_in(row, "name")).collect();
+    put_on_clipboard(&watched, "price\t+\ttax");
+    watched.shell.run("watch.paste", &[("window", "watch-3")]);
+    let names_of_text: Vec<String> = watched.shell.rows("debug.watch-3").iter().map(|row| text_in(row, "name")).collect();
+
+    // Assert
+    assert_eq!((of_rows, names_of_rows), (CommandOutcome::Completed, names(&["weight", "fruit"])));
+    assert_eq!(names_of_text, names(&["price + tax"]));
+}
+
 /// Covers VARIABLES-113 and VARIABLES-119: of a text that does not fit nothing is added, and it is said why.
 #[test]
 fn paste_when_the_text_does_not_fit_should_add_nothing() {
