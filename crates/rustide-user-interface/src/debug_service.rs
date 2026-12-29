@@ -278,6 +278,13 @@ impl DebugService {
         app.try_global::<MainDebug>().is_some_and(|main| main.0.read(app).runs.iter().any(is_running))
     }
 
+    /// Returns whether [`DebugService::resume`] has something to let run on: a program of the session that is paused, whichever is the current one
+    /// (DEBUGRUN-165).
+    pub fn can_resume(app: &App) -> bool {
+        let is_paused = |run: &DebugRun| run.session.has_begun() && matches!(run.session.state(), DebugSessionState::Paused { .. });
+        app.try_global::<MainDebug>().is_some_and(|main| main.0.read(app).runs.iter().any(is_paused))
+    }
+
     /// Returns the names of the projects whose programs are being debugged, for what has to name them; none while there is no session, which includes the
     /// time in which its debugger is being started (DEBUGRUN-028).
     pub(crate) fn debugged_names(app: &App) -> Vec<String> {
@@ -349,6 +356,48 @@ impl DebugService {
         run.is_terminated = true;
         let step = run.session.stop();
         self.apply(number, step, context);
+        Ok(())
+    }
+
+    /// Asks the debuggers to let go of all programs, which then run on by themselves; the session ends with the last one (DEBUGRUN-166). What a debugger
+    /// refuses is told to the user, and its program stays debugged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::detach`] returns when a program was not started yet. No program is
+    /// let go of then.
+    pub fn detach_all(&mut self, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        if self.session().is_none() {
+            return Err(DebugServiceError::NoSession);
+        }
+        let is_starting = |run: &&DebugRun| !run.session.has_begun() || *run.session.state() == DebugSessionState::Starting;
+        if let Some(starting) = self.runs.iter().find(is_starting) {
+            return Err(DebugSessionError::NotRunning { state: starting.session.state().clone() }.into());
+        }
+        let mut steps = Vec::new();
+        for run in &mut self.runs {
+            steps.push((run.number, run.session.detach()?));
+            run.is_detaching = true;
+        }
+        for (number, step) in steps {
+            self.apply(number, step, context);
+        }
+        Ok(())
+    }
+
+    /// Ends all programs of the session at once and without a question, and the session with them (DEBUGRUN-166).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session.
+    pub fn terminate_all(&mut self, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        if self.session().is_none() {
+            return Err(DebugServiceError::NoSession);
+        }
+        for run in &mut self.runs {
+            run.is_terminated = true;
+        }
+        self.end_everything(context);
         Ok(())
     }
 
@@ -705,12 +754,18 @@ impl DebugService {
     }
 
     /// Asks the debugger to let the paused program run on (DEBUGRUN-075), and all others that are paused. When another program has stopped by itself and was
-    /// not shown yet, nothing runs, and that one is the current one now (DEBUGRUN-156). So it is with [`Self::run_to`] and [`Self::step`].
+    /// not shown yet, nothing runs, and that one is the current one now (DEBUGRUN-156). So it is with [`Self::run_to`] and [`Self::step`]. Unlike these it also
+    /// lets the others run on while the current program runs already (DEBUGRUN-165).
     ///
     /// # Errors
     ///
-    /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::resume`] returns when the session cannot do it.
+    /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::resume`] returns when no program is paused.
     pub fn resume(&mut self, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        let is_current_paused = self.session().is_some_and(|session| matches!(session.state(), DebugSessionState::Paused { .. }));
+        if !is_current_paused && self.views().iter().any(ProgramView::stands_still) {
+            self.resume_others(context);
+            return Ok(());
+        }
         self.let_run(None, DebugSession::resume, None, context)
     }
 
@@ -1089,11 +1144,7 @@ impl DebugService {
         let let_run_for = CommandDispatcher::origin(context);
         let current = self.group.current();
         let is_standing = matches!(self.shown_run().and_then(DebugRun::view), Some(view) if view.stands_still());
-        if is_standing && self.group.show_waiting().is_some() {
-            if let Some(shown) = self.current_run_mut() {
-                shown.let_run_for = let_run_for;
-            }
-            self.follow_choice(current, context);
+        if is_standing && self.show_waiting(let_run_for, context) {
             return Ok(());
         }
         let run = self.current_run_mut().filter(|run| run.session.has_begun()).ok_or(DebugServiceError::NoSession)?;
@@ -1120,6 +1171,39 @@ impl DebugService {
             self.apply(number, following, context);
         }
         Ok(())
+    }
+
+    /// Lets the paused programs run on while the current one runs or is being started (DEBUGRUN-165). When one of them has stopped and was not shown yet, it
+    /// is shown instead (DEBUGRUN-156).
+    fn resume_others(&mut self, context: &mut Context<'_, Self>) {
+        let let_run_for = CommandDispatcher::origin(context);
+        if self.show_waiting(let_run_for, context) {
+            return;
+        }
+        self.group.let_go();
+        let mut steps = Vec::new();
+        for run in self.runs.iter_mut().filter(|run| run.view().is_some_and(|view| view.stands_still())) {
+            if let Ok(following) = run.session.resume() {
+                run.note_let_run(let_run_for);
+                steps.push((run.number, following));
+            }
+        }
+        for (number, following) in steps {
+            self.apply(number, following, context);
+        }
+    }
+
+    /// Shows a program that has stopped by itself and was not shown yet, for `shown_for`, and returns whether there was one (DEBUGRUN-156).
+    fn show_waiting(&mut self, shown_for: CommandOrigin, context: &mut Context<'_, Self>) -> bool {
+        let before = self.group.current();
+        if self.group.show_waiting().is_none() {
+            return false;
+        }
+        if let Some(shown) = self.current_run_mut() {
+            shown.let_run_for = shown_for;
+        }
+        self.follow_choice(before, context);
+        true
     }
 
     /// Runs `command` on the session.
@@ -1312,7 +1396,7 @@ impl DebugService {
                 return true;
             }
             DebugSessionEvent::CommandRefused { reason } => self.take_refusal(number, reason, context),
-            DebugSessionEvent::BreakpointMessage { text } => self.write(OutputLineKind::BuildText, text),
+            DebugSessionEvent::BreakpointMessage { text } => self.write_about(number, OutputLineKind::BuildText, text),
             DebugSessionEvent::BreakpointFailed { part, reason } => {
                 let failed = match part {
                     BreakpointPart::Condition => "The condition of a breakpoint could not be evaluated",

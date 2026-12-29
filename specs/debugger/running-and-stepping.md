@@ -121,12 +121,12 @@ The stages are shared by the three specs of this folder.
   |---|---|---|---|
   | Windows ▸ (DEBUGRUN-014) | | | |
   | — New Profile ▸ | | | |
-  | Start Debugging; Continue while the session is paused | `debug.start` | F5 | |
+  | Start Debugging; Continue while a program of the session is paused (DEBUGRUN-165) | `debug.start` | F5 | |
   | Start Without Debugging | `debug.start-without-debugging` | Ctrl+F5 | not during a session |
   | Break All | `debug.break-all` | Ctrl+Alt+Break | during a session |
   | Stop Debugging | `debug.stop-debugging` | Shift+F5 | during a session, and while its debugger is being started (DEBUGRUN-085) |
-  | Detach All | `debug.detach-all` | | during a session |
-  | Terminate All | `debug.terminate-all` | | during a session |
+  | Detach All (DEBUGRUN-166) | `debug.detach-all` | | during a session |
+  | Terminate All (DEBUGRUN-166) | `debug.terminate-all` | | during a session |
   | Restart | `debug.restart` | Ctrl+Shift+F5 | during a session |
   | Apply Code Changes (the Hot Reload command) | `debug.hot-reload` | Alt+F10 | |
   | Performance Profiler... | `debug.performance-profiler` | Alt+F2 | |
@@ -943,6 +943,9 @@ runtime runs in the program before any code of the program.
   | the last start should have had one, and something failed | `isOpen`: false, and `reason`, the words of DEBUGRUN-145 |
   | the window of the last start is there | `isOpen`: true, `startNumber`, `hasProgramEnded`, and `lines`: what the window shows |
 
+  - **After a start of several programs** (DEBUGRUN-152) `programs` lists all of them in the order of their start, each with
+    `startNumber`, `name` (its project) and the fields of the table for its own window. The fields beside `programs` stay
+    those of the last start (decision, 2026-12-29).
   - **`lines` needs Read Program Output**, for it is what the program writes and what the user types (DEBUGRUN-082). Without the permission
     `withheld` stands in its place, with the words that every other state has for that. Nothing else changes with what the
     program writes: not the length, not that something came. It stays so after the program has ended. No other state, no answer of a
@@ -1014,7 +1017,7 @@ questions 17 to 23, question 6 of [breakpoints.md](breakpoints.md) and question 
   console window that Rustide opened for it (DEBUGRUN-140) stays with it and closes with Rustide (DEBUGRUN-143).
 - **DEBUGRUN-162** (stage 3) — **Output** has one text "Debug" for all (observed). What a program writes stands there as it
   comes, without a name. While a session has had two or more programs, each line that Rustide writes about one names its
-  project (decision). Pieces of lines of two programs do not come into one line.
+  project, also the message of a breakpoint (BREAKPOINT-084; decision). Pieces of lines of two programs do not come into one line.
 - **DEBUGRUN-163** (stage 3) — **The commands** (decision). Each takes the number of the process as `processId`, and fails
   when no debugged program has it.
 
@@ -1031,6 +1034,17 @@ questions 17 to 23, question 6 of [breakpoints.md](breakpoints.md) and question 
   - `debug.session` is about the current program, with the fields of DEBUGRUN-076. In a session of several, `pauseCount`
     grows also when another paused program becomes the current one. `how` of `lastEnd` can be `detached`.
   - In `debug.starts` the start of a detached program is `detached`.
+- **DEBUGRUN-165** (stage 3) — **Continue while the current program runs** (decision, 2026-12-29). When "Break all processes
+  when one process breaks" is off, or a debugger could not pause its program, the chosen program can run while another one is
+  paused. Continue (F5) then lets every paused program run; the current one stays the current one. Start is called Continue
+  then and does the same. A program that waits as DEBUGRUN-156 says is shown first. The steps, Run To Cursor and what else
+  is of the current program stay disabled.
+- **DEBUGRUN-166** (stage 3) — **Detach All and Terminate All** (labels observed; the rest is a decision, 2026-12-29), the rows
+  of the menu Debug (DEBUGRUN-013), without a question. Both need Run Programs for an agent.
+  - **Detach All** lets go of every program of the session as DEBUGRUN-161 says of one. The session ends with the last. A
+    program whose debugger refuses stays debugged, and the status bar names it. While not every program of a start has been
+    started, it is disabled and says so, because the debugger cannot let go of a program that it has not started.
+  - **Terminate All** ends every program of the session at once. What a launch profile has not started yet is not started.
 
 ### Settings and automation
 

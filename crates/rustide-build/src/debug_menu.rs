@@ -17,15 +17,13 @@ use crate::{
         BREAK_ALL, DEBUG_PROPERTIES, HOT_RELOAD, RESTART, SHOW_THREADS_IN_SOURCE, START, START_WITHOUT_DEBUGGING, STEP_INTO, STEP_OUT, STEP_OVER,
         STOP_DEBUGGING,
     },
+    program_commands::{DETACH_ALL, TERMINATE_ALL},
+    session_commands::resuming_phase,
 };
 
 /// Where the rows go.
 const DEBUG_MENU: &[&str] = &["Debug"];
 
-/// Lets the program run on without the debugger; it does nothing yet (DEBUGRUN-013).
-const DETACH_ALL: CommandId = CommandId::new("debug.detach-all");
-/// Ends every debugged program; it does nothing yet (DEBUGRUN-013).
-const TERMINATE_ALL: CommandId = CommandId::new("debug.terminate-all");
 /// Debugs again the program that was debugged last by attaching to it; it does nothing yet (DEBUGRUN-013).
 const REATTACH_TO_PROCESS: CommandId = CommandId::new("debug.reattach-to-process");
 /// Opens the dialog that shows the value of an expression; it does nothing yet (DEBUGRUN-013).
@@ -73,9 +71,7 @@ const ONLY_WITHOUT_A_SESSION: [CommandId; 2] = [START_WITHOUT_DEBUGGING, REATTAC
 /// cannot do (DEBUGRUN-034), and those of the Windows submenu (DEBUGRUN-010, DEBUGRUN-013, DEBUGRUN-014). The ones whose spec does not say yet what they
 /// will do are the user's alone until they are decided, at the latest when they are implemented (ADR 0006, point 8, MCPOPTIONS-064). A feature that
 /// brings the window of a row registers its command itself, which takes the place of the one here (DEBUGRUN-064).
-const LATER_COMMANDS: [Command; 42] = [
-    Command::new(DETACH_ALL, "Detach All").with_icon("detach-all").with_agent_access(RUNS_PROGRAMS),
-    Command::new(TERMINATE_ALL, "Terminate All").with_agent_access(RUNS_PROGRAMS),
+const LATER_COMMANDS: [Command; 40] = [
     Command::new(CommandId::new("debug.performance-profiler"), "Performance Profiler...")
         .with_icon("performance-profiler")
         .with_shortcut("Alt+F2")
@@ -242,9 +238,9 @@ const GROUPS: [(&str, &[Row]); 7] = [
     ("debug.menu-options", &[Row::Command(CommandId::new("debug.options")), Row::Command(DEBUG_PROPERTIES)]),
 ];
 
-/// Returns [`START_ROWS`] as they are now: while the program is paused, the row of Start is called as its command is then, Continue (DEBUGRUN-013).
+/// Returns [`START_ROWS`] as they are now: while a program is paused, the row of Start is called as its command is then, Continue (DEBUGRUN-013).
 fn start_rows(app: &App) -> Vec<MenuItem> {
-    let is_paused = matches!(DebugService::phase(app), DebugPhase::Paused);
+    let is_paused = matches!(resuming_phase(app), DebugPhase::Paused);
     let shown = |row: Row| if is_paused && matches!(row, Row::Labelled(START, _)) { Row::Command(START) } else { row };
     START_ROWS.iter().copied().map(|row| shown(row).to_item()).collect()
 }

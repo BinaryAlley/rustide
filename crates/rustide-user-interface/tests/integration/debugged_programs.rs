@@ -8,7 +8,7 @@ use rustide_debug_adapter::{
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
 use rustide_user_interface::{DebugProgress, DebugService, DebugServiceError, DebugStart, DebuggedExpression, DebuggedProgramEvent, RunPlace};
-use rustide_workspace::{DebugStepKind, ExpressionAnswer, SourcePosition};
+use rustide_workspace::{BreakpointAction, BreakpointMessage, BreakpointSettings, DebugStepKind, ExpressionAnswer, SourcePosition};
 use serde_json::{Value, json};
 
 use crate::{
@@ -620,5 +620,141 @@ fn set_breakpoints_when_two_programs_are_debugged_should_tell_both_and_count_the
     assert_eq!(at_start, [Some(vec![4]), Some(vec![4])]);
     assert!(has_first && is_running && has_second, "hits: {}, {}", hits(), two.state());
     assert_eq!(hits(), 2, "the hits of a program that has ended are gone");
+    drop(settings);
+}
+
+/// Covers DEBUGRUN-165: while the current program runs and another one is paused, Continue lets that one run on, and the current one stays what it is.
+#[test]
+fn resume_when_the_current_program_runs_and_another_is_paused_should_let_that_one_run_on() {
+    // Arrange
+    let two = TwoPrograms::new().expect("both programs run");
+    two.debugged.command(|service, _| service.set_breaks_together(false));
+    two.zeta.pause("breakpoint");
+    let is_alone = two.wait_for(["running", "paused"]) && two.wait_for_call("Zeta.Main");
+    two.debugged.command(|service, context| service.choose_program(ALPHA, context)).expect("Alpha is debugged");
+    let can_resume = || two.debugged.shell.context.read(DebugService::can_resume);
+    let could_before = can_resume();
+
+    // Act
+    let outcome = two.go_on();
+    let are_running = two.wait_for(["running", "running"]);
+
+    // Assert
+    assert!(is_alone && are_running, "{}", two.state());
+    assert_eq!((could_before, outcome, can_resume()), (true, Ok(()), false));
+    assert_eq!((count(&two.alpha, is_resume), count(&two.zeta, is_resume), two.current()), (0, 1, json!(ALPHA)));
+}
+
+/// Covers DEBUGRUN-165: with every program running there is nothing to let run on, and Continue says so.
+#[test]
+fn resume_when_every_program_runs_should_fail() {
+    // Arrange
+    let two = TwoPrograms::new().expect("both programs run");
+
+    // Act
+    let outcome = two.go_on();
+
+    // Assert
+    assert!(matches!(outcome, Err(DebugServiceError::Session(_))), "{outcome:?}");
+    assert_eq!(two.each("state"), ["running", "running"]);
+}
+
+/// Covers DEBUGRUN-166: Detach All lets go of every program, paused or running, and the session ends as detached.
+#[test]
+fn detach_all_when_two_programs_are_debugged_should_let_go_of_both() {
+    for are_paused in [false, true] {
+        // Arrange
+        let two = if are_paused { TwoPrograms::paused() } else { TwoPrograms::new() }.expect("both programs are debugged");
+
+        // Act
+        let outcome = two.debugged.command(DebugService::detach_all);
+        let is_over = two.debugged.wait_for_state("stopped");
+
+        // Assert
+        assert!(is_over, "paused: {are_paused}: {}", two.state());
+        assert_eq!(outcome, Ok(()), "paused: {are_paused}");
+        let progress = [1, 2].map(|number| two.debugged.command(|service, _| service.progress_of(number)));
+        let detached = |process_id| Some(DebugProgress::Detached { process_id: Some(process_id) });
+        assert_eq!(progress, [detached(ALPHA), detached(ZETA)], "paused: {are_paused}");
+        assert_eq!(two.debugged.session()["lastEnd"]["how"], json!("detached"), "paused: {are_paused}");
+    }
+}
+
+/// Covers DEBUGRUN-166: the debugger cannot let go of a program that it has not started yet, so none is let go of.
+#[test]
+fn detach_all_when_a_program_is_still_being_started_should_fail_and_change_nothing() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let program = debugged.begin_running(1).expect("the program runs");
+    let silent = FakeDebugAdapter::default();
+    let second = start_of(&silent, 2, "Zeta");
+    debugged.command(|service, context| service.begin_beside(second, None, context));
+
+    // Act
+    let outcome = debugged.command(DebugService::detach_all);
+    debugged.shell.settle();
+
+    // Assert
+    assert!(matches!(outcome, Err(DebugServiceError::Session(_))), "{outcome:?}");
+    assert_eq!(count(&program, |request| matches!(request, AdapterRequest::Disconnect { .. })), 0);
+    assert_eq!(debugged.session()["state"], json!("running"));
+}
+
+/// Covers DEBUGRUN-166: Terminate All ends every program at once and says that it was ended, and counts as one stop.
+#[test]
+fn terminate_all_when_two_programs_are_debugged_should_end_both() {
+    // Arrange
+    let two = TwoPrograms::new().expect("both programs run");
+    let before = two.debugged.command(|service, _| service.stop_count());
+
+    // Act
+    let outcome = two.debugged.command(DebugService::terminate_all);
+
+    // Assert
+    assert_eq!((outcome, two.state()), (Ok(()), json!({"programs": []})));
+    let progress = [1, 2].map(|number| two.debugged.command(|service, _| service.progress_of(number)));
+    let ended = |process_id| Some(DebugProgress::Ended { process_id: Some(process_id), exit_code: None });
+    assert_eq!(progress, [ended(ALPHA), ended(ZETA)]);
+    assert_eq!(two.debugged.command(|service, _| service.stop_count()), before + 1);
+    assert!(two.debugged.wait_for_line("was ended.").is_some());
+}
+
+/// Covers DEBUGRUN-166: without a session there is nothing to let go of or to end.
+#[test]
+fn detach_all_and_terminate_all_when_there_is_no_session_should_fail() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+
+    // Act
+    let results = [debugged.command(DebugService::detach_all), debugged.command(DebugService::terminate_all)];
+
+    // Assert
+    assert_eq!(results, [Err(DebugServiceError::NoSession), Err(DebugServiceError::NoSession)]);
+}
+
+/// Covers DEBUGRUN-162 and BREAKPOINT-084: with several programs, the message of a breakpoint names the program that came to it.
+#[test]
+fn take_event_when_a_breakpoint_writes_its_message_should_name_the_program() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let path = shell.settings.path().join("Shared.txt");
+    let id = shell.set(&path, 4);
+    let message = BreakpointMessage::new("total {total}".to_owned()).expect("the message can be read");
+    let given = BreakpointSettings { action: Some(BreakpointAction { message, should_go_on: true }), ..BreakpointSettings::default() };
+    shell.change(|service, context| service.set_settings(vec![(id, given)], context)).expect("the settings can be set");
+    let source = json!({"name": "Shared.txt", "path": path.to_string_lossy()});
+    let frames = vec![json!({"id": 1, "name": "Shared.Add()", "line": 4, "column": 9, "source": source})];
+    let BreakpointShell { debugged, settings, .. } = shell;
+    let two = TwoPrograms::in_shell(debugged).expect("both programs run");
+    two.zeta_adapter.set_frames(frames);
+    two.zeta_adapter.set_values("total", &["12"]);
+
+    // Act
+    two.zeta.pause("breakpoint");
+    let kind = two.debugged.wait_for_line("total 12");
+
+    // Assert
+    assert_eq!(kind, Some("buildText".to_owned()));
+    assert!(two.debugged.wait_for_line("Zeta: total 12").is_some());
     drop(settings);
 }

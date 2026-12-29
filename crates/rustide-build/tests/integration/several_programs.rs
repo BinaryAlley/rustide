@@ -11,12 +11,13 @@ use std::{
     time::Duration,
 };
 
+use rustide_build::BuildOptions;
 use rustide_commands::{CommandId, CommandOutcome};
 use rustide_debug_adapter::{
     AdapterRequest,
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
-use rustide_debug_console::fixtures::FakeConsoleWindow;
+use rustide_debug_console::fixtures::{FakeConsoleWindow, FakeConsoleWindows};
 use rustide_host_protocol::BuildOutcome;
 use rustide_user_interface::{CommandDispatcher, DebugService, PlaceStarter, RunPlace, Setting, SettingsRegistry};
 use rustide_workspace::SourcePosition;
@@ -24,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::{
     build_shell::BuildShell,
-    console_shell::ConsoleShell,
+    console_shell::{CONSOLE_STATE, ConsoleShell},
     debugging_shell::{BREAK_ALL, CONTINUE, DebuggingShell, START, STEP_INTO, STOP_DEBUGGING, is_refused, launch_of},
     fake_starter::FakeStarter,
     launch_profiles::{ONE_DEBUGGED, TWO_DEBUGGED, choose_both, failure, of_starts, run},
@@ -43,6 +44,12 @@ const DETACH_PROGRAM: &str = "debug.detach-program";
 /// Ends a program.
 const TERMINATE_PROGRAM: &str = "debug.terminate-program";
 
+/// Lets go of all programs.
+const DETACH_ALL: &str = "debug.detach-all";
+
+/// Ends all programs.
+const TERMINATE_ALL: &str = "debug.terminate-all";
+
 /// The option of several programs, as the test changes it.
 const BREAK_ALL_PROGRAMS: Setting<bool> = Setting { name: "debug.break-all-programs", default: true, description: "The test's own view of it." };
 
@@ -57,13 +64,24 @@ struct SeveralPrograms {
 impl SeveralPrograms {
     /// Sets up the shell with the profile that debugs Alpha and Zeta chosen.
     fn new() -> Result<Self, String> {
+        Self::with_shell(|options| options)
+    }
+
+    /// Sets up the shell as [`SeveralPrograms::new`] does, with `consoles` in place of what opens the windows of the programs.
+    fn with_console_windows(consoles: &FakeConsoleWindows) -> Result<Self, String> {
+        let open = consoles.opener();
+        Self::with_shell(|options| options.with_console_windows(open))
+    }
+
+    /// Sets up the shell with what `configure` makes of its options.
+    fn with_shell(configure: impl FnOnce(BuildOptions) -> BuildOptions) -> Result<Self, String> {
         let (alpha_adapter, zeta_adapter) = (FakeDebugAdapter::answering(), FakeDebugAdapter::answering());
         alpha_adapter.set_process_ids(&[100, 101]);
         zeta_adapter.set_process_ids(&[200, 201]);
         let (of_alpha, of_zeta, count) = (alpha_adapter.connector(), zeta_adapter.connector(), AtomicUsize::new(0));
         let connect = move || if count.fetch_add(1, Ordering::Relaxed).is_multiple_of(2) { of_alpha() } else { of_zeta() };
         let starter = FakeStarter::new();
-        let shell = BuildShell::with_programs(SOLUTION, &projects(), |options| starter.configure(options).with_debugger_connection(connect))?;
+        let shell = BuildShell::with_programs(SOLUTION, &projects(), |options| configure(starter.configure(options).with_debugger_connection(connect)))?;
         choose(&shell, TWO_DEBUGGED)?;
         Ok(Self { debugging: DebuggingShell { shell, starter, fake_adapter: alpha_adapter }, zeta_adapter })
     }
@@ -448,4 +466,104 @@ fn detach_when_the_program_has_a_console_window_should_leave_the_window_open() {
     // Assert
     assert_eq!((detached, has_ended, next.is_some()), (CommandOutcome::Completed, true, true));
     assert!(!window.is_let_go(), "the window of the detached program was closed");
+}
+
+/// Covers DEBUGRUN-165: while the chosen program runs and another one is paused, Continue and Start can run, Start is called Continue, and they let the paused
+/// one run on. The steps, which are of the current program, cannot run.
+#[test]
+fn continue_when_the_current_program_runs_and_another_is_paused_should_let_that_one_run_on() {
+    for command in [CONTINUE, START] {
+        // Arrange
+        let (several, _alpha, zeta) = SeveralPrograms::running().expect("both run");
+        let shell = &several.debugging.shell;
+        shell.context.update(|app| SettingsRegistry::set(app, &BREAK_ALL_PROGRAMS, false));
+        let while_all_run = [CONTINUE, START].map(|id| shell.is_enabled(id));
+        zeta.pause("breakpoint");
+        let has_stopped = several.wait_for(["running", "paused"]);
+        run(shell, CHOOSE_PROGRAM, &[("processId", "100")]);
+
+        // Act
+        let label = shell.context.read(|app| CommandDispatcher::label(app, CommandId::new(START)).to_string());
+        let are_enabled = [CONTINUE, START, STEP_INTO].map(|id| shell.is_enabled(id));
+        let outcome = shell.run(command);
+        let are_running = several.wait_for(["running", "running"]);
+
+        // Assert
+        assert!(has_stopped && are_running, "{command}: {}", several.debugging.look());
+        assert_eq!((while_all_run, are_enabled), ([false, false], [true, true, false]), "{command}");
+        assert_eq!((label.as_str(), outcome, several.current()), ("Continue", CommandOutcome::Completed, json!(100)), "{command}");
+        assert!(shell.host.try_next_start().is_none(), "{command} has started a build");
+    }
+}
+
+/// Covers DEBUGRUN-166: Detach All lets all programs run on without the debugger, and Terminate All ends them; both end the session.
+#[test]
+fn commands_for_all_programs_when_several_are_debugged_should_act_on_each() {
+    for (command, expected) in [(DETACH_ALL, "detached"), (TERMINATE_ALL, "ended")] {
+        // Arrange
+        let (several, _alpha, _zeta) = SeveralPrograms::running().expect("both run");
+        let shell = &several.debugging.shell;
+        let can_run = shell.wait_until(|waiting| waiting.is_enabled(command));
+
+        // Act
+        let outcome = shell.run(command);
+        let is_over = several.debugging.wait_for_session("stopped");
+
+        // Assert
+        assert!(can_run && is_over, "{command}: {}", several.debugging.look());
+        assert_eq!(outcome, CommandOutcome::Completed, "{command}");
+        assert_eq!(of_starts(shell, "state"), [expected, expected], "{command}");
+    }
+}
+
+/// Covers DEBUGRUN-166 and DEBUGRUN-078: without a session they fail and say so, while a program is still being started Detach All waits for it, and an agent
+/// needs Run Programs for both.
+#[test]
+fn commands_for_all_programs_when_they_cannot_run_should_fail_and_change_nothing() {
+    // Arrange
+    let idle = DebuggingShell::new().expect("the shell can be set up");
+    let (several, _alpha, _zeta) = SeveralPrograms::running().expect("both run");
+    let starting = SeveralPrograms::new().expect("the shell can be set up");
+    starting.zeta_adapter.leave_unanswered("launch");
+    starting.begin(START).expect("the build succeeds");
+    let _alpha_beside = starting.debugging.fake_adapter.next_program().expect("the debugger of Alpha is started");
+    let _zeta_beside = starting.zeta_adapter.next_program().expect("the debugger of Zeta is started");
+
+    for command in [DETACH_ALL, TERMINATE_ALL] {
+        // Act
+        let without_session = idle.shell.run(command);
+        let as_agent = several.debugging.run_as_agent(command);
+
+        // Assert
+        assert!(failure(&without_session).contains("stopped"), "{command}: {without_session:?}");
+        assert!(!idle.shell.is_enabled(command) && is_refused(&as_agent), "{command}: {as_agent:?}");
+        assert_eq!(several.processes(), [json!(100), json!(200)], "{command}");
+    }
+    let too_early = starting.debugging.shell.run(DETACH_ALL);
+    assert!(failure(&too_early).contains("not every program"), "{too_early:?}");
+}
+
+/// Covers DEBUGRUN-149 and DEBUGRUN-152: after a start of several programs the state tells of the window of each, with its start and its project, and at the
+/// top of that of the last one.
+#[test]
+fn console_state_when_several_programs_have_windows_should_tell_of_each() {
+    // Arrange
+    let consoles = FakeConsoleWindows::default();
+    let several = SeveralPrograms::with_console_windows(&consoles).expect("the shell can be set up");
+    several.begin(START).expect("the build succeeds");
+    let (_alpha, _zeta) = several.next_programs().expect("both are debugged");
+    let windows = [consoles.next_window(), consoles.next_window()];
+    let shell = &several.debugging.shell;
+    let field = |name: &str| -> Vec<Value> {
+        let programs = shell.state(CONSOLE_STATE).get("programs").and_then(Value::as_array).cloned().unwrap_or_default();
+        programs.iter().map(|program| program.get(name).cloned().unwrap_or_default()).collect()
+    };
+
+    // Act
+    let are_open = shell.wait_until(|_| field("isOpen") == [json!(true), json!(true)]);
+
+    // Assert
+    assert!(are_open && windows.iter().all(Option::is_some), "{}", shell.state(CONSOLE_STATE));
+    assert_eq!((field("startNumber"), field("name")), (vec![json!(1), json!(2)], vec![json!("Alpha"), json!("Zeta")]));
+    assert_eq!(shell.state(CONSOLE_STATE)["startNumber"], json!(2));
 }
