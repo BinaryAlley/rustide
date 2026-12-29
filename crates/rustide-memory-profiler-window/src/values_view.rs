@@ -67,13 +67,13 @@ impl ValuesView {
         self.scroll.0.borrow().base_handle.clone()
     }
 
-    /// Returns `content`, which `scroll` scrolls, with its scroll bar.
-    fn with_scroll_bar(&self, content: AnyElement, scroll: &ScrollHandle, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
+    /// Returns `body`, which `scroll` scrolls, with its scroll bar.
+    fn with_scroll_bar(&self, body: AnyElement, scroll: &ScrollHandle, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let is_needed = self.scroll_bar.is_needed(scroll);
         let bar =
             is_needed.then(|| self.scroll_bar.render(scroll, "memory-profiler-values-scroll-bar", |this: &mut Self| &mut this.scroll_bar, theme, context));
         let room = px(if is_needed { ListScrollBar::WIDTH } else { 0.0 });
-        let inside = div().size_full().pr(room).child(content);
+        let inside = div().size_full().pr(room).child(body);
         div().relative().size_full().child(inside).child(self.scroll_bar.keep_in_step(scroll, is_needed, context)).children(bar).into_any_element()
     }
 
@@ -85,9 +85,9 @@ impl ValuesView {
             range.filter_map(|place| render_row(list.as_ref()?, place, &row_theme, app)).collect::<Vec<_>>()
         });
         let shown = u8::try_from(count).unwrap_or(u8::MAX).min(ROWS_IN_VIEW);
-        let content = rows.track_scroll(&self.scroll).size_full().into_any_element();
+        let body = rows.track_scroll(&self.scroll).size_full().into_any_element();
         let box_with_rows = div().flex_none().h(to_pixels(theme.metrics.tree_row_height) * f32::from(shown));
-        box_with_rows.child(self.with_scroll_bar(content, &self.rows_scroll(), theme, context)).into_any_element()
+        box_with_rows.child(self.with_scroll_bar(body, &self.rows_scroll(), theme, context)).into_any_element()
     }
 
     /// Returns the beginning of the text of the string in `list`, which has `length` characters, up to the character `end`, and the links below it.
@@ -96,8 +96,8 @@ impl ValuesView {
         // Only the ends of lines are kept of the characters that have no form of their own (MEMPROF-148).
         let text = list.text(end);
         let lines = text.split('\n').map(|line| div().min_h(to_pixels(theme.metrics.tree_row_height)).child(shown_program_name(line.trim_end_matches('\r'))));
-        let content = div().id("memory-profiler-value-text").debug_selector(|| "memory-profiler-value-text".to_owned()).size_full().px(gap);
-        let content = content.overflow_y_scroll().track_scroll(&self.text_scroll).children(lines.collect::<Vec<_>>()).into_any_element();
+        let body = div().id("memory-profiler-value-text").debug_selector(|| "memory-profiler-value-text".to_owned()).size_full().px(gap);
+        let body = body.overflow_y_scroll().track_scroll(&self.text_scroll).children(lines).into_any_element();
         let height: Pixels = to_pixels(theme.metrics.tree_row_height) * f32::from(ROWS_IN_VIEW);
         let is_cut = length > end;
         let digits = |number: u64| group_digits(&number.to_string());
@@ -105,7 +105,7 @@ impl ValuesView {
         let more = is_cut.then(|| command_link(SHOW_MORE_TEXT, "link", "Show more", CommandArguments::default(), theme, context));
         let copy = command_link(COPY_VALUE, "text", "Copy the whole text", CommandArguments::default(), theme, context);
         let below = div().flex_none().flex().gap(gap).px(gap).child(div().text_color(to_color(theme.colors.text_secondary)).child(count));
-        let text_box = div().flex_none().h(height).child(self.with_scroll_bar(content, &self.text_scroll, theme, context));
+        let text_box = div().flex_none().h(height).child(self.with_scroll_bar(body, &self.text_scroll, theme, context));
         div().flex().flex_col().child(text_box).child(below.children(more).child(copy)).into_any_element()
     }
 }
@@ -136,7 +136,7 @@ impl Render for ValuesView {
         let theme = ActiveTheme::of(context);
         let analysis = self.analysis.read(context);
         let shown = analysis.object().and_then(|object| Some((object, ValueList::new(object.heap(), object.object())?)));
-        let content = shown.and_then(|(object, list)| {
+        let body = shown.and_then(|(object, list)| {
             if let Some(length) = list.text_length() {
                 return Some(self.render_text(&list, (length, object.text_end()), &theme, context));
             }
@@ -144,7 +144,7 @@ impl Render for ValuesView {
             (count > 0).then(|| self.render_rows((object.heap(), object.object()), count, &theme, context))
         });
         let gap = to_pixels(theme.metrics.list_cell_inset);
-        div().flex_none().children(content.map(|element| {
+        div().flex_none().children(body.map(|element| {
             let heading = div().p(gap).child("Values at the moment of the snapshot");
             div().debug_selector(|| "memory-profiler-values".to_owned()).flex().flex_col().child(heading).child(element)
         }))

@@ -77,7 +77,9 @@ fn follow_rename_when_a_folder_is_renamed_should_expand_the_new_keys_as_the_old_
     // Arrange
     let key = |name: &str| NodeKey::from(format!("project|/shop/Shop.csproj/{name}").as_str());
     let mut expansion = Expansion::none();
-    ["Old", "Old/Inner", "Older", "New/Gone"].iter().for_each(|name| expansion.set_expanded(&key(name), true));
+    for name in ["Old", "Old/Inner", "Older", "New/Gone"] {
+        expansion.set_expanded(&key(name), true);
+    }
 
     // Act
     let mut changed = expansion.follow_rename(&key("Old"), &key("New"));

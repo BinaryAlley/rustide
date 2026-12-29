@@ -125,7 +125,7 @@ impl LoadedProject {
                 usual_kind(new).clone_into(&mut item.item_type);
             }
             if item.item_type == Self::COMPILED_ITEM {
-                new_sources.push(new.to_path_buf());
+                new_sources.push((*new).clone());
             }
             is_any_renamed = true;
         }

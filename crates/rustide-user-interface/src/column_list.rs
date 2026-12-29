@@ -1394,7 +1394,7 @@ impl<R: ListRows> ColumnList<R> {
                 let gap = px(metrics.list_leading_icon_gap.get());
                 div().debug_selector(move || format!("{name}-row-{position}-{id}-icon")).flex_none().mr(gap).opacity(dimming).child(icon(icon_name, window))
             });
-            let mark = cell.chart_mark().and_then(|place| theme.colors.memory_profiler_chart.get(place)).map(|color| {
+            let mark = cell.chart_mark().and_then(|color_place| theme.colors.memory_profiler_chart.get(color_place)).map(|color| {
                 let mark =
                     div().debug_selector(move || format!("{name}-row-{position}-{id}-mark")).flex_none().size(px(metrics.memory_profiler_mark_size.get()));
                 mark.mr(px(metrics.list_leading_icon_gap.get())).bg(to_color(*color))

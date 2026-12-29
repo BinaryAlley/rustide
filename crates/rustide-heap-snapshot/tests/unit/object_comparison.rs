@@ -32,6 +32,7 @@ fn trail(survivors: &[(u64, u64, u64)]) -> Arc<MemoryTrail> {
 }
 
 /// Compares `before` with `after`, whose types have the same numbers, along `trails`.
+#[expect(clippy::unwrap_in_result, reason = "What fails here is no part of what the tests look at, and a test cannot go on without it.")]
 fn compare(before: &HeapObjectsBuffer, after: &HeapObjectsBuffer, trails: &[Arc<MemoryTrail>]) -> Result<ObjectComparison, HeapSnapshotError> {
     let progress = AnalysisProgress::default();
     let totals = [before, after].map(|objects| TypeTotal::of_all(&objects.as_objects(), &progress).expect("nobody cancels"));

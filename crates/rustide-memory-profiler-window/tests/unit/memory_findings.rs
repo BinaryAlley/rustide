@@ -37,7 +37,9 @@ fn add_pause_when_collections_take_long_should_find_one_stretch() {
 #[test]
 fn add_pause_when_collections_are_far_apart_should_find_nothing() {
     let mut findings = MemoryFindings::default();
-    [0.0, 20_000.0, 40_000.0].into_iter().for_each(|time| findings.add_pause(at(time), 2_900.0));
+    for time in [0.0, 20_000.0, 40_000.0] {
+        findings.add_pause(at(time), 2_900.0);
+    }
     assert_eq!(found(&findings), []);
 }
 
@@ -55,7 +57,9 @@ fn add_large_when_large_objects_grow_should_find_only_fast_growth() {
         let mut findings = MemoryFindings::default();
 
         // Act
-        sizes.into_iter().for_each(|(time, megabytes)| findings.add_large(at(time), megabytes * MEGABYTE));
+        for (time, megabytes) in sizes {
+            findings.add_large(at(time), megabytes * MEGABYTE);
+        }
 
         // Assert
         assert_eq!(!findings.found().is_empty(), is_found, "{sizes:?}");

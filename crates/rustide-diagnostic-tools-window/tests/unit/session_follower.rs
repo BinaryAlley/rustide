@@ -143,7 +143,7 @@ impl FollowedProgram {
 
 /// Returns how many values were measured for `graph` in `tools`.
 fn value_count(tools: &DiagnosticTools, graph: GraphKind) -> usize {
-    tools.measurement(graph).map_or(0, |measurement| measurement.values.len())
+    tools.measurement(graph).map_or(0, |measurement| measurement.values.length())
 }
 
 /// Returns why nothing is measured for `graph` in `tools`.

@@ -15,7 +15,7 @@ use rustide_user_interface::{
     AgentPermissions, CommandHandler, DELETE_FILES, DocumentEditorFactory, FileAccess, PathDialog, READ_PROGRAM_MEMORY, StatusMessage, permission_refusal,
     register_document_editor,
 };
-use rustide_workspace::{KeptHeap, MemoryProfiler, MemorySession, MemorySessionError, MemorySnapshot, OpenedSnapshot, SnapshotCopy, StoredSnapshot};
+use rustide_workspace::{KeptHeap, MemoryProfiler, MemorySessionError, MemorySnapshot, OpenedSnapshot, SnapshotCopy, StoredSnapshot};
 
 use crate::{
     background_work::BackgroundWork,
@@ -136,13 +136,11 @@ fn can_be_opened(path: &Path) -> bool {
 ///
 /// Returns what `take` returns.
 fn with_file(given: Option<PathBuf>, app: &mut App, take: impl FnOnce(PathBuf, &mut App) -> Result<(), String> + 'static) -> Result<(), String> {
-    match given {
-        Some(path) => take(path, app),
-        None => {
-            PathDialog::File("Open").ask(app, take);
-            Ok(())
-        }
+    if let Some(path) = given {
+        return take(path, app);
     }
+    PathDialog::File("Open").ask(app, take);
+    Ok(())
 }
 
 /// Returns the path that `arguments` give, if they give one, which is that of a file for snapshots.
@@ -221,7 +219,7 @@ fn write_in_background(profiler: MemoryProfiler, copy: SnapshotCopy, path: PathB
 
 /// Returns the name by which the commands know the kept snapshot `stored`: that of its file without the ending.
 pub(crate) fn kept_name(stored: &StoredSnapshot) -> String {
-    stored.path.file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+    stored.path.file_stem().map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 impl MemoryAnalysis {
@@ -322,7 +320,7 @@ impl MemoryAnalysis {
                 self.notice = None;
             }
             (Ok(opened), None) => {
-                let memory: MemorySession = self.profiler.begin_session_with(opened);
+                let memory = self.profiler.begin_session_with(opened);
                 let first = memory.snapshots().first().map(MemorySnapshot::id);
                 self.file_text = None;
                 self.follow_memory(memory, SessionOrigin::File, None, context);

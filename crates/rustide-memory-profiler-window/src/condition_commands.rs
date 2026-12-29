@@ -59,7 +59,7 @@ pub(crate) fn register_condition_commands(app: &mut App, service: &Entity<Memory
     });
     register(Command::new(SET_CONDITION, "Set Snapshot Condition").with_parameters(ROW_PARAMETERS), set)?;
     register(Command::new(CANCEL_CONDITION, "Cancel Snapshot Condition"), acting(service, |this, _, context| this.cancel_condition(context)))?;
-    let start = acting(service, |this, arguments, context| this.start_condition(arguments, context));
+    let start = acting(service, MemoryAnalysis::start_condition);
     register(Command::new(START_CONDITION, "Start Snapshot Condition").with_parameters(START_PARAMETERS), start)?;
     register(Command::new(STOP_CONDITION, "Stop Snapshot Condition"), acting(service, |this, _, context| this.stop_condition(context)))?;
     enable(app, SNAPSHOT_ON_CONDITION, service, MemoryAnalysis::check_can_start_condition);

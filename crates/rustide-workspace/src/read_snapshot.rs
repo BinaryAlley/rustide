@@ -68,13 +68,13 @@ impl<'file> PartReader<'file> {
 
     /// Returns the entries of the part `kind`, which are read here and not kept.
     fn listed<Value: Pod>(&self, kind: PartKind) -> Result<&'file [Value], MemorySnapshotError> {
-        let range = self.table.range_of(kind).ok_or(SnapshotFileError::Missing { part: kind.name() })?;
+        let range = self.table.range_of(kind).ok_or_else(|| SnapshotFileError::Missing { part: kind.name() })?;
         numbers_in(self.file.bytes(), &range).ok_or_else(|| damaged(kind))
     }
 
     /// Returns the entries of the part `kind`, which stay in the file.
     fn shared<Value: Pod + Send + Sync>(&self, kind: PartKind) -> Result<NumberArray<Value>, MemorySnapshotError> {
-        let range = self.table.range_of(kind).ok_or(SnapshotFileError::Missing { part: kind.name() })?;
+        let range = self.table.range_of(kind).ok_or_else(|| SnapshotFileError::Missing { part: kind.name() })?;
         shared_numbers(self.file, range).ok_or_else(|| damaged(kind))
     }
 

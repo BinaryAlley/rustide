@@ -55,7 +55,7 @@ fn dump_file_when_the_folder_is_dropped_or_left_should_be_deleted() {
 
     // Assert
     assert!(!left.exists());
-    assert!(deletion.is_ok());
+    deletion.expect("the dump can be deleted");
     assert_eq!(after_the_deletion, [true, false, true, true]);
     assert_eq!(fs::read_dir(parent.path()).map(Iterator::count).ok(), Some(0));
 }

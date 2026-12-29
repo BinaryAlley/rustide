@@ -447,13 +447,17 @@ fn selected_after(shell: &FileCommandShell, command: &'static str) -> String {
     selected(shell).concat()
 }
 
+/// The name of a case, how often the next entry is gone to, which entries are left, which one is in the place then, a command, and what it selects at first and
+/// then.
+type GoneCase = (&'static str, usize, &'static [&'static str], &'static str, &'static str, [&'static str; 2]);
+
 /// Covers ERRORLIST-027: when the selected entry is mended, the one that takes its place is selected at once, or the last one when there is none below. The
 /// next key goes to that one, which was not shown yet, and then on; the key for the other direction goes to the one before it. It is the same in a list that is
 /// sorted, and when other errors have come in the place of the one.
 #[test]
 fn next_entry_when_the_selected_entry_has_gone_should_go_to_the_one_in_its_place() {
     let all = ["a1", "b1", "c1", "d1"];
-    let cases: [(&str, usize, &[&str], &str, &str, [&str; 2]); 5] = [
+    let cases: [GoneCase; 5] = [
         ("mended", 2, &["a1", "c1", "d1"], "c1", NEXT, ["c1", "d1"]),
         ("mended, then back", 2, &["a1", "c1", "d1"], "c1", PREVIOUS, ["a1", "a1"]),
         ("the last one", 4, &["a1", "b1", "c1"], "c1", NEXT, ["c1", "c1"]),

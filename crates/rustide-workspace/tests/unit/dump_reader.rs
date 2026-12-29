@@ -35,6 +35,7 @@ fn response(id: u64, outcome: ReadDumpOutcome) -> MessageFromHost {
 }
 
 /// Has a host read a dump that does what `play` does with the request, once it has said that it is ready. The host may be silent for `silence_limit`.
+#[expect(clippy::unwrap_in_result, reason = "What fails here is no part of what the tests look at, and a test cannot go on without it.")]
 fn read(
     work: &SnapshotWork,
     silence_limit: Duration,

@@ -88,6 +88,7 @@ fn file_with_part(kind: PartKind, content: &[u8]) -> Vec<u8> {
 }
 
 /// Writes `bytes` to a file in `folder` and reads the snapshot in it.
+#[expect(clippy::unwrap_in_result, reason = "What fails here is no part of what the tests look at, and a test cannot go on without it.")]
 fn read(folder: &Path, bytes: &[u8]) -> Result<(KeptHeap, SnapshotDescription), MemorySnapshotError> {
     let path = folder.join("read.rtsnapshot");
     fs::write(&path, bytes).expect("the folder can be written");
@@ -292,8 +293,8 @@ fn read_snapshot_when_the_file_has_contents_should_give_the_same_values() {
     assert_eq!((bytes[16], file_with(|_| {})[16]), (2, 1));
     assert_eq!((read_heap.type_totals(), read_heap.total(), read_heap.missing_bytes()), (heap.type_totals(), heap.total(), Some(3)));
     for object in (0..5).map(ObjectNumber::new) {
-        let values_in = |heap: &KeptHeap| {
-            let values = heap.values_of(object).expect("the object is there");
+        let values_in = |known: &KeptHeap| {
+            let values = known.values_of(object).expect("the object is there");
             (values.text(0..100), values.fields().map(|(field, value)| (field.clone(), value)).collect::<Vec<_>>())
         };
         assert_eq!(values_in(&read_heap), values_in(&heap));
@@ -310,8 +311,8 @@ fn read_snapshot_when_any_number_of_the_contents_is_another_should_not_panic() {
     for (kind, bytes) in parts.iter().filter(|(kind, _)| PartKind::OF_CONTENTS.contains(kind)) {
         for place in (0..bytes.len() / 4).map(|place| place * 4) {
             for value in [0, 1, 0x7FFF_FFFF, u32::MAX] {
-                let file = file_with_contents(|parts| {
-                    let part = parts.iter_mut().find(|(other, _)| other == kind).expect("the part is there");
+                let file = file_with_contents(|changed| {
+                    let part = changed.iter_mut().find(|(other, _)| other == kind).expect("the part is there");
                     part.1.to_mut()[place..place + 4].copy_from_slice(&u32::to_le_bytes(value));
                 });
 

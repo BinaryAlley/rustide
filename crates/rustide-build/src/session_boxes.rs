@@ -69,7 +69,7 @@ pub(crate) fn register_session_boxes(app: &mut App, service: &Entity<Configurati
         CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| has_list(kind, enabled_app)));
     }
     // The box names the current thread, so the threads are listed at each pause and not only when the list opens.
-    app.observe(&debug, |service, observer_app| service.update(observer_app, DebugService::list_threads)).detach();
+    app.observe(&debug, |listed, observer_app| listed.update(observer_app, DebugService::list_threads)).detach();
     // A list goes away with what it lists, so that it does not open by itself at the next pause.
     let listing = service.clone();
     app.observe(&debug, move |_, observer_app| {

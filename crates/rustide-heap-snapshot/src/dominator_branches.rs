@@ -1,6 +1,6 @@
 //! The [`DominatorBranches`], [`DominatorBranch`] and [`BranchWeights`] types.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, iter};
 
 use crate::{
     AnalysisProgress, DominatorTree, HeapObjects, HeapRoots, HeapSnapshotError, ObjectNumber, ObjectSet, SnapshotPart, TypeNumber, TypeTotal,
@@ -94,13 +94,11 @@ impl<'snapshot> DominatorBranches<'snapshot> {
 
     /// Returns how many of all objects that anything holds count, and how large they are.
     pub fn total(&self) -> TypeTotal {
-        match &self.weights.sums {
-            Some(sums) => TypeTotal { object_count: sums.counts.last().copied().map_or(0, u64::from), bytes: sums.bytes.last().copied().unwrap_or_default() },
-            None => {
-                let bytes = self.outermost_places().map(|(place, _)| self.weight(place, None).bytes).fold(0, u64::saturating_add);
-                TypeTotal { object_count: to_count(self.tree.held_count()), bytes }
-            }
+        if let Some(sums) = &self.weights.sums {
+            return TypeTotal { object_count: sums.counts.last().copied().map_or(0, u64::from), bytes: sums.bytes.last().copied().unwrap_or_default() };
         }
+        let bytes = self.outermost_places().map(|(place, _)| self.weight(place, None).bytes).fold(0, u64::saturating_add);
+        TypeTotal { object_count: to_count(self.tree.held_count()), bytes }
     }
 
     /// Returns the branches that no single object holds, the largest first.
@@ -191,7 +189,7 @@ impl<'snapshot> DominatorBranches<'snapshot> {
     /// Returns the places of the objects that no single object holds, each with where what it retains ends.
     fn outermost_places(&self) -> impl Iterator<Item = (usize, usize)> {
         let mut place = 0;
-        std::iter::from_fn(move || {
+        iter::from_fn(move || {
             let start = Some(place).filter(|start| *start < self.tree.held_count())?;
             place = self.end_of(start);
             Some((start, place))

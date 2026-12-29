@@ -107,7 +107,7 @@ impl Render for SessionPage {
         let findings = graph.map(|shown| Self::render_findings(shown, &theme, context));
         let area = graph.map(|_| div().flex_none().child(self.graph.clone()));
         // Every part keeps its height, and what has no room is reached by scrolling the page (MEMPROF-009).
-        let content = div()
+        let body = div()
             .flex()
             .flex_col()
             .children(messages)
@@ -116,6 +116,6 @@ impl Render for SessionPage {
             .child(Self::render_heading(graph, &theme, window, context))
             .child(div().flex_none().child(self.snapshots.clone()))
             .child(render_comparison(analysis, &theme, context));
-        self.page.render("memory-profiler-page", content, |this: &mut Self| &mut this.page, &theme, context)
+        self.page.render("memory-profiler-page", body, |this: &mut Self| &mut this.page, &theme, context)
     }
 }

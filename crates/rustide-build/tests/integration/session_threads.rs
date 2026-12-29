@@ -1,7 +1,7 @@
 //! Behavior tests for the threads of the paused program in the box Thread, and for the buttons beside it (specs/debugger/running-and-stepping.md,
 //! DEBUGRUN-168), driven as automation does it.
 
-use std::{collections::BTreeSet, slice};
+use std::collections::BTreeSet;
 
 use gpui::{App, Modifiers};
 use rustide_commands::{CommandOrigin, CommandOutcome};
@@ -36,7 +36,7 @@ fn control(shell: &BuildShell, command: &str) -> Value {
 
 /// Returns the text of the box Thread.
 fn thread_text(shell: &BuildShell) -> Value {
-    control(shell, THREAD_LIST)["text"].clone()
+    control(shell, THREAD_LIST).get("text").cloned().unwrap_or_default()
 }
 
 /// Returns a call without a source.
@@ -127,7 +127,7 @@ fn choose_thread_when_there_is_no_such_thread_should_say_so() {
     // Act
     let reasons = [Some("5"), Some("left"), None].map(|given| {
         let arguments = given.map(|thread| ("thread", thread));
-        failure(&run(shell, CHOOSE_THREAD, arguments.as_ref().map_or(&[], slice::from_ref))).to_owned()
+        failure(&run(shell, CHOOSE_THREAD, arguments.as_slice())).to_owned()
     });
 
     // Assert

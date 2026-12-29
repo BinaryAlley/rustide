@@ -284,8 +284,8 @@ impl Render for OverviewView {
         let overview = self.analysis.read(app).overview();
         let message = overview.and_then(ShownOverview::message).map(ToOwned::to_owned);
         let parts = overview.and_then(|shown| Some(render_figures(shown, shown.figures()?, &theme, app))).unwrap_or_default();
-        let content = div().flex().flex_col().gap(gap + gap).p(gap).children(message).children(parts);
-        let page = self.page.render("memory-profiler-overview", content, |this: &mut Self| &mut this.page, &theme, context);
+        let body = div().flex().flex_col().gap(gap + gap).p(gap).children(message).children(parts);
+        let page = self.page.render("memory-profiler-overview", body, |this: &mut Self| &mut this.page, &theme, context);
         div().id("memory-profiler-overview-page").track_focus(&self.focus_handle).size_full().child(page)
     }
 }

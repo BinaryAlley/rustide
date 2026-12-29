@@ -535,8 +535,8 @@ impl MemoryAnalysis {
         if ComparisonSide::only_one_with(change).is_some_and(|only| only != side) {
             return Err("New objects are only in the newer snapshot, and dead ones only in the older one.".to_owned());
         }
-        let content = self.table().map(ShownTable::content);
-        let Some(TableContent::Comparison { before, after, types, objects: Some(objects) }) = content else { return Err(NO_COMPARED_OBJECTS.to_owned()) };
+        let shown = self.table().map(ShownTable::content);
+        let Some(TableContent::Comparison { before, after, types, objects: Some(objects) }) = shown else { return Err(NO_COMPARED_OBJECTS.to_owned()) };
         let compared = self.comparison().ok_or(NO_COMPARED_OBJECTS)?;
         let is_newer = side == ComparisonSide::After;
         let (snapshot, heap) = if is_newer { (compared.after(), after.clone()) } else { (compared.before(), before.clone()) };

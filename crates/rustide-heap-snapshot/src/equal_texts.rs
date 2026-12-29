@@ -32,7 +32,7 @@ pub struct EqualTexts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EqualTextGroup {
     /// Where they are in the list of all.
-    range: Range<usize>,
+    pub range: Range<usize>,
     /// The one with the lowest address.
     pub first: ObjectNumber,
     /// How many there are, at least two.

@@ -94,6 +94,7 @@ fn type_called(heap: &KeptHeap, name: &str) -> Option<TypeNumber> {
 }
 
 /// Returns the objects of the type called `name` that `set` of `heap` has.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn objects_called(heap: &KeptHeap, set: &HeapSet, name: &str) -> Vec<ObjectNumber> {
     let progress = AnalysisProgress::default();
     let number = type_called(heap, name).expect("the type is known");
@@ -140,7 +141,7 @@ fn take_snapshot_with_contents_when_a_real_program_runs_should_read_its_texts_an
     let ours = strings.groups().iter().find(|group| is_ours(&group.first)).expect("the equal texts are found");
     assert_eq!(ours.object_count, 2);
     let not_held = heap.choose(&WantedSet::NotHeld, &progress).expect("nobody cancels").set;
-    assert!(objects_called(heap, &HeapSet::all(), "Shop.Forgotten").is_empty());
+    assert_eq!(objects_called(heap, &HeapSet::all(), "Shop.Forgotten"), Vec::<ObjectNumber>::new());
     assert_eq!(objects_called(heap, &not_held, "Shop.Forgotten").len(), 1);
 }
 

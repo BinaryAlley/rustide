@@ -294,8 +294,7 @@ impl DebugToolbarOverlay {
         let room = (f32::from(window.viewport_size().height - list.anchor.map_or(px(0.0), |bounds| bounds.bottom())) - metrics.menu_shadow.get())
             .max(row_height + chrome);
         let height = ((row_height * f32::from(u16::try_from(list.rows.len()).unwrap_or(u16::MAX))) + chrome).min(room);
-        let rows = list.rows.clone();
-        let row_theme = theme.clone();
+        let (rows, row_theme) = (list.rows.clone(), theme.clone());
         let list_kind = list.kind;
         let base = self.scroll.0.borrow().base_handle.clone();
         let has_scroll_bar = self.scroll_bar.is_needed(&base);

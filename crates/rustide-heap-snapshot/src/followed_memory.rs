@@ -2,7 +2,7 @@
 
 use crate::{
     AnalysisProgress, CollectionOutcome, HeapSnapshotError, HeapStretches, MemoryTrail, SnapshotPart,
-    collection_outcome::MemorySpan,
+    collection_outcome::{MemorySpan, MovedStretch},
     memory_room::{collected, push_into},
     merge_sort::merge_sort,
     numbers::to_count,
@@ -114,7 +114,7 @@ impl FollowedMemory {
 
     /// Returns whether `outcome` changes anything for the pieces.
     fn is_touched_by(&self, outcome: &CollectionOutcome) -> bool {
-        outcome.cleared().iter().copied().chain(outcome.survivors().iter().map(|stretch| stretch.span_before())).any(|span| {
+        outcome.cleared().iter().copied().chain(outcome.survivors().iter().map(MovedStretch::span_before)).any(|span| {
             let behind = self.pieces.partition_point(|piece| piece.place < span.end);
             behind.checked_sub(1).and_then(|place| self.pieces.get(place)).is_some_and(|piece| piece.span().end > span.start)
         })

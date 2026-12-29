@@ -214,7 +214,7 @@ impl PackagesService {
             let (ready, waiting): (Vec<_>, Vec<_>) = this.waiting.drain(..).partition(|uninstall| uninstall.window == known);
             this.waiting = waiting;
             for uninstall in ready {
-                this.uninstall_now(&uninstall, window_context);
+                Self::uninstall_now(&uninstall, window_context);
             }
         });
         let origin = CommandDispatcher::origin(context);
@@ -222,7 +222,7 @@ impl PackagesService {
     }
 
     /// Uninstalls what has waited, or says why not. The command has ended long ago, so that the status bar is the place for that.
-    fn uninstall_now(&self, uninstall: &WaitingUninstall, context: &mut Context<'_, Self>) {
+    fn uninstall_now(uninstall: &WaitingUninstall, context: &mut Context<'_, Self>) {
         let service = context.entity();
         let (window, arguments, origin) = (uninstall.window.clone(), uninstall.arguments.clone(), uninstall.origin);
         context.defer(move |app| {

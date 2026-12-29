@@ -19,6 +19,7 @@ fn grouped(graph: &HeapGraph) -> Vec<(u32, Vec<u32>)> {
 }
 
 /// Returns what is worked out about the groups of all objects of `graph` with `progress`.
+#[expect(clippy::unwrap_in_result, reason = "What fails here is no part of what the tests look at, and a test cannot go on without it.")]
 fn groups_of(graph: &HeapGraph, progress: &AnalysisProgress) -> Result<RetentionGroups, HeapSnapshotError> {
     let (heap, objects) = (graph.analyzed(), objects_of(graph));
     let distances = RootDistances::new(&heap.distances, heap.distances.len(), &AnalysisProgress::default()).expect("they are of the heap");

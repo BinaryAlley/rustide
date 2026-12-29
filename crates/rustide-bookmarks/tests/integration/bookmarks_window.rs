@@ -47,7 +47,7 @@ fn window_when_there_is_no_bookmark_should_be_empty() {
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!((state.get("message"), state.get("rowCount").and_then(Value::as_u64)), (None, Some(0)));
     assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{toolbar}");
-    let columns = state.get("columns").map(ToString::to_string).unwrap_or_default();
+    let columns = state.get("columns").map_or_default(ToString::to_string);
     let headings = ["\"Bookmark\"", "\"File Location\"", "\"Line Number\""].map(|heading| columns.find(heading));
     assert!(headings.iter().all(Option::is_some) && headings.is_sorted(), "{columns}");
 }

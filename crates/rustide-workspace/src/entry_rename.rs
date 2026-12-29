@@ -134,7 +134,7 @@ impl EntryRename {
         let mut changes = Vec::new();
         let mut part_start = place.start;
         for part in list_parts(elements.source(place.clone())) {
-            if let Some(name) = self.name_in(part, starts)? {
+            if let Some(name) = self.name_in(part, starts).ok()? {
                 let written = in_attribute(&self.new_name);
                 let written = if is_in_single_quotes { written.replace('\'', "&apos;") } else { written };
                 changes.push((part_start + name.start..part_start + name.end, written));
@@ -144,19 +144,22 @@ impl EntryRename {
         Some(changes)
     }
 
-    /// Returns where the old name stands in `part`, a path as a project file has it that starts from one of `starts`. The inner value is `None` when the path
-    /// leads elsewhere, and the outer one when only MSBuild can tell where it leads.
-    fn name_in(&self, part: &str, starts: &[&Path]) -> Option<Option<Range<usize>>> {
+    /// Returns where the old name stands in `part`, a path as a project file has it that starts from one of `starts`, or `None` when the path leads elsewhere.
+    ///
+    /// # Errors
+    ///
+    /// Returns that only MSBuild can tell where it leads.
+    fn name_in(&self, part: &str, starts: &[&Path]) -> Result<Option<Range<usize>>, OnlyForMsbuild> {
         let value = unescape_xml(part);
         if is_for_msbuild_alone(value.trim()) {
-            return if self.may_be_named_by(&value) { None } else { Some(None) };
+            return if self.may_be_named_by(&value) { Err(OnlyForMsbuild) } else { Ok(None) };
         }
         let written = without_escapes(value.trim());
         if written.is_empty() {
-            return Some(None);
+            return Ok(None);
         }
         let depth_below = |start: &&Path| resolve_path(start, &written).ancestors().position(|above| is_same_path(above, &self.old));
-        let Some(depth) = starts.iter().find_map(depth_below) else { return Some(None) };
+        let Some(depth) = starts.iter().find_map(depth_below) else { return Ok(None) };
         let mut names = Vec::new();
         let mut name_start = 0;
         for name in part.split(SEPARATORS) {
@@ -168,8 +171,8 @@ impl EntryRename {
             name_start += name.len() + 1;
         }
         // With steps up behind the name, it does not stand where the path says.
-        let (start, name) = names.into_iter().rev().nth(depth)?;
-        self.is_old_name(&plain(name)).then(|| Some(start..start + name.len()))
+        let (start, name) = names.into_iter().rev().nth(depth).ok_or(OnlyForMsbuild)?;
+        if self.is_old_name(&plain(name)) { Ok(Some(start..start + name.len())) } else { Err(OnlyForMsbuild) }
     }
 
     /// Returns whether `value`, a path with something in it that only MSBuild can tell, can be that of the file or folder. A pattern names nothing by itself.
@@ -200,6 +203,10 @@ impl EntryRename {
         EntryRenameError::Unclear { path: project_file.to_path_buf(), item }
     }
 }
+
+/// Only MSBuild can tell what a path in a project file names.
+#[derive(Debug)]
+struct OnlyForMsbuild;
 
 /// Returns the path or name `written` in a project file as it is meant.
 fn plain(written: &str) -> String {

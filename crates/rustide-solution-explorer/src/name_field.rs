@@ -203,9 +203,9 @@ impl SolutionExplorer {
             open.agent_text = None;
         }
         self.follow_name_field(context);
-        let row = self.name_field.as_ref().and_then(|open| {
+        let row = self.name_field.as_ref().and_then(|shown| {
             let tree = self.shown_tree()?;
-            tree.rows().row_of(tree.find(&open.key)?)
+            tree.rows().row_of(tree.find(&shown.key)?)
         });
         if let Some(row) = row {
             self.tree_view.read(context).scroll_to_row(row);

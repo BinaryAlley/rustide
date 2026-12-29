@@ -172,7 +172,7 @@ fn name_of_reference_when_an_object_refers_to_another_should_return_the_field_or
     let names = [name(&object, 0x50), name(&array, 0x60), name(&structures, 0x50), name(&object, 2), name(&array, 0x70), name(&array, 0)];
 
     // Assert
-    assert_eq!(names, [Some("Next"), Some("[1]"), Some("[0].Key"), None, None, None].map(|name| name.map(str::to_owned)));
+    assert_eq!(names, [Some("Next"), Some("[1]"), Some("[0].Key"), None, None, None].map(|expected| expected.map(str::to_owned)));
 }
 
 proptest! {
@@ -186,9 +186,9 @@ proptest! {
     ) {
         // Arrange
         let fields = fields.into_iter().filter_map(|(place, kind)| Some(field(place, FieldKind::from_number(kind)?, "F"))).collect();
-        for (first, element_length) in [(first, element_length), (first % 70, element_length % 9)] {
+        for (start, length) in [(first, element_length), (first % 70, element_length % 9)] {
             let shape = ObjectShape::from_number(shape).expect("there are three shapes");
-            let layout = TypeLayout { shape, first, element_length, fields: Clone::clone(&fields) };
+            let layout = TypeLayout { shape, first: start, element_length: length, fields: Clone::clone(&fields) };
             let values = ObjectValues::new(&bytes, &layout, AddressWidth::Eight);
 
             // Act

@@ -35,7 +35,7 @@ fn runs_when_a_session_was_eight_hours_long_should_draw_two_values_a_column_at_m
     let now = at(8.0 * 3_600_000.0);
     let mut view = TimeView::default();
     view.set_width(1_000.0, now);
-    assert!(series.len() <= ValueSeries::CAPACITY);
+    assert!(series.length() <= ValueSeries::CAPACITY);
 
     for zoom in 0..20 {
         // Act
@@ -145,7 +145,7 @@ fn push_when_a_value_makes_no_sense_should_keep_the_series_in_order() {
     series.push(at(0.0), 4.0);
 
     // Assert
-    assert_eq!(series.len(), 4);
+    assert_eq!(series.length(), 4);
     assert_eq!(series.latest(), Some(4.0));
     assert!(series.value_at(at(STEP * 2.0)).is_some());
 }
@@ -174,8 +174,8 @@ fn push_when_values_are_joined_many_times_should_keep_the_beginning() {
 
     // Assert
     let first_half = series.range(Some(TimeSpan::new(at(0.0), at(50_000.0 * STEP))));
-    assert!(series.len() <= 1_000);
-    assert!(first_half.len() > 200, "{first_half:?} of {}", series.len());
+    assert!(series.length() <= 1_000);
+    assert!(first_half.len() > 200, "{first_half:?} of {}", series.length());
 }
 
 proptest! {

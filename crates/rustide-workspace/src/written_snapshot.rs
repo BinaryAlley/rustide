@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, io};
 
-use rustide_heap_snapshot::{AnalysisProgress, HeapGeneration, HeapSnapshotError, RootKind, room_for};
+use rustide_heap_snapshot::{AnalysisProgress, HeapGeneration, HeapSnapshotError, ObjectNumber, RootKind, TypeNumber, room_for};
 
 use crate::{
     HeapType, KeptHeap, MemorySnapshotError, SnapshotFileError,
@@ -115,9 +115,9 @@ fn add_links<'heap>(links: &'heap KeptLinks, parts: &mut Vec<(PartKind, Cow<'hea
     let mut roots: Vec<[u32; 3]> = room_for(told_roots.len())?;
     roots.extend(told_roots.iter().map(|root| [root.object.get(), number_of_root_kind(root.kind), root.number]));
     let mut fields: Vec<[u32; 2]> = room_for(links.static_fields.len())?;
-    fields.extend(links.static_fields.iter().map(|field| [field.type_number.map_or(u32::MAX, |number| number.get()), length_of(&field.name)]));
+    fields.extend(links.static_fields.iter().map(|field| [field.type_number.map_or(u32::MAX, TypeNumber::get), length_of(&field.name)]));
     let mut pinned: Vec<u32> = room_for(links.pinned.object_count())?;
-    pinned.extend(links.pinned.objects().map(|object| object.get()));
+    pinned.extend(links.pinned.objects().map(ObjectNumber::get));
     parts.extend([
         (PartKind::ReferenceStarts, borrowed(&links.references.starts)),
         (PartKind::ReferenceMembers, borrowed(&links.references.members)),

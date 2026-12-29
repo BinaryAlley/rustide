@@ -9,11 +9,14 @@ use rustide_process_diagnostics::{
     fixtures::{FakeHeapRuntime, FakeHeapStep},
 };
 use rustide_workspace::{
-    HeapSet, KeptHeap, MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySnapshotError, MemorySnapshotState, SnapshotDumpError,
-    SnapshotStorageLimits, WantedSet,
+    HeapSet, KeptHeap, MemoryComparison, MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySnapshot, MemorySnapshotError,
+    MemorySnapshotState, SnapshotDumpError, SnapshotStorageLimits, WantedSet,
     fixtures::{FakeDump, FakeMemoryProfiler},
 };
 use tempfile::TempDir;
+
+/// Whether an error is the expected one.
+type ErrorCheck = fn(&MemorySnapshotError) -> bool;
 
 /// Returns a computer with one program from whose dump a host reads `dump`, its profiler and a session for it.
 fn session_with(dump: FakeDump) -> (FakeMemoryProfiler, MemoryProfiler, MemorySession) {
@@ -27,10 +30,11 @@ fn session_with(dump: FakeDump) -> (FakeMemoryProfiler, MemoryProfiler, MemorySe
 
 /// Returns how the only snapshot of `session` has ended.
 fn state_of(session: &MemorySession) -> Option<&MemorySnapshotState> {
-    session.snapshots().first().map(|snapshot| snapshot.state())
+    session.snapshots().first().map(MemorySnapshot::state)
 }
 
 /// Returns the heap of the only snapshot of `session`.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn heap_of(session: &MemorySession) -> KeptHeap {
     session.snapshots().first().and_then(|snapshot| snapshot.heap().cloned()).expect("the snapshot can be opened")
 }
@@ -49,6 +53,7 @@ fn names_in(folder: &Path) -> io::Result<Vec<String>> {
 }
 
 /// Checks that `heap` is the one of [`FakeDump`]: the texts and values are there, and what nothing holds counts for nothing but is known.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn assert_is_fake(heap: &KeptHeap) {
     let progress = AnalysisProgress::default();
     let [text, order, lost] = [0x2000, 0x3000, 0x4000].map(|address| heap.object_at(address).expect("the object is there"));
@@ -120,7 +125,7 @@ fn take_snapshot_with_contents_when_snapshots_are_kept_should_have_the_contents_
     let opened = stored.first().map(|kept| profiler.open_snapshot(&kept.path, &AnalysisProgress::default()));
 
     // Assert
-    assert!(session.snapshots().first().is_some_and(|snapshot| snapshot.is_in_file()));
+    assert!(session.snapshots().first().is_some_and(MemorySnapshot::is_in_file));
     assert_is_fake(&heap_of(&session));
     let again = profiler.begin_session_with(opened.expect("the snapshot is kept").expect("the file is sound"));
     assert_is_fake(&heap_of(&again));
@@ -150,8 +155,8 @@ fn compare_when_one_snapshot_has_contents_should_match_the_types_by_name() {
     FakeMemoryProfiler::settle(&profiler, &mut session);
 
     // Assert
-    let Some(MemoryComparisonState::Finished(rows)) = session.comparison().map(|comparison| comparison.state()) else { panic!("the comparison is finished") };
-    let name_in = |names: &[Option<String>], number: u32| usize::try_from(number).ok().and_then(|place| names.get(place).cloned()).flatten();
+    let Some(MemoryComparisonState::Finished(rows)) = session.comparison().map(MemoryComparison::state) else { panic!("the comparison is finished") };
+    let name_in = |known: &[Option<String>], number: u32| usize::try_from(number).ok().and_then(|place| known.get(place).cloned()).flatten();
     for row in rows.iter() {
         if let (Some(older), Some(newer)) = (row.type_before, row.type_after) {
             assert_eq!(name_in(&before, older.get()), name_in(&after, newer.get()));
@@ -179,7 +184,7 @@ fn begin_session_with_dump_when_the_dump_is_sound_should_open_it_and_leave_it() 
     // Assert
     assert_eq!((state_of(&session), session.program().name.as_str()), (Some(&MemorySnapshotState::Complete), "yesterday.dmp"));
     assert_is_fake(&heap_of(&session));
-    assert_eq!(session.snapshots().first().and_then(|snapshot| snapshot.standstill()), None);
+    assert_eq!(session.snapshots().first().and_then(MemorySnapshot::standstill), None);
     assert_eq!(session.check_can_take(), Err(MemorySessionError::FromFile));
     assert_eq!(fs::read(&path).ok().as_deref(), Some(FakeDump::DUMP_BYTES));
 }
@@ -190,7 +195,7 @@ fn begin_session_with_dump_when_the_dump_is_sound_should_open_it_and_leave_it() 
 fn take_snapshot_with_contents_when_the_dump_cannot_be_used_should_fail_and_leave_nothing() {
     // Arrange
     let contradiction = |error: &MemorySnapshotError| matches!(error, MemorySnapshotError::Unusable { .. } | MemorySnapshotError::NotTold { .. });
-    let cases: [(&str, FakeDump, fn(&MemorySnapshotError) -> bool); 7] = [
+    let cases: [(&str, FakeDump, ErrorCheck); 7] = [
         ("refused", FakeDump::new().refused_for(DumpRefusal::NoHeap {}), |error| {
             matches!(error, MemorySnapshotError::Dump { error: SnapshotDumpError::NoHeap })
         }),

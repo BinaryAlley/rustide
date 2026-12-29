@@ -52,7 +52,7 @@ impl ErrorListEntry {
 
     /// Returns the lines of the explanation, with the limits of [`Self::description_lines`], or none when there is no explanation.
     pub fn explanation_lines(&self) -> Vec<&str> {
-        self.explanation.as_deref().filter(|_| self.has_explanation()).map(lines_of).unwrap_or_default()
+        self.explanation.as_deref().filter(|_| self.has_explanation()).map_or_default(lines_of)
     }
 }
 

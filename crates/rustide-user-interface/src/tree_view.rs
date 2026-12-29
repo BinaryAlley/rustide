@@ -609,8 +609,7 @@ impl TreeView {
 
 impl Render for TreeView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = ActiveTheme::of(context);
-        let entity = context.entity();
+        let (theme, entity) = (ActiveTheme::of(context), context.entity());
         let is_focused = self.focus_handle.as_ref().is_none_or(|focus_handle| focus_handle.is_focused(window));
         let columns = self.columns.filter(|_| self.are_columns_shown);
         if self.rows.row_count == 0 {
@@ -620,7 +619,6 @@ impl Render for TreeView {
         let needed_width = self.widest_row.get();
         self.side_scroll.stay_inside(needed_width);
         let marks = self.row_marks(&theme, columns, is_focused);
-        let row_text_color = to_color(marks.colors.text);
         let background = if self.has_names_only { theme.colors.dialog_fill } else { theme.colors.tool_window_background };
         let name = self.name.clone();
         let scroll_bar_selector = self.scroll_bar_name.clone().unwrap_or_else(|| format!("{name}-scroll-bar").into());
@@ -664,7 +662,7 @@ impl Render for TreeView {
             .flex_col()
             .size_full()
             .bg(to_color(background))
-            .text_color(row_text_color)
+            .text_color(to_color(marks.colors.text))
             .on_mouse_move(context.listener(Self::pointer_moved))
             .on_hover(context.listener(|view: &mut Self, is_inside: &bool, _, context| {
                 if !*is_inside {
@@ -1052,8 +1050,7 @@ impl RowRenderer<'_> {
         let thickness = self.theme.metrics.tree_row_strikethrough.get();
         let strike = row.is_struck_through.then(|| StrikethroughStyle { thickness: px(thickness), color: Some(text_color) });
         let highlights = text_highlights(row, self.theme, self.marks.colors, strike);
-        let selector_name = self.name.clone();
-        let suffix_selector = self.name.clone();
+        let (selector_name, suffix_selector) = (self.name.clone(), self.name.clone());
         let mut text = div()
             .debug_selector(move || format!("{selector_name}-row-{index}-text"))
             .min_w_0()
@@ -1090,8 +1087,7 @@ impl RowRenderer<'_> {
         let (Some(second_text), Some(columns)) = (&row.second_text, self.marks.columns) else {
             return div().flex_1().min_w_0().flex().flex_row().items_center().child(text);
         };
-        let first_width = columns.first_width.get();
-        let first = div().w(px(first_width)).flex_none().min_w_0().overflow_hidden().flex().child(text);
+        let first = div().w(px(columns.first_width.get())).flex_none().min_w_0().overflow_hidden().flex().child(text);
         let second_selector = SharedString::from(self.name);
         let second = div()
             .debug_selector(move || format!("{second_selector}-row-{index}-path"))

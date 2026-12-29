@@ -1,6 +1,6 @@
 //! The [`DominatorRows`], [`DominatorNode`] and [`DominatorChange`] types.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, iter, mem, sync::Arc};
 
 use rustide_heap_snapshot::{AnalysisProgress, DominatorBranch, HeapSnapshotError, TypeNumber, TypeTotal};
 use rustide_user_interface::RowExpansion;
@@ -29,6 +29,7 @@ pub(crate) struct DominatorRows {
     /// What holds what, once it is worked out.
     groups: Option<DominatorGroups>,
     /// The rows that were found. The first one is the whole set.
+    #[expect(clippy::rc_buffer, reason = "Rows are added to it, which a shared slice does not allow; until then the clones share it.")]
     nodes: Arc<Vec<DominatorNode>>,
     /// The row in the middle of the chart.
     middle: u32,
@@ -140,7 +141,7 @@ impl DominatorRows {
     pub(crate) fn total(&self, number: u32) -> TypeTotal {
         match self.node(number).map(|node| &node.branch) {
             Some(Some(branch)) => branch.total(),
-            Some(None) => self.groups.as_ref().map(DominatorGroups::total).unwrap_or_default(),
+            Some(None) => self.groups.as_ref().map_or_default(DominatorGroups::total),
             None => TypeTotal::default(),
         }
     }
@@ -194,7 +195,7 @@ impl DominatorRows {
 
     /// Returns the rows from the row `number` up to the first one.
     fn path_to(&self, number: u32) -> impl Iterator<Item = u32> {
-        std::iter::successors(self.node(number).map(|_| number), |present| self.node(*present)?.parent)
+        iter::successors(self.node(number).map(|_| number), |present| self.node(*present)?.parent)
     }
 
     /// Works out what holds what if that is not known yet, makes the changes, and draws the chart. This takes long.
@@ -210,7 +211,7 @@ impl DominatorRows {
             self.nodes = Arc::new(vec![DominatorNode { parent: None, branch: None, children: None, is_open: true }]);
             self.look_below(WHOLE_SET, progress)?;
         }
-        for change in std::mem::take(&mut self.changes) {
+        for change in mem::take(&mut self.changes) {
             self.make(change, progress)?;
         }
         self.draw(progress)

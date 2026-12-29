@@ -96,9 +96,9 @@ impl<'contents> ObjectValues<'contents> {
 
     /// Returns the characters of a string that are in `range`, as [`Self::text`] does.
     fn characters(&self, range: Range<u64>) -> Option<impl Iterator<Item = char> + use<'contents>> {
-        let units = self.text_bytes()?.chunks_exact(2).skip(usize::try_from(range.start).unwrap_or(usize::MAX));
+        let units = self.text_bytes()?.as_chunks::<2>().0.iter().skip(usize::try_from(range.start).unwrap_or(usize::MAX));
         let count = usize::try_from(range.end.saturating_sub(range.start)).unwrap_or(usize::MAX);
-        let units = units.take(count).filter_map(|unit| unit.try_into().ok().map(u16::from_le_bytes));
+        let units = units.take(count).map(|unit| u16::from_le_bytes(*unit));
         Some(char::decode_utf16(units).map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER)))
     }
 

@@ -93,7 +93,7 @@ fn measurement_state(tools: &DiagnosticTools, graph: GraphKind, newest: &str) ->
             "problem": measurement.problem,
             newest: measurement.values.latest(),
             "scale": nearest_whole(tools.scale(graph)),
-            "valueCount": measurement.values.len(),
+            "valueCount": measurement.values.length(),
         })
     })
 }

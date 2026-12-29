@@ -149,7 +149,7 @@ pub(crate) fn snapshot_state(snapshot: &MemorySnapshot, before: Option<SnapshotS
         })),
         "problem": problem_text(snapshot),
         "isInFile": snapshot.is_in_file(),
-        "notKeptBecause": snapshot.storage_error().map(|error| sentence(error)),
+        "notKeptBecause": snapshot.storage_error().map(sentence),
         "standstill": standstill_text(snapshot),
         "leftOut": left_out_text(snapshot),
         "hasContents": snapshot.heap().map(KeptHeap::has_contents),

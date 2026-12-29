@@ -45,11 +45,11 @@ pub enum MemoryComparisonState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ObjectSums {
     /// The bytes of the objects that are in both.
-    pub survived_bytes: u64,
+    pub survived: u64,
     /// The bytes of the objects that are only in the newer one.
-    pub new_bytes: u64,
+    pub new: u64,
     /// The bytes of the objects that are only in the older one.
-    pub dead_bytes: u64,
+    pub dead: u64,
 }
 
 /// What comparing two snapshots has come to.
@@ -86,7 +86,7 @@ impl MemoryComparison {
     /// Returns how many bytes have survived, are new and are dead, when the objects were followed.
     pub fn object_sums(&self) -> Option<ObjectSums> {
         let total = self.objects()?.ok()?.total();
-        Some(ObjectSums { survived_bytes: total.surviving.bytes, new_bytes: total.new.bytes, dead_bytes: total.dead.bytes })
+        Some(ObjectSums { survived: total.surviving.bytes, new: total.new.bytes, dead: total.dead.bytes })
     }
 }
 

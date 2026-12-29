@@ -174,13 +174,13 @@ pub(crate) async fn open_rename_preview(
     let own_path = view.read_with(context, |this, _| this.file_path().to_path_buf()).map_err(|_| not_worked_out())?;
     let own = own_path.clone();
     // The dialog has the file with the box first.
-    let sorting = context.background_spawn(async move {
+    let sorting = async move {
         let mut sorted = Arc::unwrap_or_clone(answer);
         sorted.files.sort_by_key(|file| !is_same_path(&file.path, &own));
         sorted
-    });
-    let answer = sorting.await;
-    let edited = edited_files(view, &answer.files, context).await?;
+    };
+    let sorted_answer = context.background_spawn(sorting).await;
+    let edited = edited_files(view, &sorted_answer.files, context).await?;
     let mut edit_counts = Vec::with_capacity(edited.len());
     let mut files = Vec::with_capacity(edited.len());
     for EditedFile { index, previewed, edit_counts: counts } in edited {
@@ -195,7 +195,7 @@ pub(crate) async fn open_rename_preview(
         let own_file = files.remove(own_index);
         files.insert(own_index, own_file.renamed_to(path, destination));
     }
-    show_previewed(view, PreviewedRename { wanted, symbol, answer, edit_counts }, files, context)
+    show_previewed(view, PreviewedRename { wanted, symbol, answer: sorted_answer, edit_counts }, files, context)
 }
 
 /// Returns `files` after their changes, with the places of each.

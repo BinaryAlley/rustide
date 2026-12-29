@@ -31,11 +31,13 @@ impl SessionTime {
     }
 
     /// Returns the later one of the two.
+    #[must_use]
     pub const fn later_of(self, other: Self) -> Self {
         Self(self.0.max(other.0))
     }
 
     /// Returns the earlier one of the two.
+    #[must_use]
     pub const fn earlier_of(self, other: Self) -> Self {
         Self(self.0.min(other.0))
     }

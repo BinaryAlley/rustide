@@ -1,6 +1,6 @@
 //! The [`RetentionGroups`], [`RetentionGroup`] and [`ShortestPaths`] types.
 
-use std::{collections::HashMap, hash::Hash};
+use std::{collections::HashMap, hash::Hash, iter};
 
 use crate::{
     AnalysisProgress, HeapObjects, HeapSnapshotError, NumberGroups, NumberGroupsBuffer, ObjectNumber, ObjectSet, RootDistances, SnapshotPart, TypeNumber,
@@ -46,7 +46,7 @@ pub struct RetentionGroup {
     /// How many objects there are, and how large they are.
     pub total: TypeTotal,
     /// Which entry of the members it has.
-    entry: u32,
+    pub entry: u32,
 }
 
 /// The different rows of types on the paths, each as its first type and the row behind that.
@@ -74,7 +74,7 @@ impl<'snapshot> ShortestPaths<'snapshot> {
 
     /// Returns the objects on the path of `object`, itself first.
     pub fn path_of(&self, object: ObjectNumber) -> impl Iterator<Item = ObjectNumber> {
-        std::iter::successors(Some(object), |present| self.next(*present))
+        iter::successors(Some(object), |present| self.next(*present))
     }
 
     /// Returns two of `members` whose paths have the fewest objects in common, or one when there is no other.

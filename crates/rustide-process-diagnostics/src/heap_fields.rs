@@ -142,10 +142,10 @@ impl<'event> HeapFields<'event> {
         // The instance of the runtime.
         fields.short()?;
         let stretch = |entry| {
-            let mut fields = ByteCursor::new(entry);
-            let from = self.address(&mut fields)?;
-            let to = if is_moved { self.address(&mut fields)? } else { from };
-            Ok(SurvivedStretch { from, to, length: fields.long()? })
+            let mut entry_fields = ByteCursor::new(entry);
+            let from = self.address(&mut entry_fields)?;
+            let to = if is_moved { self.address(&mut entry_fields)? } else { from };
+            Ok(SurvivedStretch { from, to, length: entry_fields.long()? })
         };
         let stretches = fields.entries(count, entry_length)?.map(stretch).collect::<Result<Vec<_>, _>>()?;
         // One entry less than there is room for counts as full too: a wrong yes only costs a comparison, a wrong no would show wrong numbers.

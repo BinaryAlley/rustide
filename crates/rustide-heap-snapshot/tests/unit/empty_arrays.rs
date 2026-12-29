@@ -12,6 +12,7 @@ fn numbers(count: u32, used: u32) -> Vec<u8> {
 }
 
 /// Finds the nearly empty arrays among arrays of numbers with the bytes `arrays`. With `is_array` false the objects are no arrays.
+#[expect(clippy::unwrap_in_result, reason = "What fails here is no part of what the tests look at, and a test cannot go on without it.")]
 fn find(arrays: &[Vec<u8>], is_array: bool, progress: &AnalysisProgress) -> Result<EmptyArrays, HeapSnapshotError> {
     let quiet = AnalysisProgress::default();
     let lengths: Vec<u64> = arrays.iter().map(|bytes| u64::try_from(bytes.len()).unwrap_or(0) + 16).collect();

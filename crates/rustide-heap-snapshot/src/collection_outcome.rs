@@ -65,7 +65,7 @@ impl CollectionOutcome {
         let survivors = apart(merge_sort(survivors, progress)?)?;
         let mut cleared = room_for(looked_at.len().saturating_add(survivors.len()))?;
         for (place, (start, length)) in looked_at.iter().enumerate() {
-            cleared.push(MemorySpan::new(*start, *length).ok_or(contradiction(place))?);
+            cleared.push(MemorySpan::new(*start, *length).ok_or_else(|| contradiction(place))?);
         }
         cleared.extend(survivors.iter().map(MovedStretch::span_after));
         cleared.retain(|span| span.start < span.end);

@@ -9,6 +9,12 @@ use serde_json::{Value, json};
 
 use crate::{change_preview::PreviewedFile, change_preview_rows::ChangePreviewRows, quick_action_preview::FileToPreview};
 
+/// The rows that are ticked one after the other, each with the wish.
+type Steps = &'static [(usize, Option<bool>)];
+
+/// What is ticked first, `isTicked` of every row then, and the ticks of the places of each file.
+type TickCase = (Steps, Vec<Option<Value>>, [&'static [bool]; 2]);
+
 /// Returns the rows for [`files`]: numbers 0 to 5.
 fn rows() -> ChangePreviewRows {
     ChangePreviewRows::new(files())
@@ -41,8 +47,7 @@ fn tick_when_rows_have_check_boxes_should_set_everything_below() {
     let yes = || Some(json!(true));
     let no = || Some(json!(false));
     let partly = || Some(Value::Null);
-    type Steps = &'static [(usize, Option<bool>)];
-    let cases: [(Steps, Vec<Option<Value>>, [&[bool]; 2]); 6] = [
+    let cases: [TickCase; 6] = [
         (&[], vec![yes(); 6], [&[true, true], &[true]]),
         (&[(0, None)], vec![no(); 6], [&[false, false], &[false]]),
         (&[(2, None)], vec![partly(), partly(), no(), yes(), yes(), yes()], [&[false, true], &[true]]),

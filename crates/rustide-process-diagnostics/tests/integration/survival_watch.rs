@@ -27,6 +27,7 @@ fn two_collections() -> Vec<FakeHeapStep> {
 }
 
 /// Returns the next event of a watch.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn next(events: &Receiver<SurvivalEvent>) -> SurvivalEvent {
     events.recv_timeout(PATIENCE).expect("the watch goes on or ends")
 }
@@ -45,7 +46,7 @@ fn start_when_the_program_collects_should_tell_each_collection() {
     assert_eq!(told[0], SurvivalEvent::Listening);
     let numbers = told[1..].iter().map(|event| match event {
         SurvivalEvent::Collected(collection) => collection.number,
-        other => panic!("it is no collection: {other:?}"),
+        SurvivalEvent::Listening | SurvivalEvent::Ended(_) => panic!("it is no collection: {event:?}"),
     });
     assert_eq!(numbers.collect::<Vec<_>>(), [1, 2]);
     drop(watch);

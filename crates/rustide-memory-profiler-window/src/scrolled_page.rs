@@ -21,12 +21,12 @@ impl ScrolledPage {
         &self.scroll
     }
 
-    /// Returns the page, which fills its room and has `content` in its full height. Tests call it `name`, and its scroll bar the same with an ending. `page_of`
+    /// Returns the page, which fills its room and has `body` in its full height. Tests call it `name`, and its scroll bar the same with an ending. `page_of`
     /// returns the page of the view that it is drawn in.
     pub(crate) fn render<V: 'static>(
         &self,
         name: &'static str,
-        content: Div,
+        body: Div,
         page_of: impl for<'view> Fn(&'view mut V) -> &'view mut Self + Clone + 'static,
         theme: &Theme,
         context: &Context<'_, V>,
@@ -39,7 +39,7 @@ impl ScrolledPage {
             .debug_selector(move || name.to_owned())
             .relative()
             .size_full()
-            .child(scrolled.child(content))
+            .child(scrolled.child(body))
             .child(self.bar.keep_in_step(&self.scroll, is_needed, context))
             .children(bar)
     }

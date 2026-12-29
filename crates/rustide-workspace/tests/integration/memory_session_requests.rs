@@ -8,7 +8,11 @@ use rustide_workspace::{MemorySession, MemorySessionError, MemorySnapshot, fixtu
 
 use crate::memory_session::{session_with, take};
 
+/// How a session lets go of its program.
+type LettingGo = fn(&mut MemorySession);
+
 /// Gives `session` the next news.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn take_next_news(session: &mut MemorySession) {
     let next = session.news().recv_blocking().expect("the news arrive as long as the session is there");
     session.take_news(next);
@@ -74,7 +78,7 @@ fn stop_program_when_it_can_be_ended_should_end_it_and_nothing_else() {
 /// Covers MEMPROF-020, MEMPROF-023, MEMPROF-024: nothing is asked of a program that has gone.
 #[test]
 fn requests_when_the_session_has_let_go_of_the_program_should_be_refused() {
-    let cases: [(fn(&mut MemorySession), MemorySessionError); 2] =
+    let cases: [(LettingGo, MemorySessionError); 2] =
         [(MemorySession::end_program, MemorySessionError::ProgramEnded), (MemorySession::detach, MemorySessionError::Detached)];
     for (let_go, expected) in cases {
         // Arrange

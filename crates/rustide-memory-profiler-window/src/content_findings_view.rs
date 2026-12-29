@@ -9,7 +9,7 @@ use rustide_workspace::KeptHeap;
 
 use crate::{
     command_link::command_link,
-    content_findings::{ContentFinding, ContentFindings, quoted_text, unnamed},
+    content_findings::{ContentFinding, ContentFindings, NAMED_COUNT, quoted_text, unnamed},
     numbers::to_count,
     overview_view::{WAITING, heading},
     profiler_commands::run_later,
@@ -101,7 +101,7 @@ pub(crate) fn render_content_findings(overview: &ShownOverview, theme: &Theme, a
 /// Returns the finding about strings with the same text.
 fn equal_strings(heap: &KeptHeap, found: &ContentFindings) -> DrawnFinding {
     let strings = &found.strings;
-    let named = strings.groups().iter().take(crate::content_findings::NAMED_COUNT).zip(1_u32..);
+    let named = strings.groups().iter().take(NAMED_COUNT).zip(1_u32..);
     let rows = named.map(|(group, number)| DrawnRow {
         text: quoted_text(heap, group.first),
         bytes: group.wasted_bytes,

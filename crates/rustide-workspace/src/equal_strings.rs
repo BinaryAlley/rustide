@@ -42,7 +42,7 @@ impl EqualStrings {
     /// Returns the numbers of the strings of the group at `place`, or of all groups for `None`.
     pub(crate) fn members_of(&self, place: Option<usize>) -> &[u32] {
         match place {
-            Some(place) => self.groups().get(place).map(|group| self.0.0.members_of(group)).unwrap_or_default(),
+            Some(place) => self.groups().get(place).map_or_default(|group| self.0.0.members_of(group)),
             None => self.0.0.members(),
         }
     }

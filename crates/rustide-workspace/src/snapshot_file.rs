@@ -109,7 +109,7 @@ impl SnapshotFile {
 
     /// Returns the bytes. The first one is where a number of 64 bits can be.
     pub(crate) fn bytes(&self) -> &[u8] {
-        self.bytes.as_ref().map(FileBytes::bytes).unwrap_or_default()
+        self.bytes.as_ref().map_or_default(FileBytes::bytes)
     }
 
     /// Returns where the file is.

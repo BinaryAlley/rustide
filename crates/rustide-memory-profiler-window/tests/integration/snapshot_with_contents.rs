@@ -33,6 +33,7 @@ fn shell_with_dump() -> ProfilerShell {
 }
 
 /// Returns a shell with a session of a program from whose dump a host reads `dump`.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn shell_with(dump: FakeDump) -> ProfilerShell {
     let computer = FakeMemoryProfiler::new();
     computer.add_program(30, "Shop", FakeHeapRuntime::refusing(1));
@@ -55,6 +56,7 @@ fn shell_with_findings() -> ProfilerShell {
 }
 
 /// Opens the first object of the type called `type_name` in the first snapshot of `shell`.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn open_object_of(shell: &ProfilerShell, type_name: &str) {
     shell.open_snapshot(0);
     let types = shell.rows(0, 100);

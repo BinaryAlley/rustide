@@ -37,8 +37,8 @@ impl MemoryTrail {
                 return FollowedPlace::At(piece.origin.saturating_add(distance));
             }
         }
-        let behind = self.heap.partition_point(|span| span.start <= address);
-        let is_inside = behind.checked_sub(1).and_then(|place| self.heap.get(place)).is_some_and(|span| address < span.end);
+        let after = self.heap.partition_point(|span| span.start <= address);
+        let is_inside = after.checked_sub(1).and_then(|place| self.heap.get(place)).is_some_and(|span| address < span.end);
         if is_inside { FollowedPlace::Freed } else { FollowedPlace::Outside }
     }
 }

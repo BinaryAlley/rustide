@@ -4,7 +4,7 @@ use std::{cell::RefCell, path::Path, rc::Rc};
 
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOutcome, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_user_interface::{CommandDispatcher, DELETE_FILES, RUN_PROGRAMS};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::search_shell::{SOLUTION_ROW, SearchShell};
 
@@ -173,12 +173,13 @@ fn rows_when_the_feature_refuses_should_fail_with_the_reason() {
 /// # Panics
 ///
 /// Panics when there is none, which makes the test fail.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn package_of(shell: &SearchShell) -> (String, String) {
     shell.run_on("solution-explorer.expand-all-descendants", "Sample.App");
-    let rows = shell.state()["rows"].as_array().cloned().unwrap_or_default();
-    let package = rows.iter().find(|row| row["kind"] == json!("Dependency(Packages)")).expect("the project references a package");
-    let name = package["text"].as_str().and_then(|text| text.split(" (").next()).unwrap_or_default().to_owned();
-    (package["key"].as_str().unwrap_or_default().to_owned(), name)
+    let rows = shell.state().get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+    let package = rows.iter().find(|row| row.get("kind") == Some(&json!("Dependency(Packages)"))).expect("the project references a package");
+    let text_of = |field: &str| package.get(field).and_then(Value::as_str).unwrap_or_default();
+    (text_of("key").to_owned(), text_of("text").split(" (").next().unwrap_or_default().to_owned())
 }
 
 /// Covers REFS-023: Remove on a package uninstalls it in the NuGet window of its project, by the command of the feature with that window.

@@ -569,12 +569,12 @@ pub(crate) fn hold_files(written: &[(&FileKey, &Path)], renames: &[FollowedRenam
         .iter()
         .map(|followed| &followed.placed)
         .flat_map(|known| [(known.old_key(), known.names().old_path()), (known.new_key(), known.names().new_path())]);
-    let (renamed, paths): (Vec<_>, Vec<_>) = names.unzip();
-    if let Some((_, path)) = renamed.iter().zip(paths).find(|(key, _)| is_busy(key)) {
+    let (held, paths): (Vec<_>, Vec<_>) = names.unzip();
+    if let Some((_, path)) = held.iter().zip(paths).find(|(key, _)| is_busy(key)) {
         return Err(FileRenameError::Document { path: path.to_path_buf(), reason: BUSY }.into());
     }
     let keys = written.iter().map(|(key, _)| FileKey::clone(key)).collect();
-    files_in_change.try_hold_with_renames(keys, renamed).map_err(|_| FileChangesError::GivenUp)
+    files_in_change.try_hold_with_renames(keys, held).map_err(|_| FileChangesError::GivenUp)
 }
 
 /// Checks everything in `wanted` that can be known without the texts and the documents. Returns the files with something to change, each once, and the new name

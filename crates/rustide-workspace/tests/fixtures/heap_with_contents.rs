@@ -23,7 +23,6 @@ pub(crate) fn told_contents() -> ContentsOfHeap {
 }
 
 /// Returns what [`heap_with_contents`] has without its contents.
-#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 pub(crate) fn objects_and_links() -> (KeptObjects, KeptLinks) {
     let progress = AnalysisProgress::default();
     let kind = |number: u64, name: &str| HeapType {
@@ -56,7 +55,6 @@ pub(crate) fn objects_and_links() -> (KeptObjects, KeptLinks) {
 
 /// Returns a heap as one from a dump is. The strings 0 and 1 have the same text; handles hold the string 1 and the object 3, which refers to the string 0 by
 /// its field `Next`. Nothing holds the string 2 and the object 4. Three bytes were missing in the dump.
-#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 pub(crate) fn heap_with_contents() -> KeptHeap {
     let progress = AnalysisProgress::default();
     let (objects, links) = objects_and_links();

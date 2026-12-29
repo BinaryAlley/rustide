@@ -230,7 +230,7 @@ fn following_when_an_empty_folder_was_renamed_should_show_the_new_one() {
     let disk = tempfile::tempdir().expect("a folder can be made");
     let [old, new, left_out] = ["Old", "New", "obj"].map(|name| disk.path().join(name));
     for made in [&new, &left_out] {
-        fs::create_dir(made).expect("the folder can be made");
+        fs::create_dir_all(made).expect("the folder can be made");
     }
     let mut evaluation = evaluation_of(&[]);
     evaluation.item_patterns = vec![ItemPattern { item_type: "Compile".to_owned(), includes: vec!["**/*.cs".to_owned()], excludes: vec!["obj/**".to_owned()] }];
@@ -276,9 +276,9 @@ fn following_when_files_were_renamed_should_rename_the_items_of_entries() {
     let without_renames = project.following(&ChangedFiles::new([path("New.cs")], [path("Line.cs")]));
 
     // Assert
-    let (renamed, sources) = followed.expect("the project changes");
+    let (changed, sources) = followed.expect("the project changes");
     let expected = [item("None", "Order.txt", None), item("Compile", "Row.cs", Some("Order.txt")), item("Folder", "Void", None), item("None", "a.md", None)];
-    assert_eq!(renamed.items.iter().cloned().collect::<Vec<_>>(), expected);
+    assert_eq!(changed.items.iter().cloned().collect::<Vec<_>>(), expected);
     assert_eq!(sources, [path("Row.cs")]);
     assert_eq!(without_renames, None, "a project that lists its files follows nothing else");
 }

@@ -24,6 +24,7 @@ pub enum ReadDumpOutcome {
         reason: DumpRefusal,
     },
     /// The frontend cancelled the request before everything was read.
+    #[expect(clippy::empty_enum_variants_with_brackets, reason = "without the brackets serde would take fields that the protocol does not define")]
     Cancelled {},
 }
 
@@ -52,10 +53,13 @@ pub struct DumpFigures {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum DumpRefusal {
     /// The file is no dump, cannot be opened, or contradicts itself.
+    #[expect(clippy::empty_enum_variants_with_brackets, reason = "without the brackets serde would take fields that the protocol does not define")]
     Unreadable {},
     /// The program had no .NET runtime, or one that was compiled into it ahead of time.
+    #[expect(clippy::empty_enum_variants_with_brackets, reason = "without the brackets serde would take fields that the protocol does not define")]
     NoRuntime {},
     /// The dump does not have the heap.
+    #[expect(clippy::empty_enum_variants_with_brackets, reason = "without the brackets serde would take fields that the protocol does not define")]
     NoHeap {},
     /// The part of the runtime that explains its memory is not installed on this computer.
     MissingRuntimePart {
@@ -73,8 +77,10 @@ pub enum DumpRefusal {
         limit: DumpLimit,
     },
     /// The drive of the three files has too little space.
+    #[expect(clippy::empty_enum_variants_with_brackets, reason = "without the brackets serde would take fields that the protocol does not define")]
     TooLittleSpace {},
     /// One of the three files cannot be made or written.
+    #[expect(clippy::empty_enum_variants_with_brackets, reason = "without the brackets serde would take fields that the protocol does not define")]
     NotWritable {},
 }
 

@@ -119,7 +119,7 @@ impl MemoryProfiler {
         let saved = write_whole_file_if_allowed(None, path, content.bytes(), ExpectedFile::Anything, check);
         match saved.map_err(|error| unwritable(error.to_string()))? {
             CheckedSave::InPlace => Ok(()),
-            _ => Err(unwritable(check().err().unwrap_or_else(|| "it was not allowed any more".to_owned()))),
+            CheckedSave::Unexpected | CheckedSave::Refused(_) => Err(unwritable(check().err().unwrap_or_else(|| "it was not allowed any more".to_owned()))),
         }
     }
 
@@ -174,7 +174,7 @@ impl MemoryProfiler {
     ///
     /// Returns [`MemorySessionError::Busy`] while another snapshot is being worked on, or [`MemorySessionError::NoThread`].
     pub fn begin_session_with_dump(&self, path: PathBuf) -> Result<MemorySession, MemorySessionError> {
-        let name = path.file_name().map(|name| shown_program_name(&name.to_string_lossy())).unwrap_or_default();
+        let name = path.file_name().map_or_default(|name| shown_program_name(&name.to_string_lossy()));
         let program = ProfiledProgram { process_id: 0, name, start: None };
         let mut session = MemorySession::new(Arc::clone(&self.core), program, SessionClock::start());
         session.leave_program();

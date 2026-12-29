@@ -599,9 +599,7 @@ impl MemoryAnalysis {
         let comparison = of_these.ok_or("Compare the snapshots to see which of them survived.")?;
         match comparison.state() {
             MemoryComparisonState::Working => Err("The snapshots are being compared.".to_owned()),
-            MemoryComparisonState::Finished(_) => {
-                comparison.object_sums().ok_or_else(|| comparison.objects().and_then(Result::err).map_or_default(|reason| sentence(reason)))
-            }
+            MemoryComparisonState::Finished(_) => comparison.object_sums().ok_or_else(|| comparison.objects().and_then(Result::err).map_or_default(sentence)),
             MemoryComparisonState::Failed(error) => Err(sentence(error)),
         }
     }

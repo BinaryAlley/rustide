@@ -270,7 +270,7 @@ impl TableContent {
                 if column == TableColumn::Name {
                     CellValue::Type(list.type_text(number))
                 } else {
-                    total_value(group.map(|known| known.total).unwrap_or_default(), None, column)
+                    total_value(group.map_or_default(|known| known.total), None, column)
                 }
             }
             _ => CellValue::Text(String::new()),

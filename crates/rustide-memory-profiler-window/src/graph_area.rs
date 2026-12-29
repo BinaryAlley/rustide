@@ -122,7 +122,7 @@ impl GraphArea {
 
     /// Returns `drawing`, which fills the element that it is put into. The graph tells how wide all of them are.
     fn render_drawing(&self, drawing: Drawing, theme: &Theme) -> impl IntoElement + use<> {
-        let (recorded, read, painted, paint_theme) = (Rc::clone(&self.bounds), self.analysis.clone(), self.analysis.clone(), theme.clone());
+        let (recorded, read, drawn, paint_theme) = (Rc::clone(&self.bounds), self.analysis.clone(), self.analysis.clone(), theme.clone());
         let record = move |bounds: Bounds<Pixels>, _: &mut Window, app: &mut App| {
             if drawing != Drawing::Graph {
                 return;
@@ -134,7 +134,7 @@ impl GraphArea {
             }
         };
         let paint = move |bounds: Bounds<Pixels>, (): (), window: &mut Window, app: &mut App| {
-            let Ok(graph) = painted.read(app).graph() else { return };
+            let Ok(graph) = drawn.read(app).graph() else { return };
             let painter = GraphPainter { graph, theme: &paint_theme, bounds };
             match drawing {
                 Drawing::Graph => painter.paint_graph(window),
@@ -268,8 +268,8 @@ fn render_legend(graph: &MemoryGraph, theme: &Theme) -> Div {
         let (line, name, text) = row(area.name(), area.label(), bytes);
         line.child(div().flex_none().size(mark).bg(to_color(area.color(colors)))).child(name).child(text)
     });
-    let total = sizes.map(|known| known.each().filter(|(area, _)| shown.contains(area)).fold(0_u64, |sum, (_, bytes)| sum.saturating_add(bytes)));
-    let (line, name, text) = row("total", "Total", total);
+    let sum_of_areas = sizes.map(|known| known.each().filter(|(area, _)| shown.contains(area)).fold(0_u64, |sum, (_, bytes)| sum.saturating_add(bytes)));
+    let (line, name, text) = row("total", "Total", sum_of_areas);
     let total = line.child(div().flex_none().w(mark).h(px(2.0)).bg(to_color(colors.memory_profiler_sum))).child(name).child(text);
     let heading = match graph.pointer() {
         Some(time) => format!("At {}", minutes_text(time.whole_milliseconds())),

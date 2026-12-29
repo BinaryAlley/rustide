@@ -155,69 +155,75 @@ impl TableKind {
 
     /// Returns the columns with the commands that arrange them as the mouse does (LISTCOL-011).
     const fn arranged_columns(self) -> ArrangedColumns {
-        let (move_command, width_command, tables): (_, _, &'static [&'static [&'static str]]) = match self {
+        let (move_command, width_command) = match self {
             Self::Programs => (
                 (CommandId::new("memory-profiler.move-program-column"), "Move Column of Programs"),
                 (CommandId::new("memory-profiler.set-program-column-width"), "Set Width of Column of Programs"),
-                &[PROGRAM_COLUMNS],
             ),
             Self::Types => (
                 (CommandId::new("memory-profiler.move-type-column"), "Move Column of Types"),
                 (CommandId::new("memory-profiler.set-type-column-width"), "Set Width of Column of Types"),
-                &[TYPE_COLUMNS],
             ),
             Self::Objects => (
                 (CommandId::new("memory-profiler.move-object-column"), "Move Column of Objects"),
                 (CommandId::new("memory-profiler.set-object-column-width"), "Set Width of Column of Objects"),
-                &[OBJECT_COLUMNS],
             ),
             Self::Comparison => (
                 (CommandId::new("memory-profiler.move-comparison-column"), "Move Column of Memory Comparison"),
                 (CommandId::new("memory-profiler.set-comparison-column-width"), "Set Width of Column of Memory Comparison"),
-                &[COMPARISON_COLUMNS],
             ),
             Self::ComparedObjects => (
                 (CommandId::new("memory-profiler.move-compared-object-column"), "Move Column of Compared Objects"),
                 (CommandId::new("memory-profiler.set-compared-object-column-width"), "Set Width of Column of Compared Objects"),
-                &[COMPARED_OBJECT_COLUMNS],
             ),
             Self::Generations => (
                 (CommandId::new("memory-profiler.move-generation-column"), "Move Column of Generations"),
                 (CommandId::new("memory-profiler.set-generation-column-width"), "Set Width of Column of Generations"),
-                &[GENERATION_COLUMNS],
             ),
             Self::RefersTo => (
                 (CommandId::new("memory-profiler.move-reference-column"), "Move Column of References"),
                 (CommandId::new("memory-profiler.set-reference-column-width"), "Set Width of Column of References"),
-                &[REFERENCE_COLUMNS],
             ),
             Self::ReferredToBy => (
                 (CommandId::new("memory-profiler.move-holder-column"), "Move Column of Referring Objects"),
                 (CommandId::new("memory-profiler.set-holder-column-width"), "Set Width of Column of Referring Objects"),
-                &[HOLDER_COLUMNS],
             ),
             Self::PathSteps => (
                 (CommandId::new("memory-profiler.move-path-column"), "Move Column of Path"),
                 (CommandId::new("memory-profiler.set-path-column-width"), "Set Width of Column of Path"),
-                &[PATH_COLUMNS],
             ),
             Self::MergedPaths => (
                 (CommandId::new("memory-profiler.move-merged-path-column"), "Move Column of Merged Paths"),
                 (CommandId::new("memory-profiler.set-merged-path-column-width"), "Set Width of Column of Merged Paths"),
-                &[MERGED_PATH_COLUMNS],
             ),
             Self::Dominators => (
                 (CommandId::new("memory-profiler.move-dominator-column"), "Move Column of Dominators"),
                 (CommandId::new("memory-profiler.set-dominator-column-width"), "Set Width of Column of Dominators"),
-                &[DOMINATOR_COLUMNS],
             ),
             Self::Similar => (
                 (CommandId::new("memory-profiler.move-similar-retention-column"), "Move Column of Similar Objects"),
                 (CommandId::new("memory-profiler.set-similar-retention-column-width"), "Set Width of Column of Similar Objects"),
-                &[SIMILAR_COLUMNS],
             ),
         };
-        ArrangedColumns { move_command, width_command, setting: self.columns_setting(), tables, is_first_fixed: false }
+        ArrangedColumns { move_command, width_command, setting: self.columns_setting(), tables: self.tables(), is_first_fixed: false }
+    }
+
+    /// Returns the names of the columns of each table that these arrange.
+    const fn tables(self) -> &'static [&'static [&'static str]] {
+        match self {
+            Self::Programs => &[PROGRAM_COLUMNS],
+            Self::Types => &[TYPE_COLUMNS],
+            Self::Objects => &[OBJECT_COLUMNS],
+            Self::Comparison => &[COMPARISON_COLUMNS],
+            Self::ComparedObjects => &[COMPARED_OBJECT_COLUMNS],
+            Self::Generations => &[GENERATION_COLUMNS],
+            Self::RefersTo => &[REFERENCE_COLUMNS],
+            Self::ReferredToBy => &[HOLDER_COLUMNS],
+            Self::PathSteps => &[PATH_COLUMNS],
+            Self::MergedPaths => &[MERGED_PATH_COLUMNS],
+            Self::Dominators => &[DOMINATOR_COLUMNS],
+            Self::Similar => &[SIMILAR_COLUMNS],
+        }
     }
 
     /// Returns the command that shows or hides a column, with its label.

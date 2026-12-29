@@ -248,8 +248,8 @@ pub(crate) fn change_texts(files: Vec<FileToPreview>, detection: EncodingDetecti
         if file.is_empty() || !known.insert(destination.path().map(Path::to_path_buf)) {
             continue;
         }
-        let (before, after, edits) = texts_of(file, open_text, detection)?;
-        if !take(ChangedTexts { index, path: file.path().to_path_buf(), destination, before, after, edits, classifier }) {
+        let (before, after, changed) = texts_of(file, open_text, detection)?;
+        if !take(ChangedTexts { index, path: file.path().to_path_buf(), destination, before, after, edits: changed, classifier }) {
             return Ok(false);
         }
     }

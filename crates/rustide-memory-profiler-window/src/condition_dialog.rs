@@ -71,8 +71,10 @@ impl ConditionDialog {
         let style = dialog_text_field_style(context);
         let rows: Vec<(ConditionKind, String)> =
             analysis.read(context).condition_form.iter().flat_map(ConditionForm::rows).map(|(kind, _, text)| (kind, text.to_owned())).collect();
-        let fields: Vec<(ConditionKind, Entity<TextField>)> =
-            rows.into_iter().map(|(kind, text)| (kind, context.new(|field_context| TextField::new(&text, style, field_context)))).collect();
+        let mut fields: Vec<(ConditionKind, Entity<TextField>)> = Vec::with_capacity(rows.len());
+        for (kind, text) in rows {
+            fields.push((kind, context.new(|field_context| TextField::new(&text, style, field_context))));
+        }
         let mut subscriptions: Vec<Subscription> = Vec::new();
         for (kind, field) in &fields {
             let changed = *kind;

@@ -362,7 +362,7 @@ fn show_tree_when_the_tree_changes_should_keep_the_field_with_its_text_and_focus
     let before = row_of(&files.shell, "Customer.cs");
 
     // Act
-    fs::create_dir(files.files.path("Sample.Library/Before")).expect("the folder can be created");
+    fs::create_dir_all(files.files.path("Sample.Library/Before")).expect("the folder can be created");
     files.shell.solution.clone().update(&mut files.shell.context.clone(), |service, context| {
         service.add_items(&[], &[files.files.path("Sample.Library/Before")], context);
     });
@@ -539,9 +539,9 @@ fn simulate_click_when_an_agent_changed_the_text_last_should_keep_the_old_name()
 
         // Act
         if is_confirmed {
-            press(&mut window, "enter")
+            press(&mut window, "enter");
         } else {
-            click(&mut window, row_selector(0))
+            click(&mut window, row_selector(0));
         }
 
         // Assert

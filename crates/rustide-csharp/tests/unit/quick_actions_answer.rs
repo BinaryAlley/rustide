@@ -181,7 +181,7 @@ fn action_changes_when_there_is_a_new_name_should_check_its_place() {
 
         // Assert
         let found = match changes {
-            Ok(QuickActionChanges::FilesWithNewName { files, new_name }) => Some((files.len(), new_name)),
+            Ok(QuickActionChanges::FilesWithNewName { files: found_files, new_name }) => Some((found_files.len(), new_name)),
             Ok(QuickActionChanges::Files(_) | QuickActionChanges::Nothing | QuickActionChanges::NotPossible(_) | QuickActionChanges::Expired) | Err(_) => None,
         };
         let expected = is_accepted.then(|| (2, NewName { path, position: Utf16Place::new(position) }));

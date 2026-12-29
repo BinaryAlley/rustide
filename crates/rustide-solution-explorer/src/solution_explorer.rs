@@ -203,9 +203,7 @@ impl SolutionExplorer {
         });
         let current_tree = solution.read(app).tree();
         explorer.update(app, |this, context| this.show_tree(current_tree, context));
-        for command in explorer_commands() {
-            register_command(command, &explorer, app)?;
-        }
+        explorer_commands().into_iter().try_for_each(|command| register_command(command, &explorer, app))?;
         Self::register_references(&explorer, app)?;
         Self::register_placeholders(app)?;
         Self::limit_commands(&explorer, app);
@@ -274,8 +272,8 @@ impl SolutionExplorer {
         };
         CommandDispatcher::set_agent_needs(app, CONFIRM_REFERENCES, Rc::new(needs));
         let removing = explorer.clone();
-        let needs = move |arguments: &CommandArguments, needs_app: &App| needs_of_removing(removing.read(needs_app), arguments, needs_app);
-        CommandDispatcher::set_agent_needs(app, REMOVE, Rc::new(needs));
+        let needs_of_removal = move |arguments: &CommandArguments, needs_app: &App| needs_of_removing(removing.read(needs_app), arguments, needs_app);
+        CommandDispatcher::set_agent_needs(app, REMOVE, Rc::new(needs_of_removal));
         if let Err(name) = SettingsRegistry::register(app, &COLUMNS_SETTING) {
             tracing::warn!(name, "the setting for the columns of the dialog for references is already registered");
         }

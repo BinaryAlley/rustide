@@ -36,7 +36,9 @@ fn ended(milliseconds: u64, number: u32, took: u64) -> ProcessDiagnosticsEvent {
 /// Returns the time line after `events`.
 fn after(events: &[ProcessDiagnosticsEvent]) -> MemoryTimeline {
     let mut timeline = MemoryTimeline::new();
-    events.iter().for_each(|event| timeline.take(event));
+    for event in events {
+        timeline.take(event);
+    }
     timeline
 }
 
@@ -56,7 +58,9 @@ fn take_when_a_collection_has_told_sizes_should_not_go_by_the_counters_any_more(
     let counted = timeline.present().0;
 
     // Act
-    [told(2, HeapFact::Measured(SIZES)), told(3, HeapFact::Counted(other))].iter().for_each(|event| timeline.take(event));
+    for event in [told(2, HeapFact::Measured(SIZES)), told(3, HeapFact::Counted(other))] {
+        timeline.take(&event);
+    }
 
     // Assert
     assert_eq!((counted, timeline.present().0), ([1, 0, 0, 0, 9, 0], [45, 30, 20, 10, 0, 0]));

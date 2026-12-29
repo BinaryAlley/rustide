@@ -114,11 +114,9 @@ impl FileRename {
     /// Returns the error that says that the operating system did not rename the file or folder because of `error`, which goes to the log.
     fn failed(&self, error: &io::Error) -> FileRenameError {
         tracing::warn!(path = %self.old.display(), %error, "a file or folder could not be renamed");
-        let reason = match FailureReason::of(error) {
-            // Windows says the same of a folder in which a program uses something (FILEOP-181).
-            FailureReason::NoPermission if self.is_folder => FailureReason::InUseOrNoPermission,
-            reason => reason,
-        };
+        let told = FailureReason::of(error);
+        // Windows says the same of a folder in which a program uses something (FILEOP-181).
+        let reason = if self.is_folder && told == FailureReason::NoPermission { FailureReason::InUseOrNoPermission } else { told };
         FileRenameError::Failed { path: self.old.clone(), reason }
     }
 }

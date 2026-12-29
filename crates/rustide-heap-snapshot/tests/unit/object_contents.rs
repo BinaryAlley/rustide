@@ -50,9 +50,9 @@ fn new_when_the_bytes_or_layouts_do_not_fit_should_return_the_difference() {
     let heap = ContentsFixture::default().create();
     let (objects, bytes) = (heap.objects(), heap.object_bytes().concat());
     let length = bytes.len();
-    let new = |bytes: Vec<u8>, layouts: Vec<TypeLayout>| {
+    let new = |given: Vec<u8>, layouts: Vec<TypeLayout>| {
         let progress = AnalysisProgress::default();
-        ObjectContents::new(&objects.as_objects(), bytes.into(), layouts, AddressWidth::Eight, &progress).map(|contents| contents.bytes().len())
+        ObjectContents::new(&objects.as_objects(), given.into(), layouts, AddressWidth::Eight, &progress).map(|contents| contents.bytes().len())
     };
 
     // Act

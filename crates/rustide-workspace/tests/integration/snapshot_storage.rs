@@ -24,6 +24,7 @@ fn keeping_all(folder: &Path) -> SnapshotStorageLimits {
 }
 
 /// Starts a profiler that keeps everything in `folder`, and a session with a finished snapshot.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn with_snapshot(folder: &Path) -> (FakeMemoryProfiler, MemoryProfiler, MemorySession, MemorySnapshotId) {
     let computer = FakeMemoryProfiler::new();
     let program = computer.add_program(1, "Shop", FakeHeapRuntime::telling(&FakeHeapStep::small_heap()));
@@ -36,6 +37,7 @@ fn with_snapshot(folder: &Path) -> (FakeMemoryProfiler, MemoryProfiler, MemorySe
 }
 
 /// Returns the paths in `folder`.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn paths_in(folder: &Path) -> Vec<PathBuf> {
     fs::read_dir(folder).expect("the folder is there").flatten().map(|entry| entry.path()).collect()
 }
@@ -66,8 +68,8 @@ fn open_snapshot_when_the_session_was_closed_should_give_the_kept_snapshot() {
     assert!(is_in_file);
     assert_eq!((stored.len(), stored[0].name.as_str(), stored[0].program.as_str()), (1, "Snapshot 1", "Shop"));
     assert_eq!((again.program().name.as_str(), again.check_can_take()), ("Shop", Err(MemorySessionError::FromFile)));
-    let snapshot = again.snapshots().first().expect("it was opened");
-    assert_eq!((snapshot.name(), snapshot.heap().expect("it is finished").total()), ("Snapshot 1", total));
+    let read = again.snapshots().first().expect("it was opened");
+    assert_eq!((read.name(), read.heap().expect("it is finished").total()), ("Snapshot 1", total));
 }
 
 /// Covers MEMPROF-101: a limit of 0 keeps none.

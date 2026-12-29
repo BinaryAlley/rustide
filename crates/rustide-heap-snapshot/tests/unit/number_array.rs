@@ -25,7 +25,7 @@ fn clone_when_the_values_are_shared_should_not_copy_them() {
     let shared = NumberArray::shared(Arc::<Vec<u64>>::clone(&values));
 
     // Act
-    let copy = shared.clone();
+    let copy = shared;
 
     // Assert
     assert_eq!((copy.as_ptr(), Arc::strong_count(&values)), (values.as_ptr(), 3));

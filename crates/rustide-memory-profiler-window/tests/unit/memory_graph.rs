@@ -6,12 +6,13 @@ use rustide_process_diagnostics::{HeapFact, HeapSizes, ProcessDiagnosticsEvent, 
 use rustide_user_interface::{SessionTime, TimeSpan};
 
 use crate::{
-    memory_area::MemoryArea,
+    memory_area::{AreaSizes, MemoryArea},
     memory_graph::{MemoryGraph, round_scale},
 };
 
 /// The bytes of a megabyte.
 const MEGABYTE: u64 = 1_024 * 1_024;
+
 /// Returns what the operating system tells `milliseconds` after the start.
 fn usage(milliseconds: u64, private_bytes: u64) -> ProcessDiagnosticsEvent {
     let time = Duration::from_millis(milliseconds);
@@ -116,9 +117,9 @@ fn legend_sizes_when_the_pointer_is_over_the_graph_should_be_those_of_that_time(
     graph.take(&[usage(0, 10), usage(1_000, 30)]);
 
     // Act
-    let present = graph.legend_sizes().map(|sizes| sizes.total());
+    let present = graph.legend_sizes().map(AreaSizes::total);
     graph.point_at(Some(SessionTime::default()));
-    let pointed = graph.legend_sizes().map(|sizes| sizes.total());
+    let pointed = graph.legend_sizes().map(AreaSizes::total);
 
     // Assert
     assert_eq!((at_first, present, pointed), (None, Some(30), Some(10)));

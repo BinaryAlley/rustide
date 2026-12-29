@@ -52,7 +52,8 @@ fn find_when_the_text_is_an_expression_should_go_by_it() {
     let found = [filter(true), filter(false)].map(|made| made.find("StringBuilder"));
 
     // Assert
-    assert_eq!(found, [Some(vec![0..13]), None]);
+    let bounds = found.map(|places| places.map(|all| all.iter().map(|place| (place.start, place.end)).collect::<Vec<_>>()));
+    assert_eq!(bounds, [Some(vec![(0, 13)]), None]);
 }
 
 /// Covers MEMPROF-144: rows tell something of texts only when something was typed that was looked for in them.

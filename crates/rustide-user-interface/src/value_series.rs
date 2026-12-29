@@ -29,7 +29,7 @@ pub struct SeriesItem {
     /// When the first of its values came.
     pub time: SessionTime,
     /// When the last of its values came.
-    end: SessionTime,
+    pub end: SessionTime,
     /// Its lowest value.
     pub lowest: f64,
     /// Its highest value.
@@ -116,7 +116,7 @@ impl ValueSeries {
     }
 
     /// Returns how many items there are.
-    pub const fn len(&self) -> usize {
+    pub const fn length(&self) -> usize {
         self.items.len()
     }
 

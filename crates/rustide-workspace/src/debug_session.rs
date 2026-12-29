@@ -96,10 +96,8 @@ pub struct DebugSession {
     evaluations: EvaluationQueue,
     /// What is known of the frames of the thread that paused.
     frames: PausedFrames,
-    /// The threads of the paused program, once the debugger has listed them for this pause (DEBUGRUN-168).
-    listed_threads: Vec<DebuggedThread>,
-    /// Whether the debugger was asked for them in this pause.
-    has_asked_for_threads: bool,
+    /// The threads of the paused program, once the debugger was asked for them in this pause (DEBUGRUN-168). There are none until it has listed them.
+    listed_threads: Option<Vec<DebuggedThread>>,
     /// The thread that was chosen in this pause in place of the one that paused.
     chosen_thread: Option<DebuggedThreadId>,
     /// The search for the calls of the stopped program, while the debugger is asked for them again at an exception (DEBUGRUN-129).
@@ -190,8 +188,7 @@ impl DebugSession {
             variable_requests: Vec::new(),
             evaluations: EvaluationQueue::default(),
             frames: PausedFrames::Unknown,
-            listed_threads: Vec::new(),
-            has_asked_for_threads: false,
+            listed_threads: None,
             chosen_thread: None,
             replaced_calls: None,
             pause_without_thread: None,
@@ -311,7 +308,7 @@ impl DebugSession {
     /// Returns the threads of the paused program in the order in which the debugger lists them, each with its name in one line (DEBUGRUN-168): none while the
     /// program is not paused, and until the debugger has answered to [`Self::list_threads`].
     pub fn listed_threads(&self) -> &[DebuggedThread] {
-        &self.listed_threads
+        self.listed_threads.as_deref().unwrap_or_default()
     }
 
     /// Returns the thread whose frames [`Self::frames`] are: the one that was chosen in this pause, or else the one that paused; `None` while the program is
@@ -333,7 +330,7 @@ impl DebugSession {
     /// Returns whether the threads of this pause can be asked for and were not. That is so once the frames are known, which are needed first.
     pub fn should_list_threads(&self) -> bool {
         let is_paused = matches!(self.state, DebugSessionState::Paused { .. });
-        is_paused && !self.is_resuming && !self.has_asked_for_threads && self.frames != PausedFrames::Unknown
+        is_paused && !self.is_resuming && self.listed_threads.is_none() && self.frames != PausedFrames::Unknown
     }
 
     /// Asks the debugger for the threads of the paused program (DEBUGRUN-168). [`DebugSessionEvent::ThreadsChanged`] tells that they are there. When the
@@ -346,7 +343,7 @@ impl DebugSession {
         if !matches!(self.state, DebugSessionState::Paused { .. }) {
             return Err(DebugSessionError::NotPaused { state: self.state.clone() });
         }
-        self.has_asked_for_threads = true;
+        self.listed_threads.get_or_insert_default();
         let mut step = DebugSessionStep::default();
         self.ask_about_pause(AdapterRequest::Threads, AnswerPurpose::ListingThreads { pause_count: self.pause_count }, &mut step);
         Ok(step)
@@ -366,7 +363,7 @@ impl DebugSession {
         if self.current_thread() == Some(thread_id) {
             return Ok(DebugSessionStep::default());
         }
-        if !self.listed_threads.iter().any(|thread| thread.id == thread_id) {
+        if !self.listed_threads().iter().any(|thread| thread.id == thread_id) {
             return Err(DebugSessionError::NoSuchThread { thread_id });
         }
         if self.frames == PausedFrames::Unknown || self.has_yet_to_look_around() {
@@ -1226,7 +1223,7 @@ impl DebugSession {
             && let AdapterResponse::Threads(threads) = response
         {
             let kept = threads.into_iter().take(LISTED_THREAD_LIMIT);
-            self.listed_threads = kept.map(|thread| DebuggedThread { id: thread.id, name: in_one_line(&thread.name) }).collect();
+            self.listed_threads = Some(kept.map(|thread| DebuggedThread { id: thread.id, name: in_one_line(&thread.name) }).collect());
             step.events.push(DebugSessionEvent::ThreadsChanged);
         }
     }
@@ -1306,9 +1303,8 @@ impl DebugSession {
     /// were known.
     fn forget_pause(&mut self, step: &mut DebugSessionStep) {
         self.elapsed_time = None;
-        self.has_asked_for_threads = false;
         self.chosen_thread = None;
-        if !mem::take(&mut self.listed_threads).is_empty() {
+        if self.listed_threads.take().is_some_and(|threads| !threads.is_empty()) {
             step.events.push(DebugSessionEvent::ThreadsChanged);
         }
         if self.frames != PausedFrames::Unknown {

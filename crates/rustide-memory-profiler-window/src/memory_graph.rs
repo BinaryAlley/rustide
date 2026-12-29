@@ -37,7 +37,9 @@ impl MemoryGraph {
 
     /// Takes in what was found out about the program, and follows it.
     pub(crate) fn take(&mut self, events: &[ProcessDiagnosticsEvent]) {
-        events.iter().for_each(|event| self.timeline.take(event));
+        for event in events {
+            self.timeline.take(event);
+        }
         let now = self.now();
         if self.view.is_whole() {
             self.view.show_whole(now);

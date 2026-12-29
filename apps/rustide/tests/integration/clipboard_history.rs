@@ -1,6 +1,8 @@
 //! Behavior tests of the clipboard history and of Insert File As Text in the real workbench (specs/shell/menu-bar.md, MENUBAR-057, MENUBAR-063 and
 //! MENUBAR-065).
 
+use std::fs;
+
 use rustide_commands::CommandOutcome;
 use serde_json::{Value, json};
 
@@ -72,7 +74,7 @@ fn insert_file_as_text_when_a_file_is_chosen_in_the_dialog_should_insert_it() {
     shell.open("Notes.txt", "text").expect("the file opens");
     shell.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
     let file = shell.folder().join("Insert.txt");
-    std::fs::write(&file, "file ").expect("the file can be written");
+    fs::write(&file, "file ").expect("the file can be written");
 
     // Act
     let outcome = shell.run(INSERT, &[]);

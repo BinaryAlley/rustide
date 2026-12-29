@@ -109,10 +109,10 @@ impl RenamingWork {
     /// Returns that somebody has cancelled it, or why the file was not saved.
     async fn save_first(&self, document: DocumentEntry, origin: CommandOrigin, app: &mut AsyncApp) -> Result<CommandOrigin, RenamingProblem> {
         let paths = [self.old_path.clone(), self.new_path.clone(), document.path().to_path_buf()];
-        let (sender, answered) = oneshot::channel();
+        let (sender, reply) = oneshot::channel();
         let asked = app.update(|ask_app| CommandDispatcher::run_for(ask_app, origin, |origin_app| ask_to_save(paths.clone(), sender, origin_app)));
         asked.map_err(refused)?;
-        let Ok((answer, answerer)) = answered.await else { return Err(RenamingProblem::Stopped) };
+        let Ok((answer, answerer)) = reply.await else { return Err(RenamingProblem::Stopped) };
         if answer != SAVE.id || self.stop.load(Ordering::Relaxed) {
             return Err(RenamingProblem::Stopped);
         }
@@ -183,7 +183,13 @@ fn message_of(name: &str, error: &FileChangesError) -> String {
             let kept = left.iter().map(|file| format!(" {} {}.", file_name(&file.path), file.reason.trim_end_matches('.')));
             kept.fold(message_of(name, cause), |text, sentence| text + &sentence)
         }
-        other => format!("{name} could not be renamed: {other}."),
+        FileChangesError::Unusable(_)
+        | FileChangesError::TooManyToOpen { .. }
+        | FileChangesError::File { .. }
+        | FileChangesError::Outdated { .. }
+        | FileChangesError::Rename(_)
+        | FileChangesError::NoDocumentWell
+        | FileChangesError::GivenUp => format!("{name} could not be renamed: {error}."),
     }
 }
 

@@ -78,8 +78,8 @@ fn plan(shell: &GlobalShell, old: &str, new_name: &str) -> RenamePlan {
         input_files: None,
     });
     session.apply_project_outcome(&shell.path("Shop.csproj"), ProjectEvaluationOutcome::Evaluated { project });
-    let path = shell.path(old);
-    RenamePlan::new(&session, &path, new_name, path.is_dir(), EncodingDetection::default()).expect("no other file names it")
+    let renamed = shell.path(old);
+    RenamePlan::new(&session, &renamed, new_name, renamed.is_dir(), EncodingDetection::default()).expect("no other file names it")
 }
 
 /// Starts to give `old` of `shell` the name `new_name`, on behalf of `origin`.
@@ -227,7 +227,7 @@ fn rename_items_when_the_name_is_taken_should_change_nothing() {
     for (old, new, taken) in [("old.txt", "new.txt", "new.txt"), ("old.txt", "new.txt", "new.more.txt"), ("data", "kept", "kept")] {
         // Arrange
         let shell = shell();
-        fs::create_dir(shell.path(taken)).expect("the folder can be made");
+        fs::create_dir_all(shell.path(taken)).expect("the folder can be made");
 
         // Act
         let outcome = rename(&shell, old, new);
@@ -417,7 +417,7 @@ fn rename_items_when_the_folder_may_not_be_changed_should_say_so() {
 fn rename_items_when_links_are_in_the_way_should_go_where_they_lead_or_refuse() {
     // Arrange
     let shell = shell();
-    fs::create_dir(shell.path("own")).expect("the folder can be made");
+    fs::create_dir_all(shell.path("own")).expect("the folder can be made");
     link_folder(&shell.path("data"), &shell.path("own").join("link")).expect("the folder can be linked");
     let origin = agent(&shell, "own", true);
 

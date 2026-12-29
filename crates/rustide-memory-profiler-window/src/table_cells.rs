@@ -20,8 +20,8 @@ pub(crate) fn table_content(kind: TableKind, metrics: &ThemeMetrics) -> ColumnLi
         full_text: |rows, position, id| {
             let column = rows.content().kind().column(id)?;
             let value = rows.value_at(position, column)?;
-            let CellValue::Type(kind) = value else { return Some(value.text().into()) };
-            Some(rows.text_at(position).map_or_else(|| kind.full_name.clone(), |text| format!("{}  {text}", kind.full_name)).into())
+            let CellValue::Type(named) = value else { return Some(value.text().into()) };
+            Some(rows.text_at(position).map_or_else(|| named.full_name.clone(), |text| format!("{}  {text}", named.full_name)).into())
         },
     }
 }

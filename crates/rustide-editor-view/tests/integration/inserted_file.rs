@@ -180,7 +180,7 @@ fn insert_file_as_text_when_a_folder_is_named_should_say_why() {
     // Arrange
     let (fixture, file) = opened("one", "FILE").expect("the files are there");
     let folder = file.with_file_name("Folder");
-    fs::create_dir(&folder).expect("the folder can be made");
+    fs::create_dir_all(&folder).expect("the folder can be made");
 
     // Act
     fixture.run(INSERT, &[("file", &folder.to_string_lossy())]);

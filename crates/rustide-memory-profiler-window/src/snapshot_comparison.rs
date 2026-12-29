@@ -92,8 +92,8 @@ pub(crate) fn bar_pieces(bytes: [u64; 2], sums: Option<ObjectSums>) -> [Vec<(Bar
     sums.map_or_else(
         || bytes.map(|size| vec![(BarPiece::Objects, size)]),
         |known| {
-            let survived = (BarPiece::Survived, known.survived_bytes);
-            [vec![survived, (BarPiece::Dead, known.dead_bytes)], vec![survived, (BarPiece::New, known.new_bytes)]]
+            let survived = (BarPiece::Survived, known.survived);
+            [vec![survived, (BarPiece::Dead, known.dead)], vec![survived, (BarPiece::New, known.new)]]
         },
     )
 }

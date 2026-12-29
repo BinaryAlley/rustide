@@ -145,8 +145,8 @@ impl ObjectComparison {
         (surviving_before, surviving_after): (ObjectBits, ObjectBits),
     ) -> Result<Self, HeapSnapshotError> {
         let mut compared = filled(ComparedObjects::default(), rows.len())?;
-        for (slot, (row, surviving)) in compared.iter_mut().zip(rows.iter().zip(surviving)) {
-            *slot = ComparedObjects::of_row(row, *surviving);
+        for (slot, (row, common)) in compared.iter_mut().zip(rows.iter().zip(surviving)) {
+            *slot = ComparedObjects::of_row(row, *common);
         }
         let sum = |change| {
             let of_rows = compared.iter().map(|row: &ComparedObjects| row.of(change));

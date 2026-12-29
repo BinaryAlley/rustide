@@ -8,7 +8,7 @@ use crate::snapshot_comparison::{BarPiece, bar_pieces};
 #[test]
 fn bar_pieces_when_it_is_known_what_survived_should_divide_the_bars() {
     // Arrange
-    let sums = ObjectSums { survived_bytes: 70, new_bytes: 50, dead_bytes: 30 };
+    let sums = ObjectSums { survived: 70, new: 50, dead: 30 };
 
     // Act
     let [older, newer] = bar_pieces([100, 120], Some(sums));

@@ -140,8 +140,8 @@ impl WordsDialog {
                         can_add.then(|| add_focus.clone()).into_iter().chain([self.labels.focus().clone()]).collect()
                     }
                 };
-                let last = [self.confirm_focus.clone(), self.cancel_focus.clone()];
-                let controls: Vec<FocusHandle> = [self.field.focus_handle(context)].into_iter().chain(list).chain(last).collect();
+                let answers = [self.confirm_focus.clone(), self.cancel_focus.clone()];
+                let controls: Vec<FocusHandle> = [self.field.focus_handle(context)].into_iter().chain(list).chain(answers).collect();
                 move_focus(&controls, direction == DialogKey::NextControl, window, context);
             }
             (None, Some(button)) if button != ADD_DIALOG_LABEL && ["left", "right"].contains(&key) && !event.keystroke.modifiers.modified() => {
@@ -202,11 +202,11 @@ impl WordsDialog {
             "breakpoints-dialog-label-rows",
             count,
             context.processor(move |this, range: Range<usize>, _, row_context| {
-                let theme = ActiveTheme::of(row_context);
+                let row_theme = ActiveTheme::of(row_context);
                 let Some(view) = this.view.upgrade() else { return Vec::new() };
                 let Some(form) = view.read(row_context).form(row_context) else { return Vec::new() };
                 let shown = form.labels().get(range.clone()).unwrap_or_default();
-                range.zip(shown).map(|(index, row)| this.render_label(index, row, is_focused, &theme, row_context)).collect::<Vec<_>>()
+                range.zip(shown).map(|(index, row)| this.render_label(index, row, is_focused, &row_theme, row_context)).collect::<Vec<_>>()
             }),
         );
         let (scroll, bar) = self.labels.scrolling();

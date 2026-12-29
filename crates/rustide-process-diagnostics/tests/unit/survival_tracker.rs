@@ -44,11 +44,11 @@ fn moved(index: u32, stretches: &[SurvivedStretch]) -> SurvivalRecord {
 }
 
 /// Returns `record` as a block that had no room for more.
-fn full(record: SurvivalRecord) -> SurvivalRecord {
-    match record {
-        SurvivalRecord::Survivors { index, is_moved, stretches, .. } => SurvivalRecord::Survivors { index, is_moved, is_full: true, stretches },
-        other => other,
+fn full(mut record: SurvivalRecord) -> SurvivalRecord {
+    if let SurvivalRecord::Survivors { is_full, .. } = &mut record {
+        *is_full = true;
     }
+    record
 }
 
 /// Returns the heap before every collection of these tests: one stretch for each part.
@@ -110,7 +110,7 @@ fn take_when_several_threads_tell_survivors_should_count_the_blocks_of_each() {
     let mut tracker = SurvivalTracker::new(1_000);
     let blocks = [(1, 0, 0x1000), (2, 0, 0x1100), (1, 1, 0x1200), (2, 1, 0x1300)];
     let start = [started(1, 0)].into_iter().chain(heap().into_iter().map(SurvivalRecord::Generation));
-    start.map(|record| tracker.take(WRITER, record)).collect::<Result<(), _>>().expect("a collection can start");
+    start.into_iter().try_for_each(|record| tracker.take(WRITER, record)).expect("a collection can start");
 
     // Act
     for (writer_id, index, address) in blocks {

@@ -80,7 +80,7 @@ impl RuntimeConnection for DumpConnection {
         // Uneven pieces, because a real connection cuts anywhere too.
         let count = self.rest.len().min(buffer.len()).min(7);
         if count == 0 && matches!(self.answer, Answer::Nothing) {
-            thread::sleep(wait);
+            thread::park_timeout(wait);
             return Err(io::ErrorKind::TimedOut.into());
         }
         for (place, byte) in buffer.iter_mut().zip(self.rest.drain(..count)) {

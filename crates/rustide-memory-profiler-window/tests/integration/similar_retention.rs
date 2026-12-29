@@ -100,7 +100,7 @@ fn simulate_click_when_a_group_is_clicked_should_draw_two_paths() {
     assert_eq!(shell.state("/examples/paths").as_array().map(Vec::len), Some(2));
     assert!(window.debug_bounds("memory-profiler-paths-message").is_none());
     let left_out = ["first-", "second-"].map(|prefix| {
-        let count = |shell: &ProfilerShell| shell.state("/examples/paths").as_array().cloned().unwrap_or_default();
+        let count = |known: &ProfilerShell| known.state("/examples/paths").as_array().cloned().unwrap_or_default();
         let find = |paths: Vec<Value>| paths.into_iter().find(|path| path.get("prefix") == Some(&json!(prefix))).unwrap_or_default();
         find(count(&shell)).pointer("/object/shared/leftOut").and_then(Value::as_u64).unwrap_or_default()
     });

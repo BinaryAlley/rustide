@@ -86,13 +86,13 @@ fn preview_when_shift_enter_is_pressed_should_show_every_changed_line_ticked() {
 
     // Assert
     let path = |path: &Path| path.to_string_lossy().into_owned();
-    let (cart, shelf) = (path(&shell.renaming.cart), path(&shell.renaming.shelf));
+    let (cart, closed_file) = (path(&shell.renaming.cart), path(&shell.renaming.shelf));
     let rows = json!([
         { "row": 0, "depth": 0, "kind": "changes", "text": "Cart", "isFolded": false, "isTicked": true },
         { "row": 1, "depth": 1, "kind": "file", "text": "Cart.cs", "path": cart, "isFolded": false, "isTicked": true },
         { "row": 2, "depth": 2, "kind": "place", "text": "class Hamper", "firstLine": 1, "lastLine": 1, "isTicked": true },
         { "row": 3, "depth": 2, "kind": "place", "text": "Hamper other;", "firstLine": 3, "lastLine": 3, "isTicked": true },
-        { "row": 4, "depth": 1, "kind": "file", "text": "Shelf.cs", "path": shelf, "isFolded": false, "isTicked": true },
+        { "row": 4, "depth": 1, "kind": "file", "text": "Shelf.cs", "path": closed_file, "isFolded": false, "isTicked": true },
         { "row": 5, "depth": 2, "kind": "place", "text": "class Shelf { Hamper cart; }", "firstLine": 1, "lastLine": 1, "isTicked": true },
     ]);
     let state = shell.preview_for(CommandOrigin::User);
@@ -105,6 +105,9 @@ fn preview_when_shift_enter_is_pressed_should_show_every_changed_line_ticked() {
     assert_eq!(shell.state().get("newName"), Some(&json!("Hamper")), "the box stays open");
 }
 
+/// The keys that are pressed, the check boxes that are clicked, and whether each row is ticked then.
+type TickCase = (&'static str, &'static [&'static str], Vec<Option<bool>>);
+
 /// Covers RENAME-020 and RENAME-038: Space ticks the selected row and a click the box under it, a row above shows that only some are ticked, and a click there
 /// ticks all.
 #[test]
@@ -112,7 +115,7 @@ fn tick_when_a_row_is_ticked_should_follow_above_and_below_it() {
     let all = |is_ticked: bool| vec![Some(is_ticked); 6];
     let without_first_line = vec![None, None, Some(false), Some(true), Some(true), Some(true)];
     let without_cart = vec![None, Some(false), Some(false), Some(false), Some(true), Some(true)];
-    let cases: [(&str, &[&'static str], Vec<Option<bool>>); 6] = [
+    let cases: [TickCase; 6] = [
         ("space", &[], all(false)),
         ("space space", &[], all(true)),
         ("down space", &[], without_cart),
@@ -142,12 +145,12 @@ fn tick_when_a_row_is_ticked_should_follow_above_and_below_it() {
 /// Covers RENAME-020, RENAME-022 and RENAME-038: Apply renames only what is ticked and closes the dialog and the box, and one Undo takes back just that.
 #[test]
 fn apply_when_only_some_is_ticked_should_rename_that_as_one_step() {
-    let (cart, shelf) = (CART.replace("Cart", "Hamper"), SHELF.replace("Cart", "Hamper"));
+    let (cart, closed_file) = (CART.replace("Cart", "Hamper"), SHELF.replace("Cart", "Hamper"));
     let cases = [
-        ("no row", None, (cart.clone(), shelf.clone())),
-        ("the first line", Some("2"), (CART.replace("    Cart", "    Hamper"), shelf.clone())),
-        ("the second line", Some("3"), (CART.replacen("Cart", "Hamper", 1), shelf.clone())),
-        ("the open file", Some("1"), (CART.to_owned(), shelf)),
+        ("no row", None, (cart.clone(), closed_file.clone())),
+        ("the first line", Some("2"), (CART.replace("    Cart", "    Hamper"), closed_file.clone())),
+        ("the second line", Some("3"), (CART.replacen("Cart", "Hamper", 1), closed_file.clone())),
+        ("the open file", Some("1"), (CART.to_owned(), closed_file)),
         ("the closed file", Some("4"), (cart, SHELF.to_owned())),
     ];
     for (what, unticked, expected) in cases {

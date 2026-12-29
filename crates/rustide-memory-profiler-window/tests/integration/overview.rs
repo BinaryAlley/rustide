@@ -61,8 +61,8 @@ fn heap_of_many_types() -> Vec<FakeHeapStep> {
 /// behind that, without leaving the ring's part of the page.
 fn check_list(shell: &ProfilerShell, window: &mut VisualTestContext, (ending, figure): (&str, &str), case: &str) {
     let parts = shell.state(&format!("/overview/figures/{figure}/parts")).as_array().cloned().unwrap_or_default();
-    let named = parts.iter().filter_map(|part| part.get("row").and_then(Value::as_str));
-    let rows: Vec<&str> = named.chain(["rest"]).collect();
+    let row_keys = parts.iter().filter_map(|part| part.get("row").and_then(Value::as_str));
+    let rows: Vec<&str> = row_keys.chain(["rest"]).collect();
     assert_eq!(rows.len(), 6, "{case}: {ending} names five types");
     let mut place = |name: String| window.debug_bounds(name.leak()).unwrap_or_default();
     let ring = place(format!("memory-profiler-largest-{ending}"));
@@ -72,8 +72,11 @@ fn check_list(shell: &ProfilerShell, window: &mut VisualTestContext, (ending, fi
         assert!(size.right() <= name.left() && name.right() <= ring.right() + px(0.5), "{case}: {ending} {row}: {size:?} {name:?} in {ring:?}");
         assert!(name.size.width > size.size.width, "{case}: {ending} {row}: the name gets the room: {size:?} {name:?}");
     }
-    assert!(sizes.windows(2).all(|pair| pair[0].right() == pair[1].right()), "{case}: {ending}: the sizes are one column: {sizes:?}");
-    assert!(names.windows(2).all(|pair| pair[0].left() == pair[1].left()), "{case}: {ending}: the names are one column: {names:?}");
+    assert!(
+        sizes.iter().zip(sizes.iter().skip(1)).all(|(above, below)| above.right() == below.right()),
+        "{case}: {ending}: the sizes are one column: {sizes:?}"
+    );
+    assert!(names.iter().zip(names.iter().skip(1)).all(|(above, below)| above.left() == below.left()), "{case}: {ending}: the names are one column: {names:?}");
 }
 
 /// Covers MEMPROF-065, MEMPROF-066, MEMPROF-067 and MEMPROF-141: a snapshot opens with its overview, which names what is largest and what it has found.

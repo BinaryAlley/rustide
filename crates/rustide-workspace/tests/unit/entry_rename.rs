@@ -56,7 +56,7 @@ fn change_when_no_entry_names_the_file_should_change_nothing() {
         r#"<Compile Include="Services\Customer.cs" />"#,
         r#"<Compile Include="" />"#,
         r#"<Compile Include="$(Shared)\Other.cs" />"#,
-        r#"<!-- Models\Customer.cs -->"#,
+        r"<!-- Models\Customer.cs -->",
     ] {
         // Act
         let changed = customer_to_order().change(&project_file(), &project_with(entries));

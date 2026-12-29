@@ -95,7 +95,7 @@ impl SnapshotFileTable {
             return Err(SnapshotFileError::Damaged { part: "table" });
         }
         let mut parts = BTreeMap::new();
-        for entry in table.chunks_exact(ENTRY_LENGTH) {
+        for entry in table.as_chunks::<ENTRY_LENGTH>().0 {
             if let Some((kind, range, sum)) = read_entry(entry, to_u64(table_end), file_length)?
                 && parts.insert(kind, (range, sum)).is_some()
             {

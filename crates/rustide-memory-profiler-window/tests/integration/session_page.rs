@@ -23,6 +23,7 @@ const PRIVATE_BYTES: u64 = 100_000_000;
 const SIZES: [u64; 5] = [1_000_000, 2_000_000, 30_000_000, 4_000_000, 500_000];
 
 /// Returns a shell with a session of the program 30, whose memory is measured, once its first sizes have come.
+#[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn measured() -> ProfilerShell {
     let computer = FakeMemoryProfiler::new();
     computer.add_program(30, "Shop", FakeHeapRuntime::telling(&FakeHeapStep::small_heap()));

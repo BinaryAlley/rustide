@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{App, Entity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, CommandParameter};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter};
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, READ_PROGRAM_OUTPUT, RUN_PROGRAMS,
     RegistrationError, SessionTime, TimeSpan,
@@ -16,6 +16,9 @@ use crate::{
     profiled_session::SessionOrigin,
     profiler_commands::{ACTS_ON_PROGRAMS, NOT_OPEN, acting, argument, enable, parameter, register_reading},
 };
+
+/// What a command without parameters does with the graph.
+type GraphChange = fn(&mut MemoryGraph);
 
 /// Shows the page of the session.
 pub(crate) const SHOW_SESSION: CommandId = CommandId::new("memory-profiler.show-session");
@@ -109,7 +112,7 @@ fn register_views_of_time(app: &mut App, service: &Entity<MemoryProfilerService>
         this.change_graph(|graph| graph.point_at(time), context)
     });
     register_reading(app, Command::new(POINT_IN_GRAPH, "Point in Memory Graph").with_parameters(POINT_PARAMETERS), point)?;
-    let simple: [(CommandId, &'static str, fn(&mut MemoryGraph)); 3] = [
+    let simple: [(CommandId, &'static str, GraphChange); 3] = [
         (FOLLOW_GRAPH, "Follow Memory Graph", MemoryGraph::follow),
         (SHOW_WHOLE_TIME, "Show Whole Time of Memory Graph", MemoryGraph::show_whole),
         (TOGGLE_UNMANAGED_MEMORY, "Show Unmanaged Memory", MemoryGraph::toggle_unmanaged),
@@ -183,7 +186,7 @@ fn ask_and_end(analysis: &Entity<MemoryAnalysis>, app: &mut App) -> Result<(), S
             return;
         }
         if is_debugged {
-            let outcome: CommandOutcome = CommandDispatcher::run(STOP_DEBUGGING, &CommandArguments::default(), answer_app);
+            let outcome = CommandDispatcher::run(STOP_DEBUGGING, &CommandArguments::default(), answer_app);
             tracing::debug!(?outcome, "the debugged program was to be ended");
         } else {
             let outcome = asked.update(answer_app, MemoryAnalysis::stop_program);

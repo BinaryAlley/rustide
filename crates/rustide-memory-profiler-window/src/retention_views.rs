@@ -78,9 +78,12 @@ impl MemoryAnalysis {
             Some(name) => RowKey::from_text(name).ok_or_else(|| format!("The table has no row {name}."))?,
             None => self.table().and_then(ShownTable::selected).ok_or("No row is selected.")?,
         };
-        match key {
-            RowKey::Node(number) if rows.has_row(number) => Ok(number),
-            _ => Err(format!("The table has no row {}.", key.text())),
+        if let RowKey::Node(number) = key
+            && rows.has_row(number)
+        {
+            Ok(number)
+        } else {
+            Err(format!("The table has no row {}.", key.text()))
         }
     }
 

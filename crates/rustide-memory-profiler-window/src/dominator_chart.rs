@@ -83,9 +83,9 @@ impl DominatorChart {
     pub(crate) fn add_level(&mut self, parent: Option<ChartPart>, rows: &[(u32, u64)], whole: u64) -> Vec<ChartPart> {
         let (level, mut offset) = parent.map_or((1, 0), |part| (part.level.saturating_add(1), part.offset));
         let first_color = parent.and_then(|part| part.color).unwrap_or_default();
-        let part = |row, offset: u64, bytes: u64, color| {
-            let (start, end) = (millionths(offset, whole), millionths(offset.saturating_add(bytes), whole));
-            ChartPart { row, level, offset, start, end, color }
+        let part = |row, begin: u64, bytes: u64, color| {
+            let (start, end) = (millionths(begin, whole), millionths(begin.saturating_add(bytes), whole));
+            ChartPart { row, level, offset: begin, start, end, color }
         };
         let (mut added, mut together) = (Vec::new(), None);
         for (place, (row, bytes)) in rows.iter().enumerate() {
@@ -121,13 +121,13 @@ impl DominatorChart {
 
     /// Returns what stands at `place` of the drawing with `shape`.
     pub(crate) fn spot_at(&self, shape: &ChartShape, place: (f32, f32)) -> Option<ChartSpot> {
-        let (share, depth) = shape.unrolled(self.level_count(), place)?;
+        let (across, depth) = shape.unrolled(self.level_count(), place)?;
         let mut levels = (0..=self.level_count()).zip(0_u16..);
         let (level, _) = levels.find(|(_, number)| depth < f32::from(*number) + 1.0)?;
         if level == 0 {
             return Some(ChartSpot::Middle);
         }
-        let is_there = |part: &ChartPart| part.level == level && share >= part.start_share() && share < part.end_share();
+        let is_there = |part: &ChartPart| part.level == level && across >= part.start_share() && across < part.end_share();
         self.parts.iter().position(is_there).map(ChartSpot::Part)
     }
 }

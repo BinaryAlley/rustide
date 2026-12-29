@@ -159,8 +159,8 @@ impl DominatorView {
     fn render_tree(&self, theme: &Theme, app: &App) -> Div {
         let together = self.analysis.read(app).is_mostly_held_together().then(|| {
             let link = command_link(SHOW_SIMILAR_RETENTION, "together", "Similar Retention", CommandArguments::default(), theme, app);
-            let line = div().debug_selector(|| "memory-profiler-held-together".to_owned()).flex_none().flex().flex_col();
-            line.p(to_pixels(theme.metrics.list_cell_inset)).child(HELD_TOGETHER).child(div().flex().child(link))
+            let text = div().debug_selector(|| "memory-profiler-held-together".to_owned()).flex_none().flex().flex_col();
+            text.p(to_pixels(theme.metrics.list_cell_inset)).child(HELD_TOGETHER).child(div().flex().child(link))
         });
         div().size_full().flex().flex_col().children(together).child(div().flex_1().min_h_0().child(self.table.clone()))
     }

@@ -55,7 +55,9 @@ impl RenameableItem {
             NodeKind::File(_) => false,
             NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder => true,
             NodeKind::Solution | NodeKind::SolutionFolder | NodeKind::Project(_) | NodeKind::FailedProject => return Err(not_yet()),
-            _ => return Err(format!("{name} cannot be renamed.")),
+            NodeKind::UnloadedProjectText | NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => {
+                return Err(format!("{name} cannot be renamed."));
+            }
         };
         let mut container = None;
         let mut names = vec![name.as_str()];
@@ -77,7 +79,12 @@ impl RenameableItem {
                     return Ok((Self { path, is_folder, container: container.unwrap_or(parent_id), place, name }, project_path));
                 }
                 // The file belongs to the solution itself.
-                _ => return Err(not_yet()),
+                NodeKind::Solution
+                | NodeKind::SolutionFolder
+                | NodeKind::UnloadedProjectText
+                | NodeKind::Dependencies
+                | NodeKind::DependencyGroup(_)
+                | NodeKind::Dependency(_) => return Err(not_yet()),
             }
             above = parent.parent().and_then(|next| Some((next, tree.node(next)?)));
         }

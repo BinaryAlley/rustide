@@ -171,10 +171,10 @@ impl MemoryAnalysis {
             "state": state,
             "problem": problem,
             "isByObject": objects.map(|known| known.is_ok()),
-            "byTypeBecause": objects.and_then(Result::err).map(|reason| sentence(reason)),
-            "survivedBytes": sums.map(|known| known.survived_bytes),
-            "newBytes": sums.map(|known| known.new_bytes),
-            "deadBytes": sums.map(|known| known.dead_bytes),
+            "byTypeBecause": objects.and_then(Result::err).map(sentence),
+            "survivedBytes": sums.map(|known| known.survived),
+            "newBytes": sums.map(|known| known.new),
+            "deadBytes": sums.map(|known| known.dead),
         })
     }
 

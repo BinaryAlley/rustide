@@ -81,8 +81,7 @@ fn answer_request_when_an_agent_goes_to_a_message_and_an_entry_should_put_the_ca
 #[test]
 fn answer_request_when_a_line_with_letters_beyond_ascii_is_edited_should_still_lead_to_the_code() {
     // Each edit replaces a range of bytes of the text.
-    let text = "first\nä漢🦀 Total\n";
-    let reported = SourcePosition { line: 2, column: Some(6) };
+    let (text, reported) = ("first\nä漢🦀 Total\n", SourcePosition { line: 2, column: Some(6) });
     let cases = [
         ("a letter of two bytes before the code", (6, 6), "ö", (2, 7)),
         ("plain letters between the others and the code", (15, 15), "ab", (2, 8)),

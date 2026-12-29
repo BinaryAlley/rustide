@@ -130,7 +130,7 @@ fn close_document_when_its_snapshot_is_kept_should_not_ask() {
 
     // Assert
     assert!(matches!(closed, CommandOutcome::Completed), "{closed:?}");
-    assert!(shell.titles().is_empty());
+    assert_eq!(shell.titles(), Vec::<String>::new());
 }
 
 /// Covers MEMPROF-153 and MEMPROF-141: the status bar and the state say that a snapshot is only in memory because the drive is too full, and closing asks.

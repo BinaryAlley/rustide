@@ -144,10 +144,10 @@ impl MemoryTimeline {
     pub(crate) fn present(&self) -> AreaSizes {
         let sizes = self.heap.unwrap_or_default();
         let [youngest, first, second] = sizes.generations;
-        let managed = [sizes.large.saturating_add(sizes.pinned), second, first, youngest, self.allocated];
+        let large = sizes.large.saturating_add(sizes.pinned);
+        let managed = [large, second, first, youngest, self.allocated];
         let rest = managed.iter().fold(self.private_bytes, |rest, bytes| rest.saturating_sub(*bytes));
-        let [large, second, first, youngest, allocated] = managed;
-        AreaSizes([large, second, first, youngest, allocated, rest])
+        AreaSizes([large, second, first, youngest, self.allocated, rest])
     }
 
     /// Returns the private bytes of the process that were told last.

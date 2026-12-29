@@ -93,7 +93,7 @@ impl ItemsRename {
     ///
     /// Returns why nothing was renamed.
     async fn run(&self, app: &mut AsyncApp) -> Outcome {
-        let CheckedPlan { placed, project_files, followed } = self.check(app).await?;
+        let CheckedPlan { placed, project_files: held_files, followed } = self.check(app).await?;
         wait_for_unknown_documents(app).await;
         for rename in &placed {
             // Nobody can read the file while it is held.
@@ -102,7 +102,7 @@ impl ItemsRename {
         let (renames, _hold) = app.update(|hold_app| {
             let renames = placed.into_iter().map(|rename| FollowedRename::new(rename, hold_app)).collect::<Result<Vec<_>, _>>()?;
             FollowedRename::check_all(&renames, hold_app)?;
-            let written: Vec<_> = project_files.iter().map(|project| (project.file.key(), project.file.path())).collect();
+            let written: Vec<_> = held_files.iter().map(|project| (project.file.key(), project.file.path())).collect();
             let hold = hold_files(&written, &renames, hold_app)?;
             Ok::<_, FileChangesError>((renames, hold))
         })?;
@@ -110,7 +110,6 @@ impl ItemsRename {
             rename.wait_for_save().await;
         }
         // That took time, in which the files, the links and what an agent may do can have changed.
-        let held_files = project_files;
         let project_files = self.check(app).await?.project_files;
         if let Some((_, project)) = held_files.iter().zip(project_files.iter()).find(|(held, project)| held.file.key() != project.file.key()) {
             // A link leads elsewhere now, to a file that is not held.

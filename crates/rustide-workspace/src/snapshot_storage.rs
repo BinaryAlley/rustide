@@ -123,7 +123,7 @@ impl SnapshotStorage {
         progress: &AnalysisProgress,
     ) -> Result<Option<(KeptHeap, Arc<SnapshotFile>)>, MemorySnapshotError> {
         let Some(folder) = self.folder() else { return Ok(None) };
-        fs::create_dir_all(&folder).map_err(unwritable)?;
+        fs::create_dir_all(&folder).map_err(|error| unwritable(&error))?;
         let number = self.next_number.fetch_add(1, Ordering::Relaxed);
         let path = folder.join(format!("{NAME_START}{}-{}-{number}.{ENDING}", description.taken_at, process::id()));
         let unfinished = path.with_extension(UNFINISHED_ENDING);
@@ -138,7 +138,7 @@ impl SnapshotStorage {
         let written = WrittenSnapshot::new(heap, description)?.write(begin, write, progress);
         let written = written.map_err(|error| if is_too_full.get() { too_full().into() } else { error });
         // The file has to be closed before it gets its name.
-        let named = written.map(drop).and_then(|()| Ok(fs::rename(&unfinished, &path).map_err(unwritable)?));
+        let named = written.map(drop).and_then(|()| Ok(fs::rename(&unfinished, &path).map_err(|error| unwritable(&error))?));
         if let Err(error) = named {
             delete(&unfinished);
             return Err(error);
@@ -284,6 +284,6 @@ fn delete(path: &Path) {
 }
 
 /// Returns that a file cannot be written because of `error`.
-fn unwritable(error: io::Error) -> SnapshotFileError {
+fn unwritable(error: &io::Error) -> SnapshotFileError {
     SnapshotFileError::Unwritable { reason: error.to_string() }
 }

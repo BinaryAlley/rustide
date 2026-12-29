@@ -77,8 +77,8 @@ fn try_new_by_line_when_lines_have_several_edits_should_have_one_place_for_each_
 
     // Assert
     let files = files.expect("the change fits").expect("nobody stops it");
-    let found: Vec<_> = files.iter().map(|file| (file.index, file.edit_counts.clone())).collect();
-    let labels: Vec<_> = files.iter().flat_map(|file| written(&file.previewed)).map(|(label, ..)| label).collect();
+    let found: Vec<_> = files.iter().map(|shown| (shown.index, shown.edit_counts.clone())).collect();
+    let labels: Vec<_> = files.iter().flat_map(|shown| written(&shown.previewed)).map(|(label, ..)| label).collect();
     assert_eq!(found, [(0, vec![2, 1, 1])]);
     assert_eq!(labels, ["long long", "long", "long"]);
 }

@@ -1,6 +1,6 @@
 //! Integration tests for comparing two snapshots of a [`rustide_workspace::MemorySession`] object by object.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use rustide_heap_snapshot::{AnalysisProgress, ObjectChange, TypeNumber, TypeTotal};
 use rustide_process_diagnostics::{
@@ -91,6 +91,7 @@ fn take_with(
 }
 
 /// Compares the two snapshots, and returns the sums or why there are none.
+#[expect(clippy::unwrap_in_result, reason = "What fails here is no part of what the tests look at, and a test cannot go on without it.")]
 #[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
 fn compare(profiler: &MemoryProfiler, session: &mut MemorySession, ids: [MemorySnapshotId; 2]) -> Result<ObjectSums, UnfollowedError> {
     session.compare(ids[0], ids[1]).expect("both can be compared");
@@ -113,7 +114,7 @@ fn compare_when_the_objects_were_followed_should_tell_surviving_new_and_dead_one
     let sums = compare(&profiler, &mut session, [first, second]);
 
     // Assert
-    assert_eq!(sums, Ok(ObjectSums { survived_bytes: 1_032, new_bytes: 24, dead_bytes: 24 }));
+    assert_eq!(sums, Ok(ObjectSums { survived: 1_032, new: 24, dead: 24 }));
     assert_eq!(computer.survival_watch_count(), 1, "one stream does for all snapshots");
     let objects = session.comparison().and_then(|comparison| comparison.objects()?.ok().cloned()).expect("the objects are known");
     let cases = [
@@ -126,7 +127,7 @@ fn compare_when_the_objects_were_followed_should_tell_surviving_new_and_dead_one
         (second, ObjectChange::Dead, None, 0),
     ];
     for (id, change, kind, expected) in cases {
-        let changed = ChangedObjects { comparison: objects.clone(), change, is_newer: id == second, kind: kind.map(TypeNumber::new) };
+        let changed = ChangedObjects { comparison: Arc::clone(&objects), change, is_newer: id == second, kind: kind.map(TypeNumber::new) };
         let chosen = heap_of(&session, id).choose(&WantedSet::Changed(changed), &AnalysisProgress::default());
         assert_eq!(chosen.map(|chosen| chosen.total.object_count), Ok::<_, MemoryQueryError>(expected), "{change:?} of {kind:?} in {id:?}");
     }
@@ -161,7 +162,7 @@ fn compare_when_something_about_a_collection_is_not_known_should_say_why() {
         ("the collection of the snapshot was never told", vec![collected(8, &[])], Err("Untold")),
         ("a survivor is not there", elsewhere, Err("Analysis")),
         ("two survivors are at one place", twice, Err("Analysis")),
-        ("nothing has survived", wrong_place, Ok(ObjectSums { survived_bytes: 0, new_bytes: 1_056, dead_bytes: 1_056 })),
+        ("nothing has survived", wrong_place, Ok(ObjectSums { survived: 0, new: 1_056, dead: 1_056 })),
     ];
 
     for (case, events, expected) in cases {
@@ -205,7 +206,7 @@ fn compare_when_a_later_snapshot_begins_anew_should_know_the_objects_again() {
 
     // Assert
     assert!(matches!(over_the_gap, Err(UnfollowedError::Survival { .. })), "{over_the_gap:?}");
-    assert_eq!(over_the_deleted, Ok(ObjectSums { survived_bytes: 1_032, new_bytes: 24, dead_bytes: 24 }));
+    assert_eq!(over_the_deleted, Ok(ObjectSums { survived: 1_032, new: 24, dead: 24 }));
     assert_eq!(computer.survival_watch_count(), 2);
 }
 

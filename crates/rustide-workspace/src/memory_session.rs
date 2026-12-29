@@ -160,8 +160,8 @@ impl MemorySession {
         let id = MemorySnapshotId::new(self.next_id);
         let (follower, oldest) = (self.present_follower(), self.snapshots.first().map_or(id, |snapshot| snapshot.id));
         self.begin_snapshot(false, move |taker| {
-            let followed = follower.map(|follower| FollowedSnapshot::begin(follower, id, oldest, taker.work.analysis()));
-            taker.take(&program, &clock, followed);
+            let begun = follower.map(|follower| FollowedSnapshot::begin(follower, id, oldest, taker.work.analysis()));
+            taker.take(&program, &clock, begun);
         })
     }
 
@@ -502,15 +502,14 @@ impl MemorySession {
         match news.0 {
             NewsKind::Snapshot(number, news) => {
                 let snapshot = self.snapshots.iter_mut().find(|snapshot| snapshot.work.as_ref().is_some_and(|work| work.number() == number));
-                match snapshot {
-                    Some(snapshot) => take_snapshot_news(snapshot, news),
-                    None => {
-                        // It was canceled or deleted while its file was finished.
-                        if let SnapshotNews::Ended(SnapshotEnd::Stored { file, .. }) = &news {
-                            file.delete_when_unused();
-                        }
-                        drop_in_background(news);
+                if let Some(snapshot) = snapshot {
+                    take_snapshot_news(snapshot, news);
+                } else {
+                    // It was canceled or deleted while its file was finished.
+                    if let SnapshotNews::Ended(SnapshotEnd::Stored { file, .. }) = &news {
+                        file.delete_when_unused();
                     }
+                    drop_in_background(news);
                 }
             }
             NewsKind::Collected(outcome) => (self.is_collecting, self.request_problem) = (false, outcome.err()),

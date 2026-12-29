@@ -227,9 +227,8 @@ fn answer(
     if let Some(message) = refusal {
         return process.refuse(sequence, command, &message).ok();
     }
-    let thread = json!({"threadId": MAIN_THREAD});
+    let (thread, continued) = (json!({"threadId": MAIN_THREAD}), json!({"threadId": MAIN_THREAD, "allThreadsContinued": true}));
     let stopped = |reason: &str| json!({"reason": reason, "threadId": MAIN_THREAD, "allThreadsStopped": true});
-    let continued = json!({"threadId": MAIN_THREAD, "allThreadsContinued": true});
     match request {
         AdapterRequest::Initialize { .. } => {
             process.respond(sequence, command, &json!({"supportsConfigurationDoneRequest": true})).ok()?;

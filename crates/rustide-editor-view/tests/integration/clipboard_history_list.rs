@@ -21,6 +21,9 @@ const CLOSE: &str = "edit.close-clipboard-history";
 /// The debug selector of the second row of the list.
 const SECOND_ROW: &str = "menu-0-row-1";
 
+/// Something that closes the list.
+type Closing<'case> = &'case dyn Fn(&EditorFixture);
+
 /// Copies `texts` in Rustide, one after the other.
 fn copy(fixture: &EditorFixture, texts: &[&str]) {
     fixture.context.read(|app| {
@@ -47,7 +50,7 @@ fn selected_text(fixture: &EditorFixture) -> Option<String> {
 fn number_of(fixture: &EditorFixture, text: &str) -> String {
     let state = history(fixture);
     let entries = state.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
-    entries.iter().find(|entry| entry.get("text") == Some(&json!(text))).and_then(|entry| entry.get("entry")).map(Value::to_string).unwrap_or_default()
+    entries.iter().find(|entry| entry.get("text") == Some(&json!(text))).and_then(|entry| entry.get("entry")).map_or_default(Value::to_string)
 }
 
 /// Returns a window with the file `Notes.txt` that holds `text`, after `texts` were copied in Rustide.
@@ -85,9 +88,9 @@ fn show_clipboard_history_when_pressed_should_open_the_list_with_the_newest_sele
     assert!(menu.size.height > px(0.0) && shell.window.debug_bounds(SECOND_ROW).is_some(), "{menu:?}");
     let title = shell.window.debug_bounds("menu-title").expect("the title is drawn");
     assert!(title.top() < menu.top() && title.left() == menu.left() && title.right() < menu.right(), "{title:?}, {menu:?}");
-    let level = |shell: &mut SurfaceShell, row: &'static str| {
-        let whole = shell.window.debug_bounds("clipboard-history-text").expect("the whole text is drawn");
-        let row = shell.window.debug_bounds(row).expect("the row is drawn");
+    let level = |open: &mut SurfaceShell, row: &'static str| {
+        let whole = open.window.debug_bounds("clipboard-history-text").expect("the whole text is drawn");
+        let row = open.window.debug_bounds(row).expect("the row is drawn");
         (whole.left() > menu.right() || whole.right() < menu.left(), (whole.top() - row.top()).abs() < row.size.height)
     };
     assert_eq!(level(&mut shell, "menu-0-row-0"), (true, true));
@@ -120,7 +123,7 @@ fn show_clipboard_history_when_another_program_copied_should_leave_the_clipboard
     // Arrange
     let mut shell = shell_with("text", &["first"]).expect("the file opens");
     shell.fixture.context.write_to_clipboard(ClipboardItem::new_string("from elsewhere".to_owned()));
-    let on_clipboard = |shell: &SurfaceShell| shell.fixture.context.read_from_clipboard().and_then(|item| item.text());
+    let on_clipboard = |open: &SurfaceShell| open.fixture.context.read_from_clipboard().and_then(|item| item.text());
 
     // Act
     press(&mut shell, "ctrl-shift-v");
@@ -255,7 +258,7 @@ fn paste_from_clipboard_history_when_pasting_should_do_what_paste_does() {
             fixture.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
             fixture.run("edit.insert-caret", &[("anchor", "4"), ("head", "4")]);
         }
-        let number = history(&fixture).pointer("/entries/0/entry").map(Value::to_string).unwrap_or_default();
+        let number = history(&fixture).pointer("/entries/0/entry").map_or_default(Value::to_string);
 
         // Act
         let outcome = fixture.run(PASTE, &[("entry", &number)]);
@@ -275,7 +278,7 @@ fn paste_from_clipboard_history_when_a_box_was_copied_should_paste_a_box() {
         fixture.run(id, &[]);
     }
     fixture.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
-    let number = history(&fixture).pointer("/entries/0/entry").map(Value::to_string).unwrap_or_default();
+    let number = history(&fixture).pointer("/entries/0/entry").map_or_default(Value::to_string);
 
     // Act
     let outcome = fixture.run(PASTE, &[("entry", &number)]);
@@ -305,7 +308,7 @@ fn paste_from_clipboard_history_when_there_is_no_such_text_should_say_why() {
 /// Covers MENUBAR-062 and MENUBAR-064: the list closes on its command, with an edit and with another document; without a list the command says so.
 #[test]
 fn show_clipboard_history_when_something_else_happens_should_close_the_list() {
-    let closings: [(&str, &dyn Fn(&EditorFixture)); 3] = [
+    let closings: [(&str, Closing<'_>); 3] = [
         ("the command", &|fixture| drop(fixture.run(CLOSE, &[]))),
         ("an edit", &|fixture| drop(fixture.run("editor.insert-text", &[("text", "x")]))),
         ("another document", &|fixture| drop(fixture.open("Other.txt", "other"))),
@@ -379,7 +382,7 @@ fn clipboard_history_state_when_an_agent_reads_should_need_the_permission() {
     let (without, with) = (read(BTreeSet::new()), read(BTreeSet::from([READ_THE_CLIPBOARD.name])));
 
     // Assert
-    let keys: Vec<&String> = without.as_object().map(|state| state.keys().collect()).unwrap_or_default();
+    let keys: Vec<&String> = without.as_object().map_or_default(|state| state.keys().collect());
     assert_eq!(keys, ["withheld"]);
     assert!(without.to_string().contains(READ_THE_CLIPBOARD.name) && !without.to_string().contains("hunter2"), "{without}");
     assert_eq!(with.pointer("/entries/0/text"), Some(&json!("hunter2")));
