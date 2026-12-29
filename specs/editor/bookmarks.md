@@ -149,3 +149,49 @@ None were taken. The rows, the toolbar and the columns are those of the other to
 - Searching and sorting in the window.
 - The setting Show marks of the scroll bar (OPTEDITOR-008), which is for all marks and comes with its page.
 - Exporting bookmarks.
+
+## Open questions
+
+1. How do a bookmark's mark, its row in the menu View and the window Bookmarks look in the product?
+   **Observed 2026-12-29** (dark theme, 100%, editor at 90%; captures in `plan/inspiration/observer-2026-12-29/`):
+   - **The mark** stands in the indicator margin: an upright ribbon with a notch at its lower end, about 10 × 13 px, as
+     a light gray outline (about #B0B0B0), dark inside (2026-12-29-18-16-34.png). *Differs from BOOKMARK-010*, where it
+     is blue.
+   - **With a breakpoint** in the same line the red dot shows behind the ribbon and through it, so that both can be seen
+     (2026-12-29-18-16-45.png, line 7). This matches BOOKMARK-010.
+   - **Switched off** it has the same outline, and its inside is filled with slanting stripes (the same capture, line
+     9). *Differs from BOOKMARK-010*, where only the outline is left.
+   - **The scroll bar** has a small light gray square of 5 × 6 px in the middle of the bar at the line; where a
+     breakpoint is in the line too, only the red one shows (the same capture).
+   - **The row Bookmark Window** in the menu View has as its icon a small window with a ribbon over its lower corner, in
+     gray outline (2026-12-29-18-16-48.png).
+   - **The window** opened at the bottom, as one more window that slides out from the bottom strip, with the title
+     "Bookmarks" (2026-12-29-18-16-52.png). In what order it stands among the tabs there may come from the operator's
+     layout.
+   - **Its toolbar**, left to right: Toggle, New Folder | Previous, Next | Previous in Folder, Next in Folder | Disable
+     All | Delete, with a line between the groups (2026-12-29-18-17-06.png). This matches BOOKMARK-041. The tooltips are
+     short sentences, some with the shortcut (2026-12-29-18-17-23.png, 2026-12-29-18-17-25.png, 2026-12-29-18-17-27.png,
+     2026-12-29-18-17-29.png).
+   - **Its columns** are Bookmark, File Location and Line Number; the first is as wide as its longest name. File
+     Location has the whole path. *Differs from BOOKMARK-042*, which has Name, File and Line.
+   - **A row** is 19 px high: a check box, the ribbon (filled light gray, the same for one that is off), the name. A
+     bookmark is called "Bookmark1", without a space, a folder "Folder1" in bold. The one made last had its name in bold
+     as well (2026-12-29-18-16-52.png). *Differs from BOOKMARK-002 and BOOKMARK-044*, which write a space.
+   - **A new folder** stands below the bookmarks, not checked while it is empty, with its name in a white field for
+     typing; Enter takes it (2026-12-29-18-17-01.png, 2026-12-29-18-17-02.png).
+   - **Two bookmarks dragged into it** stand below it, 19 px further right, the folder with an arrow. A bookmark dropped
+     on the folder's row came to the first place in it. The folder was checked while one of its two was on and the other
+     off (2026-12-29-18-17-04.png, 2026-12-29-18-17-06.png).
+   - **The menu of a bookmark's row** has Delete, Rename, a line, Disable All Bookmarks (2026-12-29-18-17-30.png).
+     *Differs from BOOKMARK-046*, which has Go To and Enable or Disable, and not the last one.
+2. What becomes of a bookmark when its line is deleted?
+   **Observed 2026-12-29:** the text from inside line 8 to the end of line 9 was deleted, with a bookmark in line 9. The
+   mark went at once, and the bookmark was gone from the window too; Undo brought the text back and not the bookmark
+   (2026-12-29-18-17-10.png, 2026-12-29-18-17-11.png, 2026-12-29-18-17-21.png). This matches BOOKMARK-011. Here the
+   bookmark was one that was switched off; one that is on was not tried.
+3. What becomes of the bookmarks in a folder that is deleted?
+   **Observed 2026-12-29:** Del on a folder with one bookmark asked first, in a message box with Yes and No
+   (2026-12-29-18-18-12.png). After Yes the folder was gone and the bookmark too, also its mark in the editor. In the
+   empty window only Toggle and New Folder are enabled, and there is no text (2026-12-29-18-18-19.png). *Differs from
+   BOOKMARK-044*, where the bookmarks stay, in no folder, and from BOOKMARK-042, where the empty window says that there
+   are none.

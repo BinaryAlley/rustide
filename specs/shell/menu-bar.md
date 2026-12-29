@@ -666,3 +666,32 @@ access key underlines inside a drop-down; the submenu of Find Results open.
 9. Which name should row 5 of the Tools menu have? Default: "Database Server" (MENUBAR-033).
 10. Does a toolbar that was hidden stay hidden after a restart? *Answered (decision, 2026-12-24):* yes. Which toolbars are
     shown is kept with the window layout, and Reset Window Layout shows Standard again. Not observed in the product.
+11. How does the list of Show Clipboard History look and work (row 15 of the menu Edit, Ctrl+Shift+V)?
+    **Observed 2026-12-29** (dark theme, 100%, editor at 90%; captures in `plan/inspiration/observer-2026-12-29/`):
+    - **Place and look:** a list directly below the line of the caret, its left edge at the caret; it is not moved when
+      it does not fit and may reach beyond the lower edge of the main window (2026-12-29-18-13-34.png). At its top left
+      stands a small tab with the word "Clipboard", 78 × 22 px; below it the list, 358 px wide, with rows of 22 px and 5
+      px of room above and below them. Fill #2E2E2E, border 1 px #ACACAC, the chosen row #3D3D3D
+      (2026-12-29-18-13-51.png).
+    - **A row** has its number, with an underline and a colon, 40 px from the border, then the text on one line: spaces
+      as raised dots, the breaks between lines left out, and after about 40 characters three dots
+      (2026-12-29-18-12-19.png). The font is that of the user interface.
+    - **The whole text** of the chosen row stands in a box beside the list, level with the row: 2 px right of it, or
+      left of it, also where there was room at the right (2026-12-29-18-15-10.png), fill #424242, all lines below each
+      other, up to 28 lines seen. A single long line is cut off there too, after about 90 characters.
+    - **How many:** nine, the newest first; older ones drop out. The same text copied twice is there twice
+      (2026-12-29-18-14-33.png).
+    - **Keys:** the first row is chosen at first. Down and Up move, and Up on the first row goes to the last
+      (2026-12-29-18-13-52.png). Enter puts the chosen text in at the caret; a digit does so at once
+      (2026-12-29-18-13-39.png); so does a click (2026-12-29-18-14-35.png). A letter does nothing
+      (2026-12-29-18-13-54.png). Pressing Ctrl+Shift+V again leaves the list as it is and does not go to the next row
+      (2026-12-29-18-12-42.png). Esc closes it, and so does a click into the text (2026-12-29-18-12-43.png,
+      2026-12-29-18-13-42.png).
+    - **After choosing,** the text put in is on the clipboard, and the list begins with it the next time: it is turned
+      round, so that the entries which stood above the chosen one stand at its end in their old order
+      (2026-12-29-18-15-00.png, 2026-12-29-18-15-10.png).
+    - **Other programs:** what another program put on the clipboard is not in the list (2026-12-29-18-12-40.png); tried
+      with a script, not with Notepad. Opening the list already replaces it: the clipboard then holds the first entry,
+      also when the list is closed by Esc and nothing was chosen. So the other program's text is lost by looking.
+    - Not looked at: the row and the key while nothing was copied yet, and what is offered after the program was started
+      again.
