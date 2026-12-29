@@ -1,7 +1,7 @@
 //! Integration tests for the details of an entry (ERRORLIST-029).
 
 use rustide_commands::CommandOutcome;
-use rustide_workspace::{ErrorListEntry, Severity};
+use rustide_workspace::Severity;
 use serde_json::{Value, json};
 
 use crate::error_list_shell::{
@@ -237,10 +237,10 @@ fn details_when_drawn_should_go_across_the_columns() {
 fn details_when_there_are_many_entries_should_draw_only_the_rows_in_view() {
     // Arrange
     let long = vec!["a line"; 5_000].join("\n");
-    let first: ErrorListEntry = located(Severity::Error, "Alpha", ORDERS, 1, &long);
+    let first = located(Severity::Error, "Alpha", ORDERS, 1, &long);
     let mut shell = ErrorListShell::with_entries(numbered(9_999).chain([first])).expect("the shell can be set up");
     let window = shell.open_window();
-    let id = shell.part(0, 1).first().and_then(|entry| entry.get("id")).map(Value::to_string).unwrap_or_default();
+    let id = shell.part(0, 1).first().and_then(|entry| entry.get("id")).map_or_default(Value::to_string);
     let is_first = shell.part(0, 1).first().and_then(|entry| entry.get("description")) == Some(&json!(long));
 
     // Act

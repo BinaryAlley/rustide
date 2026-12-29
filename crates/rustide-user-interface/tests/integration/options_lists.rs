@@ -79,9 +79,13 @@ fn contents(app: &App) -> Vec<OptionsItem> {
     vec![OptionsItem::List(list), OptionsItem::TextBox(text_box)]
 }
 
+/// Changes the draft with the row or the text of a command.
+type DraftChange = fn(&mut Draft, &str);
+
 /// Registers the page with its commands and its draft.
+#[expect(clippy::expect_used, reason = "a page that cannot be registered must fail the test that shows it")]
 fn register(app: &mut App) {
-    let commands: [(&'static str, fn(&mut Draft, &str)); 7] = [
+    let commands: [(&'static str, DraftChange); 7] = [
         ("test.select-row", |draft, row| draft.selected = Some(row.to_owned())),
         ("test.switch-row", |draft, row| draft.rows.iter_mut().filter(|(id, _)| *id == row).for_each(|(_, is_checked)| *is_checked = !*is_checked)),
         ("test.move-up", |draft, _| draft.calls.push("up")),
@@ -120,6 +124,7 @@ fn register(app: &mut App) {
 }
 
 /// Returns the shell with the page.
+#[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
 fn shell() -> OptionsShell {
     let shell = OptionsShell::with_boxes().expect("the shell can be set up");
     shell.shell.context.update(register);
@@ -128,7 +133,7 @@ fn shell() -> OptionsShell {
 
 /// Returns what the window has called.
 fn calls(shell: &OptionsShell) -> Vec<&'static str> {
-    shell.shell.context.read(|app| app.try_global::<Draft>().map(|draft| draft.calls.clone()).unwrap_or_default())
+    shell.shell.context.read(|app| app.try_global::<Draft>().map_or_default(|draft| draft.calls.clone()))
 }
 
 /// Returns the state of the item number `index` of the page.

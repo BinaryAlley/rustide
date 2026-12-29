@@ -100,12 +100,12 @@ impl BoxContent {
 }
 
 impl BoxField {
-    /// Creates the field for `content`. What is typed changes the setting in the window at once, or goes to the feature; Enter presses OK and Esc closes the
+    /// Creates the field for `shown`. What is typed changes the setting in the window at once, or goes to the feature; Enter presses OK and Esc closes the
     /// window, as everywhere in it (OPTENV-024). The field is for the user only, as the whole window is (OPTIONS-082).
-    fn new(content: &BoxContent, context: &mut Context<'_, OptionsDialog>) -> Self {
+    fn new(shown: &BoxContent, context: &mut Context<'_, OptionsDialog>) -> Self {
         let style = dialog_text_field_style(context);
-        let field = context.new(|field_context| TextField::new(&content.text, style, field_context).keeping_focus().for_user_only());
-        let (name, command) = (content.name, content.command);
+        let field = context.new(|field_context| TextField::new(&shown.text, style, field_context).keeping_focus().for_user_only());
+        let (name, command) = (shown.name, shown.command);
         let subscription = context.subscribe(&field, move |_, changed, event: &TextFieldEvent, dialog_context| match event {
             TextFieldEvent::Changed => {
                 let typed = changed.read(dialog_context).text().to_owned();
@@ -156,11 +156,11 @@ impl OptionsPageView {
         let mut shown_boxes = BTreeSet::new();
         for (control, focus_handle) in controls.iter().zip(&mut self.focus_handles) {
             match BoxContent::of(control) {
-                Some(content) => {
-                    let field = self.fields.entry(content.name).or_insert_with(|| BoxField::new(&content, context));
-                    field.show(&content, context);
+                Some(shown) => {
+                    let field = self.fields.entry(shown.name).or_insert_with(|| BoxField::new(&shown, context));
+                    field.show(&shown, context);
                     *focus_handle = field.focus_handle.clone();
-                    shown_boxes.insert(content.name);
+                    shown_boxes.insert(shown.name);
                 }
                 // A control that stands where a box stood before gets a focus of its own.
                 None if focus_of_fields.contains(focus_handle) => *focus_handle = context.focus_handle(),

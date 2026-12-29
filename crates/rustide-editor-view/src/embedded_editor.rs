@@ -372,7 +372,12 @@ impl EditorView {
                 source.update(context, |view, _| view.text_to_follow(followed))
             })
         };
-        let editor = Self::open_as(path, Embedding::inside(host, access, place), text.map_or(TextSource::File, TextSource::Followed), context);
+        let editor = Self::open_as(
+            path,
+            Embedding::inside(host, access, place),
+            text.map_or(TextSource::File, |followed| TextSource::Followed(Box::new(followed))),
+            context,
+        );
         Self::register_embedded(&editor, context);
         editor
     }

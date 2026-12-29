@@ -104,11 +104,7 @@ impl UsingsTable {
                 self.focuses.entry(control).or_insert_with(|| context.focus_handle());
                 continue;
             }
-            if !self.boxes.contains_key(&control) {
-                let created = Self::using_box(control, window, context);
-                self.boxes.insert(control, created);
-            }
-            let Some(known) = self.boxes.get(&control) else { continue };
+            let known = self.boxes.entry(control).or_insert_with(|| Self::using_box(control, window, context));
             let page = self.page.read(context);
             // While a change is written, the page still has the text before.
             let wanted = match page.usings_table().typed(control) {

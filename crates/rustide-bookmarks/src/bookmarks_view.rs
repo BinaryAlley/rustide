@@ -206,7 +206,9 @@ impl BookmarksView {
             if !folders.is_empty() {
                 let removed = service.change_folders(
                     |list| {
-                        folders.iter().for_each(|folder| list.remove_folder(*folder));
+                        for folder in &folders {
+                            list.remove_folder(*folder);
+                        }
                         Ok(())
                     },
                     service_context,

@@ -56,6 +56,7 @@ struct SourcesShell {
 
 impl SourcesShell {
     /// Sets the shell up with `solution_text` in the file of the solution.
+    #[expect(clippy::expect_used, reason = "files and a window that cannot be set up must fail the test that needs them")]
     fn new(solution_text: &str) -> Self {
         let mut changing = ChangingShell::new(ShopHost::default()).expect("the window opens");
         let section = OptionsEntry { id: "nuget-package-manager", name: "NuGet Package Manager", parent: None, place: None, search_words: &[] };
@@ -76,10 +77,11 @@ impl SourcesShell {
 
     /// Returns the path of the file of the solution.
     fn solution_file(&self) -> PathBuf {
-        self.changing.shell.answers.files.first().map(|file| PathBuf::from(&file.path)).unwrap_or_default()
+        self.changing.shell.answers.files.first().map_or_default(|file| PathBuf::from(&file.path))
     }
 
     /// Returns what the file of the solution and that of the user hold now.
+    #[expect(clippy::expect_used, reason = "a file that cannot be read must fail the test that looks at it")]
     fn texts(&self) -> (String, String) {
         let read = |path: PathBuf| fs::read_to_string(path).expect("the file can be read");
         (read(self.solution_file()), read(self.home.path().join("NuGet.Config")))

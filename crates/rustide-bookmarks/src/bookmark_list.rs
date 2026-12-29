@@ -255,9 +255,9 @@ impl BookmarkList {
             return;
         }
         let Some(position) = self.folders.iter().position(|folder| folder.id == id) else { return };
-        let folder = self.folders.remove(position);
+        let moved = self.folders.remove(position);
         let target = before.and_then(|other| self.folders.iter().position(|folder| folder.id == other)).unwrap_or(self.folders.len());
-        self.folders.insert(target, folder);
+        self.folders.insert(target, moved);
     }
 
     /// Moves the bookmarks in the file at `path` as `edits` do, one after the other (BOOKMARK-011). Two that come together on a line become one, the upper one.
@@ -268,7 +268,7 @@ impl BookmarkList {
         let (mut gone, mut has_moved, mut last_line) = (HashSet::new(), false, None);
         for id in ids {
             let Some(bookmark) = self.entries.get_mut(&id) else { continue };
-            let place = edits.iter().try_fold(bookmark.place, |place, edit| place_after(place, edit));
+            let place = edits.iter().try_fold(bookmark.place, place_after);
             match place.filter(|new| last_line.is_none_or(|last| new.line > last)) {
                 Some(new) => {
                     has_moved |= new.line != bookmark.place.line;

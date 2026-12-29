@@ -16,7 +16,7 @@ const DELETE: &str = "project-properties.delete-using";
 
 /// Returns [`GATE`] with the items `items`, one in each line.
 fn gate_with(items: &[&str]) -> String {
-    let lines: String = items.iter().map(|item| format!("    {item}\r\n")).collect();
+    let lines = items.iter().fold(String::new(), |lines, item| lines + "    " + item + "\r\n");
     GATE.replace("\r\n</Project>", &format!("\r\n  <ItemGroup>\r\n{lines}  </ItemGroup>\r\n</Project>"))
 }
 

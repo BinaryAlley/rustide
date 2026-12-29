@@ -35,6 +35,7 @@ pub type ToolbarButtonBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
 /// one border, with the divider between them, and while the list is open the button takes the open style
 /// (MAINWIN-040, MAINWIN-041). A button that is held down or checked says so with its box (MAINWIN-053).
 #[derive(Debug, Clone, IntoElement)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own about how a button looks, and a toolbar combines them freely")]
 pub struct ToolbarButton {
     /// The command the button runs.
     command: CommandId,
@@ -409,6 +410,18 @@ impl ToolbarButton {
         })
     }
 
+    /// Returns `button`, the whole button, with its tooltip as `memory` lets it show. It would cover the open list, and a press takes it away (MAINWIN-042).
+    fn with_tooltip(&self, button: Stateful<Div>, memory: &TooltipMemory) -> Stateful<Div> {
+        if self.is_drop_down_open {
+            return button;
+        }
+        let (tip, shape) = (self.tooltip.clone(), TooltipShape { is_wrapped: false, zoom_factor: self.zoom.factor(), line_height: self.tooltip_line_height });
+        match memory.tooltip_from(move |_| tip.clone(), shape) {
+            Some(tooltip) => button.tooltip(tooltip),
+            None => button,
+        }
+    }
+
     /// Returns `button`, the whole button, with the box that says whether its list is open, it is checked, the pointer is over it or it is pressed. A button
     /// that is not enabled does not react to the pointer (MAINWIN-040 to MAINWIN-043, MAINWIN-053).
     fn with_box(&self, button: Stateful<Div>, is_enabled: bool, theme: &Theme) -> Stateful<Div> {
@@ -493,15 +506,7 @@ impl RenderOnce for ToolbarButton {
             });
         }
         button = self.with_box(button, is_enabled, &theme);
-        if !self.is_drop_down_open {
-            // The tooltip would cover the open list, and a press takes it away (MAINWIN-042).
-            let (tip, shape) =
-                (self.tooltip.clone(), TooltipShape { is_wrapped: false, zoom_factor: self.zoom.factor(), line_height: self.tooltip_line_height });
-            if let Some(tooltip) = memory.read(app).tooltip_from(move |_| tip.clone(), shape) {
-                button = button.tooltip(tooltip);
-            }
-        }
-        button.child(TooltipMemory::render_recorder(&memory, app))
+        self.with_tooltip(button, memory.read(app)).child(TooltipMemory::render_recorder(&memory, app))
     }
 }
 

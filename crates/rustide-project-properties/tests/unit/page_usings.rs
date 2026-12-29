@@ -39,7 +39,7 @@ fn forget_new_when_both_kinds_are_typed_should_keep_the_other() {
 
     // Assert
     assert_eq!(left, (false, false, true));
-    assert!(usings.typed_places().is_empty());
+    assert_eq!(usings.typed_places(), Vec::<usize>::new());
 }
 
 /// Covers PROJPROP-043 and PROJPROP-050: the state has what the table shows, and who names it.

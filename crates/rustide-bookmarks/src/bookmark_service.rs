@@ -98,7 +98,7 @@ impl BookmarkService {
         DocumentEdits::follow(app, Rc::new(move |event, follower_app| edited.update(follower_app, |this, context| this.follow_edits(event, context))));
         let renamed = service.clone();
         RenamedFiles::follow(app, move |old, new, follower_app| renamed.update(follower_app, |this, context| this.follow_rename(old, new, context)));
-        service.update(app, |this, context| this.follow_solution(context));
+        service.update(app, Self::follow_solution);
         Ok(service)
     }
 

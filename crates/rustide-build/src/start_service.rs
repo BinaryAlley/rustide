@@ -663,7 +663,7 @@ impl StartService {
         };
         match kind {
             StartKind::WithoutDebugger => {
-                let environment = settings.map(|settings| settings.environment).unwrap_or_default();
+                let environment = settings.map_or_default(|known| known.environment);
                 self.start_process(number, &name, (target, environment), context);
             }
             StartKind::WithDebugger { should_stop_at_entry } => {

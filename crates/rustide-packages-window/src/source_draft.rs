@@ -399,8 +399,8 @@ impl SourceDraft {
     /// Selects `source` and shows its name and its address in the boxes, or empties them.
     fn show_source(&mut self, source: Option<&ConfiguredSource>) {
         self.selected = source.map(|shown| shown.name().to_owned());
-        self.name = source.map(told_name).unwrap_or_default();
-        self.address = source.map(ConfiguredSource::shown_address).unwrap_or_default();
+        self.name = source.map_or_default(told_name);
+        self.address = source.map_or_default(ConfiguredSource::shown_address);
         self.is_new = false;
         self.source_message = None;
     }
@@ -408,7 +408,7 @@ impl SourceDraft {
     /// Selects `mapping` and shows it in the box and the ticks below it, or empties them.
     fn show_mapping(&mut self, mapping: Option<ConfiguredMapping>) {
         self.mapping = mapping.as_ref().map(|shown| shown.pattern.clone());
-        let (pattern, sources) = mapping.map(|shown| (shown.pattern, shown.sources)).unwrap_or_default();
+        let (pattern, sources) = mapping.map_or_default(|shown| (shown.pattern, shown.sources));
         self.pattern = pattern;
         self.ticked = sources.into_iter().collect();
         self.mapping_message = None;

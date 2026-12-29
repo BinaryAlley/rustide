@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement, Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::ThemeMetrics;
@@ -118,7 +118,7 @@ impl PageRenderer<'_> {
             .id(ElementId::Name(format!("options-list-rows-{name}").into()))
             .size_full()
             .overflow_y_scroll()
-            .when_some(scroll.as_ref(), |element, handle| element.track_scroll(handle))
+            .when_some(scroll.as_ref(), StatefulInteractiveElement::track_scroll)
             .child(contents);
         let frame = div()
             .debug_selector(move || format!("options-list-{name}"))

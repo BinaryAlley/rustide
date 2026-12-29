@@ -184,22 +184,7 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
     let restarted = starts.clone();
     CommandDispatcher::register_starting(app, restart_command(), Rc::new(move |_, handler_app| restarted.update(handler_app, StartService::restart)))?;
     CommandDispatcher::set_label(app, START, Rc::new(|label_app| start_label(resuming_phase(label_app)).into()));
-    for (id, has_work) in PHASES {
-        let of_enablement = starts.clone();
-        let phase_now = phase_reader(id);
-        let is_enabled = move |enabled_app: &App| {
-            let phase = phase_now(enabled_app);
-            has_work(phase) && (phase.is_session() || of_enablement.read(enabled_app).can_start(enabled_app))
-        };
-        CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
-        let of_check = starts.clone();
-        let check = move |checked_app: &App| {
-            let phase = phase_now(checked_app);
-            check_has_work(checked_app, id, has_work(phase))?;
-            if phase.is_session() { Ok(()) } else { of_check.read(checked_app).check_startup(checked_app) }
-        };
-        CommandDispatcher::set_run_check(app, id, Rc::new(check));
-    }
+    follow_phases(app, starts);
     refuse_second_restart(app, starts);
     // In a session of several, there is something to pause as long as one of them runs (DEBUGRUN-154).
     CommandDispatcher::set_enablement(app, BREAK_ALL, Rc::new(DebugService::can_pause));
@@ -219,6 +204,26 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
         )?;
     }
     register_named_toolbar(app, NamedToolbar { command: DEBUG_TOOLBAR, groups: DEBUG_TOOLBAR_GROUPS, presence: Some(Rc::new(check_toolbar)) })
+}
+
+/// Lets each command run only in the phases of a session in which it has work, or while `starts` can start one.
+fn follow_phases(app: &mut App, starts: &Entity<StartService>) {
+    for (id, has_work) in PHASES {
+        let of_enablement = starts.clone();
+        let phase_now = phase_reader(id);
+        let is_enabled = move |enabled_app: &App| {
+            let phase = phase_now(enabled_app);
+            has_work(phase) && (phase.is_session() || of_enablement.read(enabled_app).can_start(enabled_app))
+        };
+        CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
+        let of_check = starts.clone();
+        let check = move |checked_app: &App| {
+            let phase = phase_now(checked_app);
+            check_has_work(checked_app, id, has_work(phase))?;
+            if phase.is_session() { Ok(()) } else { of_check.read(checked_app).check_startup(checked_app) }
+        };
+        CommandDispatcher::set_run_check(app, id, Rc::new(check));
+    }
 }
 
 /// Adds the commands to `app` that only ask something of a session, and never start one.

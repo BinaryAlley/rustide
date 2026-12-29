@@ -127,11 +127,14 @@ fn toggle_column_when_the_column_is_unknown_should_refuse_it() {
     assert_eq!(columns(&shell), before);
 }
 
+/// A command with its arguments, the column that it goes by, and the entries in their order after it.
+type Step = (&'static str, &'static [(&'static str, &'static str)], &'static str, &'static [&'static str]);
+
 /// Covers ERRORLIST-018 with ERRORLIST-016, ERRORLIST-020 and ERRORLIST-021: the entries stay sorted, grouped and filtered by a column that is hidden.
 #[test]
 fn toggle_column_when_the_list_is_arranged_by_the_column_should_leave_the_arrangement() {
     // Arrange
-    let steps: [(&'static str, &[(&str, &str)], &str, &[&str]); 3] = [
+    let steps: [Step; 3] = [
         ("error-list.sort", &[("column", "tool"), ("direction", "up")], "tool", &["second", "first"]),
         ("error-list.set-column-filter", &[("column", "tool"), ("value", "Alpha"), ("isShown", "false")], "tool", &["first"]),
         ("error-list.group-by", &[("column", "code")], "code", &["first", "second"]),

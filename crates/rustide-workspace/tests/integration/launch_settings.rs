@@ -19,6 +19,7 @@ fn project_in(folder: &TempDir) -> PathBuf {
 }
 
 /// Returns a folder with a project whose launch settings file holds `content`.
+#[expect(clippy::expect_used, reason = "a file that cannot be written must fail the test that reads it")]
 fn folder_with(content: impl AsRef<[u8]>) -> TempDir {
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let properties = folder.path().join("River.Gate").join("Properties");
@@ -34,6 +35,7 @@ fn read(folder: &TempDir) -> Result<Option<LaunchSettings>, LaunchSettingsError>
 }
 
 /// Returns the settings of a file whose only profile starts the project and has the fields `fields` too.
+#[expect(clippy::expect_used, reason = "a profile that does not start the project must fail the test that reads it")]
 fn read_profile(fields: &str) -> Result<LaunchSettings, LaunchSettingsError> {
     let folder = folder_with(format!(r#"{{ "profiles": {{ "Gate": {{ "commandName": "Project", {fields} }} }} }}"#));
     read(&folder).map(|settings| settings.expect("the profile starts the project"))

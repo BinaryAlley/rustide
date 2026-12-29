@@ -313,7 +313,7 @@ pub(crate) enum TextSource {
     /// From its file, which is read in the background.
     File,
     /// From an open document, for an editor that is embedded.
-    Followed(FollowedText),
+    Followed(Box<FollowedText>),
     /// From nowhere: it is a new document with this name, which has no file.
     New(SharedString),
     /// This one, for the left text of a comparison.
@@ -603,7 +603,7 @@ impl EditorView {
             };
             match source {
                 TextSource::File => view.load(context),
-                TextSource::Followed(text) => view.follow(text, context),
+                TextSource::Followed(text) => view.follow(*text, context),
                 TextSource::Given(text) => view.finish_load(Ok(text), context),
                 TextSource::Awaited => {}
                 TextSource::New(name) => {
