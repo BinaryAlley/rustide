@@ -525,6 +525,7 @@ impl EditorView {
             } else {
                 if shown.is_some() {
                     self.close_information(context);
+                    self.close_parameter_info(context);
                 }
                 self.quick_actions.menu = shown;
                 wanted.command.end(outcome, context);

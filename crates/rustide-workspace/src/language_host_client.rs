@@ -542,6 +542,7 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         MessageFromHost::CountReferencesResponse(response) => Some(response.request_id),
         MessageFromHost::HighlightSymbolResponse(response) => Some(response.request_id),
         MessageFromHost::DescribeSymbolResponse(response) => Some(response.request_id),
+        MessageFromHost::ParameterInfoResponse(response) => Some(response.request_id),
         MessageFromHost::InheritanceMarginResponse(response) => Some(response.request_id),
         MessageFromHost::SymbolLocationResponse(response) => Some(response.request_id),
         MessageFromHost::FindReferencesResponse(response) => Some(response.request_id),
@@ -636,6 +637,7 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
         | MessageToHost::ReferencesTakenNotification(_)
         | MessageToHost::HighlightSymbolRequest(_)
         | MessageToHost::DescribeSymbolRequest(_)
+        | MessageToHost::ParameterInfoRequest(_)
         | MessageToHost::InheritanceMarginRequest(_)
         | MessageToHost::SymbolLocationRequest(_)
         | MessageToHost::UnnecessaryCodeRequest(_)
@@ -672,6 +674,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::CountReferencesRequest(request) => request.request_id,
         MessageToHost::HighlightSymbolRequest(request) => request.request_id,
         MessageToHost::DescribeSymbolRequest(request) => request.request_id,
+        MessageToHost::ParameterInfoRequest(request) => request.request_id,
         MessageToHost::InheritanceMarginRequest(request) => request.request_id,
         MessageToHost::SymbolLocationRequest(request) => request.request_id,
         MessageToHost::FindReferencesRequest(request) => request.request_id,

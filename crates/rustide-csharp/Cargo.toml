@@ -27,6 +27,7 @@ tree-sitter-c-sharp.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+proptest.workspace = true
 rustide-debug-adapter.workspace = true
 rustide-host-protocol.workspace = true
 rustide-theme.workspace = true

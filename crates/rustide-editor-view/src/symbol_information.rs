@@ -240,10 +240,11 @@ impl EditorView {
         }
     }
 
-    /// Takes the box away when the window stops being the active one. `is_active` says whether it is (SYMINFO-002).
+    /// Takes the box away when the window stops being the active one, with that about parameters. `is_active` says whether it is (SYMINFO-002, PARAMINFO-003).
     pub(crate) fn follow_window(&mut self, is_active: bool, context: &mut Context<'_, Self>) {
         if self.information.was_window_active && !is_active {
             self.close_information(context);
+            self.close_parameter_info(context);
         }
         self.information.was_window_active = is_active;
     }

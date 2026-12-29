@@ -3,6 +3,8 @@
 
 mod answered_files;
 mod automatic_formatting;
+mod call_answer;
+mod csharp_arguments;
 mod csharp_classifier;
 mod csharp_comments;
 mod csharp_expression_reader;

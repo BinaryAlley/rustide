@@ -487,6 +487,16 @@ pub struct ThemeMetrics {
     pub symbol_information_maximum_width: LogicalPixels,
     /// The gap between the line of a name and the box about it (SYMINFO-020).
     pub symbol_information_line_gap: LogicalPixels,
+    /// The gap between the caret's line and the box about the parameters of a call (PARAMINFO-005).
+    pub parameter_info_line_gap: LogicalPixels,
+    /// The distance between lines of the box about parameters (THEMEDARK-790).
+    pub parameter_info_line_height: LogicalPixels,
+    /// The space between the border of the box about parameters and its text at the left and the right (THEMEDARK-790).
+    pub parameter_info_text_inset: LogicalPixels,
+    /// How large the arrows before the signature are, which change the overload (THEMEDARK-790).
+    pub parameter_info_arrow_size: LogicalPixels,
+    /// The gap beside each of these arrows (THEMEDARK-790).
+    pub parameter_info_arrow_gap: LogicalPixels,
     /// How thick the border of the box for a new name and that of its field are (THEMEDARK-600).
     pub rename_box_border_width: LogicalPixels,
     /// The space between that border and the rows, at the left, the right and above (THEMEDARK-600).

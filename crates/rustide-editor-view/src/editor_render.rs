@@ -373,13 +373,17 @@ impl EditorView {
     }
 
     /// Returns `text` with the contexts that its keys are bound by. Those of a quick action that is waited for come before all others, because its context is
-    /// the inner one (QUICKACT-006): the box at the pointer can still be open then (QUICKACT-005). That box comes next (SYMINFO-002), then an open rename, but
-    /// not before the completion list (RENAME-018), and the window of a note has that place when nothing else is open in the text (DEBUGRUN-061).
+    /// the inner one (QUICKACT-006): the box at the pointer can still be open then (QUICKACT-005). That box comes next (SYMINFO-002), then the one about
+    /// parameters, then an open rename, but not before the completion list (RENAME-018), and the window of a note has that place when nothing else is open in
+    /// the text (DEBUGRUN-061).
     fn with_key_contexts(&self, text: Div) -> Div {
         let inner = if self.quick_actions.is_waited_for() {
             Some(WAITING_KEY_CONTEXT)
         } else if self.information.is_open() {
             Some(OPEN_INFORMATION_KEY_CONTEXT)
+        } else if let Some(parameters) = self.parameter_info.key_context().filter(|_| !self.completion.is_open()) {
+            // While the completion list is open, Esc, Up and Down are its keys (PARAMINFO-003, PARAMINFO-008).
+            Some(parameters)
         } else if self.rename_box.is_some() && !self.completion.is_open() {
             Some(if self.is_rename_in_use() { OPEN_RENAME_KEY_CONTEXT } else { RENAME_OF_AGENT_KEY_CONTEXT })
         } else {
@@ -678,6 +682,7 @@ impl Render for EditorView {
         let navigation_bar = self.render_navigation_bar(&theme, window, context);
         let panes = self.render_panes(&theme, window, context);
         let navigation_popup = self.render_navigation_popup(&theme, window, context);
+        let parameter_info = self.render_parameter_info(&theme, window);
         let completion_list = self.render_completion_list(&theme, window, context);
         let information = self.render_information(&theme, window, context);
         let note_window = self.render_note_window(&theme, window);
@@ -693,6 +698,8 @@ impl Render for EditorView {
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(navigation_popup)
             .children(note_window)
+            // Before the list, which goes where the box leaves room.
+            .children(parameter_info)
             .children(completion_list)
             .children(information)
             .children(self.render_rename_box(&theme, window, context))

@@ -246,6 +246,9 @@ const fn dark_colors() -> ThemeColors {
         completion_description_fill: ThemeColor::rgb(0x42, 0x42, 0x42),         // THEMEDARK-099
         completion_description_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),       // THEMEDARK-100
         completion_description_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),         // THEMEDARK-101
+        parameter_info_fill: ThemeColor::rgb(0x42, 0x42, 0x42),                 // THEMEDARK-790
+        parameter_info_border: ThemeColor::rgb(0x39, 0x39, 0x39),               // THEMEDARK-790
+        parameter_info_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                 // THEMEDARK-790
         rename_box_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                     // THEMEDARK-600
         rename_box_border: ThemeColor::rgb(0x39, 0x39, 0x39),                   // THEMEDARK-600
         rename_box_field_border: ThemeColor::rgb(0x7D, 0x7D, 0x7D),             // THEMEDARK-600
@@ -715,6 +718,11 @@ const fn dark_metrics() -> ThemeMetrics {
         symbol_information_section_gap: LogicalPixels::new(8.0),
         symbol_information_maximum_width: LogicalPixels::new(1_250.0),
         symbol_information_line_gap: LogicalPixels::new(1.0),
+        parameter_info_line_gap: LogicalPixels::new(5.0),
+        parameter_info_line_height: LogicalPixels::new(16.0),
+        parameter_info_text_inset: LogicalPixels::new(4.0),
+        parameter_info_arrow_size: LogicalPixels::new(12.0),
+        parameter_info_arrow_gap: LogicalPixels::new(4.0),
         rename_box_border_width: LogicalPixels::new(1.0),
         rename_box_inset: LogicalPixels::new(5.0),
         rename_box_bottom_inset: LogicalPixels::new(3.0),

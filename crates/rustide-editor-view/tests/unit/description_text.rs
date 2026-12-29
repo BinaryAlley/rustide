@@ -1,5 +1,6 @@
 //! Unit tests for [`DescriptionLine`].
 
+use gpui::{FontWeight, HighlightStyle};
 use rustide_language::DescriptionPart;
 use rustide_syntax::Classification;
 use rustide_theme::Theme;
@@ -34,4 +35,52 @@ fn all_of_when_there_are_no_parts_should_return_one_empty_line() {
 
     // Assert
     assert_eq!(lines.iter().map(|line| line.text.as_ref()).collect::<Vec<_>>(), [""]);
+}
+
+/// Covers PARAMINFO-006 and PARAMINFO-007: a weight stays beside the color, also on parts without a color.
+#[test]
+fn styled_when_parts_have_a_weight_should_keep_it_with_the_color() {
+    // Arrange
+    let bold = HighlightStyle { font_weight: Some(FontWeight::BOLD), ..HighlightStyle::default() };
+    let (plain, keyword) = (part("name", false), part("string", true));
+
+    // Act
+    let lines = DescriptionLine::styled([(&keyword, bold), (&plain, bold), (&plain, HighlightStyle::default())], &Theme::dark());
+
+    // Assert
+    let styles: Vec<_> = lines.iter().flat_map(|line| &line.colors).map(|(range, style)| (range.clone(), style.font_weight, style.color.is_some())).collect();
+    assert_eq!(styles, [(0..6, Some(FontWeight::BOLD), true), (6..10, Some(FontWeight::BOLD), false)]);
+}
+
+/// Covers PARAMINFO-006: a signature is one text, which only the width of the editor wraps.
+#[test]
+fn joined_when_parts_have_line_breaks_should_make_one_line_with_its_colors_in_place() {
+    // Arrange
+    let parts = [part("a\n", false), part("void", true)];
+
+    // Act
+    let line = DescriptionLine::joined(parts.iter().map(|part| (part, HighlightStyle::default())), &Theme::dark());
+
+    // Assert
+    assert_eq!(line.text.as_ref(), "a void");
+    assert_eq!(line.colors.iter().map(|(range, _)| range.clone()).collect::<Vec<_>>(), [2..6]);
+}
+
+/// Covers the cut of long documentation in the edge cases of specs/editor/parameter-info.md.
+#[test]
+fn cut_when_called_should_end_the_text_and_its_colors_with_an_ellipsis() {
+    // Arrange
+    let cases =
+        [("in the text", "one two three", 7, "one t\u{2026}"), ("a short text", "a", 1, "\u{2026}"), ("behind the end", "one two", 100, "one t\u{2026}")];
+
+    for (case, text, end, expected) in cases {
+        let mut line = DescriptionLine::joined([(&part(text, true), HighlightStyle::default())], &Theme::dark());
+
+        // Act
+        line.cut(end);
+
+        // Assert
+        assert_eq!(line.text.as_ref(), expected, "case: {case}");
+        assert!(line.colors.iter().all(|(range, _)| range.end < line.text.len()), "case: {case}");
+    }
 }

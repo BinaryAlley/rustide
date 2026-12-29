@@ -4939,6 +4939,7 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "parking_lot",
+ "proptest",
  "rustide-commands",
  "rustide-debug-adapter",
  "rustide-editor",

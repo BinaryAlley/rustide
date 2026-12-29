@@ -2,11 +2,11 @@
 
 use std::{ops::Range, sync::Arc};
 
-use rustide_editor::{BraceStructureProvider, DeclaredName, NamedValue, NavigationOutline, StructureProvider, StructureRegion, TextBlock};
+use rustide_editor::{ArgumentPlace, BraceStructureProvider, DeclaredName, NamedValue, NavigationOutline, StructureProvider, StructureRegion, TextBlock};
 use rustide_syntax::{Node, parse_text};
 use rustide_text::{ByteOffset, TextSnapshot};
 
-use crate::{csharp_comments, csharp_named_value, csharp_navigation, csharp_pause_places, csharp_syntax_extension::CSharpSyntaxExtension};
+use crate::{csharp_arguments, csharp_comments, csharp_named_value, csharp_navigation, csharp_pause_places, csharp_syntax_extension::CSharpSyntaxExtension};
 
 /// How deep declarations are looked for inside each other. Nobody writes a program like that, but a file can hold it.
 const MAXIMUM_DEPTH: usize = 64;
@@ -58,6 +58,10 @@ impl StructureProvider for CSharpStructureProvider {
 
     fn expression_at(&self, snapshot: &TextSnapshot, position: ByteOffset) -> Option<Range<ByteOffset>> {
         csharp_named_value::expression_at(snapshot, position)
+    }
+
+    fn argument_place(&self, snapshot: &TextSnapshot, open: ByteOffset, caret: ByteOffset) -> Option<ArgumentPlace> {
+        csharp_arguments::argument_place(snapshot, open, caret)
     }
 }
 

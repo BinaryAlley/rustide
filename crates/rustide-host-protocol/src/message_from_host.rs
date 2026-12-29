@@ -4,8 +4,7 @@ use crate::{
     BuildOutputNotification, BuildSolutionResponse, BuildStartedNotification, ClassifyResponse, CompletionCommitResponse, CompletionDescriptionResponse,
     CompletionResponse, CountReferencesResponse, CreateProjectResponse, DescribeSymbolResponse, DiagnosticsResponse, DiscoverTestsResponse,
     EvaluateProjectsResponse, FindReferencesResponse, FormatResponse, HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse,
-    LanguageKnowledgeChangedNotification, ListProjectKindsResponse, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification,
-    ProjectCreationPlannedNotification, ProjectEvaluatedNotification, ProjectPropertiesResponse, QuickActionChangesResponse, QuickActionsResponse,
+    LanguageKnowledgeChangedNotification, ListProjectKindsResponse, OpenWorkspaceResponse, ParameterInfoResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification, ProjectCreationPlannedNotification, ProjectEvaluatedNotification, ProjectPropertiesResponse, QuickActionChangesResponse, QuickActionsResponse,
     ReadExpressionResponse, ReferencesFoundNotification, RenamePlacesResponse, RenameResponse, RunTestsResponse, SymbolLocationResponse,
     TestOutputNotification, TestResultsNotification, TestRunStartedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
 };
@@ -40,6 +39,8 @@ pub enum MessageFromHost {
     HighlightSymbolResponse(HighlightSymbolResponse),
     /// See [`DescribeSymbolResponse`].
     DescribeSymbolResponse(DescribeSymbolResponse),
+    /// See [`ParameterInfoResponse`].
+    ParameterInfoResponse(ParameterInfoResponse),
     /// See [`InheritanceMarginResponse`].
     InheritanceMarginResponse(InheritanceMarginResponse),
     /// See [`SymbolLocationResponse`].

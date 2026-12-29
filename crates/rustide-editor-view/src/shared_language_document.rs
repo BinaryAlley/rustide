@@ -9,9 +9,9 @@ use std::{
 use parking_lot::Mutex;
 use rustide_language::{
     CompletionCommit, CompletionList, EndedReferenceSearch, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports,
-    LanguageDocument, LanguageServiceError, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation, PendingInheritanceMargin,
-    PendingQuickActionChanges, PendingQuickActions, PendingRename, PendingRenamePlaces, PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId,
-    QuickActionList, QuickActionListId, ReferenceSearch, RenameTarget, SemanticClassification, SymbolRelation,
+    LanguageDocument, LanguageServiceError, PendingCallInformation, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
+    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingRename, PendingRenamePlaces, PendingSymbolLocations,
+    PendingUnnecessaryCode, QuickActionId, QuickActionList, QuickActionListId, ReferenceSearch, RenameTarget, SemanticClassification, SymbolRelation,
 };
 use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot, TextVersion};
 
@@ -193,6 +193,10 @@ impl LanguageDocument for SharedLanguageDocument {
 
     fn describe_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingInformation {
         self.ask(snapshot, |document, text| document.describe_symbol(text, position)).unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
+    }
+
+    fn describe_call(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, typed: Option<char>) -> PendingCallInformation {
+        self.ask(snapshot, |document, text| document.describe_call(text, caret, typed)).unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
     }
 
     fn inheritance_margin(&mut self, snapshot: &TextSnapshot, range: Range<ByteOffset>, global_imports: GlobalImports) -> PendingInheritanceMargin {

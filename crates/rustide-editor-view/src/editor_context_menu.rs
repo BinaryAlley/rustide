@@ -228,6 +228,7 @@ impl EditorView {
         }
         self.close_completion(context);
         self.close_information(context);
+        self.close_parameter_info(context);
         self.reveal_caret();
         let caret = self.model().map(|model| model.selection().head);
         self.pending_context_menu = caret.and_then(|head| self.place_of_word(head)).map(|place| point(place.left, place.line_bottom));

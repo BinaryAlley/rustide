@@ -60,6 +60,8 @@ mod offered_project_kind;
 mod open_workspace_request;
 mod open_workspace_response;
 mod package_reference;
+mod parameter_info_request;
+mod parameter_info_response;
 mod project_build_finished_notification;
 mod project_build_started_notification;
 mod project_creation_planned_notification;
@@ -162,6 +164,8 @@ pub use offered_project_kind::{OfferedProjectKind, ProjectKindEdition, ProjectKi
 pub use open_workspace_request::OpenWorkspaceRequest;
 pub use open_workspace_response::OpenWorkspaceResponse;
 pub use package_reference::PackageReference;
+pub use parameter_info_request::ParameterInfoRequest;
+pub use parameter_info_response::{DescribedCall, DescribedOverload, DescribedParameter, ParameterInfoOutcome, ParameterInfoResponse};
 pub use project_build_finished_notification::{ProjectBuildFinishedNotification, ProjectBuildOutcome, SkipReason};
 pub use project_build_started_notification::{BuildProject, ProjectBuildStartedNotification};
 pub use project_creation_planned_notification::ProjectCreationPlannedNotification;

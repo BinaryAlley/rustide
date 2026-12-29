@@ -176,6 +176,7 @@ impl EditorView {
             self.check_access(context)?;
         }
         let awaited_before = self.completion.commits.newest();
+        let had_parameters = self.parameter_info.is_wanted();
         let typed = typed_character(action, arguments);
         let formats = self.note_formatting_trigger(action, typed);
         let previous = typed.and_then(|_| self.model()).and_then(|model| model.snapshot().character_before(model.selection().start()));
@@ -200,6 +201,13 @@ impl EditorView {
             }
             EditorAction::View(_) | EditorAction::Outlining(_) => {}
             EditorAction::Caret(_) | EditorAction::Edit(_) => self.close_completion(context),
+        }
+        if matches!(action, EditorAction::Caret(CaretAction::Move(CaretTarget::Up | CaretTarget::Down))) {
+            self.close_parameter_info(context);
+        }
+        self.follow_parameter_info(context);
+        if let Some(character) = typed {
+            self.ask_after_typing(character, had_parameters, context);
         }
         if let Some(noted) = formats {
             self.format_after(noted, context);
@@ -412,10 +420,10 @@ impl EditorView {
         }
     }
 
-    /// Closes the list when the editor has lost the keyboard since it was drawn last. While a menu or another popup is open in window, neither the list nor
-    /// the box about a symbol is open or on its way, so that none of them lies above it (COMPLETION-070, SYMINFO-002). This runs before they are drawn. A list
-    /// in an editor that never had the keyboard, such as one that an agent asked for, stays. An editor that gets the keyboard gives up the rename that a person
-    /// has open in another one (RENAME-035).
+    /// Closes the list and the box about parameters when the editor has lost the keyboard since it was drawn last (PARAMINFO-003). While a menu or another
+    /// popup is open in window, neither the list nor the box about a symbol is open or on its way, so that none of them lies above it (COMPLETION-070,
+    /// SYMINFO-002). This runs before they are drawn. A list in an editor that never had the keyboard, such as one that an agent asked for, stays. An editor
+    /// that gets the keyboard gives up the rename that a person has open in another one (RENAME-035).
     pub(crate) fn make_way_for_menus(&mut self, window: &Window, context: &mut Context<'_, Self>) {
         let has_keyboard = self.focus_handle.is_focused(window);
         let was_in_use = mem::replace(&mut self.completion.had_keyboard, has_keyboard);
@@ -426,6 +434,7 @@ impl EditorView {
         let is_menu_open = window.focused(context).is_some_and(|focus| PopupFocus::is_popup(&focus, context));
         if has_lost_keyboard || is_menu_open {
             self.close_completion(context);
+            self.close_parameter_info(context);
         }
         if is_menu_open {
             self.close_information(context);

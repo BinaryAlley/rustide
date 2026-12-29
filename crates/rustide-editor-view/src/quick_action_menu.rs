@@ -125,6 +125,7 @@ impl EditorView {
         let wanted = self.want_quick_action_menu(context);
         if self.quick_actions.menu.is_some() {
             self.close_information(context);
+            self.close_parameter_info(context);
         }
         wanted
     }

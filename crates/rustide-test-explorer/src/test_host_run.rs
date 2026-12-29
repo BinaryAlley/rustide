@@ -348,6 +348,7 @@ impl TestHostRun {
             | MessageFromHost::CountReferencesResponse(_)
             | MessageFromHost::HighlightSymbolResponse(_)
             | MessageFromHost::DescribeSymbolResponse(_)
+            | MessageFromHost::ParameterInfoResponse(_)
             | MessageFromHost::InheritanceMarginResponse(_)
             | MessageFromHost::SymbolLocationResponse(_)
             | MessageFromHost::ReferencesFoundNotification(_)

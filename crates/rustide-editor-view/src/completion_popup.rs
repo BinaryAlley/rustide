@@ -1,7 +1,7 @@
 //! Drawing the completion list under the word being completed (COMPLETION-100 to COMPLETION-164): its rows, its
 //! filter bar and the selected item's description. Pointer input runs the list's commands, as the keys do (rule 22).
 
-use std::{ops::Range, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent,
@@ -46,6 +46,16 @@ pub struct CompletedWordPlace {
 }
 
 impl CompletedWordPlace {
+    /// Returns the place with `taken`, a box directly below or above the line, as a part of the line, so that a list goes beyond it (PARAMINFO-011).
+    fn beside(mut self, taken: Bounds<Pixels>) -> Self {
+        if taken.top() >= self.line_bottom {
+            self.line_bottom = taken.bottom();
+        } else {
+            self.line_top = taken.top();
+        }
+        self
+    }
+
     /// Returns where the top left corner of a list as large as `list` goes in a window as large as `window`: at the word's left edge, `gap` below its line, or
     /// directly above the line when there is no room below it in the text area. Only as far as the window needs, the list is moved to the left and up.
     fn list_origin(&self, list: Size<Pixels>, gap: Pixels, window: Size<Pixels>) -> Point<Pixels> {
@@ -59,7 +69,7 @@ impl EditorView {
     /// Returns the open completion list ([`ShownCompletionList::render`]), or `None` while no list is open or before the editor has been drawn.
     pub(crate) fn render_completion_list(&self, theme: &Theme, window: &Window, app: &App) -> Option<AnyElement> {
         let (list, word) = self.open_completion_list()?;
-        Some(list.render(self.place_of_word(word.start)?, theme, window, app))
+        Some(list.render_beside(self.place_of_word(word.start)?, Rc::clone(&self.parameter_info.bounds), theme, window, app))
     }
 
     /// Returns where the word that starts at `word_start` is in the window, or `None` before the editor has been drawn.
@@ -83,6 +93,19 @@ impl ShownCompletionList {
     /// Returns the list with the description of its selected item, placed at `word`, the word being completed, and as large as the text there is zoomed
     /// (COMPLETION-109). It lies above everything else in the window.
     pub fn render(&self, word: CompletedWordPlace, theme: &Theme, window: &Window, app: &App) -> AnyElement {
+        self.render_beside(word, Rc::default(), theme, window, app)
+    }
+
+    /// Returns what [`Self::render`] does, beyond the box at the line of the word whose place is in `taken` once that was laid out, which it must be before the
+    /// list (PARAMINFO-011).
+    pub(crate) fn render_beside(
+        &self,
+        word: CompletedWordPlace,
+        taken: Rc<Cell<Option<Bounds<Pixels>>>>,
+        theme: &Theme,
+        window: &Window,
+        app: &App,
+    ) -> AnyElement {
         let session = &self.session;
         let scale = word.scale;
         let theme = &theme.clone().over_text_at(scale);
@@ -113,11 +136,13 @@ impl ShownCompletionList {
         let placed = canvas(
             move |_, prepaint_window, prepaint_app| {
                 let largest = Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-                let taken = list.layout_as_root(largest, prepaint_window, prepaint_app);
-                widest.set(widest.get().max(f32::from(taken.width) / scale));
-                let origin = word.list_origin(taken, gap, room);
+                let list_size = list.layout_as_root(largest, prepaint_window, prepaint_app);
+                widest.set(widest.get().max(f32::from(list_size.width) / scale));
+                let place = taken.get().map_or(word, |beside| word.beside(beside));
+                let origin = place.list_origin(list_size, gap, room);
                 list.prepaint_at(origin, prepaint_window, prepaint_app);
-                let placed_box = description.and_then(|shown| shown.place(Bounds::new(origin, taken), origin.y + row_offset, prepaint_window, prepaint_app));
+                let placed_box =
+                    description.and_then(|shown| shown.place(Bounds::new(origin, list_size), origin.y + row_offset, prepaint_window, prepaint_app));
                 (list, placed_box)
             },
             |_, (mut drawn_list, drawn_description), paint_window, paint_app| {

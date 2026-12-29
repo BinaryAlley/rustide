@@ -72,6 +72,9 @@ internal sealed class HostOutput
     /// <summary>The answers to requests to describe a symbol written so far, in order.</summary>
     public IReadOnlyList<DescribeSymbolResponse> DescribeSymbolResponses => BodiesOf<DescribeSymbolResponse>("describeSymbolResponse");
 
+    /// <summary>The answers to requests about the parameters of a call written so far, in order.</summary>
+    public IReadOnlyList<ParameterInfoResponse> ParameterInfoResponses => BodiesOf<ParameterInfoResponse>("parameterInfoResponse");
+
     /// <summary>The answers to requests to find symbol locations written so far, in order.</summary>
     public IReadOnlyList<SymbolLocationResponse> SymbolLocationResponses => BodiesOf<SymbolLocationResponse>("symbolLocationResponse");
 

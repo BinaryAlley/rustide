@@ -34,7 +34,7 @@ const EDITOR_CONTEXT: &str = "Editor";
 
 /// The Edit menu's commands that do nothing yet: identifier, label, shortcut text and icon. The text editor registers its own commands, one that does nothing
 /// yet among them. A command whose keys in the product do something else in Rustide has no shortcut (MENUBAR-031).
-const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 55] = [
+const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 54] = [
     ("edit.go-to-text", "Go To Text...", Some("Shift+Alt+F"), None),
     ("edit.go-to-all", "Go To All...", Some("Ctrl+T"), None),
     ("edit.go-to-file", "Go To File...", None, None),
@@ -79,7 +79,6 @@ const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 55] = [
     ("edit.stop-hiding-current", "Stop Hiding Current", Some("Ctrl+M, Ctrl+U"), None),
     ("edit.sort-usings", "Sort Usings", None, None),
     ("edit.remove-and-sort-usings", "Remove and Sort Usings", Some("Ctrl+R, Ctrl+G"), None),
-    ("edit.parameter-info", "Parameter Info", Some("Ctrl+K, P"), None),
     ("edit.surround-with", "Surround With...", Some("Ctrl+K, S"), None),
     ("edit.insert-snippet", "Insert Snippet...", Some("Ctrl+K, X"), None),
     ("edit.remove-last-caret", "Remove Last Caret", Some("Shift+Alt+,"), None),
