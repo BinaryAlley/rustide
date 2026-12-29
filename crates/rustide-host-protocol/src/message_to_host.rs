@@ -4,8 +4,8 @@ use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
     CompletionRequest, CountReferencesRequest, CreateProjectRequest, DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest,
     DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, FindReferencesRequest, FormatRequest,
-    HighlightSymbolRequest, InheritanceMarginRequest, ListProjectKindsRequest, OpenWorkspaceRequest, QuickActionChangesRequest, QuickActionsRequest,
-    ReadExpressionRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SourceFilesAddedNotification,
+    HighlightSymbolRequest, InheritanceMarginRequest, ListProjectKindsRequest, OpenWorkspaceRequest, ProjectPropertiesRequest, QuickActionChangesRequest,
+    QuickActionsRequest, ReadExpressionRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SourceFilesAddedNotification,
     SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
 };
 
@@ -15,6 +15,8 @@ use crate::{
 pub enum MessageToHost {
     /// See [`EvaluateProjectsRequest`].
     EvaluateProjectsRequest(EvaluateProjectsRequest),
+    /// See [`ProjectPropertiesRequest`].
+    ProjectPropertiesRequest(ProjectPropertiesRequest),
     /// See [`CancelRequestNotification`].
     CancelRequestNotification(CancelRequestNotification),
     /// See [`OpenWorkspaceRequest`].

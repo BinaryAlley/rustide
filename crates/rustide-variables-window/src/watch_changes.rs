@@ -96,9 +96,10 @@ impl VariablesService {
         Ok(())
     }
 
-    /// Returns how a watch has to be evaluated that is added now: whatever that does in a pause, and otherwise as one of an earlier session (VARIABLES-116).
+    /// Returns how a watch has to be evaluated that is added now: whatever that does in a pause, also before the debugger has listed its calls, and otherwise
+    /// as one of an earlier session (VARIABLES-116).
     const fn need_of_added(&self) -> WatchNeed {
-        if self.is_paused { WatchNeed::Run } else { WatchNeed::Look }
+        if self.is_paused || self.awaits_frames { WatchNeed::Run } else { WatchNeed::Look }
     }
 
     /// Adds a watch for each line on the clipboard with something in it to the end of the window `number`, and selects the first of them (VARIABLES-113).
@@ -120,19 +121,19 @@ impl VariablesService {
     /// all.
     pub(crate) fn add_lines(&mut self, number: WatchNumber, text: &str, source: LinesSource, context: &mut Context<'_, Self>) -> Result<(), String> {
         check_lists_can_change(context)?;
-        let filled = text.split(['\r', '\n']).filter(|line| !characters_in_one_line(line).all(char::is_whitespace));
-        let lines: Vec<&str> = filled.take(MOST_PASTED.saturating_add(1)).collect();
-        if lines.is_empty() {
+        // Nothing is read beyond the first line that is too long or too many.
+        let filled = text.split(['\r', '\n']).map(line_of).filter(|line| line.as_ref().map_or(true, |known| !known.is_empty()));
+        let expressions = filled.take(MOST_PASTED.saturating_add(1)).collect::<Result<Vec<String>, String>>()?;
+        if expressions.is_empty() {
             return Err(source.nothing().to_owned());
         }
-        if lines.len() > MOST_PASTED {
+        if expressions.len() > MOST_PASTED {
             return Err(source.too_many().to_owned());
         }
         let count = self.watches.lists.of(number).len();
-        if count.saturating_add(lines.len()) > MOST_WATCHES {
+        if count.saturating_add(expressions.len()) > MOST_WATCHES {
             return Err(NO_ROOM.to_owned());
         }
-        let expressions = lines.into_iter().map(expression_of).collect::<Result<Vec<String>, String>>()?;
         self.insert_watches((number, count), expressions, self.need_of_added(), context);
         Ok(())
     }
@@ -145,11 +146,11 @@ impl VariablesService {
     pub(crate) fn change_watch(&mut self, number: WatchNumber, row: &str, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         check_lists_can_change(context)?;
         let index = self.watch_index(number, row)?;
-        if characters_in_one_line(text).all(char::is_whitespace) {
+        let expression = line_of(text)?;
+        if expression.is_empty() {
             self.take_watches_away(number, &[index], context);
             return Ok(());
         }
-        let expression = expression_of(text)?;
         let changed = self.watches.lists.of_mut(number).remove(index);
         self.let_go_of_watch(WatchPlace { holder: number.into(), id: changed.id }, context);
         self.insert_watches((number, index), vec![expression], self.need_of_added(), context);
@@ -299,6 +300,7 @@ impl VariablesService {
         let mut added: Vec<Watch> = expressions.into_iter().map(|expression| self.watches.create(expression, need)).collect();
         for watch in &mut added {
             watch.asked_by = origin;
+            watch.is_for_coming_calls = self.awaits_frames;
         }
         let (first, list) = (added.first().map(|watch| watch.id), self.watches.lists.of_mut(number));
         for other in list.iter_mut() {
@@ -360,14 +362,20 @@ pub(crate) fn check_lists_can_change(app: &App) -> Result<(), String> {
 ///
 /// Returns that it is empty or too long.
 pub(crate) fn expression_of(text: &str) -> Result<String, String> {
+    let expression = line_of(text)?;
+    if expression.is_empty() { Err("An expression must not be empty.".to_owned()) } else { Ok(expression) }
+}
+
+/// Returns `text` as one line without spaces around it, which is empty when there is nothing in it that could be an expression.
+///
+/// # Errors
+///
+/// Returns that it is too long, whatever its characters are: nothing is cut off (VARIABLES-139).
+pub(crate) fn line_of(text: &str) -> Result<String, String> {
     // The limit is looked at first, so that a text of any length costs no more than one that fits.
-    let line: String = characters_in_one_line(text.trim()).take(LONGEST_WATCH.saturating_add(1)).collect();
-    let expression = line.trim();
-    if expression.is_empty() {
-        return Err("An expression must not be empty.".to_owned());
-    }
-    if expression.encode_utf16().nth(LONGEST_WATCH).is_some() {
+    if text.encode_utf16().nth(LONGEST_WATCH).is_some() {
         return Err("An expression can have at most 4,096 characters.".to_owned());
     }
-    Ok(expression.to_owned())
+    let line: String = characters_in_one_line(text).collect();
+    Ok(line.trim().to_owned())
 }

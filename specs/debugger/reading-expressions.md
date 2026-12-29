@@ -105,6 +105,10 @@ typed first. It gives the compiler's own message for what is wrong, and for the 
 - **EXPREAD-026** — Reading takes place in the background, runs no code of the solution, not even analyzers, changes no document, and ends at once when it is cancelled. It takes less than 100 ms in a file of 10,000 lines once the file is known.
   The first reading of a session takes about 2 seconds, most of it for the compilation. So that no user waits for it, the frontend sends one request without a use for its answer when the
   program pauses for the first time in a session, before the first expression is needed, when a window with expressions is open (decision, 2026-12-28).
+- **EXPREAD-027** — **After an edit in the pause.** The debugger tells the statement in the text that the file had when the program paused. The place is followed through every edit made since, and `line` and
+  `column` of a request are those of the statement in the text of `version`, also when the text changes while the expression is being read. When nothing is left of the
+  statement, no other place is guessed and the language service is not asked: what EXPREAD-004 lets the debugger evaluate as typed is evaluated that way, and
+  everything else says that the statement is not in the text any more (decision, 2026-12-29).
 
 ## Not possible with the pinned debugger
 

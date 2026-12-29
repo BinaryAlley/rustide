@@ -34,6 +34,7 @@ internal static class MessageCodec
             HostReadyNotification => ("hostReadyNotification", (JsonTypeInfo)ProtocolJsonContext.Default.HostReadyNotification),
             ProjectEvaluatedNotification => ("projectEvaluatedNotification", ProtocolJsonContext.Default.ProjectEvaluatedNotification),
             EvaluateProjectsResponse => ("evaluateProjectsResponse", ProtocolJsonContext.Default.EvaluateProjectsResponse),
+            ProjectPropertiesResponse => ("projectPropertiesResponse", ProtocolJsonContext.Default.ProjectPropertiesResponse),
             OpenWorkspaceResponse => ("openWorkspaceResponse", ProtocolJsonContext.Default.OpenWorkspaceResponse),
             LanguageKnowledgeChangedNotification => ("languageKnowledgeChangedNotification", ProtocolJsonContext.Default.LanguageKnowledgeChangedNotification),
             ClassifyResponse => ("classifyResponse", ProtocolJsonContext.Default.ClassifyResponse),
@@ -97,6 +98,7 @@ internal static class MessageCodec
             IMessageToHost? message = messageType switch
             {
                 "evaluateProjectsRequest" => body.Deserialize(ProtocolJsonContext.Default.EvaluateProjectsRequest),
+                "projectPropertiesRequest" => body.Deserialize(ProtocolJsonContext.Default.ProjectPropertiesRequest),
                 "cancelRequestNotification" => body.Deserialize(ProtocolJsonContext.Default.CancelRequestNotification),
                 "openWorkspaceRequest" => body.Deserialize(ProtocolJsonContext.Default.OpenWorkspaceRequest),
                 "workspaceClosedNotification" => body.Deserialize(ProtocolJsonContext.Default.WorkspaceClosedNotification),
@@ -199,6 +201,7 @@ internal static class MessageCodec
                     throw new InvalidMessageException("the field `testIdentifiers` holds a null");
                 }
             }
+            (message as ProjectPropertiesRequest)?.Check();
             ProjectRequestCheck.Check(message);
             return message ?? throw new InvalidMessageException("the field `body` is null");
         }

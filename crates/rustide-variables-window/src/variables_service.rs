@@ -3,17 +3,16 @@
 use std::{
     collections::{HashSet, VecDeque},
     mem,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 
 use async_channel::Sender;
 use gpui::{App, ClipboardItem, Context, Entity, EntityId, Subscription, Task};
 use rustide_debug_adapter::{CallFrameId, DebuggedVariable, VariableScope, VariableSetId};
-use rustide_editor_view::{CurrentCall, PausePlaces, PlaceInDocument};
-use rustide_text::{ByteOffset, TextVersion};
+use rustide_editor_view::{CurrentCall, PlaceInDocument};
 use rustide_user_interface::{
-    DebugPhase, DebugService, DebuggedVariables, DocumentWell, EarlierTexts, SelectionChange, Setting, SettingsRegistry, drop_in_background,
+    DebugPhase, DebugService, DebuggedVariables, DocumentWell, EarlierTexts, PausePlace, SelectionChange, Setting, SettingsRegistry, drop_in_background,
 };
 use rustide_workspace::{PausedFrames, SourcePosition};
 
@@ -234,10 +233,6 @@ pub(crate) struct VariablesService {
     pub(crate) wished: Option<WishedMembers>,
     /// The view of that box.
     pub(crate) pointed_view: Option<EntityId>,
-    /// Where the statement of the frame was in the open text when that was seen first in the pause, with the version of the text.
-    pub(crate) statement_place: Option<(ByteOffset, TextVersion)>,
-    /// Where the paused program is in the open documents, for the completion lists of expressions.
-    places: PausePlaces,
     /// Those who wait for a change, which they see by the end of their channel.
     pub(crate) waiting: Vec<Sender<()>>,
     /// The window that was used last.
@@ -253,13 +248,9 @@ impl VariablesService {
     pub(crate) fn new(documents: &Entity<DocumentWell>, context: &mut Context<'_, Self>) -> Self {
         let debug = DebugService::global(context);
         let subscriptions = [
-            context.observe(&debug, |this, session, observer_context| {
-                this.places.follow(session.read(observer_context), observer_context);
-                this.follow_session(observer_context);
-            }),
+            context.observe(&debug, |this, _, observer_context| this.follow_session(observer_context)),
             context.subscribe(&debug, |this, _, answer: &DebuggedVariables, answer_context| this.take_answer(answer.clone(), answer_context)),
             context.observe(documents, |this, _, observer_context| {
-                this.places.follow(this.debug.read(observer_context), observer_context);
                 // While the names are known, a change of an open text costs nothing here.
                 if matches!(this.names, StatementNames::Unknown) {
                     this.find_names(observer_context);
@@ -300,8 +291,6 @@ impl VariablesService {
             pointed: None,
             wished: None,
             pointed_view: None,
-            statement_place: None,
-            places: PausePlaces::default(),
             waiting: Vec::new(),
             last_used: VariablesWindowKind::Locals,
             is_hexadecimal: SettingsRegistry::get(context, &HEXADECIMAL),
@@ -337,11 +326,9 @@ impl VariablesService {
     ///
     /// Returns why there is no such place, as a sentence: the program is not paused, or its current call has no open source.
     pub(crate) fn place_of_pause(&self, app: &App) -> Result<PlaceInDocument, String> {
-        let debugger = self.debug.read(app);
-        if CurrentCall::of(debugger).is_none() {
-            return Err("The program is not paused, so it is not known which names there are.".to_owned());
-        }
-        self.places.of_current_call(debugger, app)
+        let expressions = self.expressions().filter(|_| CurrentCall::of(self.debug.read(app)).is_some());
+        let expressions = expressions.ok_or_else(|| "The program is not paused, so it is not known which names there are.".to_owned())?;
+        PlaceInDocument::of_current_call(expressions.read(app), app)
     }
 
     /// Returns the open box of an expression in the window `kind`: that of a name, or the one of the dialog.
@@ -573,6 +560,9 @@ impl VariablesService {
         let awaits_frames = matches!(paused, Some((_, PausedFrames::Unknown)));
         let Some((pause, frames)) = paused.filter(|_| !awaits_frames) else {
             let was_awaiting = mem::replace(&mut self.awaits_frames, awaits_frames);
+            if was_awaiting && !awaits_frames {
+                self.watches.all_mut().for_each(Watch::give_up_coming_calls);
+            }
             if mem::take(&mut self.is_paused) || self.refusal.is_some() || was_awaiting != awaits_frames {
                 self.refusal = None;
                 self.forget_asked(context);
@@ -598,6 +588,7 @@ impl VariablesService {
                 self.show_frame(frame, context);
             }
         } else if refusal.is_some() && self.refusal != refusal {
+            self.watches.all_mut().for_each(Watch::give_up_coming_calls);
             self.refusal = refusal;
             self.rebuild(context);
         }
@@ -688,7 +679,6 @@ impl VariablesService {
         self.compared = newest.map(|newest| Arc::clone(&newest.variables));
         self.close_value();
         self.wished = None;
-        self.statement_place = None;
         self.frame = Some(frame);
         self.is_paused = true;
         self.refusal = None;
@@ -898,16 +888,14 @@ impl VariablesService {
         missing.into_iter().map(|id| MemberOwner { id, watch: None }).collect()
     }
 
-    /// Looks in the background for the names in the statement that the frame is at, in the text of the open document (VARIABLES-064).
+    /// Looks in the background for the names in the statement that the frame is at, where that is in the text of the open document now (VARIABLES-064,
+    /// EXPREAD-027).
     fn find_names(&mut self, context: &mut Context<'_, Self>) {
         self.search = None;
         let was_unknown = matches!(self.names, StatementNames::Unknown);
-        let position = self.frame.as_ref().filter(|_| self.is_paused).and_then(|frame| Some((frame.path.clone()?, frame.statement)));
-        let position = position.filter(|(_, statement)| statement.line > 0);
-        if self.statement_place.is_none() {
-            self.statement_place = position.as_ref().and_then(|(path, statement)| self.place_in_text(path, *statement, context));
-        }
-        let searched = position.and_then(|(path, statement)| self.search_in(&path, statement, context));
+        let expressions = self.expressions().filter(|_| self.is_paused);
+        let place = expressions.and_then(|service| service.read(context).place_of_current_call(context).ok());
+        let searched = place.and_then(|place| Self::search_at(&place, context));
         self.names = if searched.is_some() { StatementNames::Searching } else { StatementNames::Unknown };
         self.search = searched;
         // Typing in another document comes here too, and changes nothing then.
@@ -916,21 +904,12 @@ impl VariablesService {
         }
     }
 
-    /// Returns where the statement at `statement` of the file at `path` is in its open text, with the version of the text.
-    fn place_in_text(&self, path: &Path, statement: SourcePosition, app: &App) -> Option<(ByteOffset, TextVersion)> {
-        let entry = self.documents.read(app).find(path).filter(|entry| !entry.is_loading(app))?;
-        let text = entry.text_surface(app).ok().flatten()?.text_snapshot(app)?;
-        Some((statement.offset_in(&text)?, text.version()))
-    }
-
-    /// Returns the task that looks for the names of the statement at `statement` of the file at `path`, or `None` when no open document has its text.
-    fn search_in(&self, path: &Path, statement: SourcePosition, context: &mut Context<'_, Self>) -> Option<Task<()>> {
-        let entry = self.documents.read(context).find(path).filter(|entry| !entry.is_loading(context))?;
-        let surface = entry.text_surface(context).ok().flatten()?;
+    /// Returns the task that looks for the names of the statement at `place`, or `None` when the language of its document does not know its statements.
+    fn search_at(place: &PausePlace, context: &mut Context<'_, Self>) -> Option<Task<()>> {
+        let surface = place.entry.text_surface(context).ok().flatten()?;
         let provider = surface.structure_provider(context).filter(|provider| provider.knows_pause_places())?;
-        let text = surface.text_snapshot(context)?;
+        let (text, offset) = (place.text.clone(), place.offset);
         let finding = context.background_executor().spawn(async move {
-            let offset = statement.offset_in(&text)?;
             let mut names = names_of_statements(&text, &provider.pause_places(&text)?, offset);
             names.insert(EXCEPTION.to_owned());
             Some(names)

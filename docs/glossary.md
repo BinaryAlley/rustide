@@ -348,7 +348,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   message of another feature; after the end the next message replaces it.
 - **Cancel limit**: how long a cancelled build gets to end by itself before it is ended by force.
 - **Startup item**: what Start and Start Without Debugging start, shown by the button of that name in the debug toolbar.
-  Until launch profiles exist it is always one project, the **startup project** (`StartupCandidate`).
+  It is one project, the **startup project** (`StartupCandidate`), or a launch profile. The **startup choice**
+  (`StartupChoice`) says which: the project of the current selection, a single project, or a profile.
+- **Launch profile**: a named list of projects of a solution that are started together, in order, each with the debugger or
+  without (`LaunchProfile`, `LaunchAction`). It is kept beside the solution, in a file that is **shared** with others or
+  in one that is the user's own (`LaunchProfiles`).
 - **Start target**: how the program of a project is started once it is built (`StartTarget`): the command, its arguments,
   the working directory, and whether it is a **console program**, which wants a console window. A library has none.
 - **Start**: one time that Rustide builds the solution and then starts the startup project, with a number that no other

@@ -4774,6 +4774,7 @@ dependencies = [
  "rustide-output-window",
  "rustide-platform",
  "rustide-process-diagnostics",
+ "rustide-project-properties",
  "rustide-quick-find",
  "rustide-solution-explorer",
  "rustide-syntax",
@@ -5294,6 +5295,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustide-project-properties"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-host-protocol",
+ "rustide-platform",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "rustide-quick-find"
 version = "0.0.0"
 dependencies = [
@@ -5503,6 +5519,7 @@ dependencies = [
  "rustide-testkit",
  "rustide-text",
  "rustide-workspace",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

@@ -143,8 +143,8 @@ fn debug_toolbar_when_solution_is_open_should_show_boxes_and_start_controls_in_o
     }
 }
 
-/// Covers BUILDCONFIG-020, BUILDCONFIG-060, STARTBAR-021 and DEBUGRUN-075: the state lists the solution's names in order, the default active pair, and the
-/// rows of Start's list, of which Start works and the other runs a command that is not implemented yet.
+/// Covers BUILDCONFIG-020, BUILDCONFIG-060, STARTBAR-021, DEBUGRUN-075 and REFS-040: the state lists the solution's names in order, the default active pair,
+/// and the rows of Start's list, both of which work.
 #[test]
 fn configurations_when_solution_is_open_should_list_names_active_pair_and_start_list_rows() {
     // Arrange
@@ -169,7 +169,7 @@ fn configurations_when_solution_is_open_should_list_names_active_pair_and_start_
     assert_eq!(commands, ["debug.start", "solution-explorer.configure-startup-projects"]);
     assert_eq!(rows.first().and_then(|row| row.get("label")), Some(&json!("Start")));
     let implemented: Vec<Option<&Value>> = rows.iter().filter(|row| row.get("kind") != Some(&json!("separator"))).map(|row| row.get("isImplemented")).collect();
-    assert_eq!(implemented, [Some(&json!(true)), Some(&json!(false))], "Start works, and the row below it is red until its command does: {rows:?}");
+    assert_eq!(implemented, [Some(&json!(true)); 2], "Start works, and so does the page of the row below it (REFS-040): {rows:?}");
 }
 
 /// Covers BUILDCONFIG-021, BUILDCONFIG-022, BUILDCONFIG-060 and BUILDCONFIG-062: choosing a pair changes the active boxes at once, writes it to the

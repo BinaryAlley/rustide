@@ -21,7 +21,7 @@ public enum Kind { Small, Large }
 public class Shelf
 {
     public int Width { get; set; } = 3;
-    public Shelf? Next { get; set; }
+    public Shelf? Next { get; set; } public System.Collections.Generic.List<int> Sizes { get; } = [1, 2];
     public int Grow() { return ++Width; }
 }
 
@@ -187,4 +187,34 @@ fn evaluate_when_a_real_csharp_program_is_paused_should_give_the_values_of_cshar
     }
     let not_convertible = paused.evaluate("low", Some("\"a\"")).expect("it ends");
     assert!(matches!(not_convertible.end, ExpressionEnd::Wrong { is_in_value: true, .. }), "{not_convertible:?}");
+}
+
+/// Covers EXPREAD-022: an expression that is itself an assignment shows the new value, also where the debugger sets it by a call, which has no result.
+#[test]
+fn evaluate_when_the_expression_sets_a_property_should_tell_the_new_value() {
+    // Arrange
+    let paused = PausedCSharp::new().expect("the program is paused");
+
+    for (expression, expected) in [("low = 7", "7"), ("shelf.Width = 5", "5"), ("shelf.Width += 2", "7"), ("shelf.Width++", "8")] {
+        // Act
+        let ended = paused.evaluate(expression, None).expect("it ends");
+
+        // Assert
+        assert_eq!(value_of(&ended), Some(expected), "{expression}: {ended:?}");
+    }
+}
+
+/// Covers EXPREAD-022: an assignment to an element of a list, which is a call without a result too, shows the new value.
+#[test]
+fn evaluate_when_the_expression_sets_an_element_of_a_list_should_tell_the_new_value() {
+    // Arrange
+    let paused = PausedCSharp::new().expect("the program is paused");
+
+    for (expression, expected) in [("shelf.Sizes[1] = 9", "9"), ("shelf.Sizes[1] += 2", "11"), ("(shelf.Sizes[0] = 4)", "4"), ("shelf.Sizes[0]", "4")] {
+        // Act
+        let ended = paused.evaluate(expression, None).expect("it ends");
+
+        // Assert
+        assert_eq!(value_of(&ended), Some(expected), "{expression}: {ended:?}");
+    }
 }

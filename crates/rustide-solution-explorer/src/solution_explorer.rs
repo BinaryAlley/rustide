@@ -14,13 +14,15 @@ use gpui::{
     Pixels, Point, Render, Styled as _, Subscription, Task, Window, div, px,
 };
 use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
+use rustide_platform::is_same_path;
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MenuGroup, MenuPopup, MenuPopupEvent,
     NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast, QuestionService, REOPEN_DOCUMENTS,
-    RegistrationError, RenamedFiles, SelectedItems, SelectedKind, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders, SolutionService,
-    StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode,
-    TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_column_commands, register_exit_work,
-    register_menu_group, register_options_page, register_tool_window, show_in_preview, tool_window, tool_window_toolbar, toolbar_state,
+    RegistrationError, RenamedFiles, SelectedItems, SelectedKind, SelectedProject, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders,
+    SolutionService, StartupMark, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
+    ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line,
+    register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window, show_in_preview, tool_window,
+    tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -31,11 +33,11 @@ use crate::{
     explorer_commands::{
         ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
         CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES, COMPARE_WITH,
-        CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE,
-        FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS,
-        SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME,
-        SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, explorer_commands,
-        restore_packages_placeholder,
+        CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE,
+        EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES,
+        REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM,
+        SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE,
+        build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands, properties_placeholder, restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::ExplorerTree,
@@ -47,6 +49,7 @@ use crate::{
     reference_column::{COLUMNS_SETTING, arranged_columns},
     reference_form::ReferenceForm,
     reference_rows::ReferenceRows,
+    row_marks::RowMarks,
     search_history::SearchHistoryDirection,
     selection_saving::SelectionSaving,
     shown_tree::ShownTree,
@@ -184,14 +187,38 @@ impl SolutionExplorer {
             register_command(command, &explorer, app)?;
         }
         Self::register_references(&explorer, app)?;
-        CommandDispatcher::register_placeholder(app, build_solution_placeholder())?;
-        CommandDispatcher::register_placeholder(app, restore_packages_placeholder())?;
+        Self::register_placeholders(app)?;
         Self::limit_commands(&explorer, app);
         Self::register_tree_state(&explorer, app);
         Self::register_file_states(&explorer, app);
         Self::register_exit(&explorer, app);
         Self::follow_renames(&explorer, app);
+        Self::follow_startup_mark(&explorer, app);
         Ok(explorer)
+    }
+
+    /// Registers what stands for the commands of other features in the menus until those bring them (BUILD-005, RESTORE-022, REFS-040, PROJPROP-001).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+    fn register_placeholders(app: &mut App) -> Result<(), CommandError> {
+        for placeholder in [build_solution_placeholder(), restore_packages_placeholder(), configure_startup_projects_placeholder(), properties_placeholder()] {
+            CommandDispatcher::register_placeholder(app, placeholder)?;
+        }
+        Ok(())
+    }
+
+    /// Draws the rows anew when something else is started, which is bold (REFS-030, REFS-045).
+    fn follow_startup_mark(explorer: &Entity<Self>, app: &mut App) {
+        explorer.update(app, |_, context| {
+            context
+                .observe_global::<StartupMark>(|this, observer_context| {
+                    this.refresh_rows(observer_context);
+                    observer_context.notify();
+                })
+                .detach();
+        });
     }
 
     /// Tells the explorer about files that are renamed anywhere in Rustide, so that a selected one stays selected (RENAME-037).
@@ -232,7 +259,7 @@ impl SolutionExplorer {
         if let Err(error) = QuestionService::register(app, SAVE_PROJECT_FILE) {
             tracing::warn!(%error, "nobody can be asked about unsaved edits of a project file");
         }
-        let items = vec![MenuItem::Command(ADD_PROJECT_REFERENCE), MenuItem::Command(SET_AS_STARTUP_PROJECT)];
+        let items = vec![MenuItem::Command(ADD_PROJECT_REFERENCE), MenuItem::Command(SET_AS_STARTUP_PROJECT), MenuItem::Command(CONFIGURE_STARTUP_PROJECTS)];
         let group = MenuGroup { id: "solution-explorer.references", menu: &["Project"], place: GroupPlace::new(100), items };
         if let Err(error) = register_menu_group(app, group) {
             tracing::warn!(%error, "the menu Project has no rows for references");
@@ -574,13 +601,18 @@ impl SolutionExplorer {
         }
     }
 
-    /// Returns the rows at `range` of the tree shown, with their status glyphs (GITLINK-022).
+    /// Returns the marks of the row of `node`: its status glyph, and whether it is bold because Start starts it (REFS-030, REFS-045).
+    fn row_marks(&self, node: &SolutionNode, app: &App) -> RowMarks {
+        RowMarks { status: self.node_status(node, app), is_bold: is_started(node, StartupMark::now(app)) }
+    }
+
+    /// Returns the rows at `range` of the tree shown, with their marks (GITLINK-022, REFS-030).
     fn tree_rows(&self, range: Range<usize>, app: &App) -> Vec<TreeRow> {
         let Some(shown) = self.shown_tree() else { return Vec::new() };
-        if self.providers.read(app).all().is_empty() {
+        if self.providers.read(app).all().is_empty() && *StartupMark::now(app) == StartupMark::Nothing {
             return shown.tree_rows(range);
         }
-        shown.tree_rows_with_status(range, |_, node| self.node_status(node, app))
+        shown.tree_rows_with_marks(range, |_, node| self.row_marks(node, app))
     }
 
     /// Returns the context menu of `node`, with the "Git" submenu filled by what the providers give it (GITLINK-025).
@@ -699,6 +731,8 @@ impl SolutionExplorer {
         let node_id = self.find_node(key)?;
         self.new_selection = None;
         self.shown_tree_mut()?.select(node_id);
+        // Features act on the project whose row is selected (PROJPROP-001).
+        SelectedProject::select(context, self.path_to_open(None, OpenedNode::Project).ok());
         self.follow_selection(context);
         self.refresh_rows(context);
         if let Some(row) = self.shown_tree().and_then(ExplorerTree::selected_row) {
@@ -731,7 +765,7 @@ impl SolutionExplorer {
     fn state(&self, part: StatePart, app: &App) -> Value {
         let tree = self.shown_tree();
         let selected = tree.and_then(|shown| shown.selected().and_then(|node_id| shown.node(node_id).map(|node| (node, shown.is_expanded(node_id)))));
-        let rows = tree.map_or_default(|shown| shown.rows_state(part, &|_, node| self.node_status(node, app)));
+        let rows = tree.map_or_default(|shown| shown.rows_state(part, &|_, node| self.row_marks(node, app)));
         json!({
             "toolbar": toolbar_state(&self.toolbar_items(app), app),
             "search": self.search_state(app),
@@ -1350,5 +1384,16 @@ impl Render for SolutionExplorer {
             .child(self.render_search_box(window, context))
             .child(div().relative().flex_1().min_h_0().mt(px(2.0)).child(tree).children(progress_line))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
+    }
+}
+
+/// Returns whether `node` is what `mark` says is started: the solution, or the project with that file, whether it is loaded or not.
+fn is_started(node: &SolutionNode, mark: &StartupMark) -> bool {
+    match mark {
+        StartupMark::Nothing => false,
+        StartupMark::Solution => node.kind() == NodeKind::Solution,
+        StartupMark::Project(project) => {
+            matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject) && node.path().is_some_and(|path| is_same_path(path, project))
+        }
     }
 }

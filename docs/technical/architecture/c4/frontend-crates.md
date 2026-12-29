@@ -21,6 +21,7 @@ flowchart TB
         memory_profiler_window["rustide-memory-profiler-window<br/><i>Memory Profiler document</i>"]
         new_project["rustide-new-project<br/><i>getting projects into the solution</i>"]
         output_window["rustide-output-window<br/><i>Output tool window</i>"]
+        project_properties["rustide-project-properties<br/><i>page with the properties of a project</i>"]
         csharp["rustide-csharp<br/><i>C# language: grammar, coloring, language service</i>"]
     end
     subgraph layer_four["L4"]
@@ -108,6 +109,13 @@ flowchart TB
     new_project --> commands
     new_project --> platform
     new_project --> text
+    rustide --> project_properties
+    project_properties --> user_interface
+    project_properties --> workspace
+    project_properties --> commands
+    project_properties --> theme
+    project_properties --> host_protocol
+    project_properties --> platform
     rustide --> output_window
     output_window --> user_interface
     output_window --> workspace

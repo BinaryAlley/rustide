@@ -225,6 +225,7 @@ mod output_service;
 mod output_viewport;
 mod package_restore;
 mod path_dialog;
+mod pause_places;
 mod paused_call;
 mod pin;
 mod place_starter;
@@ -282,6 +283,7 @@ mod scroll_place;
 mod scroll_thumb;
 mod second_view;
 mod selected_kind;
+mod selected_project;
 mod setting;
 mod settings_registry;
 mod settings_store;
@@ -303,6 +305,7 @@ mod solution_service;
 mod solution_state;
 mod splitter_drag;
 mod splitter_share;
+mod startup_mark;
 mod state_item;
 mod state_part;
 mod state_registry;
@@ -501,7 +504,9 @@ pub use edit_menu::outlining_menu_items;
 pub use edit_target::EditTarget;
 pub use editor_font::{character_width, editor_font};
 pub use environment_general_page::register_environment_general_page;
-pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, FileChangesError, FileRenameError, LeftFile, QuestionError, RegistrationError};
+pub use error::{
+    DebugServiceError, DialogError, DockingError, DocumentError, FileChangesError, FileRenameError, LeftFile, PausePlaceError, QuestionError, RegistrationError,
+};
 pub use error_grouping::{ErrorGroup, ErrorGrouping};
 pub use error_list_column::{ERROR_COLUMNS_SETTING, ErrorColumn};
 pub use error_list_commands::{
@@ -608,6 +613,7 @@ pub use package_restore::{RESTORE_PACKAGES, RestoreReminder, restore_packages, r
 pub use path_dialog::PathDialog;
 #[cfg(any(test, feature = "fixtures"))]
 pub use path_dialog::fail_path_dialogs;
+pub use pause_places::PausePlace;
 pub use paused_call::PausedCall;
 pub use place_starter::{PlaceStart, PlaceStartCheck, PlaceStartEnablement, PlaceStarter, register_place_starter};
 pub use pointed_values::{
@@ -652,6 +658,7 @@ pub use scroll_place::ScrollPlace;
 pub use scroll_thumb::ScrollThumb;
 pub use second_view::SecondView;
 pub use selected_kind::{SelectedKind, SelectedKindReader};
+pub use selected_project::SelectedProject;
 pub use setting::Setting;
 pub use settings_registry::{SettingsRegistry, configuration_folder};
 pub use shared_search::SharedSearch;
@@ -670,6 +677,7 @@ pub use solution_explorer_provider::{
 pub use solution_service::{SolutionEvent, SolutionService};
 pub use solution_state::SolutionState;
 pub use splitter_share::{share_argument, share_number};
+pub use startup_mark::StartupMark;
 pub use state_part::StatePart;
 pub use state_registry::{LongStateReader, StatePreparation, StateReader, StateRegistry};
 pub use statement_button::{StatementButton, StatementButtonPresence, StatementButtonPress, register_statement_button};

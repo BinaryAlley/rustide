@@ -84,6 +84,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case EvaluateProjectsRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerRequestAsync(request, cancellationToken));
                 break;
+            case ProjectPropertiesRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerProjectPropertiesAsync(request, cancellationToken));
+                break;
             case OpenWorkspaceRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerOpenWorkspaceAsync(request, cancellationToken));
                 break;
@@ -540,6 +543,43 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
                 _diagnostics.WriteLine($"Ignored the cancellation of request {requestId}: no such request is running.");
             }
         }
+    }
+
+    private async Task AnswerProjectPropertiesAsync(ProjectPropertiesRequest request, CancellationToken cancellationToken)
+    {
+        ProjectPropertiesOutcome outcome;
+        try
+        {
+            outcome = await ReadProjectPropertiesAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            outcome = new ProjectPropertiesOutcome.Cancelled();
+        }
+        catch (Exception exception)
+        {
+            outcome = new ProjectPropertiesOutcome.Failed(exception.Message);
+        }
+        output.Write(new ProjectPropertiesResponse(request.RequestId, outcome));
+    }
+
+    private async Task<ProjectPropertiesOutcome> ReadProjectPropertiesAsync(ProjectPropertiesRequest request, CancellationToken cancellationToken)
+    {
+        // A path that is not absolute would mean something in the folder in which the host happens to run (BUILDCONFIG-025).
+        if (!Path.IsPathFullyQualified(request.SolutionPath) || !Path.IsPathFullyQualified(request.ProjectPath))
+        {
+            return new ProjectPropertiesOutcome.Failed("The project was not read, because the path of the solution or of the project is not absolute.");
+        }
+        string folder = Path.GetDirectoryName(request.SolutionPath) ?? request.SolutionPath;
+        if (!await MSBuildRegistration.TryRegisterAsync(folder, _diagnostics, cancellationToken).ConfigureAwait(false))
+        {
+            return new ProjectPropertiesOutcome.Failed(RequestedSdk.DescribeMissingForLoading(folder));
+        }
+        // The thread that reads the frontend's messages does not wait for MSBuild.
+        await Task.Yield();
+        IReadOnlyList<EvaluatedConfiguration> configurations = ProjectPropertyReader.Read(request.ProjectPath, request.Pairs, request.Names, cancellationToken);
+        IReadOnlyList<string> startupObjects = await _workspace.FindStartupObjectsAsync(request.ProjectPath, cancellationToken).ConfigureAwait(false);
+        return new ProjectPropertiesOutcome.Evaluated(configurations, startupObjects);
     }
 
     private async Task<EvaluationCompletion> EvaluateAsync(EvaluateProjectsRequest request, CancellationToken cancellationToken)

@@ -12,9 +12,9 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{
-    CancelRequestNotification, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest,
-    MessageFromHost, MessageToHost, OpenWorkspaceRequest, ReferencesTakenNotification, RequestId, SourceFilesAddedNotification, SourceFilesChangedNotification,
-    WorkspaceClosedNotification,
+    CancelRequestNotification, ConfigurationPair, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
+    EvaluateProjectsRequest, MessageFromHost, MessageToHost, OpenWorkspaceRequest, ProjectPropertiesRequest, ReferencesTakenNotification, RequestId,
+    SourceFilesAddedNotification, SourceFilesChangedNotification, WorkspaceClosedNotification,
 };
 use rustide_platform::ProcessTree;
 use rustide_text::TextSnapshot;
@@ -278,6 +278,24 @@ impl LanguageHostClient {
         PendingEvaluation::new(self.send_request(PendingResponse::new, request))
     }
 
+    /// Asks the host what the properties `names` of the project at `project` come to in each of `pairs`, which are its own configurations, as `clearance`
+    /// allows (PROJPROP-021). The file on the disk counts. The answer is a [`rustide_host_protocol::ProjectPropertiesResponse`].
+    pub fn project_properties(
+        &self,
+        solution_path: &Path,
+        project: &Path,
+        (pairs, names): (Vec<ConfigurationPair>, Vec<String>),
+        clearance: EvaluationClearance,
+    ) -> PendingResponse {
+        let solution_path = solution_path.to_string_lossy().into_owned();
+        let project_path = project.to_string_lossy().into_owned();
+        let request = |request_id| {
+            let request = ProjectPropertiesRequest { request_id, solution_path, project_path, pairs, names };
+            Outgoing::Evaluation(clearance, MessageToHost::ProjectPropertiesRequest(request))
+        };
+        self.send_request(PendingResponse::new, request)
+    }
+
     /// Sends the request `make` builds with a new identifier, and returns its pending response. A request to evaluate projects is answered by the first project
     /// that the host reports, or by the response when it reports none. A request that has projects evaluated fails here: it needs a clearance, so
     /// [`Self::open_workspace`] and [`Self::evaluate_project`] are the ways for it.
@@ -515,6 +533,7 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
 const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
     match message {
         MessageFromHost::EvaluateProjectsResponse(response) => Some(response.request_id),
+        MessageFromHost::ProjectPropertiesResponse(response) => Some(response.request_id),
         MessageFromHost::OpenWorkspaceResponse(response) => Some(response.request_id),
         MessageFromHost::ClassifyResponse(response) => Some(response.request_id),
         MessageFromHost::CompletionResponse(response) => Some(response.request_id),
@@ -603,6 +622,7 @@ fn tell_listeners(state: &Mutex<ClientState>, event: LanguageHostEvent) {
 const fn has_projects_evaluated(message: &MessageToHost) -> bool {
     match message {
         MessageToHost::EvaluateProjectsRequest(_)
+        | MessageToHost::ProjectPropertiesRequest(_)
         | MessageToHost::OpenWorkspaceRequest(_)
         | MessageToHost::BuildSolutionRequest(_)
         | MessageToHost::DiscoverTestsRequest(_)
@@ -643,6 +663,7 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
 fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl FnOnce() -> WorkspaceError) {
     let request_id = match message {
         MessageToHost::EvaluateProjectsRequest(request) => request.request_id,
+        MessageToHost::ProjectPropertiesRequest(request) => request.request_id,
         MessageToHost::OpenWorkspaceRequest(request) => request.request_id,
         MessageToHost::ClassifyRequest(request) => request.request_id,
         MessageToHost::CompletionRequest(request) => request.request_id,

@@ -643,6 +643,94 @@ pub enum BreakpointsFileError {
     },
 }
 
+/// Why the launch profiles of a solution could not be read or changed (REFS-061 to REFS-063). The messages name files by their names alone.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LaunchProfilesError {
+    /// A file could not be read.
+    #[error("{file} cannot be read: {reason}")]
+    Unreadable {
+        /// The name of the file.
+        file: String,
+        /// What the operating system reported, or what is there instead.
+        reason: String,
+    },
+    /// A file is larger than any that Rustide reads.
+    #[error("{file} is too large")]
+    TooLarge {
+        /// The name of the file.
+        file: String,
+    },
+    /// A file is something else than a list of profiles.
+    #[error("{file} is not a list of launch profiles: {reason}")]
+    NotProfiles {
+        /// The name of the file.
+        file: String,
+        /// What is wrong with its text.
+        reason: String,
+    },
+    /// A file could not be written, or may not be.
+    #[error("{file} was not written: {}", source.reason())]
+    Unwritable {
+        /// The name of the file.
+        file: String,
+        /// Why.
+        source: TextFileError,
+    },
+    /// Other programs wrote a file again and again.
+    #[error("{file} was changed again and again meanwhile")]
+    KeepsChanging {
+        /// The name of the file.
+        file: String,
+    },
+    /// The name cannot be that of a profile.
+    #[error("a name has 1 to 200 characters, without control characters and without spaces around it")]
+    BadName,
+    /// Another profile has the name, or one that differs from it only in letter case.
+    #[error("there is a launch profile \"{name}\" already")]
+    NameTaken {
+        /// The name.
+        name: String,
+    },
+    /// There is no such profile.
+    #[error("there is no launch profile \"{name}\"")]
+    NoProfile {
+        /// The name.
+        name: String,
+    },
+    /// The profile does not start the project.
+    #[error("the launch profile has no action for the project")]
+    NoProject,
+    /// The profile starts fewer projects.
+    #[error("the launch profile starts {count} projects, so the position is not there")]
+    NoPosition {
+        /// How many projects it starts.
+        count: usize,
+    },
+    /// The path of the project cannot be written.
+    #[error("the path of the project cannot be written as text")]
+    PathNotText,
+    /// Another program has written something as the projects of the profile that is no list.
+    #[error("the projects of the launch profile are written in a way that Rustide does not know")]
+    NotUnderstood,
+    /// The profile was changed while it was moved to the other file.
+    #[error("the launch profile was changed meanwhile")]
+    ChangedMeanwhile,
+    /// The profile was added to the other file, but is still in the first one too.
+    #[error("the launch profile is in both files now, because it could not be taken out of the first: {reason}")]
+    LeftInBoth {
+        /// Why it could not be taken out.
+        reason: String,
+    },
+    /// One of two files was written and could not be put back when the other one could not be written.
+    #[error("only a part of the changes was made, and {file} could not be put back: {reason}")]
+    HalfWritten {
+        /// The name of the file that holds its part of the changes.
+        file: String,
+        /// Why the other one was not written.
+        reason: String,
+    },
+}
+
 /// Why breakpoints could not be exported or imported. No message repeats what is in the file.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SharedBreakpointsFileError {
@@ -827,6 +915,25 @@ impl FileOperationError {
             Self::Failed { path, reason: FailureReason::of(error), system_message: error.to_string() }
         }
     }
+}
+
+/// Why the properties in a project file could not be read or changed (PROJPROP-036). The texts are the ones the user sees.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProjectPropertiesError {
+    /// The text is not that of a project file.
+    #[error("{} cannot be read as a project file: {reason}.", name_of(path))]
+    NotAProject {
+        /// The project file.
+        path: PathBuf,
+        /// What is wrong with its text.
+        reason: String,
+    },
+    /// The file does something else at a build event than running commands.
+    #[error("{} does more at this event than running commands, so it has to be changed there by hand.", name_of(path))]
+    OtherEvent {
+        /// The project file.
+        path: PathBuf,
+    },
 }
 
 /// Why the references in a project file could not be read or changed (REFS-012, REFS-021). The texts are the ones the user sees.

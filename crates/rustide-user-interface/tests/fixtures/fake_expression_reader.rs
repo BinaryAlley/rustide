@@ -32,6 +32,8 @@ struct Behavior {
     setting_answers: HashMap<String, Answer>,
     /// The expressions that do not look as if they could be set.
     unsettable: HashSet<String>,
+    /// What the expressions set that look like assignments.
+    targets: HashMap<String, String>,
     /// What the syntax of an expression shows; [`PlainSyntax::Other`] for every other one.
     syntaxes: HashMap<String, PlainSyntax>,
     /// The version of the text of every file.
@@ -58,9 +60,21 @@ impl FakeExpressionReader {
         self.behavior.lock().unsettable.insert(expression.to_owned());
     }
 
+    /// Lets every question wait again until [`Self::answer_waiting`], whatever was to be answered at once.
+    pub fn forget_answers(&self) {
+        let mut behavior = self.behavior.lock();
+        behavior.answers.clear();
+        behavior.setting_answers.clear();
+    }
+
     /// Makes the syntax of `expression` show `syntax`.
     pub fn set_syntax(&self, expression: &str, syntax: PlainSyntax) {
         self.behavior.lock().syntaxes.insert(expression.to_owned(), syntax);
+    }
+
+    /// Makes `expression` look like an assignment to `target`, which no other one does.
+    pub fn set_target(&self, expression: &str, target: &str) {
+        self.behavior.lock().targets.insert(expression.to_owned(), target.to_owned());
     }
 
     /// Makes `version` the version of the text of every file.
@@ -110,5 +124,9 @@ impl ExpressionReader for FakeExpressionReader {
 
     fn looks_settable(&self, expression: &str) -> bool {
         !self.behavior.lock().unsettable.contains(expression)
+    }
+
+    fn assigned_target(&self, expression: &str) -> Option<String> {
+        self.behavior.lock().targets.get(expression).cloned()
     }
 }

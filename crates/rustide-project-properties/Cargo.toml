@@ -1,0 +1,32 @@
+[package]
+name = "rustide-project-properties"
+description = "The page with the properties of a project: what its project file sets, what MSBuild makes of it, and the changes of it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+gpui.workspace = true
+rustide-commands.workspace = true
+rustide-host-protocol.workspace = true
+rustide-platform.workspace = true
+rustide-theme.workspace = true
+rustide-user-interface.workspace = true
+rustide-workspace.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+rustide-user-interface = { workspace = true, features = ["fixtures"] }
+rustide-workspace = { workspace = true, features = ["fixtures"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

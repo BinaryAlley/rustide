@@ -34,6 +34,7 @@ impl Future for PendingEvaluation {
                 },
             }),
             other @ (MessageFromHost::HostReadyNotification(_)
+            | MessageFromHost::ProjectPropertiesResponse(_)
             | MessageFromHost::OpenWorkspaceResponse(_)
             | MessageFromHost::LanguageKnowledgeChangedNotification(_)
             | MessageFromHost::ClassifyResponse(_)

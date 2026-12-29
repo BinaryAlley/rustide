@@ -12,9 +12,10 @@ use parking_lot::Mutex;
 use rustide_host_protocol::{
     CancelRequestNotification, ClassifyOutcome, ClassifyRequest, ClassifyResponse, CompletionCommitOutcome, CompletionCommitRequest, CompletionCommitResponse,
     CompletionDescriptionOutcome, CompletionDescriptionRequest, CompletionDescriptionResponse, CompletionOutcome, CompletionRequest, CompletionResponse,
-    CompletionTrigger, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsResponse,
-    EvaluationCompletion, LanguageKnowledgeChangedNotification, MessageFromHost, MessageToHost, OpenWorkspaceRequest, OpenWorkspaceResponse, PROTOCOL_VERSION,
-    ProjectEvaluatedNotification, ProjectEvaluationOutcome, RequestId, SourceFilesAddedNotification, Utf16Offset, WorkspaceClosedNotification,
+    CompletionTrigger, ConfigurationPair, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
+    EvaluateProjectsResponse, EvaluationCompletion, LanguageKnowledgeChangedNotification, MessageFromHost, MessageToHost, OpenWorkspaceRequest,
+    OpenWorkspaceResponse, PROTOCOL_VERSION, ProjectEvaluatedNotification, ProjectEvaluationOutcome, ProjectPropertiesOutcome, ProjectPropertiesResponse,
+    RequestId, SourceFilesAddedNotification, Utf16Offset, WorkspaceClosedNotification,
 };
 use rustide_text::{TextSnapshot, TextVersion};
 
@@ -1534,4 +1535,30 @@ fn request_when_an_agent_wrote_a_build_file_before_the_host_stopped_should_start
     assert!(!has_loaded, "{:?}", second_host.received());
     let has_told = iter::from_fn(|| fake_host.wait_for(events.recv()).and_then(Result::ok)).take(2).any(|event| event == LanguageHostEvent::WorkspaceWaits);
     assert!(has_told, "the listeners learn why the language services are missing");
+}
+
+/// Covers PROJPROP-021: the request names the project, the configurations and the properties, and its answer ends it.
+#[test]
+fn project_properties_when_the_host_answers_should_return_the_answer() {
+    // Arrange
+    let fake = FakeLanguageHost::default();
+    let client = fake.client();
+    let mut host = fake.start_with_workspace(&client).expect("the host starts");
+    let project = env::temp_dir().join("River.Gate.csproj");
+    let pair = ConfigurationPair { configuration: "Debug".to_owned(), platform: "AnyCPU".to_owned() };
+
+    // Act
+    let pending = client.project_properties(&project, &project, (vec![pair.clone()], vec!["Nullable".to_owned()]), persons_clearance());
+    let request = host.receive_until(|message| matches!(message, MessageToHost::ProjectPropertiesRequest(_)));
+    let Some(MessageToHost::ProjectPropertiesRequest(request)) = request else { panic!("no request came") };
+    let answer = MessageFromHost::ProjectPropertiesResponse(ProjectPropertiesResponse {
+        request_id: request.request_id,
+        outcome: ProjectPropertiesOutcome::Failed { message: "no SDK".to_owned() },
+    });
+    host.send(&answer).expect("the client reads");
+    let received = fake.wait_for(pending).expect("the answer comes in time");
+
+    // Assert
+    assert_eq!((request.project_path, request.pairs, request.names), (project.to_string_lossy().into_owned(), vec![pair], vec!["Nullable".to_owned()]));
+    assert_eq!(received.expect("the request was answered"), answer);
 }

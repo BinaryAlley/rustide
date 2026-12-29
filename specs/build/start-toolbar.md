@@ -67,14 +67,15 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
 ### Startup item
 
 - **STARTBAR-010** (stage R1) — The button shows what Start starts: a project, or a **launch profile**, which starts
-  several projects together (public documentation). Launch profiles cannot be made yet (out of scope), so until then
-  the item is always one project, the **startup project** (decision).
+  several projects together (public documentation). Which of the two it is, is the **startup choice** (REFS-041,
+  REFS-058): the item is one project, the **startup project**, or the chosen launch profile.
 - **STARTBAR-011** (stage R1) — **Its list** (capture) is a menu (CTXMENU-001 to CTXMENU-008): first the launch profiles,
   the chosen one with a check mark in the icon column, then a separator, then the projects that can be started, in
   alphabetical order. Libraries are not in it; programs, web projects and test projects are (capture; that the kind of
   project decides is inferred). The published screenshot shows a project's folder in parentheses after its name when the
   name alone is not clear (public documentation; the reason is inferred). Without profiles the list starts with the
-  projects, and the check mark is at the chosen one (inferred).
+  projects, and the check mark is at the chosen one (inferred). While a profile is chosen, no project has the check mark
+  (decision). A profile that cannot be told from another one (REFS-063) is not in the list (decision).
 - **STARTBAR-012** (stage R1) — **Long lists**: the captured list has 42 rows and is 935 px tall. When it does not fit
   the screen, it scrolls as a long menu does (NAVHIST-035), and only its visible rows are drawn (decision).
 - **STARTBAR-013** (stage R1) — Clicking the main part of the button opens the list too, since choosing is all it does
@@ -181,7 +182,8 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
 - **STARTBAR-041** (stage 2) — **Permissions for agents**: Start, Start Without Debugging, Hot Reload, refreshing linked
   browsers and opening their dashboard need Run Programs. Opening the lists, choosing the startup item or the browser
   and switching the options are harmless, since they start nothing (ADR 0006, BUILDBASE-055). The permission is named
-  from the moment the command is registered, before it is implemented.
+  from the moment the command is registered, before it is implemented. Choosing a launch profile and everything that
+  changes one need Run Programs (REFS-065); choosing a single project stays harmless.
 - **STARTBAR-042** (stage 2) — **What the toolbar state and commands say** (NOTDONE-006): the toolbar state lists each
   control's `label` (the command's label), its `command`, `tooltip`, `isEnabled` and `isImplemented`; the Start and
   linked browsers buttons also give their `dropDown` command, `isOpen` and `rows`. `debug.start-list`,
@@ -199,7 +201,9 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
   (AGENTS.md rule 30). The state is read whole, since it never has more than 20 starts; without a solution, and before
   anything was started, it is `isStarting: false` with no starts. For a console program that runs under the console
   host, the process and the exit code are the console host's, which ends when its window is closed
-  (STARTBAR-023).
+  (STARTBAR-023). A launch profile has one start for each project that it starts, all with the same `buildNumber` and with
+  the `profile`, its name; the field is missing for a start of the startup project alone. Such a start is `starting` also
+  while it waits for the one before it (REFS-064). Those that still wait are never left out of the list.
 - **STARTBAR-044** (stage R1) — **The startup item for agents** (decision). `debug.select-startup-item` with a `project`,
   the path of a project file of the solution, chooses that project; without one it opens the list, or closes it when
   it is open, as a click on the button does. `debug.close-startup-item-list` closes the list without a choice. A
@@ -209,7 +213,10 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
   `itemCount`, `firstItem` and `items`: the projects that can be started in the order of the list, those from
   `firstItem` on, each with its `project`, `name`, `label` (the name, with the folder in parentheses where STARTBAR-011
   says so) and `isChosen`. The button's `text` in the toolbar's state is what the button shows: the name of the startup
-  project, "No Startup Item" when no project can be started, and nothing without a solution (edge cases).
+  project, "No Startup Item" when no project can be started, and nothing without a solution (edge cases). While a launch
+  profile is chosen, the text is its name and `startupProject` is null; the profiles themselves, and which one is chosen,
+  are in the state `debug.launch-profiles` (REFS-060). The list opens too when no project can be started but there is a
+  profile. Choosing a project this way makes the startup choice "Single startup project" (REFS-058).
 
 ## Icons
 
@@ -264,7 +271,8 @@ Each list's left border is 1 px right of its button's left edge, and its top bor
   [../debugger/running-and-stepping.md](../debugger/running-and-stepping.md).
 - The launch settings of a project (environment variables, arguments and addresses for a start) and opening a browser
   for a web project: no spec yet (open question 7).
-- The dialog behind Configure Startup Projects... and creating launch profiles.
+- The dialog behind Configure Startup Projects..., which is specified in
+  [../solution-explorer/references.md](../solution-explorer/references.md), as launch profiles are.
 - The two buttons after the separator, which are not about starting: a folder with a magnifier, and a window with a
   house. They belong to finding and to web projects.
 

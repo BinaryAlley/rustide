@@ -338,6 +338,7 @@ impl TestHostRun {
             | MessageFromHost::HostReadyNotification(_)
             | MessageFromHost::ProjectEvaluatedNotification(_)
             | MessageFromHost::EvaluateProjectsResponse(_)
+            | MessageFromHost::ProjectPropertiesResponse(_)
             | MessageFromHost::OpenWorkspaceResponse(_)
             | MessageFromHost::LanguageKnowledgeChangedNotification(_)
             | MessageFromHost::ClassifyResponse(_)

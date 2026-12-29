@@ -1,7 +1,7 @@
 //! Integration tests for the watches that a solution keeps (VARIABLES-090, VARIABLES-119, VARIABLES-129, SOLSTATE-011).
 
-use rustide_commands::CommandOutcome;
-use rustide_user_interface::SolutionState;
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_user_interface::{CommandDispatcher, SolutionState, StatusMessage};
 use rustide_workspace::{RememberedWatches, fixtures::SolutionOnDisk};
 use serde_json::json;
 
@@ -120,4 +120,32 @@ fn pause_when_the_watches_were_stored_should_evaluate_only_those_without_effects
     // Assert
     assert_eq!(text_in(&watched.row("total"), "value"), "4");
     assert!(watched.value_of("basket.Take()").0.contains("can change the program"));
+}
+
+/// Covers VARIABLES-139: when the stored watches do not all fit beside what was added meanwhile, the status bar says how many were left out, and what the user
+/// has just added stays.
+#[test]
+fn open_when_the_stored_watches_do_not_fit_any_more_should_say_how_many_are_left_out() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let many = (0..1_000).map(|number| number.to_string()).collect();
+    RememberedWatches { windows: [many, Vec::new(), Vec::new(), Vec::new()] }.write(&files.state_folder()).expect("it can be written");
+    let watched = remembering(&files).expect("the shell can be set up");
+    watched.shell.begin_opening(&files);
+    while !watched.shell.context.update(|app| SolutionState::folder(app).is_some()) {
+        assert!(watched.shell.context.executor().tick(), "the solution opens");
+    }
+
+    // Act
+    for expression in ["first", "second"] {
+        let arguments = CommandArguments::default().with("expression", expression).with("window", "watch-1");
+        watched.shell.context.update(|app| CommandDispatcher::run(CommandId::new("watch.add"), &arguments, app));
+    }
+    watched.shell.context.run_until_parked();
+
+    // Assert
+    let kept = &remembered(&files)[0];
+    let told = watched.shell.context.read(StatusMessage::text).to_string();
+    assert_eq!((kept.len(), kept.iter().rev().take(2).map(String::as_str).collect::<Vec<_>>()), (1_000, vec!["second", "first"]));
+    assert!(told.contains("2 watches"), "{told}");
 }
