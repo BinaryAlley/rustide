@@ -98,6 +98,9 @@ const TREE_CONTEXT: &str = "SolutionExplorer && !TextField";
 pub(crate) const BUILD_SOLUTION: CommandId = CommandId::new("build.build-solution");
 /// A project's context menu: Set as Startup Project, which chooses the project as the startup item does (STARTBAR-013).
 pub(crate) const SET_AS_STARTUP_PROJECT: CommandId = CommandId::new("solution-explorer.set-as-startup-project");
+/// A project's context menu and that of its dependencies: Manage NuGet Packages... (NUGET-001). It runs [`rustide_user_interface::MANAGE_PACKAGES`] with the
+/// project of its node.
+pub(crate) const MANAGE_PROJECT_PACKAGES: CommandId = CommandId::new("solution-explorer.manage-packages");
 /// A file's context menu: Compare With..., which asks for the other file (COMPARE-066).
 pub(crate) const COMPARE_WITH: CommandId = CommandId::new("solution-explorer.compare-with");
 /// Compares two files. The feature that shows comparisons brings it; [`COMPARE_WITH`] runs it with the chosen file and the file of its node.
@@ -239,7 +242,7 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 64] = [
     ("solution-explorer.navigate-to-project", "Navigate to Project", Some("F12"), None),
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
@@ -279,7 +282,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
     ("solution-explorer.pack", "Pack", None, None),
     ("solution-explorer.publish", "Publish...", None, Some("publish")),
     ("solution-explorer.show-in-test-explorer", "Show in Test Explorer", None, None),
-    ("solution-explorer.manage-packages", "Manage NuGet Packages...", None, Some("packages")),
     ("solution-explorer.manage-user-secrets", "Manage User Secrets", None, None),
     ("solution-explorer.remove-unused-references", "Remove Unused References...", None, None),
     ("solution-explorer.load-direct-dependencies", "Load Direct Dependencies", None, None),
@@ -339,6 +341,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         ADD_NEW_ITEM,
         ADD_NEW_FOLDER,
         SET_AS_STARTUP_PROJECT,
+        MANAGE_PROJECT_PACKAGES,
         ADD_PROJECT_REFERENCE,
         SELECT_REFERENCE,
         TOGGLE_REFERENCE,
@@ -365,6 +368,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(EDIT_PROJECT_FILE, "Edit Project File").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(SET_AS_STARTUP_PROJECT, "Set as Startup Project").with_parameters(OPTIONAL_NODE_PARAMETERS),
+        Command::new(MANAGE_PROJECT_PACKAGES, "Manage NuGet Packages...").with_icon("packages").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(COMPARE_WITH, "Compare With...").with_parameters(OPTIONAL_NODE_PARAMETERS).with_agent_access(AgentAccess::UserOnly {
             reason: "Only the user can run this command, because it asks for a file with the system's file picker.",
         }),
