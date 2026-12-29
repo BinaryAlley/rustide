@@ -2,6 +2,7 @@
 
 use std::{mem, sync::Arc};
 
+use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::DebuggedVariable;
 use rustide_host_protocol::ExpressionSymbol;
 use rustide_user_interface::{EffectsRule, EvaluatedExpression, ExpressionEnd};
@@ -121,6 +122,8 @@ pub(crate) struct Watch {
     is_current: bool,
     /// Whether it has to be evaluated.
     pub(crate) need: WatchNeed,
+    /// Who asked for it last, which counts as long as it has to be evaluated whatever that does (MCPOPTIONS-041).
+    pub(crate) asked_by: CommandOrigin,
     /// How it is evaluated again once the language service answers (VARIABLES-127).
     retry: Option<WatchNeed>,
     /// Whether the language service has said what the expression is.
@@ -150,6 +153,7 @@ impl Watch {
             result: None,
             is_current: false,
             need,
+            asked_by: CommandOrigin::User,
             retry: None,
             is_read: false,
             has_effects: None,
@@ -268,8 +272,9 @@ impl Watch {
         }
     }
 
-    /// Has it evaluated because the user asks for it.
-    pub(crate) const fn request(&mut self) {
+    /// Has it evaluated because `origin` asks for it.
+    pub(crate) const fn request(&mut self, origin: CommandOrigin) {
+        self.asked_by = origin;
         self.need = WatchNeed::Run;
         self.retry = None;
     }
@@ -341,7 +346,9 @@ fn result_of(expression: &str, end: ExpressionEnd, type_name: Option<String>, sy
         ExpressionEnd::NoValue => (sentence_of(expression, &sentence, "void"), ResultKind::Message),
         ExpressionEnd::SkippedForEffects => (sentence_of(expression, &sentence, ""), ResultKind::Skipped),
         ExpressionEnd::Wrong { message, code, .. } => (sentence_of(expression, &format!("error {code}: {message}"), ""), ResultKind::Error),
-        ExpressionEnd::NotEvaluable(_) | ExpressionEnd::Failed(_) => (sentence_of(expression, &sentence, ""), ResultKind::Error),
+        ExpressionEnd::NotEvaluable(_) | ExpressionEnd::Failed(_) | ExpressionEnd::Forbidden { .. } => {
+            (sentence_of(expression, &sentence, ""), ResultKind::Error)
+        }
         ExpressionEnd::NeedsLanguageService | ExpressionEnd::OnlyRead | ExpressionEnd::Withdrawn | ExpressionEnd::RanOn | ExpressionEnd::SessionEnded => {
             (sentence_of(expression, &sentence, ""), ResultKind::Message)
         }

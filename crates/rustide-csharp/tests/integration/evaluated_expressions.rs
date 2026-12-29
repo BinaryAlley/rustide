@@ -4,6 +4,7 @@
 use std::{cell::RefCell, collections::BTreeMap, process::Command, rc::Rc};
 
 use gpui::{Entity, Subscription};
+use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{DebugAdapterLaunchOptions, LaunchRequest};
 use rustide_user_interface::{
     DebugService, DebugStart, EffectsRule, EvaluatedExpression, ExpressionEnd, ExpressionRequest, ExpressionService, LanguageKnowledge, PausedCall, RunPlace,
@@ -109,7 +110,8 @@ impl PausedCSharp {
 
     /// Evaluates `expression`, after setting it to `value` when there is one, and returns how that has ended.
     fn evaluate(&self, expression: &str, value: Option<&str>) -> Result<EvaluatedExpression, String> {
-        let request = ExpressionRequest { expression: expression.to_owned(), value: value.map(str::to_owned), effects: EffectsRule::Run };
+        let request =
+            ExpressionRequest { expression: expression.to_owned(), value: value.map(str::to_owned), effects: EffectsRule::Run, origin: CommandOrigin::User };
         let begun = self.shell.context.update(|app| self.service.update(app, |service, context| service.evaluate(self.call, request, context)));
         let number = begun.map_err(|error| error.to_string())?;
         self.shell.wait_until(|_| self.ended.borrow().iter().any(|ended| ended.number == number));

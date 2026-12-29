@@ -94,7 +94,7 @@ fn answer(watched: &WatchShell, answer: &str) -> CommandOutcome {
 }
 
 /// Covers MCPOPTIONS-041 and VARIABLES-133: the box of a value opens once the language has said that it can be set. When the agent may not open it any more by
-/// then, none opens, and the reason is told. This test fails on purpose: nothing is checked again before the box opens, so it opens all the same.
+/// then, none opens, and the reason is told.
 #[test]
 fn edit_value_when_something_is_taken_away_before_the_box_opens_should_open_none() {
     let mut seen = Vec::new();
@@ -118,7 +118,7 @@ fn edit_value_when_something_is_taken_away_before_the_box_opens_should_open_none
 }
 
 /// Covers MCPOPTIONS-041 and VARIABLES-124: a new value is read by the language before it is set. When the agent may not run programs any more by then, nothing
-/// is set. This test fails on purpose: nothing is checked again before the debugger is told to set the value, so it is set all the same.
+/// is set.
 #[test]
 fn apply_when_something_is_taken_away_before_the_value_is_set_should_set_nothing() {
     let mut seen = Vec::new();
@@ -220,7 +220,7 @@ fn question_when_the_connection_of_the_agent_ends_should_keep_the_old_value() {
 }
 
 /// Covers MCPOPTIONS-041 and VARIABLES-121: a watch that an agent added is evaluated once the language has read it. When the agent may not run programs any
-/// more by then, a call in it is not run for it. This test fails on purpose: nothing is checked again before the evaluation, so the call runs all the same.
+/// more by then, a call in it is not run for it.
 #[test]
 fn add_when_something_is_taken_away_before_the_watch_is_evaluated_should_not_run_the_call() {
     let mut seen = Vec::new();
@@ -244,7 +244,7 @@ fn add_when_something_is_taken_away_before_the_watch_is_evaluated_should_not_run
 }
 
 /// Covers MCPOPTIONS-041 and VARIABLES-134: the expression at the caret is searched before it is added. When the agent may not run programs any more by then,
-/// nothing is added. This test fails on purpose: nothing is checked again after the search, so the watch is added all the same.
+/// nothing is added.
 #[test]
 fn add_watch_when_something_is_taken_away_during_the_search_should_add_nothing() {
     let mut seen = Vec::new();

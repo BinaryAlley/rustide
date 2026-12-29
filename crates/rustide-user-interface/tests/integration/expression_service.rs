@@ -3,12 +3,14 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{Entity, Subscription};
+use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
 use rustide_host_protocol::{EvaluationPart, EvaluationStep, ExpressionConstruct, ExpressionSymbol, ReadExpressionOutcome, Utf16Offset};
 use rustide_language::LanguageServiceError;
 use rustide_user_interface::{
     DebugServiceError, DebuggedVariables, EffectsRule, EvaluatedExpression, ExpressionEnd, ExpressionReaders, ExpressionRequest, ExpressionService,
-    LanguageKnowledge, PausedCall, PlainSyntax, ReadingsOutdated, fixtures::FakeExpressionReader,
+    LanguageKnowledge, PausedCall, PlainSyntax, RUN_PROGRAMS, ReadingsOutdated,
+    fixtures::{FakeExpressionReader, switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
 };
 use rustide_workspace::ExpressionFailure;
 use serde_json::json;
@@ -137,7 +139,7 @@ impl ExpressionShell {
 
 /// Returns the wish to know `expression`, whatever its effects.
 fn wanted(expression: &str) -> ExpressionRequest {
-    ExpressionRequest { expression: expression.to_owned(), value: None, effects: EffectsRule::Run }
+    ExpressionRequest { expression: expression.to_owned(), value: None, effects: EffectsRule::Run, origin: CommandOrigin::User }
 }
 
 /// Returns the plan that asks for `text`.
@@ -288,6 +290,45 @@ fn evaluate_when_the_pause_is_over_before_the_answer_should_end_once_and_ignore_
     // Assert
     assert_eq!((ran_on, is_wanted, session_ended), (ExpressionEnd::RanOn, false, ExpressionEnd::SessionEnded));
     assert_eq!((shell.told().len(), asked_of(&program)), (2, Vec::new()));
+}
+
+/// Covers MCPOPTIONS-041: what an agent asked for is checked once more when its turn comes, after the language has read it and also behind something that the
+/// debugger is at. A person's goes on, and so does what has begun.
+#[test]
+fn evaluate_when_the_permission_of_an_agent_is_gone_at_its_turn_should_not_run() {
+    // Arrange
+    let shell = ExpressionShell::new().expect("the shell can be set up");
+    shell.debugged.shell.context.update(|app| {
+        switch_mcp(app, true);
+        switch_agent_permissions_on(app, &[RUN_PROGRAMS.name]);
+    });
+    shell.debugged.fake_adapter.set_values("mine", &["2"]);
+    shell.debugged.fake_adapter.hold_next_value("begun", "1");
+    let (program, call) = shell.pause(1).expect("the program is paused");
+    let [begun, queued, read] = ["begun", "queued", "read"].map(|name| ExpressionRequest { origin: CommandOrigin::Agent(None), ..wanted(name) });
+    let answer = |name: &str| shell.reader.answer_waiting(name, Ok(readable(ask(name), false)));
+
+    // Act
+    let numbers = [begun, queued, wanted("mine"), read].map(|request| shell.request(call, request).expect("the program is paused"));
+    shell.settle();
+    for name in ["begun", "queued", "mine"] {
+        answer(name);
+        shell.settle();
+    }
+    shell.debugged.wait_until(|_| asked_of(&program) == ["begun"]);
+    shell.debugged.shell.context.update(|app| switch_agent_permissions_off(app, &[RUN_PROGRAMS.name]));
+    shell.settle();
+    answer("read");
+    program.answer_late();
+    let ends = numbers.map(|number| shell.end_of(number).expect("it ends").end);
+
+    // Assert
+    let is_forbidden = |end: &ExpressionEnd| matches!(end, ExpressionEnd::Forbidden { reason } if reason.contains(RUN_PROGRAMS.name));
+    let is_value = |end: &ExpressionEnd| matches!(end, ExpressionEnd::Value(_));
+    let [begun_end, queued_end, mine_end, read_end] = &ends;
+    assert!(is_value(begun_end) && is_value(mine_end), "{ends:?}");
+    assert!(is_forbidden(queued_end) && is_forbidden(read_end), "{ends:?}");
+    assert_eq!(asked_of(&program), ["begun", "mine"]);
 }
 
 /// Covers EXPREAD-010: an answer for a text that has changed meanwhile is not used, and the expression is read once more in the new text.

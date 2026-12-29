@@ -51,6 +51,7 @@ fn sentence_when_there_is_no_value_should_say_why_unless_nobody_waits_any_more()
         range: ByteOffset::new(0)..ByteOffset::new(4),
         is_in_value: false,
     };
+    let forbidden = ExpressionEnd::Forbidden { reason: "This did not run.".to_owned() };
     let told = [ExpressionEnd::NoValue, ExpressionEnd::NeedsLanguageService, ExpressionEnd::SkippedForEffects];
 
     // Act
@@ -62,5 +63,6 @@ fn sentence_when_there_is_no_value_should_say_why_unless_nobody_waits_any_more()
     assert_eq!(sentence.as_deref(), Some("The name 'dept' does not exist in the current context"));
     assert_eq!(failed, Some(ExpressionFailure::TimedOut.sentence()));
     assert!(told.iter().all(|end| end.sentence().is_some()));
+    assert_eq!((forbidden.sentence().as_deref(), forbidden.has_run()), (Some("This did not run."), false));
     assert_eq!(silent, [None, None, None]);
 }

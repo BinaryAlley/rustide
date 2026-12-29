@@ -1,12 +1,15 @@
 //! [`WatchShell`]: the shell with a language that reads expressions, for the tests of the windows Watch 1 to Watch 4 (specs/debugger/variables.md).
 
-use std::{cell::Cell, collections::BTreeSet, sync::Arc};
+use std::{cell::Cell, sync::Arc};
 
 use gpui::VisualTestContext;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
 use rustide_host_protocol::{EvaluationPart, EvaluationStep, ExpressionSymbol, ReadExpressionOutcome, Utf16Offset};
-use rustide_user_interface::{CommandDispatcher, ExpressionReaders, fixtures::FakeExpressionReader};
+use rustide_user_interface::{
+    CommandDispatcher, ExpressionReaders,
+    fixtures::{FakeExpressionReader, switch_mcp},
+};
 use serde_json::{Value, json};
 
 use crate::variables_shell::{AUTOS, LOCALS, VariablesShell, frame, plain, text_in};
@@ -227,15 +230,17 @@ pub(crate) fn run_as_agent(watched: &WatchShell, names: &[&'static str], command
     run_shell_as_agent(&watched.shell, names, command, pairs)
 }
 
-/// Does what [`run_as_agent`] does in `shell`.
+/// Does what [`run_as_agent`] does in `shell`. The agent keeps the permissions for what goes on afterwards (MCPOPTIONS-041).
 pub(crate) fn run_shell_as_agent(shell: &VariablesShell, names: &[&'static str], command: &'static str, pairs: &[(&'static str, &str)]) -> CommandOutcome {
-    let names: BTreeSet<&'static str> = names.iter().copied().collect();
+    shell.context.update(|app| switch_mcp(app, true));
+    shell.permit(names);
     let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
     let run = |app: &mut gpui::App| CommandDispatcher::run(CommandId::new(command), &arguments, app);
-    let outcome = shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names, run));
+    let outcome = shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), run));
     shell.context.run_until_parked();
     outcome
 }
+
 /// Returns the expressions that the debugger of `program` was asked for, in their order.
 pub(crate) fn evaluated(program: &FakeDebuggedProgram) -> Vec<String> {
     let expression = |request| if let AdapterRequest::Evaluate { expression, .. } = request { Some(expression) } else { None };
