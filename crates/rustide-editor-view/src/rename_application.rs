@@ -232,18 +232,17 @@ async fn check_folders(files: &[ChangedFile], new_path: Option<&Path>, origin: C
 ///
 /// # Errors
 ///
-/// Returns which permission an agent does not have (RENAME-034).
+/// Returns which permissions an agent does not have, all of them at once (RENAME-034, MCPOPTIONS-043).
 fn check_permissions(files: &[ChangedFile], is_file_renamed: bool, origin: CommandOrigin, context: &mut AsyncApp) -> Result<(), TextByReader> {
     context.update(|app| {
         CommandDispatcher::run_for(app, origin, |asked: &mut App| {
-            if files.iter().any(|file| matches!(file.text, ChangedText::Closed(_))) {
-                AgentPermissions::check_going_on(asked, &[&CHANGE_CLOSED_FILES]).map_err(TextByReader::new)?;
-            }
-            if is_file_renamed {
-                AgentPermissions::check_going_on(asked, &[&RENAME_AND_MOVE_FILES])
-                    .map_err(|refusal| TextByReader::new(format!("{refusal} {FILE_CAN_STAY}")))?;
-            }
-            Ok(())
+            let is_closed_changed = files.iter().any(|file| matches!(file.text, ChangedText::Closed(_)));
+            let needs = [(is_closed_changed, &CHANGE_CLOSED_FILES), (is_file_renamed, &RENAME_AND_MOVE_FILES)];
+            let needs: Vec<_> = needs.into_iter().filter(|(is_needed, _)| *is_needed).map(|(_, permission)| permission).collect();
+            AgentPermissions::check_going_on(asked, &needs).map_err(|refusal| {
+                let can_stay = is_file_renamed && AgentPermissions::check_going_on(asked, &[&RENAME_AND_MOVE_FILES]).is_err();
+                TextByReader::new(if can_stay { format!("{refusal} {FILE_CAN_STAY}") } else { refusal })
+            })
         })
     })
 }

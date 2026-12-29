@@ -36,8 +36,7 @@ fn rename_to_a_name_for_no_file(name: &str) {
     assert_eq!(asking.untouched(), before, "{name}: {ending_of_asking}");
 }
 
-/// Covers RENAME-037 and FILEOP-075: a name that Windows reserves for devices renames the class alone. This test fails on purpose until that is repaired: the
-/// whole rename is refused, because the path of the device counts as one that the agent may not use.
+/// Covers RENAME-037 and FILEOP-075: a name that Windows reserves for devices renames the class alone.
 #[test]
 fn rename_file_when_the_name_is_that_of_a_device_should_leave_the_file_alone_or_fail() {
     for name in DEVICES {
@@ -45,8 +44,7 @@ fn rename_file_when_the_name_is_that_of_a_device_should_leave_the_file_alone_or_
     }
 }
 
-/// Covers RENAME-037 and FILEOP-075: a name that is too long for a file with its extension renames the class alone. This test fails on purpose until that is
-/// repaired: the whole rename is refused, because a path that the disk cannot have counts as one that the agent may not use.
+/// Covers RENAME-037 and FILEOP-075: a name that is too long for a file with its extension renames the class alone.
 #[test]
 fn rename_file_when_the_name_is_too_long_for_a_file_should_leave_the_file_alone_or_fail() {
     for length in [253, 512] {
@@ -55,7 +53,7 @@ fn rename_file_when_the_name_is_too_long_for_a_file_should_leave_the_file_alone_
 }
 
 /// Covers RENAME-037: in the box, a name that no file may have switches the check box off and disables it, for a person and for the agent, whose Enter then
-/// needs no permission. This test fails on purpose until that is repaired: the agent reads null, and its Enter is refused, for the reason of the test above.
+/// needs no permission.
 #[test]
 fn rename_file_when_no_file_may_have_the_name_in_the_box_should_be_off_and_disabled() {
     for name in ["Con", "lpt1"] {

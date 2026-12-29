@@ -58,7 +58,7 @@ fn rename_with(argument: Option<&str>) {
 }
 
 /// Covers MCPOPTIONS-043, "With two missing, it names both", RENAME-034 and RENAME-037: without both permissions the refusal names both, and how to leave the
-/// file alone. This test fails on purpose until that is repaired: the refusal names Change Closed Files only.
+/// file alone.
 #[test]
 fn rename_file_when_both_permissions_are_missing_should_name_both() {
     // Arrange

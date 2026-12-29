@@ -2,7 +2,12 @@
 //! RENAME-022, RENAME-032, RENAME-034 and RENAME-037; specs/shell/undo-redo.md, UNDOREDO-050 to UNDOREDO-052 and UNDOREDO-057;
 //! specs/solution-explorer/file-operations.md, FILEOP-075, FILEOP-076, FILEOP-078, FILEOP-191 to FILEOP-193, FILEOP-211 and FILEOP-212).
 
-use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::FileEdits;
@@ -816,6 +821,19 @@ fn change_files_and_rename_when_undone_and_redone_should_tell_the_language_host_
         // Assert
         let told = host.told_changes(&client).expect("the messages arrive").concat();
         assert!(told.contains(&shell.path(gone).to_string_lossy().into_owned()), "{command}: {told:?}");
+    }
+}
+
+/// Covers FILEOP-075 and RENAME-037: whether any file may have a name is told by the name alone, for a folder that is not there too.
+#[test]
+fn check_name_when_no_file_may_have_the_name_should_say_so_without_the_disk() {
+    let folder = Path::new("a folder that is not there");
+    for (name, is_possible) in [("Hamper.cs", true), ("Con.cs", false), ("a?b.cs", false), (&format!("{}.cs", "a".repeat(253)), false)] {
+        // Act
+        let checked = FileRename::new(folder.join("Basket.cs"), folder.join(name)).check_name();
+
+        // Assert
+        assert_eq!(checked.is_ok(), is_possible, "{name}: {checked:?}");
     }
 }
 

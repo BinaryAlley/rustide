@@ -42,6 +42,16 @@ impl FileRename {
         &self.new
     }
 
+    /// Checks whether any file may have the new name (FILEOP-075). It goes by the name alone, which whoever chose it knows, and not by files.
+    ///
+    /// # Errors
+    ///
+    /// Returns what is wrong with the name.
+    pub fn check_name(&self) -> Result<(), FileRenameError> {
+        let name = self.new.file_name().unwrap_or_default().to_string_lossy();
+        check_item_name(&name).map_err(|error| FileRenameError::Name { name: name.into_owned(), error })
+    }
+
     /// Checks whether the file can get its new name as far as the disk tells now. The change asks all of this again by itself, so this is for saying it before.
     /// It reads the disk, so it belongs on a background thread. An agent may be told the answer only when it may use both paths (FILEOP-212).
     ///
@@ -61,12 +71,11 @@ impl FileRename {
     /// Returns what [`Self::check`] does.
     pub(crate) fn place(&self) -> Result<PlacedRename, FileRenameError> {
         let other_folder = || FileRenameError::OtherFolder { path: self.new.clone() };
-        let (folder, name) = self.new.parent().zip(self.new.file_name()).ok_or_else(other_folder)?;
+        let (folder, _) = self.new.parent().zip(self.new.file_name()).ok_or_else(other_folder)?;
         if !self.old.parent().is_some_and(|old_folder| is_same_path(old_folder, folder)) {
             return Err(other_folder());
         }
-        let name = name.to_string_lossy();
-        check_item_name(&name).map_err(|error| FileRenameError::Name { name: name.into_owned(), error })?;
+        self.check_name()?;
         if fs::symlink_metadata(&self.old).is_ok_and(|metadata| metadata.is_symlink()) {
             return Err(FileRenameError::Link { path: self.old.clone() });
         }

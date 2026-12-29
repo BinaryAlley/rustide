@@ -157,6 +157,13 @@ struct CheckedTypeFile {
     has_entry: Option<bool>,
 }
 
+impl CheckedTypeFile {
+    /// Returns whether no file may have the new name, wherever it is. That tells nothing about files, and the path of such a name can lead to a device.
+    const fn is_name_at_fault(&self) -> bool {
+        matches!(self.obstacle, Some(TypeFileObstacle::File(FileRenameError::Name { .. })))
+    }
+}
+
 /// What an answer said about the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TypeFileKind {
@@ -236,7 +243,7 @@ impl TypeFileOption {
         if self.is_being_checked() {
             return Ok(());
         }
-        if let Some(checked) = &self.checked {
+        if let Some(checked) = self.checked.as_ref().filter(|checked| !checked.is_name_at_fault()) {
             access.check(checked.rename.new_path(), Some(&checked.destination)).map_err(TextByReader::new)?;
         }
         self.check_changeable()
@@ -278,12 +285,13 @@ impl TypeFileOption {
         let may_be_told = |checked: &&CheckedTypeFile| access.check_told_file(checked.rename.new_path(), Some(&checked.destination)).is_ok();
         match kind {
             Some(TypeFileKind::Same) => {
-                let told = self.checked.as_ref().filter(|_| !self.is_being_checked()).filter(may_be_told);
+                let known = self.checked.as_ref().filter(|_| !self.is_being_checked());
+                let told = known.filter(|checked| checked.is_name_at_fault() || may_be_told(checked));
                 json!({
                     "kind": name,
                     "isOn": told.map(|_| self.is_on()),
                     "isEnabled": told.map(|checked| checked.obstacle.is_none()),
-                    "newPath": told.map(|checked| checked.rename.new_path().to_string_lossy()),
+                    "newPath": known.filter(may_be_told).map(|checked| checked.rename.new_path().to_string_lossy()),
                 })
             }
             Some(TypeFileKind::Different | TypeFileKind::NoType) => json!({ "kind": name, "isOn": false, "isEnabled": false, "newPath": null }),
@@ -336,7 +344,7 @@ impl EditorView {
 ///
 /// # Errors
 ///
-/// Returns why a file that has to be renamed is not that of a type.
+/// Returns why a file that has to be renamed is not that of a type, or that no file may have the name.
 pub(crate) async fn question_for(
     view: &WeakEntity<EditorView>,
     symbol: &RenamedSymbol,
@@ -350,7 +358,13 @@ pub(crate) async fn question_for(
         (TypeFileWish::WhereItCan | TypeFileWish::Always, Some(RenameTypeFile::Same)) => {
             let check = view.update(context, |this, app| this.type_file_check(Some(new_name), None, app)).ok();
             // Where only the text has the letters in another case, the file has the name already.
-            return Ok(check.filter(|check| check.rename.old_path() != check.rename.new_path()));
+            let Some(check) = check.filter(|check| check.rename.old_path() != check.rename.new_path()) else { return Ok(None) };
+            // This comes before the folders of an agent are looked at: the path of a name that no file may have can lead to a device.
+            match (check.rename.check_name(), wish) {
+                (Ok(()), _) => return Ok(Some(check)),
+                (Err(error), TypeFileWish::Always) => TypeFileObstacle::File(error),
+                (Err(_), TypeFileWish::Leave | TypeFileWish::WhereItCan) => return Ok(None),
+            }
         }
     };
     Err(obstacle.failure(context).await)
