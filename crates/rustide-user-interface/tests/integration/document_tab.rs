@@ -8,17 +8,18 @@ use std::{
 };
 
 use async_channel::{Receiver, Sender};
-use gpui::{Bounds, Hsla, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{AppContext as _, Bounds, Hsla, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
 use rustide_commands::CommandError;
 use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
 use rustide_theme::{LogicalPixels, Theme, ThemeColor};
-use rustide_user_interface::{ACTIVATE_DOCUMENT, ActiveTheme, OPEN_FILE, PIN_TAB, SET_TAB_LAYOUT, SolutionService, TAB_LIST, to_color};
+use rustide_user_interface::{ACTIVATE_DOCUMENT, ActiveTheme, DocumentEntry, OPEN_FILE, PIN_TAB, SET_TAB_LAYOUT, SolutionService, TAB_LIST, to_color};
 use rustide_workspace::{SolutionFile, SolutionLoad, SolutionLoadEvent, WorkspaceError};
 use serde_json::{Value, json};
 
 use crate::{
     chosen_settings::{choose, not_registered, start_with_file},
     document_well::{NEW_TABS_TO_THE_RIGHT, bounds_of, file, many_names, open_window, paths_in, run, run_with, shell, state, tab_bounds, window_state},
+    fake_document_view::FakeDocumentView,
     file_command_shell::EXPLORER,
     focus_after_closing::FocusShell,
     main_window::tooltip_after_resting_at,
@@ -590,6 +591,49 @@ fn state_when_tabs_are_colored_by_project_should_give_the_projects_the_colors_in
     assert_eq!(loaded, expected);
     assert_eq!(outside_color, Some(Value::Null), "a file of no project has no color, even in a project's folder");
     assert_eq!(closed, none, "the solution is closed");
+}
+
+/// Covers DOCWELL-040 and NUGET-002: a document about one project has the color of that project while the tabs are colored by project, and no color otherwise.
+#[test]
+fn state_when_a_document_is_about_one_project_should_give_it_the_color_of_that_project_alone() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (solution, documents, _created) = shell(&context, |_| true).expect("the commands are new");
+    choose(&context, COLOR_TABS_BY, json!("project"));
+    let projects = ManyProjects::new().expect("the solution file is valid");
+    let load = SolutionLoad::with_events(projects.events.clone());
+    context.update(|app| solution.update(app, |service, service_context| service.open_load(load, service_context)));
+    projects.send(SolutionLoadEvent::SolutionRead(projects.solution.clone()));
+    (0..ManyProjects::COUNT).for_each(|index| projects.evaluate_project(index));
+    projects.send(SolutionLoadEvent::Finished);
+    context.run_until_parked();
+    let (project, tab) = (projects.project_folder(1).join("Project01.csproj"), Path::new("nuget:1"));
+    let view = context.update(|app| {
+        app.new(|view_context| {
+            let mut view = FakeDocumentView::new(tab, view_context);
+            view.is_file = false;
+            view.colored_project = Some(project);
+            view
+        })
+    });
+
+    // Act
+    context.update(|app| {
+        let entry = DocumentEntry::new(&view, app);
+        documents.update(app, |well, well_context| well.open(entry, well_context));
+    });
+    let by_project = color_at_path(&context, tab);
+    choose(&context, COLOR_TABS_BY, json!("file-extension"));
+    let by_extension = color_at_path(&context, tab);
+    choose(&context, COLOR_TABS_BY, json!("project"));
+    context.run_until_parked();
+    let by_project_again = color_at_path(&context, tab);
+
+    // Assert
+    let second = color_names().into_iter().nth(1);
+    assert_eq!(by_project, second);
+    assert_eq!(by_extension, Some(Value::Null), "it has no file whose kind could count");
+    assert_eq!(by_project_again, second);
 }
 
 /// Covers DOCWELL-013 and DOCWELL-041 with hundreds of open documents.

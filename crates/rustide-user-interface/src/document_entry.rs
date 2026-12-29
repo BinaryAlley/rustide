@@ -69,6 +69,8 @@ pub struct DocumentEntry {
     path: PathBuf,
     /// Whether the document shows a file (DOCWELL-040).
     is_file: bool,
+    /// The file of the project that a document without a file is about, whose color its tab takes (DOCWELL-040).
+    colored_project: Option<PathBuf>,
     /// The view.
     view: AnyView,
     /// The view's focus handle.
@@ -207,6 +209,7 @@ impl DocumentEntry {
         Self {
             path: view.read(app).path().to_path_buf(),
             is_file: view.read(app).is_file_document(),
+            colored_project: view.read(app).colored_project().map(Path::to_path_buf),
             view: view.clone().into(),
             focus_handle: view.read(app).focus_handle(app),
             title: reader(view, V::title),
@@ -274,9 +277,14 @@ impl DocumentEntry {
         }
     }
 
-    /// Returns whether the document shows a file. A document without a file, such as the Git Repository window, has no tab color (DOCWELL-040).
+    /// Returns whether the document shows a file. A document without a file, such as the Git Repository window, has no tab color of its own (DOCWELL-040).
     pub const fn is_file_document(&self) -> bool {
         self.is_file
+    }
+
+    /// Returns the file of the project whose color the tab takes, for a document without a file that is about one project (DOCWELL-040).
+    pub(crate) fn colored_project(&self) -> Option<&Path> {
+        self.colored_project.as_deref()
     }
 
     /// Returns whether the document closes with the solution (RECENTSLN-008): one that shows a file, a new one that was never saved while it has a text to
