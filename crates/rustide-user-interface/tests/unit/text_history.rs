@@ -72,7 +72,7 @@ fn record_typing_when_characters_follow_each_other_should_make_one_step() {
     let mut history = TextHistory::default();
 
     // Act
-    for typed in [step("Typing", 1, "old", "a"), step("Typing", 2, "", "Ã¼"), step("Typing", 4, "", " "), step("Typing", 5, "", "b")] {
+    for typed in [step("Typing", 1, "old", "a"), step("Typing", 2, "", "ü"), step("Typing", 4, "", " "), step("Typing", 5, "", "b")] {
         history.record_typing(typed);
     }
     let made = counts(&history);
@@ -82,7 +82,7 @@ fn record_typing_when_characters_follow_each_other_should_make_one_step() {
     // Assert
     assert_eq!(made, (1, 0));
     assert_eq!(undone, Some((1..6, "old".to_owned(), (1, 4))));
-    assert_eq!(redone, Some((1..4, "aÃ¼ b".to_owned(), (6, 6))));
+    assert_eq!(redone, Some((1..4, "aü b".to_owned(), (6, 6))));
 }
 
 /// Covers UNDOREDO-012 with EDITOR-069: a run of typing ends when the caret moves, when something else is a step, and with Undo and Redo. A character

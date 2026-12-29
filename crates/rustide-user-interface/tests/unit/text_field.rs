@@ -373,7 +373,7 @@ fn key_down_when_undoing_what_was_typed_should_take_back_one_run_at_a_time() {
         ("something is selected", |fixture| fixture.window.simulate_keystrokes("shift-left"), "one"),
         ("the owner selects something", |fixture| fixture.field.update(&mut fixture.window, |field, context| field.select_range(3..3, context)), "one"),
         ("everything is selected", |fixture| fixture.window.simulate_keystrokes("ctrl-a"), "one"),
-        ("something is composed", compose_one_character, "oneã‹"),
+        ("something is composed", compose_one_character, "oneか"),
     ];
     for (case, between, expected) in cases {
         // Arrange
@@ -395,8 +395,8 @@ fn compose_one_character(fixture: &mut FieldFixture) {
     let composing = fixture.field.clone();
     fixture.window.update(|window, app| {
         composing.update(app, |field, field_context| {
-            gpui::EntityInputHandler::replace_and_mark_text_in_range(field, None, "ã‹", None, window, field_context);
-            gpui::EntityInputHandler::replace_text_in_range(field, None, "ã‹", window, field_context);
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(field, None, "か", None, window, field_context);
+            gpui::EntityInputHandler::replace_text_in_range(field, None, "か", window, field_context);
         });
     });
 }
