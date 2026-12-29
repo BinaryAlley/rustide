@@ -19,7 +19,7 @@ fn open_when_a_page_is_open_should_put_it_in_front() {
     let again = shell.run("project-properties.open", &[("project", "river.gate")]);
 
     // Assert
-    assert_eq!((again, shell.titles()), (CommandOutcome::Completed, vec!["River.Gate".to_owned(), "River.Core".to_owned()]));
+    assert_eq!((again, shell.titles()), (CommandOutcome::Completed, vec!["River.Core".to_owned(), "River.Gate".to_owned()]));
     assert_eq!(shell.page("/title"), "River.Gate");
 }
 

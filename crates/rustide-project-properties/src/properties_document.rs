@@ -424,6 +424,7 @@ impl PropertiesDocument {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .h_full()
                     .px(to_pixels(theme.metrics.project_properties_gap))
                     .line_height(to_pixels(metrics.search_box_caret_height))
                     .child(self.search.clone()),

@@ -13,8 +13,9 @@ use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrig
 use rustide_project_properties::register_project_properties;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentWell, SolutionService, StateRegistry, StatusMessage, fixtures::expect_other_threads, register_shell_commands,
-    register_shell_states,
+    ActiveTheme, CommandDispatcher, DocumentWell, SolutionService, StateRegistry, StatusMessage,
+    fixtures::{expect_other_threads, switch_mcp},
+    register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::Value;
@@ -58,6 +59,8 @@ impl PropertiesShell {
             register_shell_commands(app, &solution, &documents).map_err(|error| error.to_string())?;
             register_shell_states(app, &solution).map_err(str::to_owned)?;
             register_project_properties(app, &solution, &documents).map_err(|error| error.to_string())?;
+            // Nothing that an agent began goes on while MCP is off (MCPOPTIONS-043).
+            switch_mcp(app, true);
             Ok::<_, String>((documents, solution))
         })?;
         let shell = Self { context, files, documents, solution };

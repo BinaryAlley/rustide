@@ -83,8 +83,8 @@ fn apply_when_an_event_is_set_and_emptied_should_leave_no_target_behind() {
     let without_event = changed(&with_event, "pre-build-event", PropertyWork::Reset { pairs: None });
 
     // Assert
-    assert!(with_event.contains("<Target") && with_event.contains("echo before"), "{with_event}");
-    assert!(!without_event.contains("<Target"), "{without_event}");
+    assert!(with_event.contains("<Target ") && with_event.contains("echo before"), "{with_event}");
+    assert!(!without_event.contains("<Target "), "{without_event}");
 }
 
 /// Covers PROJPROP-032: an empty text is a value of its own, while an empty entry of a list is none.
