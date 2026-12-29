@@ -782,4 +782,4 @@ Observed 2026-12-25 beside the questions above:
       2026-12-29-18-16-06.png). This confirms FILEOP-071. The field of a project covers the bold or plain name, in plain
       letters.
     - Esc closed the field in every case and nothing was renamed.
-    - *Differs from FILEOP-070:* only if THEMEDARK-283 gives other colors than the light ones above.
+    - The light colors confirm what THEMEDARK-283 says of the product; Rustide follows its dark theme there on purpose.
