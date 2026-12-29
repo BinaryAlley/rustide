@@ -214,8 +214,9 @@ operations must look and work the same.
 - **FILEOP-030** (stage 1) — **Add > New Folder** on a project or folder makes a folder named `NewFolder1`, with the
   lowest free number, selects it in the tree and starts editing its name as FILEOP-070 says (observed; the product's
   first name is `NewFolder`, without a number). Esc while editing keeps the folder with that first name (observed).
-  Until stage 3 brings the editing of names, the folder keeps it; a folder with another name can be made with
-  FILEOP-023.
+  A folder with another name can be made at once with FILEOP-023, and a command that gives the name edits nothing
+  afterwards. Nor does a folder that an agent made: a new name needs a permission that New Folder does not (decision,
+  2026-12-29).
 - **FILEOP-031** (stage 1) — **Empty folders.** An SDK-style project includes files, not folders, so an empty folder is
   in none of its patterns. Rustide shows empty folders on disk inside such a project, except where the project leaves
   everything out, such as in the build output, and writes nothing into the project file for them. A folder that holds
@@ -341,6 +342,18 @@ operations must look and work the same.
   document of a file concerned opens, closes or gets another name between the check and the change, nothing is renamed, or
   the names are put back, and the message says which one it was. A build or a restore does not stand in the way: what it
   has open counts as used by another program (FILEOP-181).
+- **FILEOP-084** (stage 3) — **The tree while a name is edited** (decision, 2026-12-29). The field stays with its text,
+  its caret and the keyboard when the tree changes, is searched, or is scrolled so far that the row is out of view;
+  typing brings the row back into view. When the item is not in the tree any more, because it is gone, a filter leaves it
+  out, the folder it is in is collapsed or the solution is closed, the field closes and the old name stays. Renaming
+  another item closes the field as leaving it does. The keys and menus of the tree do nothing in the field.
+- **FILEOP-085** (stage 3) — **After the field** (decision, 2026-12-29). Enter and Esc give the keyboard to the tree. When
+  the new name is good, the field closes before the disk is changed; if that fails, the old name stays and the status bar
+  says why, without a new field.
+- **FILEOP-086** (stage 3) — **A name edited by an agent** (decision, 2026-12-29). An agent that begins, changes or
+  cancels the editing of a name takes the keyboard from nobody. While a person has a field open, an agent cannot begin to
+  edit another name. A text that an agent put into the field last never renames by a person leaving the field: the old
+  name stays, because the agent may not be allowed to rename. The person can still confirm it with Enter.
 - **FILEOP-081** (stage 10) — **Renaming the class with its file.** The product renames the class of the same name and
   all its uses when a file is renamed, and can ask before (capture: "Enable symbolic renaming when renaming files" is
   on, "Prompt for symbolic renaming when renaming files" is off; public documentation; observed: no question, open
@@ -638,7 +651,8 @@ operations must look and work the same.
   (decision, 2026-12-19).
 - **FILEOP-214** (stages 1, 3, 5 and 6) — **State** (AGENTS.md rule 61). `solution-explorer.new-item` holds the open
   dialog: folder, name, message, whether Add is enabled. `solution-explorer.tree` holds the name being edited with its
-  node, text and message (stage 3), and for each row whether it is cut (stage 5) and whether it is selected (stage 6);
+  node, text and message (stage 3; for an agent all three are null when the item lies outside of the folders it may use,
+  as in FILEOP-217), and for each row whether it is cut (stage 5) and whether it is selected (stage 6);
   `selectedRow` (LONGSTATE-022) is then the one the keyboard is at.
 - **FILEOP-215** (stage 2) — **The kinds of question** (QUESTION-050) and what their answers need from an agent; Cancel
   is in all of them and harmless:
