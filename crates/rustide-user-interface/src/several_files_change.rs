@@ -385,7 +385,7 @@ impl SeveralFilesChange {
         self.change(documents, None, app).await?;
         if let Some(followed) = &rename {
             followed.wait_for_save().await;
-            self.check_folders(followed, app).await?;
+            self.check_names(followed, app).await?;
         }
         let (saves, _under_way, _writing) = app.update(|ways_app| {
             // Reading took time, in which the user can have switched the permission off.
@@ -406,16 +406,21 @@ impl SeveralFilesChange {
         changed
     }
 
-    /// Checks once more that whoever wants the change may use both names of the file that is renamed, wherever these lead by now.
+    /// Checks once more that whoever wants the change may use both names of the file that is renamed, wherever these lead by now, and that the file can have
+    /// the new one.
     ///
     /// # Errors
     ///
-    /// Returns that one is not allowed.
-    async fn check_folders(&self, rename: &FollowedRename, app: &mut AsyncApp) -> Outcome {
+    /// Returns that one is not allowed, or what is in the way of the name.
+    async fn check_names(&self, rename: &FollowedRename, app: &mut AsyncApp) -> Outcome {
         let access = app.update(|access_app| CommandDispatcher::run_for(access_app, self.origin, |origin_app| FileAccess::now(origin_app)));
-        let names = rename.placed.names().clone();
-        let checking = async move { [names.old_path(), names.new_path()].into_iter().try_for_each(|path| access.check_on_disk(path)) };
-        app.background_spawn(checking).await.map_err(|refusal| FileChangesError::Refused { refusal })
+        let placed = rename.placed.clone();
+        let checking = async move {
+            let names = [placed.names().old_path(), placed.names().new_path()];
+            names.into_iter().try_for_each(|path| access.check_on_disk(path)).map_err(|refusal| FileChangesError::Refused { refusal })?;
+            Ok(PlacedRename::check_all(&[&placed])?)
+        };
+        app.background_spawn(checking).await
     }
 
     /// Writes `on_disk` and changes `documents`, or puts back what was written. `rename` is the one that is made on the disk, if there is one.

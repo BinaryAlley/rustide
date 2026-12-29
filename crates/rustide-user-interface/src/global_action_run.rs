@@ -13,6 +13,7 @@ use crate::{
     AgentPermissions, CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, LanguageHost,
     LeftFile, OpenFiles, OpenSolutionSaves, PreparedQuestion, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, RENAME_AND_MOVE_FILES,
     Setting, SettingsRegistry, StatusMessage, TextByReader, TextStep, UndoDirection, WorkGuard,
+    file_rename::PlacedRename,
     files_in_change::FileKey,
     files_on_disk::{DiskProblem, FilesOnDisk, UnchangedFiles},
     global_action::{ChangePlace, ChangedDocument},
@@ -306,7 +307,7 @@ impl OpenedText {
     }
 }
 
-/// Checks that `access` allows every one of `on_disk` and that each holds what is to be changed.
+/// Checks that `access` allows every one of `on_disk`, that each holds what is to be changed, and that those that get another name can have it.
 ///
 /// # Errors
 ///
@@ -318,7 +319,9 @@ fn check_files(on_disk: &FilesOnDisk, access: &FileAccess) -> Result<(), String>
         let expected = first.on_disk_change(on_disk.direction).expected;
         on_disk.saves.check(file.file.real_path(), expected).map_err(|error| sentence(file.file.path(), &error.reason()))?;
     }
-    on_disk.renames.iter().flat_map(|rename| [rename.names().old_path(), rename.names().new_path()]).try_for_each(|path| access.check_on_disk(path))
+    let mut renamed = on_disk.renames.iter().flat_map(|rename| [rename.names().old_path(), rename.names().new_path()]);
+    renamed.try_for_each(|path| access.check_on_disk(path))?;
+    PlacedRename::check_all(&on_disk.renames.iter().collect::<Vec<_>>()).map_err(|error| format!("{error}."))
 }
 
 /// Returns what is said when files were not changed because of `unchanged`.

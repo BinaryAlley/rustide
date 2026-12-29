@@ -539,16 +539,18 @@ fn change_files_and_rename_when_an_agent_wants_it_should_need_the_permissions_an
 }
 
 /// Covers RENAME-034 and RENAME-037: whenever the user takes the permission away, all is changed or nothing, and it is asked again right before the disk is
-/// touched.
+/// touched: that the writing has begun shows one step later at the most.
 #[test]
 fn change_files_and_rename_when_the_permission_goes_meanwhile_should_change_all_or_none() {
-    let mut refused_count = 0;
+    let (mut refused_count, mut late_steps) = (0, Vec::new());
     for step_count in 0..MOST_STEPS {
         // Arrange
         let shell = shell(true);
         let origin = agent(&shell, &[CHANGE_CLOSED_FILES.name, RENAME_AND_MOVE_FILES.name]);
         let started = start(&shell, origin);
         let has_more = (0..step_count).all(|_| shell.context.executor().tick());
+
+        let was_begun = shell.on_disk("b.txt") == AFTER;
 
         // Act
         shell.context.update(|app| switch_agent_permissions_off(app, &[RENAME_AND_MOVE_FILES.name]));
@@ -558,6 +560,9 @@ fn change_files_and_rename_when_the_permission_goes_meanwhile_should_change_all_
         let case = format!("after {step_count} steps");
         if started.outcome() == Some(Ok(())) {
             assert_changed(&shell, true, &case);
+            if !was_begun {
+                late_steps.push(step_count);
+            }
         } else {
             refused_count += 1;
             let refusal = permission_refusal(&RENAME_AND_MOVE_FILES);
@@ -569,6 +574,7 @@ fn change_files_and_rename_when_the_permission_goes_meanwhile_should_change_all_
         }
     }
     assert!(refused_count > 1, "it was never refused after the work had begun");
+    assert!(late_steps.len() <= 1, "the writing began after the loss: {late_steps:?}");
 }
 
 /// Covers RENAME-034: an agent needs the permission to take the name back too, also when no closed file is written.

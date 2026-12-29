@@ -83,16 +83,13 @@ struct FileWork {
 
 impl FilesOnDisk {
     /// Goes through the changes of the files, several at the same time, and then gives those their names that get another one. When one cannot be written or
-    /// renamed, or nobody wants it any more, everything is put back. Whether the names can be given is looked at before the first file is written.
+    /// renamed, or nobody wants it any more, everything is put back. It begins at once, because the caller has just asked whether it may. Whether the names can
+    /// be given is best looked at before that ([`PlacedRename::check_all`]), so that nothing is written in vain.
     ///
     /// # Errors
     ///
     /// Returns what stopped it.
     pub(crate) async fn write(&self, executor: &BackgroundExecutor) -> Result<(), UnchangedFiles> {
-        let nothing_changed = |error| UnchangedFiles { cause: Some(DiskProblem::Rename(error)), left: Vec::new() };
-        let renames = Arc::clone(&self.renames);
-        let checking = executor.spawn(async move { PlacedRename::check_all(&renames.iter().collect::<Vec<_>>()) });
-        checking.await.map_err(nothing_changed)?;
         let (written, mut failed) = self.go_through((0..self.files.len()).collect(), self.direction, executor).await;
         if !failed.is_empty() || written.len() != self.files.len() {
             failed.sort_by_key(|(place, _)| *place);
