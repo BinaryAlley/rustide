@@ -20,6 +20,7 @@ use rustide_workspace::{MemoryProfiler, MemorySessionError, ProfiledProgram, Sto
 use serde_json::{Value, json};
 
 use crate::{
+    condition_commands::register_condition_commands,
     graph_commands::register_graph_commands,
     memory_analysis::MemoryAnalysis,
     profiled_session::{SessionOrigin, sentence},
@@ -102,6 +103,7 @@ pub fn register_memory_profiler(
     register_commands(app, &service)?;
     register_snapshot_commands(app, &service)?;
     register_graph_commands(app, &service)?;
+    register_condition_commands(app, &service)?;
     register_profiler_columns(app)?;
     register_storage_settings(app)?;
     register_snapshot_files(app, &service)?;
@@ -126,7 +128,7 @@ pub fn register_memory_profiler(
     StateRegistry::register_long(
         app,
         GRAPH_STATE,
-        "The memory of the profiled program over the time, as the page of the session shows it, or null without a session. Times are in milliseconds since the session began and sizes in bytes. It has the message in place of the graph or about what is missing in it, why the last request to the program failed, whether the program can be asked to collect its garbage and be ended and why not, the stretch in view, the last time of which anything is known, whether more is to come, whether the graph follows that or shows the whole time, whether unmanaged memory is shown, the present sizes and those at the pointer, how many collections there were and those in view with when each began and how many milliseconds it took, what stands out with its stretch, and the snapshots in view. The rows are the points of the graph as it is drawn, so no more than twice as many as it has columns of pixels, each with the size of every area.",
+        "The memory of the profiled program over the time, as the page of the session shows it, or null without a session. Times are in milliseconds since the session began and sizes in bytes. It has the message in place of the graph or about what is missing in it, why the last request to the program failed, whether the program can be asked to collect its garbage and be ended and why not, the condition on which snapshots are taken with how many it has taken, the dialog for one while it is open, the stretch in view, the last time of which anything is known, whether more is to come, whether the graph follows that or shows the whole time, whether unmanaged memory is shown, the present sizes and those at the pointer, how many collections there were and those in view with when each began and how many milliseconds it took, what stands out with its stretch, and the snapshots in view. The rows are the points of the graph as it is drawn, so no more than twice as many as it has columns of pixels, each with the size of every area.",
         Rc::new(move |reader_app, part| drawn.read(reader_app).graph_state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;

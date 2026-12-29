@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     command_link::command_link,
+    condition_commands::{SNAPSHOT_ON_CONDITION, STOP_CONDITION},
     dominator_view::DominatorView,
     graph_commands::{COLLECT_GARBAGE, END_PROGRAM},
     holding_view::{DrawnObject, HoldingView},
@@ -251,11 +252,15 @@ fn session_items(session: &ProfiledSession, app: &App) -> Vec<ToolbarItem> {
     let take = ToolbarButton::new(TAKE_SNAPSHOT, TAKE_SNAPSHOT_ICON, tooltip).with_text("Take Snapshot");
     let collect = session.memory.check_can_collect().map_or_else(|error| sentence(&error), |()| COLLECT_GARBAGE_TOOLTIP.to_owned());
     let collect = ToolbarButton::without_icon(COLLECT_GARBAGE, "Collect Garbage", collect);
+    // While a condition is active the button ends it (MEMPROF-026).
+    let is_active = session.condition.is_some();
+    let command = if is_active { STOP_CONDITION } else { SNAPSHOT_ON_CONDITION };
+    let condition = ToolbarButton::without_icon(command, "Snapshot on Condition", command_tooltip(command, app)).checked(is_active);
     let can_end = session.memory.check_can_end().is_ok();
     let end = can_end.then(|| ToolbarButton::new(END_PROGRAM, "stop-debugging", command_tooltip(END_PROGRAM, app)).with_text("End Program"));
     let detach = session.can_detach().then(|| ToolbarButton::new(DETACH, "detach-all", command_tooltip(DETACH, app)).with_text("Detach"));
     let add = ToolbarButton::new(ADD_FILE, "compare", command_tooltip(ADD_FILE, app)).with_text("Add from File");
-    [Some(take), Some(collect), Some(add), detach, end].into_iter().flatten().map(ToolbarItem::Button).collect()
+    [Some(take), Some(collect), Some(condition), Some(add), detach, end].into_iter().flatten().map(ToolbarItem::Button).collect()
 }
 
 /// Returns the views that the present subject of `analysis` can have, and the comparison at the end while there is one

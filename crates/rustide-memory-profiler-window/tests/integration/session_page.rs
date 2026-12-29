@@ -304,3 +304,54 @@ fn simulate_click_when_the_block_of_the_session_is_clicked_should_show_the_page(
     assert_eq!((before, page), (false, (json!(true), json!(true), true)));
     assert_eq!((shell.state("/isPageShown"), shell.state("/view")), (json!(false), json!("types")));
 }
+
+/// Covers MEMPROF-026 and MEMPROF-140: a condition takes a snapshot by itself, at most as many as it may, and ends then.
+#[test]
+fn run_when_a_condition_is_met_should_take_a_snapshot() {
+    // Arrange
+    let process = FakeMeasuredProcess::default();
+    process.set_usage(ProcessUsage { private_bytes: PRIVATE_BYTES, processor_time: Duration::ZERO });
+    let computer = FakeMemoryProfiler::new();
+    computer.add_program(30, "Shop", FakeHeapRuntime::telling(&FakeHeapStep::small_heap()));
+    computer.set_measured(30, process.clone());
+    let shell = ProfilerShell::new(computer).expect("the shell starts");
+    shell.open_with_programs(1);
+    shell.run("memory-profiler.attach", &[("process", "30")]);
+    shell.wait_until(|waiting| graph(waiting, "/sizes/total") == PRIVATE_BYTES);
+
+    // Act
+    let started = shell.run("memory-profiler.start-condition", &[("grown-megabytes", "50"), ("most", "1")]);
+    let active = (graph(&shell, "/condition/grown-megabytes"), shell.state("/snapshots"));
+    process.set_usage(ProcessUsage { private_bytes: PRIVATE_BYTES * 2, processor_time: Duration::ZERO });
+    shell.wait_until(|waiting| waiting.state("/snapshots/0/state") == "complete");
+
+    // Assert
+    assert_eq!((started, active), (CommandOutcome::Completed, (json!(50), json!([]))));
+    assert_eq!((graph(&shell, "/condition"), shell.state("/snapshots").as_array().map(Vec::len)), (Value::Null, Some(1)));
+}
+
+/// Covers MEMPROF-026 and MEMPROF-140: the dialog is filled, started, stopped and canceled by commands, and what makes no sense starts nothing.
+#[test]
+fn run_when_the_dialog_for_a_condition_is_used_should_start_what_it_says() {
+    // Arrange
+    let shell = measured();
+    let set = |name: &str, text: &str| shell.run("memory-profiler.set-condition", &[("condition", name), ("text", text), ("wanted", "true")]);
+
+    // Act
+    let early = [set("minutes", "5"), shell.run("memory-profiler.start-condition", &[]), shell.run("memory-profiler.stop-condition", &[])];
+    let opened = shell.run("memory-profiler.snapshot-on-condition", &[]);
+    set("minutes", "often");
+    let wrong = (graph(&shell, "/conditionDialog/problem").is_string(), shell.run("memory-profiler.start-condition", &[]));
+    set("minutes", "7");
+    let started = shell.run("memory-profiler.start-condition", &[]);
+    let active = (graph(&shell, "/condition/minutes"), graph(&shell, "/conditionDialog"));
+    shell.run("memory-profiler.stop-condition", &[]);
+    shell.run("memory-profiler.snapshot-on-condition", &[]);
+    shell.run("memory-profiler.cancel-condition", &[]);
+
+    // Assert
+    assert!(early.iter().all(|outcome| !matches!(outcome, CommandOutcome::Completed)), "{early:?}");
+    assert!(wrong.0 && matches!(wrong.1, CommandOutcome::Failed { .. }), "{wrong:?}");
+    assert_eq!((opened, started, active), (CommandOutcome::Completed, CommandOutcome::Completed, (json!(7), Value::Null)));
+    assert_eq!((graph(&shell, "/condition"), graph(&shell, "/conditionDialog")), (Value::Null, Value::Null));
+}

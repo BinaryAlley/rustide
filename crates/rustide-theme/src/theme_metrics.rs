@@ -1781,6 +1781,12 @@ pub struct ThemeMetrics {
     pub memory_profiler_tile_width: LogicalPixels,
     /// How strong the color of a snapshot is for its objects, for the rest of its heap and for the rest of its process (MEMPROF-019).
     pub memory_profiler_tile_shades: [f32; 3],
+    /// How wide the dialog Snapshot on Condition of the Memory Profiler is (MEMPROF-026).
+    pub memory_profiler_condition_dialog_width: LogicalPixels,
+    /// How wide the boxes for its numbers are.
+    pub memory_profiler_condition_box_width: LogicalPixels,
+    /// How wide the units behind them are.
+    pub memory_profiler_condition_unit_width: LogicalPixels,
     /// How high a bar in the comparison of two snapshots is (MEMPROF-046).
     pub memory_profiler_comparison_height: LogicalPixels,
     /// How high the bar is that shows how full a part of the heap is (MEMPROF-068).

@@ -225,6 +225,8 @@ Each stage is useful by itself.
   each: memory has grown by so many MB; by so many percent; has passed so many MB; every so many minutes; and one that limits
   how many are taken. While a condition is active the button is highlighted and a click on it ends that (decision).
   Growth is counted from the last snapshot, or from the start of the condition. No condition takes one within 10 seconds after the last (decision).
+  Memory means the private bytes of the process. It has passed a size when it was not above it before, so a program that stays
+  above it gets one snapshot. The condition ends after the last snapshot that it may take, and with the program (decisions).
 - **MEMPROF-027** (stage 3) — **Findings while it runs** (documented P16), as a line of small marks above the graph; a click on one selects its stretch. Garbage
   collection took more than 30% of the time; large objects grow fast; pinned objects in generation 0. The product does not
   say when growth is fast: Rustide takes it as twice the size within 10 seconds and at least 50 MB (decision). The share of the
@@ -738,7 +740,8 @@ Each stage is useful by itself.
   `memory-profiler.show-stretch` with `start` and `end`, `memory-profiler.follow-graph`,
   `memory-profiler.show-whole-time`, `memory-profiler.point-in-graph` with a time, for which the legend then has the sizes,
   `memory-profiler.toggle-unmanaged-memory`, `memory-profiler.collect-garbage`, `memory-profiler.end-program`,
-  `memory-profiler.snapshot-on-condition`, `memory-profiler.start-condition` and `memory-profiler.stop-condition`. Times
+  `memory-profiler.snapshot-on-condition`, `memory-profiler.set-condition`, `memory-profiler.cancel-condition`,
+  `memory-profiler.start-condition` and `memory-profiler.stop-condition`. Times
   are milliseconds since the session began.
 - **MEMPROF-141** (stage 1) — **State** (decision): the session, the snapshots with their progress and why one failed, the
   comparison, the subject and its view, and the rows of the present table in parts
@@ -783,7 +786,7 @@ Each stage is useful by itself.
   | Commands | For an agent |
   |---|---|
   | `debug.memory-profiler`, `memory-profiler.refresh-programs`, `memory-profiler.move-splitter`, the commands for columns (MEMPROF-007) | harmless: they give away nothing |
-  | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot`, `memory-profiler.collect-garbage`, `memory-profiler.start-condition`, `memory-profiler.stop-condition`, `memory-profiler.end-program` and the answer "End Program" to its question | Run Programs |
+  | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot`, `memory-profiler.collect-garbage`, `memory-profiler.snapshot-on-condition`, `memory-profiler.set-condition`, `memory-profiler.cancel-condition`, `memory-profiler.start-condition`, `memory-profiler.stop-condition`, `memory-profiler.end-program` and the answer "End Program" to its question | Run Programs |
   | `memory-profiler.delete-snapshot`; the answer "Delete" to its question; the answer that closes a document with its snapshots | Delete Files; before exiting also Exit Rustide |
   | `memory-profiler.work-out-retained-sizes` | not possible, user only |
   | every other command of the feature: what shows, searches, filters, sorts, selects, chooses, compares or renames | Read Program Output, because what comes of it tells what there is |

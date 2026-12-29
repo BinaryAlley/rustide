@@ -7,11 +7,13 @@ use rustide_workspace::{MemorySession, MemorySnapshot};
 use serde_json::{Map, Value, json};
 
 use crate::{
+    condition_form::ConditionForm,
     memory_analysis::MemoryAnalysis,
     memory_area::AreaSizes,
     memory_graph::MemoryGraph,
     profiled_session::{SessionMeasuring, sentence},
     snapshot_color::color_number,
+    snapshot_condition::ActiveCondition,
 };
 
 /// What stands in the place of the graph of a snapshot from a file.
@@ -35,8 +37,11 @@ impl MemoryAnalysis {
             }
             // Nothing more comes: the program has ended, or it tells nothing.
             let is_open = analysis.update(task_context, |this, end_context| {
-                if let Some(graph) = this.session.as_mut().and_then(|session| session.graph.as_mut()) {
-                    graph.stop();
+                if let Some(session) = &mut this.session {
+                    session.condition = None;
+                    if let Some(graph) = &mut session.graph {
+                        graph.stop();
+                    }
                     end_context.notify();
                 }
             });
@@ -51,6 +56,7 @@ impl MemoryAnalysis {
     fn take_measured(&mut self, events: &[ProcessDiagnosticsEvent], context: &mut Context<'_, Self>) {
         if let Some(graph) = self.session.as_mut().and_then(|session| session.graph.as_mut()) {
             graph.take(events);
+            self.follow_condition(context);
             context.notify();
         }
     }
@@ -175,6 +181,8 @@ impl MemoryAnalysis {
             ("problem".to_owned(), json!(self.request_problem())),
             ("collectGarbage".to_owned(), refusal_state(self.check_can_collect())),
             ("endProgram".to_owned(), refusal_state(self.check_can_end())),
+            ("condition".to_owned(), self.condition().map_or(Value::Null, ActiveCondition::state)),
+            ("conditionDialog".to_owned(), self.condition_form.as_ref().map_or(Value::Null, ConditionForm::state)),
         ]);
         if let (Ok(graph), Value::Object(fields)) = (self.graph(), self.graph().map_or(Value::Null, |graph| measured_state(graph, part))) {
             state.extend(fields);

@@ -5,7 +5,7 @@ use rustide_process_diagnostics::ProcessDiagnostics;
 use rustide_workspace::{MemorySession, MemorySessionError};
 use serde_json::{Value, json};
 
-use crate::memory_graph::MemoryGraph;
+use crate::{memory_graph::MemoryGraph, snapshot_condition::ActiveCondition};
 
 /// How the program of a session came to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +53,8 @@ pub(crate) struct ProfiledSession {
     pub(crate) graph: Option<MemoryGraph>,
     /// What measures the memory while the program can be asked.
     pub(crate) measuring: Option<SessionMeasuring>,
+    /// The condition on which snapshots are taken by themselves (MEMPROF-026).
+    pub(crate) condition: Option<ActiveCondition>,
 }
 
 impl ProfiledSession {
@@ -65,9 +67,9 @@ impl ProfiledSession {
         }
     }
 
-    /// Ends measuring the memory. What was measured stays.
+    /// Ends measuring the memory, and with it the condition. What was measured stays.
     pub(crate) fn stop_measuring(&mut self) {
-        self.measuring = None;
+        (self.measuring, self.condition) = (None, None);
         if let Some(graph) = &mut self.graph {
             graph.stop();
         }

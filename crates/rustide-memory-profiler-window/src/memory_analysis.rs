@@ -19,6 +19,7 @@ use rustide_workspace::{
 use crate::{
     analysis_views::comparison_block,
     background_work::BackgroundWork,
+    condition_form::ConditionForm,
     dominator_chart::ChartForm,
     memory_graph::MemoryGraph,
     profiled_session::{ProfiledSession, SessionConnection, SessionOrigin, sentence},
@@ -70,6 +71,8 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) chosen: Vec<MemorySnapshotId>,
     /// How much survived from one of the two chosen snapshots to the other, once somebody has followed the objects (MEMPROF-046).
     pub(crate) survival: Option<SurvivalSizes>,
+    /// What the dialog Snapshot on Condition holds while it is open (MEMPROF-026).
+    pub(crate) condition_form: Option<ConditionForm>,
     /// The snapshot whose name is being changed.
     pub(crate) renaming: Option<MemorySnapshotId>,
     /// The snapshot whose tile is selected (MEMPROF-049).
@@ -120,6 +123,7 @@ impl MemoryAnalysis {
             session: None,
             chosen: Vec::new(),
             survival: None,
+            condition_form: None,
             renaming: None,
             selected: None,
             opened: None,
@@ -141,6 +145,7 @@ impl MemoryAnalysis {
     /// Lets go of all tables, because the document was closed or began something else.
     pub(crate) fn release_tables(&mut self, app: &mut App) {
         self.opening = None;
+        self.close_condition_form(app);
         for block in mem::take(&mut self.trail).into_blocks() {
             block.release(app);
         }
@@ -233,7 +238,7 @@ impl MemoryAnalysis {
         });
         let measuring = Self::measure(&memory, context);
         let graph = measuring.is_some().then(MemoryGraph::new);
-        self.session = Some(ProfiledSession { memory, origin, _news: news, watching, graph, measuring });
+        self.session = Some(ProfiledSession { memory, origin, _news: news, watching, graph, measuring, condition: None });
         self.programs = None;
         self.release_tables(context);
         context.notify();
@@ -362,6 +367,7 @@ impl MemoryAnalysis {
     pub(crate) fn take_snapshot(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         apply_storage(&self.profiler, context);
         self.session_to_change()?.take_snapshot().map_err(|error| sentence(&error))?;
+        self.note_snapshot_for_condition();
         context.notify();
         Ok(())
     }

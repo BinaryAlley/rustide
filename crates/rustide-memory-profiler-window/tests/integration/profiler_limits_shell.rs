@@ -99,12 +99,17 @@ pub(crate) const READING: [(&str, Arguments<'static>); 53] = [
 ];
 
 /// The commands that need Run Programs (MEMPROF-147), each with arguments that name something which there can be.
-pub(crate) const RUNNING: [(&str, Arguments<'static>); 6] = [
+pub(crate) const RUNNING: [(&str, Arguments<'static>); 11] = [
     ("memory-profiler.attach", &[("process", SECRET_PROCESS)]),
+    ("memory-profiler.cancel-condition", &[]),
     ("memory-profiler.cancel-snapshot", &[("snapshot", "1")]),
     ("memory-profiler.collect-garbage", &[]),
     ("memory-profiler.detach", &[]),
     ("memory-profiler.end-program", &[]),
+    ("memory-profiler.set-condition", &[("condition", "minutes"), ("text", "5")]),
+    ("memory-profiler.snapshot-on-condition", &[]),
+    ("memory-profiler.start-condition", &[("minutes", "5")]),
+    ("memory-profiler.stop-condition", &[]),
     ("memory-profiler.take-snapshot", &[]),
 ];
 

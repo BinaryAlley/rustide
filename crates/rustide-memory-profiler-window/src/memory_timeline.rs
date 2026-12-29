@@ -150,6 +150,11 @@ impl MemoryTimeline {
         AreaSizes([large, second, first, youngest, allocated, rest])
     }
 
+    /// Returns the private bytes of the process that were told last.
+    pub(crate) const fn private_bytes(&self) -> u64 {
+        self.private_bytes
+    }
+
     /// Returns the sizes at `time`, or `None` when nothing is known of that time. What is known a millisecond beside it counts too, because a time that comes
     /// back from the screen or from a command is rounded.
     pub(crate) fn sizes_at(&self, time: SessionTime) -> Option<AreaSizes> {
