@@ -7,8 +7,8 @@ use rustide_commands::CommandId;
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, OptionsChoice, OptionsHeading, OptionsItem, OptionsSetting, SettingsRegistry, allowed_values::AllowedValues,
-    options_control::OptionsControl,
+    CommandDispatcher, OptionsChoice, OptionsHeading, OptionsItem, OptionsList, OptionsListRow, OptionsSetting, OptionsTextBox, SettingsRegistry,
+    allowed_values::AllowedValues, options_control::OptionsControl,
 };
 
 /// Something on the page that is shown. The window draws these and automation reads them, so that the two never disagree (OPTIONS-083).
@@ -33,6 +33,10 @@ pub(crate) enum ShownItem {
     Button(ShownButton),
     /// A link.
     Link(ShownButton),
+    /// A list.
+    List(ShownList),
+    /// A box for a text.
+    TextBox(ShownTextBox),
 }
 
 /// What stands in the top line of a group that is shown.
@@ -102,6 +106,32 @@ pub(crate) struct ShownButton {
     pub(crate) is_implemented: bool,
 }
 
+/// A list that is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShownList {
+    /// What the feature says about it.
+    pub(crate) list: OptionsList,
+    /// The buttons above it, each with the name of its icon.
+    pub(crate) tools: Vec<(&'static str, ShownButton)>,
+    /// Whether its rows can be selected now.
+    pub(crate) is_enabled: bool,
+    /// Whether selecting a row does something at all.
+    pub(crate) is_implemented: bool,
+}
+
+/// A box for a text that is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShownTextBox {
+    /// What the feature says about it.
+    pub(crate) text_box: OptionsTextBox,
+    /// The buttons after it.
+    pub(crate) buttons: Vec<ShownButton>,
+    /// Whether the user can type into it now.
+    pub(crate) is_enabled: bool,
+    /// Whether what is typed does something at all.
+    pub(crate) is_implemented: bool,
+}
+
 /// A control that is shown, which the keyboard can reach while it does something.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ShownControl<'item> {
@@ -113,6 +143,10 @@ pub(crate) enum ShownControl<'item> {
     Choice(&'item ShownChoice),
     /// A button or a link.
     Button(&'item ShownButton),
+    /// A list.
+    List(&'item ShownList),
+    /// A box for a text.
+    TextBox(&'item ShownTextBox),
 }
 
 impl ShownItem {
@@ -138,6 +172,14 @@ impl ShownItem {
                     controls.extend(Self::controls(inside));
                 }
                 Self::Button(button) | Self::Link(button) => controls.push(ShownControl::Button(button)),
+                Self::List(list) => {
+                    controls.extend(list.tools.iter().map(|(_, tool)| ShownControl::Button(tool)));
+                    controls.push(ShownControl::List(list));
+                }
+                Self::TextBox(text_box) => {
+                    controls.push(ShownControl::TextBox(text_box));
+                    controls.extend(text_box.buttons.iter().map(ShownControl::Button));
+                }
             }
         }
         controls
@@ -160,6 +202,8 @@ impl ShownItem {
             }
             Self::Button(button) => button.to_json("button"),
             Self::Link(button) => button.to_json("link"),
+            Self::List(list) => list.to_json(),
+            Self::TextBox(text_box) => text_box.to_json(),
         }
     }
 }
@@ -257,6 +301,49 @@ impl ShownButton {
     }
 }
 
+impl ShownList {
+    /// Returns whether a row can be selected.
+    pub(crate) const fn is_usable(&self) -> bool {
+        self.is_enabled && self.is_implemented && !self.list.rows.is_empty()
+    }
+
+    /// Returns it as agents read it: of each row only what the feature tells them.
+    fn to_json(&self) -> Value {
+        let row = |(index, row): (usize, &OptionsListRow)| {
+            json!({
+                "id": row.id,
+                "text": row.told.as_ref(),
+                "isChecked": self.list.switch.map(|_| row.is_checked),
+                "isSelected": self.list.selected_index() == Some(index),
+            })
+        };
+        json!({
+            "kind": "list",
+            "label": self.list.label,
+            "rows": self.list.rows.iter().enumerate().map(row).collect::<Vec<_>>(),
+            "tools": self.tools.iter().map(|(_, tool)| tool.to_json("button")).collect::<Vec<_>>(),
+            "isEnabled": self.is_enabled,
+            "isImplemented": self.is_implemented,
+        })
+    }
+}
+
+impl ShownTextBox {
+    /// Returns it as agents read it: with its text only as far as the feature tells it to them.
+    fn to_json(&self) -> Value {
+        json!({
+            "kind": "text-box",
+            "label": self.text_box.label,
+            "value": self.text_box.told,
+            "isWithheld": self.text_box.told.is_none(),
+            "buttons": self.buttons.iter().map(|button| button.to_json("button")).collect::<Vec<_>>(),
+            "isEnabled": self.is_enabled,
+            "isImplemented": self.is_implemented,
+            "message": self.text_box.message,
+        })
+    }
+}
+
 impl<'item> ShownControl<'item> {
     /// Returns whether it does something now, so that the focus stops at it (OPTIONS-065).
     pub(crate) const fn is_usable(self) -> bool {
@@ -265,16 +352,18 @@ impl<'item> ShownControl<'item> {
             Self::Number(number) => number.is_enabled,
             Self::Choice(choice) => choice.is_enabled,
             Self::Button(button) => button.is_enabled && button.is_implemented,
+            Self::List(list) => list.is_usable(),
+            Self::TextBox(text_box) => text_box.is_enabled,
         }
     }
 
-    /// Returns what the page says about the setting that it shows; `None` for a button or a link.
+    /// Returns what the page says about the setting that it shows; `None` for everything that shows none.
     pub(crate) const fn declared(self) -> Option<&'item OptionsSetting> {
         match self {
             Self::CheckBox(check_box) => Some(&check_box.declared),
             Self::Number(number) => Some(&number.declared),
             Self::Choice(choice) => Some(&choice.declared),
-            Self::Button(_) => None,
+            Self::Button(_) | Self::List(_) | Self::TextBox(_) => None,
         }
     }
 }
@@ -318,6 +407,21 @@ impl ItemReader<'_> {
             }
             OptionsItem::Button { label, command } => ShownItem::Button(self.button(label, *command, is_allowed)),
             OptionsItem::Link { label, command } => ShownItem::Link(self.button(label, *command, is_allowed)),
+            OptionsItem::List(list) => ShownItem::List(ShownList {
+                tools: list.tools.iter().map(|tool| (tool.icon, self.button(tool.label, tool.command, is_allowed))).collect(),
+                is_enabled: is_allowed,
+                is_implemented: CommandDispatcher::is_implemented(self.app, list.select),
+                list: list.clone(),
+            }),
+            OptionsItem::TextBox(text_box) => {
+                let is_implemented = CommandDispatcher::is_implemented(self.app, text_box.command);
+                ShownItem::TextBox(ShownTextBox {
+                    buttons: text_box.buttons.iter().map(|(label, command)| self.button(label, *command, is_allowed)).collect(),
+                    is_enabled: is_allowed && is_implemented && text_box.is_enabled,
+                    is_implemented,
+                    text_box: text_box.clone(),
+                })
+            }
         };
         vec![shown]
     }

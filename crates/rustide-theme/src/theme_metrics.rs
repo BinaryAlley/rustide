@@ -1184,6 +1184,12 @@ pub struct ThemeMetrics {
     pub options_box_label_gap: LogicalPixels,
     /// The space between a row with such a box and the next row (OPTENV-024).
     pub options_box_row_gap: LogicalPixels,
+    /// The height of a row with two lines in a list of the options window.
+    pub options_list_row_height: LogicalPixels,
+    /// The width and height of a button above a list of the options window.
+    pub options_list_tool_size: LogicalPixels,
+    /// The space between two buttons above a list of the options window.
+    pub options_list_tool_gap: LogicalPixels,
     /// The space between the left border of the window "Find and Replace" and its controls (specs/search/find-in-files.md, as the ones below).
     pub find_window_left_inset: LogicalPixels,
     /// The space between the box with the search text and that with the new text in the window "Find and Replace".

@@ -117,7 +117,7 @@ impl ListScrollBar {
         &self,
         scroll: &impl Scrolled,
         selector: impl Into<SharedString>,
-        bar_of: fn(&mut V) -> &mut Self,
+        bar_of: impl for<'view> Fn(&'view mut V) -> &'view mut Self + Clone + 'static,
         theme: &Theme,
         context: &Context<'_, V>,
     ) -> AnyElement {
@@ -141,15 +141,16 @@ impl ListScrollBar {
         )
         .size_full();
         let dragged_scroll = scroll.clone();
+        let (moved_bar, released_bar) = (bar_of.clone(), bar_of.clone());
         let selector = selector.into();
         let drag = self.is_dragged().then(|| {
             pointer_capture(
                 context.listener(move |view, event: &MouseMoveEvent, _, listener_context| {
-                    bar_of(view).drag(&dragged_scroll, event);
+                    moved_bar(view).drag(&dragged_scroll, event);
                     listener_context.notify();
                 }),
                 context.listener(move |view, _: &MouseUpEvent, _, listener_context| {
-                    bar_of(view).thumb_drag = None;
+                    released_bar(view).thumb_drag = None;
                     listener_context.notify();
                 }),
             )

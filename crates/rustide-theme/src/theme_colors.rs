@@ -135,6 +135,8 @@ pub struct ThemeColors {
     pub options_new_mark: ThemeColor,
     /// The border of a box on a page of the options window whose input is wrong (THEMEDARK-244).
     pub options_wrong_input_border: ThemeColor,
+    /// What dims the icon of a button above a list of the options window that cannot be used now.
+    pub options_list_tool_wash: ThemeColor,
     /// The warning dot on the icon of a status bar item (THEMEDARK-247).
     pub status_bar_warning_dot: ThemeColor,
     /// The surface of the document area when it shows a document.

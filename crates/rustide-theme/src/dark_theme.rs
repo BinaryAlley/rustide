@@ -95,7 +95,8 @@ const fn dark_colors() -> ThemeColors {
         status_bar_progress_border: ThemeColor::rgb(0xBC, 0xBC, 0xBC), // THEMEDARK-219
         options_new_mark: ThemeColor::rgb(0xFF, 0xE3, 0x9E),           // THEMEDARK-244
         options_wrong_input_border: ThemeColor::rgb(0xFF, 0xE3, 0x9E), // THEMEDARK-244
-        status_bar_warning_dot: ThemeColor::rgb(0xFF, 0xE3, 0x9E),     // THEMEDARK-247
+        options_list_tool_wash: ThemeColor::rgba(0x24, 0x24, 0x24, 0xA0),
+        status_bar_warning_dot: ThemeColor::rgb(0xFF, 0xE3, 0x9E), // THEMEDARK-247
         editor_surface: ThemeColor::rgb(0x1E, 0x1E, 0x1E),
         auto_hide_bar: ThemeColor::rgb(0x38, 0x38, 0x38),
         // The plates let 40% and 60% of what is below them shine through, and with a target on them 12% and 30%.
@@ -1076,6 +1077,9 @@ const fn dark_metrics() -> ThemeMetrics {
         options_choice_box_minimum_width: LogicalPixels::new(86.0),
         options_box_label_gap: LogicalPixels::new(12.0),
         options_box_row_gap: LogicalPixels::new(4.0),
+        options_list_row_height: LogicalPixels::new(35.0),
+        options_list_tool_size: LogicalPixels::new(28.0),
+        options_list_tool_gap: LogicalPixels::new(5.0),
         find_window_left_inset: LogicalPixels::new(13.0),
         find_text_box_gap: LogicalPixels::new(4.0),
         find_window_right_inset: LogicalPixels::new(21.0),

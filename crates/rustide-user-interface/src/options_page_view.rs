@@ -11,17 +11,18 @@ use gpui::{
     IntoElement as _, ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, canvas, div,
     point, prelude::FluentBuilder as _, px, transparent_black,
 };
-use rustide_commands::CommandArguments;
+use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 
 use crate::{
-    DialogButton, DialogButtonRole, OptionsChoice, OptionsSetting, TextField, TextFieldEvent, dialog_drop_down_box,
-    dialog_text_box::{dialog_number_box, dialog_text_box_frame},
-    dialog_text_field_style, icon,
+    ActiveTheme, DialogButton, DialogButtonRole, OptionsChoice, OptionsSetting, TextField, TextFieldEvent, dialog_drop_down_box,
+    dialog_text_box::{dialog_number_box, dialog_text_box, dialog_text_box_frame},
+    dialog_text_field_style,
     list_scroll_bar::ListScrollBar,
     options_commands::{ACCEPT_OPTIONS, CANCEL_OPTIONS},
     options_contents::{ShownButton, ShownCheckBox, ShownChoice, ShownControl, ShownHeading, ShownItem, ShownNumber, description_of},
     options_dialog::{OptionsDialog, run, set, switch},
+    options_list_view::ListPlace,
     options_tree::OptionsNode,
     options_window::OptionsWindow,
     outlined_check_box,
@@ -29,9 +30,6 @@ use crate::{
     to_color, to_pixels,
     triangle::triangle,
 };
-
-/// The icon before what is said about wrong input, which is the one of a warning in the Error List (THEMEDARK-341).
-const WRONG_INPUT_ICON: &str = "warning";
 
 /// The page that is shown, with where it is scrolled to and the focus of its controls.
 #[derive(Debug, Default)]
@@ -41,8 +39,10 @@ pub(crate) struct OptionsPageView {
     /// The focus of each control, from top to bottom, also of those that nobody can use now, so that each keeps its own. That of a box for a number is the
     /// focus of the field in it.
     focus_handles: Vec<FocusHandle>,
-    /// The fields in the boxes for numbers, by the names of their settings.
-    number_fields: BTreeMap<&'static str, NumberField>,
+    /// The fields in the boxes for numbers and texts, by the names of their settings and of the boxes.
+    fields: BTreeMap<&'static str, BoxField>,
+    /// Where each list is scrolled to, by its name.
+    lists: BTreeMap<&'static str, ListPlace>,
     /// Where each control was drawn last.
     control_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// Whether the page still has to scroll to the control that has the focus. It does so when that control is drawn, because nobody knows before where a
@@ -54,9 +54,9 @@ pub(crate) struct OptionsPageView {
     scroll_bar: ListScrollBar,
 }
 
-/// The field in a box for a number, which tells the window what is typed into it.
+/// The field in a box for a number or a text, which tells the window what is typed into it.
 #[derive(Debug)]
-struct NumberField {
+struct BoxField {
     /// The field.
     field: Entity<TextField>,
     /// Its focus.
@@ -65,16 +65,54 @@ struct NumberField {
     _subscription: Subscription,
 }
 
-impl NumberField {
-    /// Creates the field for the number of `setting`, which shows `text`. What is typed changes the setting in the window at once; Enter presses OK and Esc
-    /// closes the window, as everywhere in it (OPTENV-024). The field is for the user only, as the whole window is (OPTIONS-082).
-    fn new(setting: &'static str, text: &str, context: &mut Context<'_, OptionsDialog>) -> Self {
+/// What stands in a box for a number or a text, and what typing into it does.
+struct BoxContent {
+    /// The name of its setting, or of the box.
+    name: &'static str,
+    /// The text.
+    text: String,
+    /// The limits of a number, if it is one.
+    limits: Option<(i64, i64)>,
+    /// Whether the user can change it.
+    is_enabled: bool,
+    /// The command that takes a text over; a number changes its setting.
+    command: Option<CommandId>,
+}
+
+impl BoxContent {
+    /// Returns what stands in the box `control`; `None` when it is no box, or one of a setting that does not exist yet.
+    fn of(control: &ShownControl<'_>) -> Option<Self> {
+        match control {
+            ShownControl::Number(number) => {
+                let (name, text) = number.declared.setting().zip(number.text.as_ref())?;
+                Some(Self { name, text: text.to_string(), limits: number.limits, is_enabled: number.is_enabled, command: None })
+            }
+            ShownControl::TextBox(shown) => Some(Self {
+                name: shown.text_box.name,
+                text: shown.text_box.text.clone(),
+                limits: None,
+                is_enabled: shown.is_enabled,
+                command: Some(shown.text_box.command),
+            }),
+            ShownControl::CheckBox(_) | ShownControl::Choice(_) | ShownControl::Button(_) | ShownControl::List(_) => None,
+        }
+    }
+}
+
+impl BoxField {
+    /// Creates the field for `content`. What is typed changes the setting in the window at once, or goes to the feature; Enter presses OK and Esc closes the
+    /// window, as everywhere in it (OPTENV-024). The field is for the user only, as the whole window is (OPTIONS-082).
+    fn new(content: &BoxContent, context: &mut Context<'_, OptionsDialog>) -> Self {
         let style = dialog_text_field_style(context);
-        let field = context.new(|field_context| TextField::new(text, style, field_context).keeping_focus().for_user_only());
+        let field = context.new(|field_context| TextField::new(&content.text, style, field_context).keeping_focus().for_user_only());
+        let (name, command) = (content.name, content.command);
         let subscription = context.subscribe(&field, move |_, changed, event: &TextFieldEvent, dialog_context| match event {
             TextFieldEvent::Changed => {
                 let typed = changed.read(dialog_context).text().to_owned();
-                set(setting, typed, dialog_context);
+                match command {
+                    Some(command) => run(command, &CommandArguments::default().with("text", typed), dialog_context),
+                    None => set(name, typed, dialog_context),
+                }
             }
             TextFieldEvent::Submitted(_) => run(ACCEPT_OPTIONS, &CommandArguments::default(), dialog_context),
             TextFieldEvent::Cancelled => run(CANCEL_OPTIONS, &CommandArguments::default(), dialog_context),
@@ -83,29 +121,30 @@ impl NumberField {
         Self { field, focus_handle, _subscription: subscription }
     }
 
-    /// Shows `text`, what stands in the box of `number`, in the field, and lets the user change it only while the box is enabled. What the user typed
-    /// stays as it was typed while it means the same number, so that "07" does not become "7" below the caret (OPTENV-024).
-    fn show(&self, number: &ShownNumber, text: &str, app: &mut App) {
-        let number_of = |digits: &str| number.limits.and_then(|limits| ShownNumber::number_of(digits, limits));
+    /// Shows `content` in the field, and lets the user change it only while the box is enabled. What the user typed stays as it was typed while it means the
+    /// same number, so that "07" does not become "7" below the caret (OPTENV-024).
+    fn show(&self, content: &BoxContent, app: &mut App) {
+        let number_of = |digits: &str| content.limits.and_then(|limits| ShownNumber::number_of(digits, limits));
+        let text = content.text.as_str();
         self.field.update(app, |field, field_context| {
             let is_shown = field.text() == text || number_of(field.text()).is_some_and(|typed| Some(typed) == number_of(text));
             if !is_shown {
                 field.set_text(text, field_context);
             }
-            if field.is_enabled() != number.is_enabled {
-                field.set_enabled(number.is_enabled, field_context);
+            if field.is_enabled() != content.is_enabled {
+                field.set_enabled(content.is_enabled, field_context);
             }
         });
     }
 }
-
 impl OptionsPageView {
     /// Shows the entry `page`, on which `items` are. Another page starts at its top, with controls of its own.
     pub(crate) fn show(&mut self, page: Option<&'static str>, items: &[ShownItem], context: &mut Context<'_, OptionsDialog>) {
         if page != self.page {
             self.page = page;
             self.focus_handles.clear();
-            self.number_fields.clear();
+            self.fields.clear();
+            self.lists.clear();
             self.control_bounds.borrow_mut().clear();
             self.is_revealing_focus.set(false);
             self.scroll = ScrollHandle::new();
@@ -113,26 +152,48 @@ impl OptionsPageView {
         let controls = ShownItem::controls(items);
         self.focus_handles.resize_with(controls.len(), || context.focus_handle());
         self.control_bounds.borrow_mut().resize(controls.len(), Bounds::default());
-        let focus_of_fields: Vec<FocusHandle> = self.number_fields.values().map(|number| number.focus_handle.clone()).collect();
-        let mut shown_numbers = BTreeSet::new();
+        let focus_of_fields: Vec<FocusHandle> = self.fields.values().map(|shown| shown.focus_handle.clone()).collect();
+        let mut shown_boxes = BTreeSet::new();
         for (control, focus_handle) in controls.iter().zip(&mut self.focus_handles) {
-            let number = match control {
-                ShownControl::Number(number) => number.declared.setting().zip(number.text.as_ref()).map(|(setting, text)| (setting, text, *number)),
-                ShownControl::CheckBox(_) | ShownControl::Choice(_) | ShownControl::Button(_) => None,
-            };
-            match number {
-                Some((setting, text, shown)) => {
-                    let field = self.number_fields.entry(setting).or_insert_with(|| NumberField::new(setting, text, context));
-                    field.show(shown, text, context);
+            match BoxContent::of(control) {
+                Some(content) => {
+                    let field = self.fields.entry(content.name).or_insert_with(|| BoxField::new(&content, context));
+                    field.show(&content, context);
                     *focus_handle = field.focus_handle.clone();
-                    shown_numbers.insert(setting);
+                    shown_boxes.insert(content.name);
                 }
-                // A control that stands where a box for a number stood before gets a focus of its own.
+                // A control that stands where a box stood before gets a focus of its own.
                 None if focus_of_fields.contains(focus_handle) => *focus_handle = context.focus_handle(),
                 None => {}
             }
         }
-        self.number_fields.retain(|setting, _| shown_numbers.contains(setting));
+        self.fields.retain(|name, _| shown_boxes.contains(name));
+        let metrics = ActiveTheme::of(context).metrics;
+        for control in &controls {
+            if let ShownControl::List(shown) = control {
+                self.lists.entry(shown.list.name).or_default().follow(&shown.list, &metrics);
+            }
+        }
+    }
+
+    /// Returns where the list `name` is scrolled to.
+    pub(crate) fn scroll_of_list(&self, name: &str) -> Option<ScrollHandle> {
+        self.lists.get(name).map(ListPlace::scroll)
+    }
+
+    /// Returns the scroll bar of the list `name`.
+    pub(crate) fn bar_of_list(&self, name: &str) -> Option<&ListScrollBar> {
+        self.lists.get(name).map(ListPlace::bar)
+    }
+
+    /// Returns the scroll bar of the list `name`, for the drag of its thumb.
+    pub(crate) fn list_bar(&mut self, name: &'static str) -> &mut ListScrollBar {
+        self.lists.entry(name).or_default().bar_mut()
+    }
+
+    /// Returns the box `name` for a text, with its field in it.
+    pub(crate) fn box_of_field(&self, name: &str, window: &Window, app: &App) -> Option<Div> {
+        self.fields.get(name).map(|shown| dialog_text_box(&shown.field, SharedString::default(), window, app))
     }
 
     /// Returns where the control number `index`, counted from the top, was drawn last.
@@ -142,7 +203,7 @@ impl OptionsPageView {
 
     /// Gives the focus to the box for the number of `setting`, if the page has one. The page scrolls to the box when it is drawn next (OPTIONS-054).
     pub(crate) fn focus_number(&self, setting: &str, window: &mut Window, app: &mut App) {
-        if let Some(number) = self.number_fields.get(setting) {
+        if let Some(number) = self.fields.get(setting) {
             window.focus(&number.focus_handle, app);
             self.is_revealing_focus.set(true);
         }
@@ -206,17 +267,17 @@ pub fn scroll_into_view(scroll: &ScrollHandle, control: Bounds<Pixels>) -> bool 
 }
 
 /// Draws the items of a page.
-struct PageRenderer<'page> {
+pub(crate) struct PageRenderer<'page> {
     /// The page, with the focus of its controls.
-    view: &'page OptionsPageView,
+    pub(crate) view: &'page OptionsPageView,
     /// The theme.
-    theme: &'page Theme,
+    pub(crate) theme: &'page Theme,
     /// The window.
-    window: &'page Window,
+    pub(crate) window: &'page Window,
     /// The dialog that the page is in.
-    context: &'page Context<'page, OptionsDialog>,
+    pub(crate) context: &'page Context<'page, OptionsDialog>,
     /// The number of the next control, counted from the top as in [`ShownItem::controls`].
-    next_control: usize,
+    pub(crate) next_control: usize,
 }
 
 impl PageRenderer<'_> {
@@ -231,7 +292,7 @@ impl PageRenderer<'_> {
         let box_starts = self.box_starts(items);
         let mut box_start = box_starts.iter().copied();
         for (index, row_items) in items.chunk_by(is_one_row).enumerate() {
-            let is_line = matches!(row_items, [ShownItem::CheckBox(_) | ShownItem::Number(_) | ShownItem::Choice(_)]);
+            let is_line = matches!(row_items, [ShownItem::CheckBox(_) | ShownItem::Number(_) | ShownItem::Choice(_) | ShownItem::TextBox(_)]);
             let gap = if index == 0 || is_line { 0.0 } else { metrics.options_item_gap.get() };
             let mut row = div().w_full().flex_none().mt(px(gap)).flex().flex_row().flex_wrap().gap(px(metrics.options_button_gap.get()));
             for item in row_items {
@@ -244,7 +305,9 @@ impl PageRenderer<'_> {
                     | ShownItem::Choice(_)
                     | ShownItem::Group { .. }
                     | ShownItem::Button(_)
-                    | ShownItem::Link(_) => row.child(self.item(item, start)),
+                    | ShownItem::Link(_)
+                    | ShownItem::List(_)
+                    | ShownItem::TextBox(_) => row.child(self.item(item, start)),
                 };
             }
             column = column.child(row);
@@ -260,7 +323,10 @@ impl PageRenderer<'_> {
             let declared = match item {
                 ShownItem::Number(number) => &number.declared,
                 ShownItem::Choice(choice) => &choice.declared,
-                ShownItem::Text(_) | ShownItem::CheckBox(_) | ShownItem::Group { .. } | ShownItem::Button(_) | ShownItem::Link(_) => return None,
+                ShownItem::TextBox(shown) => return Some(text_width(self.window, self.theme, shown.text_box.label).ceil()),
+                ShownItem::Text(_) | ShownItem::CheckBox(_) | ShownItem::Group { .. } | ShownItem::Button(_) | ShownItem::Link(_) | ShownItem::List(_) => {
+                    return None;
+                }
             };
             Some(self.indent_of(declared) + text_width(self.window, self.theme, &label_of(declared)).ceil())
         };
@@ -286,6 +352,8 @@ impl PageRenderer<'_> {
             ShownItem::Group { heading, items } => self.group(heading.as_ref(), items),
             ShownItem::Button(button) => self.button(button),
             ShownItem::Link(link) => self.link(link),
+            ShownItem::List(list) => self.list(list),
+            ShownItem::TextBox(shown) => self.text_box(shown, box_start),
         }
     }
 
@@ -357,7 +425,7 @@ impl PageRenderer<'_> {
         let (colors, metrics) = (&self.theme.colors, &self.theme.metrics);
         let name = name_of(&shown.declared);
         let (focus_handle, _, bounds) = self.next_control();
-        let field = shown.declared.setting().and_then(|setting| self.view.number_fields.get(setting));
+        let field = shown.declared.setting().and_then(|setting| self.view.fields.get(setting));
         let is_focused = focus_handle.is_some_and(|handle| handle.is_focused(self.window));
         let is_refused = OptionsWindow::refusal(self.context).is_some_and(|(_, refused)| shown.declared.setting() == Some(refused));
         let message = shown.message().filter(|_| !is_focused || is_refused);
@@ -372,18 +440,7 @@ impl PageRenderer<'_> {
             .text_color(self.text_color_of(&shown.declared, shown.is_enabled))
             .when(message.is_some(), |wrong| wrong.border_color(to_color(colors.options_wrong_input_border)))
             .when(shown.declared.unit().is_some(), |stepped| stepped.pr(to_pixels(metrics.options_step_width)).child(self.step_arrows(shown)));
-        let line = message.map(|text| {
-            div()
-                .debug_selector(move || format!("options-message-{name}"))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(metrics.options_check_box_label_gap.get()))
-                .pt(px(metrics.options_box_row_gap.get()))
-                .text_color(to_color(colors.text_primary))
-                .child(icon(WRONG_INPUT_ICON, self.window))
-                .child(text)
-        });
+        let line = message.map(|text| self.wrong_input(name, text));
         let unit = shown.declared.unit().map(|unit| {
             div()
                 .debug_selector(move || format!("options-unit-{name}"))
@@ -563,7 +620,7 @@ impl PageRenderer<'_> {
     }
 
     /// Returns the focus of the next control, the color of the outline around it, and what notes where it is drawn.
-    fn next_control(&mut self) -> (Option<FocusHandle>, Hsla, AnyElement) {
+    pub(crate) fn next_control(&mut self) -> (Option<FocusHandle>, Hsla, AnyElement) {
         let index = self.next_control;
         self.next_control += 1;
         let focus_handle = self.view.focus_handles.get(index).cloned();
@@ -603,7 +660,7 @@ const fn scroll_bar_of(dialog: &mut OptionsDialog) -> &mut ListScrollBar {
 
 /// Returns the element around a control, which has the focus `focus_handle` while the control can be used. gpui clicks the focused element itself when Enter or
 /// Space is released, so the element with the focus is not the one that is clicked.
-fn focusable(focus_handle: Option<FocusHandle>) -> Div {
+pub(crate) fn focusable(focus_handle: Option<FocusHandle>) -> Div {
     div().relative().max_w_full().when_some(focus_handle, |element, handle| element.track_focus(&handle))
 }
 

@@ -554,6 +554,9 @@ each is its own token.
   and the border of a box are 1 px thick. A check box keeps the room for its outline while it has no focus, so its row
   is as tall with the focus as without, and the list of a drop-down box starts on the lower border of its box, so that
   the two share that line. The frame of a group stops 2 px before its heading and goes on 2 px after it.
+- **THEMEDARK-803** â€” Lists on the pages of the options (OPTIONS-046; decision, 2026-12-29): border and fill as the tree
+  (THEMEDARK-241), the selected row as in every tree, second lines #D6D6D6. A button above a list that cannot be used
+  now has the body, #242424 at 63%, over its icon.
 
 ### File operations in the tree
 

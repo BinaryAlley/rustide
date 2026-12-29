@@ -14,6 +14,7 @@ use crate::{
     RowExpansion, SettingsRegistry, TreeRow, TreeView, TreeViewEvent, corner_grip, dialog_frame, icon, move_focus,
     options_commands::{ACCEPT_OPTIONS, CANCEL_OPTIONS, COLLAPSE_SECTION, EXPAND_SECTION, SEARCH_OPTIONS, SELECT_PAGE, SET_VALUE},
     options_contents::{ShownControl, ShownItem},
+    options_list_view::row_arguments,
     options_page_view::OptionsPageView,
     options_registry::OptionsRegistry,
     options_tree::{OptionsNode, OptionsTree},
@@ -151,7 +152,12 @@ impl OptionsDialog {
         let items = OptionsWindow::shown_items(context);
         let shown = ShownItem::controls(&items).into_iter().enumerate().find_map(|(index, control)| match control {
             ShownControl::Choice(choice) if choice.is_enabled && choice.declared.setting() == Some(setting) => Some((self.page.bounds_of(index)?, choice)),
-            ShownControl::CheckBox(_) | ShownControl::Number(_) | ShownControl::Choice(_) | ShownControl::Button(_) => None,
+            ShownControl::CheckBox(_)
+            | ShownControl::Number(_)
+            | ShownControl::Choice(_)
+            | ShownControl::Button(_)
+            | ShownControl::List(_)
+            | ShownControl::TextBox(_) => None,
         });
         let Some((bounds, choice)) = shown else { return };
         let entries = choice.choices.iter().map(|entry| MenuChoice {
@@ -195,8 +201,8 @@ impl OptionsDialog {
     fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         match DialogKey::of(event) {
             Some(DialogKey::Confirm) => self.press_control(true, window, context),
-            // A box for a number takes the space as a character, like every other one.
-            Some(DialogKey::Press) if self.is_number_focused(window, context) => return,
+            // A box for a number or a text takes the space as a character, like every other one.
+            Some(DialogKey::Press) if self.is_box_focused(window, context) => return,
             Some(DialogKey::Press) => self.press_control(false, window, context),
             Some(DialogKey::GiveUp) => run(CANCEL_OPTIONS, &CommandArguments::default(), context),
             Some(key @ (DialogKey::NextControl | DialogKey::PreviousControl)) => {
@@ -207,7 +213,7 @@ impl OptionsDialog {
                 move_focus(&controls, key == DialogKey::NextControl, window, context);
                 self.page.scroll_to_focus(window);
             }
-            None if self.press_step_key(event, window, context) => {}
+            None if self.press_step_key(event, window, context) || self.press_list_key(event, window, context) => {}
             None if event.keystroke.modifiers.modified() || !self.tree_focus.is_focused(window) || !self.press_tree_key(&event.keystroke.key, context) => {
                 return;
             }
@@ -232,9 +238,35 @@ impl OptionsDialog {
         stepped.is_some()
     }
 
-    /// Returns whether a box for a number has the focus.
-    fn is_number_focused(&self, window: &Window, app: &App) -> bool {
-        matches!(self.page.focused_control(&OptionsWindow::shown_items(app), window), Some(ShownControl::Number(_)))
+    /// Selects another row of the list that has the focus when `event` is Up, Down, Home or End, and moves the selected one with Ctrl+Up and Ctrl+Down
+    /// (OPTIONS-046). Returns `false` when the event says nothing to a list.
+    fn press_list_key(&self, event: &KeyDownEvent, window: &Window, context: &mut Context<'_, Self>) -> bool {
+        let items = OptionsWindow::shown_items(context);
+        let Some(ShownControl::List(shown)) = self.page.focused_control(&items, window) else { return false };
+        let (key, modifiers) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
+        if modifiers.secondary(context) && modifiers.number_of_modifiers() == 1 {
+            let moved = shown.list.reorder.and_then(|(up, down)| match key {
+                "up" => Some(up),
+                "down" => Some(down),
+                _ => None,
+            });
+            if let Some(command) = moved {
+                run(command, &CommandArguments::default(), context);
+            }
+            return moved.is_some();
+        }
+        if modifiers.modified() || !["up", "down", "home", "end"].contains(&key) {
+            return false;
+        }
+        if let Some(row) = shown.list.row_for_key(key) {
+            run(shown.list.select, &row_arguments(row), context);
+        }
+        true
+    }
+
+    /// Returns whether a box for a number or a text has the focus.
+    fn is_box_focused(&self, window: &Window, app: &App) -> bool {
+        matches!(self.page.focused_control(&OptionsWindow::shown_items(app), window), Some(ShownControl::Number(_) | ShownControl::TextBox(_)))
     }
 
     /// Presses the control that has the focus, with Enter when it `is_enter` and with Space otherwise. Enter presses OK unless another button or a link has the
@@ -262,7 +294,13 @@ impl OptionsDialog {
                     self.open_list(setting, window, context);
                 }
             }
-            Some(ShownControl::CheckBox(_) | ShownControl::Number(_) | ShownControl::Choice(_)) | None => {
+            Some(ShownControl::List(shown)) if !is_enter => {
+                let row = shown.list.selected_index().and_then(|index| shown.list.rows.get(index));
+                if let Some((command, row)) = shown.list.switch.zip(row) {
+                    run(command, &row_arguments(row), context);
+                }
+            }
+            Some(ShownControl::CheckBox(_) | ShownControl::Number(_) | ShownControl::Choice(_) | ShownControl::List(_) | ShownControl::TextBox(_)) | None => {
                 if is_enter || self.accept_focus.is_focused(window) {
                     run(ACCEPT_OPTIONS, &no_arguments, context);
                 }
