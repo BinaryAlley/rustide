@@ -124,6 +124,8 @@ pub(crate) struct Watch {
     pub(crate) need: WatchNeed,
     /// Who asked for it last, which counts as long as it has to be evaluated whatever that does (MCPOPTIONS-041).
     pub(crate) asked_by: CommandOrigin,
+    /// Whether it was asked for in a pause of which the debugger has not listed the calls yet, so that the moment that begins with them is the one meant.
+    pub(crate) is_for_coming_calls: bool,
     /// How it is evaluated again once the language service answers (VARIABLES-127).
     retry: Option<WatchNeed>,
     /// Whether the language service has said what the expression is.
@@ -154,6 +156,7 @@ impl Watch {
             is_current: false,
             need,
             asked_by: CommandOrigin::User,
+            is_for_coming_calls: false,
             retry: None,
             is_read: false,
             has_effects: None,
@@ -256,9 +259,18 @@ impl Watch {
             MomentChange::Outdated => {}
         }
         let is_asked_for = self.need == WatchNeed::Run || self.retry == Some(WatchNeed::Run);
-        // What the user asked for in this pause is still wanted. In the next one it is not, as if it had been added without one (VARIABLES-125).
-        if !is_asked_for || matches!(change, MomentChange::NewPause { .. }) {
+        // What the user asked for belongs to the call that was the current one then. In another call and in the next pause it is evaluated as if nobody had
+        // asked for it, so that nothing with effects runs where it was not meant to (VARIABLES-125, VARIABLES-138).
+        let is_meant = mem::take(&mut self.is_for_coming_calls) || change == MomentChange::Outdated;
+        if !(is_asked_for && is_meant) {
             self.retry = None;
+            self.look_again();
+        }
+    }
+
+    /// Lets the wish go that waits for the calls of a pause, because they do not come (VARIABLES-125).
+    pub(crate) fn give_up_coming_calls(&mut self) {
+        if mem::take(&mut self.is_for_coming_calls) {
             self.look_again();
         }
     }

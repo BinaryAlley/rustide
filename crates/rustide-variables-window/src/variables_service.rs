@@ -560,6 +560,9 @@ impl VariablesService {
         let awaits_frames = matches!(paused, Some((_, PausedFrames::Unknown)));
         let Some((pause, frames)) = paused.filter(|_| !awaits_frames) else {
             let was_awaiting = mem::replace(&mut self.awaits_frames, awaits_frames);
+            if was_awaiting && !awaits_frames {
+                self.watches.all_mut().for_each(Watch::give_up_coming_calls);
+            }
             if mem::take(&mut self.is_paused) || self.refusal.is_some() || was_awaiting != awaits_frames {
                 self.refusal = None;
                 self.forget_asked(context);
@@ -585,6 +588,7 @@ impl VariablesService {
                 self.show_frame(frame, context);
             }
         } else if refusal.is_some() && self.refusal != refusal {
+            self.watches.all_mut().for_each(Watch::give_up_coming_calls);
             self.refusal = refusal;
             self.rebuild(context);
         }

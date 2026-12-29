@@ -14,8 +14,8 @@ use crate::{
     watch_shell::{SECOND_WATCH, WATCH, WatchShell, count_of, evaluated},
 };
 
-/// Covers VARIABLES-087 and VARIABLES-115: a call that is added while the program is paused is evaluated once. When the debugger has not listed the calls yet,
-/// it is taken for one that was added without a session, and waits for its button.
+/// Covers VARIABLES-087 and VARIABLES-115: a call that is added while the program is paused is evaluated once, also when the debugger has not
+/// listed the calls yet.
 #[test]
 fn add_when_the_calls_are_not_listed_yet_should_evaluate_the_call_once() {
     // Arrange
@@ -156,4 +156,32 @@ fn add_when_the_statement_was_deleted_should_read_nothing_and_say_so() {
     assert_eq!((deleted, is_there), (CommandOutcome::Completed, true));
     assert!(words.contains("not in the text any more"), "{words}");
     assert!(reader.asked().iter().all(|asked| !["Take()", "count"].contains(&asked.expression.as_str())), "{:?}", reader.asked());
+}
+
+/// Covers VARIABLES-138: what the user asked for belongs to the call that was the current one then. When another is chosen before it runs, a call of a method
+/// does not run there and has its button again, and what changes nothing is evaluated for the new call.
+#[test]
+fn choose_frame_when_what_was_asked_for_has_not_run_should_run_nothing_with_effects_in_the_other_call() {
+    // Arrange
+    let (watched, program) = WatchShell::paused().expect("the program is paused");
+    for expression in ["basket.Take()", "basket.Count()", "weight"] {
+        watched.shell.run("watch.add", &[("expression", expression), ("window", "watch-1")]);
+    }
+    watched.shell.context.run_until_parked();
+    let is_read = watched.reader.asked().iter().any(|asked| asked.expression == "basket.Take()");
+    watched.knows_call("basket.Take()", &["1"]);
+    watched.knows_call("basket.Count()", &["1"]);
+    watched.knows_variable("weight", &["7"]);
+
+    // Act
+    watched.shell.choose_frame(1).expect("there is a second call");
+    watched.reader.answer_waiting("basket.Take()", Ok(WatchShell::call("basket.Take()")));
+    watched.settle();
+
+    // Assert
+    assert!(is_read, "the first one was being read");
+    assert_eq!((evaluated(&program), watched.value_of("weight")), (vec!["weight".to_owned()], ("7".to_owned(), false)));
+    for call in ["basket.Take()", "basket.Count()"] {
+        assert!(watched.value_of(call).0.contains("can change the program"), "{call}: {:?}", watched.value_of(call));
+    }
 }

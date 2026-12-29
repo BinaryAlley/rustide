@@ -121,14 +121,16 @@ impl VariablesService {
         self.begin_watch_moment(MomentChange::Outdated, is_of_newest_call, context);
     }
 
-    /// Begins the next moment, and gives up what is evaluated for the last one unless the user asked for it.
+    /// Begins the next moment, and gives up what is evaluated for the last one, as far as nothing of it has run. What the user asked for goes on when it is
+    /// still the same call (VARIABLES-138).
     fn begin_watch_moment(&mut self, change: MomentChange, is_of_newest_call: bool, context: &mut Context<'_, Self>) {
         self.watches.moment = self.watches.moment.saturating_add(1);
         let changer = self.watches.changer.take();
         for watch in self.watches.all_mut().filter(|watch| Some(watch.id) != changer || !watch.is_current()) {
             watch.begin_moment(change, is_of_newest_call);
         }
-        if let Some(number) = self.watches.running.as_ref().filter(|running| running.rule == EffectsRule::Skip).map(|running| running.number) {
+        let is_given_up = |running: &&RunningWatch| running.rule == EffectsRule::Skip || change != MomentChange::Outdated;
+        if let Some(number) = self.watches.running.as_ref().filter(is_given_up).map(|running| running.number) {
             self.withdraw_watch(number, context);
         }
     }

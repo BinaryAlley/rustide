@@ -96,9 +96,10 @@ impl VariablesService {
         Ok(())
     }
 
-    /// Returns how a watch has to be evaluated that is added now: whatever that does in a pause, and otherwise as one of an earlier session (VARIABLES-116).
+    /// Returns how a watch has to be evaluated that is added now: whatever that does in a pause, also before the debugger has listed its calls, and otherwise
+    /// as one of an earlier session (VARIABLES-116).
     const fn need_of_added(&self) -> WatchNeed {
-        if self.is_paused { WatchNeed::Run } else { WatchNeed::Look }
+        if self.is_paused || self.awaits_frames { WatchNeed::Run } else { WatchNeed::Look }
     }
 
     /// Adds a watch for each line on the clipboard with something in it to the end of the window `number`, and selects the first of them (VARIABLES-113).
@@ -299,6 +300,7 @@ impl VariablesService {
         let mut added: Vec<Watch> = expressions.into_iter().map(|expression| self.watches.create(expression, need)).collect();
         for watch in &mut added {
             watch.asked_by = origin;
+            watch.is_for_coming_calls = self.awaits_frames;
         }
         let (first, list) = (added.first().map(|watch| watch.id), self.watches.lists.of_mut(number));
         for other in list.iter_mut() {
