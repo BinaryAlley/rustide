@@ -484,7 +484,7 @@ fn start_without_debugging_when_the_given_project_cannot_be_started_should_say_w
     // Arrange
     let shell = shell_with(&FakeStarter::new()).expect("the shell can be set up");
 
-    for (project, reason) in [("Lib/Lib.csproj", "cannot be started"), ("Other/Other.csproj", "not a project of the open solution")] {
+    for (project, reason) in [("Lib/Lib.csproj", "no program"), ("Other/Other.csproj", "not a project of the open solution")] {
         let path = shell.path_of(project).to_string_lossy().into_owned();
 
         // Act

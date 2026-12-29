@@ -557,7 +557,10 @@ Each stage is useful alone, after the ones before it.
   a state had to cut (TESTEXP-130) is named by `row` instead, the key of its row in `test-explorer.tests`, which stays
   the same while tests are found again and while they run: `test.run`, `test.select` and every other command that acts
   on rows take it, for a row that the list shows. What a state holds of a cut name names no test (decision, operator,
-  2026-12-23). A search text as an argument comes with the search of stage 2. **A
+  2026-12-23). `test.run` takes `project`, the path of a project file, or `file`, the path of a source file, instead: it runs
+  the tests of that project, of every framework, or those whose source is in that file (decision, 2026-12-29; SECTX-045).
+  Of several arguments `fullNames` counts first, then `project`, `file` and `row`. A search text as an argument comes with
+  the search of stage 2. **A
   run goes on after its command returns**, like a build (BUILDBASE-051): the result says that it has started and gives
   the run's number, which grows with each run; `test-explorer.run` tells how far that run is and how it ended, and
   `test-explorer.tests` holds each result as soon as it has arrived. No result says that tests passed before they have.
