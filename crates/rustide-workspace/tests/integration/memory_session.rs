@@ -31,7 +31,7 @@ pub(crate) fn take(profiler: &MemoryProfiler, session: &mut MemorySession) -> Me
 
 /// Returns the heap of the snapshot `id`.
 #[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
-fn heap_of(session: &MemorySession, id: MemorySnapshotId) -> KeptHeap {
+pub(crate) fn heap_of(session: &MemorySession, id: MemorySnapshotId) -> KeptHeap {
     session.snapshot(id).and_then(|snapshot| snapshot.heap().cloned()).expect("the snapshot can be opened")
 }
 

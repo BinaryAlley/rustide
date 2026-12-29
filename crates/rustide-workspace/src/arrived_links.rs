@@ -1,8 +1,8 @@
 //! The [`ArrivedLinks`] type.
 
 use rustide_heap_snapshot::{
-    AnalysisProgress, ArrivedReferences, HeapRoot, HeapRoots, HeapSnapshotError, NumberGroupsBuffer, ObjectNumber, ObjectNumbering, RootDistances, RootKind,
-    push_into, room_for,
+    AnalysisProgress, ArrivedReferences, HeapRoot, HeapRoots, HeapSnapshotError, NumberGroupsBuffer, ObjectNumber, ObjectNumbering, ObjectSet, RootDistances,
+    RootKind, push_into, room_for,
 };
 use rustide_process_diagnostics::{HeapBlock, ObjectAddress, ToldHeap, ToldRoot, ToldRootKind, ToldStaticField};
 
@@ -24,6 +24,8 @@ pub(crate) struct ArrivedLinks {
     pairs: Vec<(u64, u64)>,
     /// The roots.
     roots: Vec<HeapRoot>,
+    /// The objects that a root keeps at their addresses.
+    pinned: Vec<ObjectNumber>,
     /// The static fields, by the numbers that their roots have.
     static_fields: Vec<HeapStaticField>,
     /// How many roots were left out because they lead to no object.
@@ -82,35 +84,34 @@ impl ArrivedLinks {
         Ok(arrived)
     }
 
-    /// Links the objects by the references: returns the references of each object, and what stays, which is the same backwards and the roots. The objects
-    /// arrived with `reference_counts` and have the numbers of `numbering`.
+    /// Links the objects by the references, in both directions, and finds how far each is away from a root. The objects arrived with `reference_counts` and
+    /// have the numbers of `numbering`.
     ///
     /// # Errors
     ///
     /// Returns a [`HeapSnapshotError`] when what has arrived contradicts itself, or `progress` is canceled.
-    pub(crate) fn link(
-        self,
-        numbering: ObjectNumbering,
-        reference_counts: Vec<u32>,
-        progress: &AnalysisProgress,
-    ) -> Result<(NumberGroupsBuffer, KeptLinks), HeapSnapshotError> {
+    pub(crate) fn link(self, numbering: ObjectNumbering, reference_counts: Vec<u32>, progress: &AnalysisProgress) -> Result<KeptLinks, HeapSnapshotError> {
         let object_count = numbering.addresses().len();
         let arrived = ArrivedReferences { counts: &reference_counts, targets: &self.targets, pairs: &self.pairs };
         let resolved = numbering.references(&arrived, progress)?;
         // From here on nobody needs the addresses, which take the most.
         drop((self.targets, self.pairs, reference_counts, numbering));
-        let references = resolved.references;
+        let references: NumberGroupsBuffer = resolved.references;
         let roots = HeapRoots::new(object_count, self.roots, progress)?;
         let distances = RootDistances::work_out(&references.as_groups(), &roots, progress)?;
         let holders = references.as_groups().reversed(object_count, progress)?;
+        let pinned = ObjectSet::of_chosen(object_count, self.pinned.into_iter().map(Ok))?;
         let unknown_address_count = resolved.unknown_address_count.saturating_add(self.lost_root_count);
-        Ok((references, KeptLinks { holders, roots, static_fields: self.static_fields, distances, unknown_address_count }))
+        Ok(KeptLinks { references, holders, roots, pinned, static_fields: self.static_fields, distances, unknown_address_count })
     }
 
     /// Takes in `root`, unless it holds nothing.
     fn take_in_root(&mut self, root: &ToldRoot, objects: &KeptObjects, numbering: &ObjectNumbering) -> Result<(), HeapSnapshotError> {
         let object = if root.is_interior { objects.objects.as_objects().object_around(root.object.get()) } else { numbering.object_at(root.object.get()) };
         let kind = kind_of(root);
+        if let Some(found) = object.filter(|_| root.is_pinning) {
+            push_into(&mut self.pinned, found)?;
+        }
         if kind.holds() {
             self.push_root(root.object, object, kind, 0)?;
         }

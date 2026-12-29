@@ -2,17 +2,21 @@
 
 use std::{mem, sync::Arc};
 
-use gpui::{App, Task};
+use gpui::App;
 use rustide_heap_snapshot::AnalysisProgress;
 use rustide_user_interface::{ColumnSorting, ListRows as _, ListSelection, SelectionChange, drop_in_background};
 use rustide_workspace::MemoryQueryError;
 use serde_json::{Value, json};
 
 use crate::{
+    background_work::BackgroundWork,
     name_filter::NameFilter,
     profiled_session::sentence,
+    row_filter::{KindMode, RowFilter, TypeKind},
+    table_content::TableContent,
     table_kind::TableKind,
-    table_rows::{RowKey, TableContent, TableRows},
+    table_rows::{RowKey, TableRows},
+    type_groups::TypeGrouping,
 };
 
 /// One of the tables of a document, with what the user has set in it. Its rows are worked out in the background; until then the old ones stay (MEMPROF-130).
@@ -21,7 +25,7 @@ pub(crate) struct ShownTable {
     /// What it is about.
     content: TableContent,
     /// The filter.
-    filter: NameFilter,
+    filter: RowFilter,
     /// What it is sorted by.
     sorting: ColumnSorting,
     /// The rows as they were worked out last, or `None` at first.
@@ -33,18 +37,9 @@ pub(crate) struct ShownTable {
     /// A number that differs each time the rows do, also from those of other tables. It is zero before the first ones.
     revision: u64,
     /// The work on new rows.
-    work: Option<Arranging>,
+    work: Option<BackgroundWork>,
     /// Why the rows could not be worked out, if they could not.
     problem: Option<String>,
-}
-
-/// The work on the rows of a table. Dropping it cancels the work.
-#[derive(Debug)]
-struct Arranging {
-    /// The way to cancel it.
-    progress: Arc<AnalysisProgress>,
-    /// The task that waits for it.
-    _task: Task<()>,
 }
 
 /// Rows to work out in the background.
@@ -53,17 +48,11 @@ pub(crate) struct ArrangementRequest {
     /// What the table is about.
     content: TableContent,
     /// The filter.
-    filter: NameFilter,
+    filter: RowFilter,
     /// What the rows are sorted by.
     sorting: ColumnSorting,
     /// The way to cancel it.
     progress: Arc<AnalysisProgress>,
-}
-
-impl Drop for Arranging {
-    fn drop(&mut self) {
-        self.progress.cancel();
-    }
 }
 
 impl ArrangementRequest {
@@ -82,7 +71,7 @@ impl ShownTable {
     pub(crate) fn new(content: TableContent) -> Self {
         let sorting = content.kind().first_sorting();
         let selection = ListSelection::default();
-        Self { content, filter: NameFilter::default(), sorting, rows: TableRows::none(), has_rows: false, selection, revision: 0, work: None, problem: None }
+        Self { content, filter: RowFilter::default(), sorting, rows: TableRows::none(), has_rows: false, selection, revision: 0, work: None, problem: None }
     }
 
     /// Lets go of the table, whose rows can be millions, off the UI thread, and cancels the work on it.
@@ -113,7 +102,7 @@ impl ShownTable {
 
     /// Returns the text of the filter.
     pub(crate) fn filter(&self) -> &str {
-        self.filter.text()
+        self.filter.text.text()
     }
 
     /// Returns what it is sorted by.
@@ -138,7 +127,68 @@ impl ShownTable {
 
     /// Filters it by `text`.
     pub(crate) fn set_filter(&mut self, text: &str) {
-        self.filter = NameFilter::new(text);
+        self.filter.text = NameFilter::new(text);
+    }
+
+    /// Returns what the menu beside the filter does with `kind`.
+    pub(crate) fn kind_mode(&self, kind: TypeKind) -> Option<KindMode> {
+        self.filter.kinds.mode_of(kind)
+    }
+
+    /// Lists only the types of `kind` or leaves them out, as `mode` says, or takes that back.
+    pub(crate) fn toggle_kind(&mut self, kind: TypeKind, mode: KindMode) {
+        self.filter.kinds = self.filter.kinds.with_toggled(kind, mode);
+    }
+
+    /// Returns how its types are grouped.
+    pub(crate) const fn grouping(&self) -> Option<TypeGrouping> {
+        if let TableContent::Types(list) = &self.content { Some(list.grouping) } else { None }
+    }
+
+    /// Groups its types by `grouping`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it has none.
+    pub(crate) fn set_grouping(&mut self, grouping: TypeGrouping) -> Result<(), String> {
+        let TableContent::Types(list) = &mut self.content else { return Err("The table in view has no types that can be grouped.".to_owned()) };
+        list.grouping = grouping;
+        list.groups = None;
+        Ok(())
+    }
+
+    /// Opens or closes the row `key` of a tree when the rows are worked out next.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it has no rows below it.
+    pub(crate) fn toggle_row(&mut self, key: RowKey) -> Result<(), String> {
+        self.content.toggle(key)
+    }
+
+    /// Goes on to the next path when the rows are worked out next, or back to the one before.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none.
+    pub(crate) fn move_path(&mut self, is_forward: bool) -> Result<(), String> {
+        let TableContent::Path(steps) = &mut self.content else { return Err("No path is in view.".to_owned()) };
+        let place = if is_forward { steps.place.checked_add(1) } else { steps.place.checked_sub(1) };
+        let found = place.filter(|other| steps.path_count().is_some_and(|count| *other < count));
+        steps.place = found.ok_or("There is no other path in this direction.")?;
+        Ok(())
+    }
+
+    /// Returns whether rows have to be worked out before it can be shown.
+    pub(crate) const fn needs_rows(&self) -> bool {
+        !self.has_rows && self.work.is_none()
+    }
+
+    /// Lets go of its rows while it is not to be seen, because they can be millions.
+    pub(crate) fn forget_rows(&mut self, app: &mut App) {
+        self.work = None;
+        self.has_rows = false;
+        drop_in_background(mem::replace(&mut self.rows, TableRows::none()), app);
     }
 
     /// Sorts it by `sorting`.
@@ -165,19 +215,26 @@ impl ShownTable {
         ArrangementRequest { content: self.content.clone(), filter: self.filter.clone(), sorting: self.sorting, progress: Arc::default() }
     }
 
-    /// Takes note of the `task` that waits for the rows of `request`.
-    pub(crate) fn begin(&mut self, progress: Arc<AnalysisProgress>, task: Task<()>) {
-        (self.work, self.problem) = (Some(Arranging { progress, _task: task }), None);
+    /// Takes note of the `work` on the rows of [`Self::request`].
+    pub(crate) fn begin(&mut self, work: BackgroundWork) {
+        (self.work, self.problem) = (Some(work), None);
     }
 
     /// Takes note that the rows could not be worked out because of `error`. Those from before are of something else, so they go.
     pub(crate) fn fail(&mut self, error: &MemoryQueryError, revision: u64, app: &mut App) {
-        self.finish(TableRows::none(), revision, app);
+        self.replace_rows(TableRows::none(), revision, app);
         self.problem = Some(sentence(error));
     }
 
     /// Takes the rows that were worked out, as those with the number `revision`, which no table of the document had before.
     pub(crate) fn finish(&mut self, rows: TableRows, revision: u64, app: &mut App) {
+        // What was worked out for them is not worked out again when they are only sorted.
+        self.content = rows.content().clone();
+        self.replace_rows(rows, revision, app);
+    }
+
+    /// Puts `rows` with the number `revision` in the place of those before.
+    fn replace_rows(&mut self, rows: TableRows, revision: u64, app: &mut App) {
         let old = mem::replace(&mut self.rows, rows);
         self.has_rows = true;
         self.revision = revision;
@@ -206,6 +263,10 @@ impl ShownTable {
             (true, TableKind::Programs) => "No .NET program was found that Rustide can attach to.",
             (true, TableKind::Types | TableKind::Comparison) => "There are no objects.",
             (true, TableKind::Objects) => "There are no objects of this type.",
+            (true, TableKind::Generations) => "The runtime did not tell the parts of the heap.",
+            (true, TableKind::RefersTo) => "The object refers to no other.",
+            (true, TableKind::ReferredToBy) => "No other object refers to this one.",
+            (true, TableKind::PathSteps | TableKind::MergedPaths) => "No root holds the object.",
         })
     }
 
@@ -213,8 +274,10 @@ impl ShownTable {
     pub(crate) fn state(&self) -> Value {
         json!({
             "kind": self.kind().name(),
-            "filter": self.filter.text(),
-            "sorting": { "column": self.sorting.column, "direction": self.sorting.direction.name() },
+            "filter": self.filter.text.text(),
+            "kinds": self.filter.kinds.state(),
+            "grouping": self.grouping().map(TypeGrouping::name),
+            "sorting": self.kind().is_sortable().then(|| json!({ "column": self.sorting.column, "direction": self.sorting.direction.name() })),
             "isArranging": self.is_arranging(),
             "message": self.message(),
         })

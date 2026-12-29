@@ -2,13 +2,13 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use gpui::Task;
 use rustide_heap_snapshot::{AnalysisProgress, HoldingPaths, ObjectNumber};
 use rustide_user_interface::{StatePart, group_digits};
 use rustide_workspace::{KeptHeap, MemoryQueryError};
 use serde_json::{Value, json};
 
 use crate::{
+    background_work::BackgroundWork,
     holding_box::{HoldingBox, HoldingStretch},
     holding_picture::{HoldingPicture, OPENED_AT_ONCE, PictureSizes, StretchParts},
     holding_spot::HoldingSpot,
@@ -51,20 +51,11 @@ enum Holding {
     /// The heap does not know yet what the search needs.
     Waiting,
     /// They are being searched.
-    Searching(#[expect(dead_code, reason = "it is only held, and cancels the search when it is dropped")] HoldingSearch),
+    Searching(#[expect(dead_code, reason = "it is only held, and cancels the search when it is dropped")] BackgroundWork),
     /// They were found.
     Found(HoldingPaths),
     /// They could not be found, for this reason.
     Failed(String),
-}
-
-/// The search for the paths. Dropping it cancels the search.
-#[derive(Debug)]
-struct HoldingSearch {
-    /// The way to cancel it.
-    progress: Arc<AnalysisProgress>,
-    /// The task that waits for it.
-    _task: Task<()>,
 }
 
 /// A search for the background.
@@ -76,12 +67,6 @@ pub(crate) struct HoldingRequest {
     object: ObjectNumber,
     /// The way to cancel it.
     pub(crate) progress: Arc<AnalysisProgress>,
-}
-
-impl Drop for HoldingSearch {
-    fn drop(&mut self) {
-        self.progress.cancel();
-    }
 }
 
 impl HoldingRequest {
@@ -124,9 +109,16 @@ impl ShownObject {
         can_search.then(|| HoldingRequest { heap: self.heap.clone(), object: self.object, progress: Arc::default() })
     }
 
-    /// Takes note of the `task` that waits for the search which `progress` can cancel.
-    pub(crate) fn begin(&mut self, progress: Arc<AnalysisProgress>, task: Task<()>) {
-        self.holding = Holding::Searching(HoldingSearch { progress, _task: task });
+    /// Ends a search that goes on, because the object is not to be seen for now.
+    pub(crate) fn rest(&mut self) {
+        if matches!(self.holding, Holding::Searching(_)) {
+            self.holding = Holding::Waiting;
+        }
+    }
+
+    /// Takes note of the `search`.
+    pub(crate) fn begin(&mut self, search: BackgroundWork) {
+        self.holding = Holding::Searching(search);
     }
 
     /// Takes what the search has `found`.

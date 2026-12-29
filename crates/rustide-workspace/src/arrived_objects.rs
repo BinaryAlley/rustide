@@ -1,9 +1,10 @@
 //! The [`ArrivedObjects`] and [`CountedObjects`] types.
 
 use rustide_heap_snapshot::{
-    AnalysisProgress, HeapObjectsBuffer, HeapSnapshotError, NumberGroupsBuffer, ObjectNumbering, ObjectSizesBuffer, TypeTotal, room_for,
+    AnalysisProgress, HeapGeneration, HeapObjectsBuffer, HeapSnapshotError, HeapStretch, HeapStretches, NumberGroupsBuffer, ObjectNumbering, ObjectSizesBuffer,
+    TypeTotal, push_into, room_for,
 };
-use rustide_process_diagnostics::{HeapBlock, RuntimeTypeId, ToldHeap, ToldObject};
+use rustide_process_diagnostics::{HeapBlock, HeapPart, RuntimeTypeId, ToldHeap, ToldObject};
 
 use crate::{
     HeapType, MemorySnapshotError,
@@ -29,6 +30,8 @@ pub(crate) struct ArrivedObjects {
     types: HeapTypes,
     /// How many bytes of the heap have objects.
     heap_bytes: u64,
+    /// The stretches of the heap.
+    stretches: Vec<HeapStretch>,
 }
 
 /// The objects of a snapshot in the order of their addresses, and what is needed to link them by their references.
@@ -64,6 +67,7 @@ impl ArrivedObjects {
             reference_counts: room_for(count)?,
             types: HeapTypes::default(),
             heap_bytes: 0,
+            stretches: Vec::new(),
         };
         let mut blocks = told.open()?;
         while let Some(block) = blocks.next_block()? {
@@ -80,7 +84,12 @@ impl ArrivedObjects {
                     arrived.take_in(&objects)?;
                     work.advance_reading(objects.len())?;
                 }
-                HeapBlock::Generation(generation) => arrived.heap_bytes = arrived.heap_bytes.saturating_add(generation.length),
+                HeapBlock::Generation(told_part) => {
+                    arrived.heap_bytes = arrived.heap_bytes.saturating_add(told_part.length);
+                    let stretch = HeapStretch { start: told_part.start.get(), length: told_part.length, generation: generation_of(told_part.part) };
+                    push_into(&mut arrived.stretches, stretch)?;
+                    watch.note(size_of::<HeapStretch>())?;
+                }
                 HeapBlock::References(_) | HeapBlock::Roots(_) | HeapBlock::StaticFields(_) | HeapBlock::WeakPairs(_) => work.check()?,
             }
         }
@@ -108,7 +117,8 @@ impl ArrivedObjects {
         let by_type = NumberGroupsBuffer::by_key(objects.types(), type_count, progress)?;
         let (types, numbers_of_types) = self.types.into_parts();
         let total = TypeTotal::sum(&totals);
-        let objects = KeptObjects { objects, types, totals, total, by_type, heap_bytes: self.heap_bytes, reservation };
+        let objects =
+            KeptObjects { objects, types, totals, total, by_type, heap_bytes: self.heap_bytes, stretches: HeapStretches::new(self.stretches), reservation };
         Ok(CountedObjects { objects, numbering, reference_counts: self.reference_counts, type_numbers: numbers_of_types })
     }
 
@@ -122,5 +132,17 @@ impl ArrivedObjects {
             self.reference_counts.push(u32::try_from(object.reference_count).unwrap_or(u32::MAX));
         }
         Ok(())
+    }
+}
+
+/// Returns the part of the heap that a runtime calls `part`.
+const fn generation_of(part: HeapPart) -> HeapGeneration {
+    match part {
+        HeapPart::Generation0 => HeapGeneration::Generation0,
+        HeapPart::Generation1 => HeapGeneration::Generation1,
+        HeapPart::Generation2 => HeapGeneration::Generation2,
+        HeapPart::Large => HeapGeneration::Large,
+        HeapPart::Pinned => HeapGeneration::Pinned,
+        HeapPart::Unknown(_) => HeapGeneration::Other,
     }
 }

@@ -6,7 +6,7 @@ use crate::{HeapSnapshotError, memory_room::filled, numbers::to_place};
 
 /// A set of objects with one bit for each object of the snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct ObjectBits {
+pub struct ObjectBits {
     /// The bits, 64 objects in each word.
     words: Vec<u64>,
     /// How many objects the snapshot has.
@@ -38,7 +38,7 @@ impl ObjectBits {
 
     /// Returns whether `object` is in the set.
     #[inline]
-    pub(crate) fn contains(&self, object: u32) -> bool {
+    pub fn contains(&self, object: u32) -> bool {
         self.words.get(to_place(object / 64)).is_some_and(|word| word & (1 << (object % 64)) != 0)
     }
 

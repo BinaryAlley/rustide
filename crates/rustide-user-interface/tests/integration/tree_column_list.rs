@@ -81,6 +81,11 @@ fn content() -> ColumnListContent<Branches> {
 
 /// Returns the drawn list with what it tells its owner.
 fn shown_tree() -> (Entity<TreeWindow>, ToldEvents, VisualTestContext) {
+    shown_tree_as(|list| list)
+}
+
+/// Returns what [`shown_tree`] does, with the list as `adapt` returns it.
+fn shown_tree_as(adapt: fn(ColumnList<Branches>) -> ColumnList<Branches>) -> (Entity<TreeWindow>, ToldEvents, VisualTestContext) {
     let mut context = TestAppContext::single();
     context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -88,7 +93,7 @@ fn shown_tree() -> (Entity<TreeWindow>, ToldEvents, VisualTestContext) {
     let (tree_window, window) = context.add_window_view(move |_, view_context| {
         let selection = view_context.new(|_| ListSelection::default());
         let (selected, focus_handle) = (selection.clone(), view_context.focus_handle());
-        let list = view_context.new(|_| ColumnList::new("tree", content(), Branches(Arc::new(ROWS)), move |app| selected.read(app), focus_handle));
+        let list = view_context.new(|_| adapt(ColumnList::new("tree", content(), Branches(Arc::new(ROWS)), move |app| selected.read(app), focus_handle)));
         view_context.subscribe(&list, move |_, _, event: &ColumnListEvent<usize>, _| recorded.borrow_mut().push(*event)).detach();
         TreeWindow { list, _selection: selection }
     });
@@ -171,6 +176,27 @@ fn with_fold_clicks_when_the_fold_mark_is_clicked_should_not_activate_the_row() 
 
     // Assert
     assert_eq!((activated.take(), folded.take()), (Vec::new(), vec![2]));
+}
+
+/// Covers MEMPROF-061: a list whose rows do something else when they are opened tells a click on the arrow by an event of its own.
+#[test]
+fn render_when_folds_are_told_apart_should_not_activate_the_row_for_a_click_on_its_fold_mark() {
+    // Arrange
+    let (tree_window, events, mut window) = shown_tree_as(ColumnList::with_fold_clicks);
+    let folded = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&folded);
+    window.update(|_, app| {
+        let list = tree_window.read(app).list.clone();
+        app.subscribe(&list, move |_, event: &ColumnListPointerEvent<usize>, _| recorded.borrow_mut().push(*event)).detach();
+    });
+    let fold = bounds(&mut window, "tree-row-2-fold").center();
+
+    // Act
+    window.simulate_click(fold, Modifiers::none());
+
+    // Assert
+    assert!(folded.take().contains(&ColumnListPointerEvent::ExpanderClicked(2)));
+    assert!(events.take().is_empty(), "the row is neither opened nor selected");
 }
 
 /// Covers TESTEXP-022: the duration stands at the right of its column, whatever its length.

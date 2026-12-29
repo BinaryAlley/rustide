@@ -38,7 +38,7 @@ const SECRETS: [&str; 9] = ["wombat", "numbat", "quoll", "echidna", "dunnart", S
 pub(crate) type Arguments<'text> = &'text [(&'text str, &'text str)];
 
 /// The commands that need Read Program Output (MEMPROF-147), each with arguments that name something which there can be.
-pub(crate) const READING: [(&str, Arguments<'static>); 20] = [
+pub(crate) const READING: [(&str, Arguments<'static>); 45] = [
     ("memory-profiler.begin-rename", &[("snapshot", "1")]),
     ("memory-profiler.cancel-rename", &[]),
     ("memory-profiler.choose-snapshot", &[("snapshot", "1")]),
@@ -57,7 +57,32 @@ pub(crate) const READING: [(&str, Arguments<'static>); 20] = [
     ("memory-profiler.show-types", &[]),
     ("memory-profiler.show-what-holds-it", &[]),
     ("memory-profiler.sort", &[("column", "bytes"), ("direction", "up")]),
+    ("memory-profiler.back", &[]),
+    ("memory-profiler.forward", &[]),
+    ("memory-profiler.open-block", &[("block", "2")]),
+    ("memory-profiler.show-overview", &[]),
+    ("memory-profiler.show-generations", &[]),
+    ("memory-profiler.show-refers-to", &[]),
+    ("memory-profiler.show-referred-to-by", &[]),
+    ("memory-profiler.show-paths", &[]),
+    ("memory-profiler.show-merged-paths", &[]),
+    ("memory-profiler.open-retained", &[("row", "type-2")]),
+    ("memory-profiler.open-generation", &[("row", "generation-2")]),
+    ("memory-profiler.open-waiting-for-finalizer", &[]),
+    ("memory-profiler.open-pinned-objects", &[]),
+    ("memory-profiler.toggle-row", &[("row", "group-0")]),
+    ("memory-profiler.next-path", &[]),
+    ("memory-profiler.previous-path", &[]),
+    ("memory-profiler.group-types", &[("grouping", "namespace")]),
+    ("memory-profiler.filter-kind", &[("kind", "arrays"), ("mode", "only")]),
+    ("memory-profiler.open-grouping-menu", &[]),
+    ("memory-profiler.open-kinds-menu", &[]),
+    ("memory-profiler.close-menu", &[]),
     // The same commands with arguments that name nothing which there is.
+    ("memory-profiler.open-block", &[("block", "424242")]),
+    ("memory-profiler.open-retained", &[("row", "object-424242")]),
+    ("memory-profiler.open-generation", &[("row", "generation-424242")]),
+    ("memory-profiler.toggle-row", &[("row", "node-424242")]),
     ("memory-profiler.open-snapshot", &[("snapshot", "424242")]),
     ("memory-profiler.select-row", &[("row", "type-424242")]),
 ];

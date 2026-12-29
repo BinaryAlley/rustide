@@ -40,6 +40,7 @@ fn serve_mcp_when_an_agent_profiles_the_debugged_program_should_let_it_look_into
     let is_taken = agent.wait_until(|waiting| told(waiting, "/snapshots/0/state") == "complete");
     let snapshot = told(&agent, "/snapshots/0/snapshot").to_string();
     let opened = agent.call_with("command_memory-profiler_open-snapshot", &json!({ "snapshot": snapshot }));
+    let types = agent.call("command_memory-profiler_show-types");
     let has_types = agent.wait_until(|waiting| !row_with(waiting, "full-name", "Shop.Order[]").is_null());
     let type_row = row_with(&agent, "full-name", "Shop.Order[]");
     let of_type = agent.call_with("command_memory-profiler_open-type", &json!({ "row": type_row }));
@@ -49,7 +50,7 @@ fn serve_mcp_when_an_agent_profiles_the_debugged_program_should_let_it_look_into
     let is_found = agent.wait_until(|waiting| told(waiting, "/holding/state") == "found");
 
     // Assert
-    for (name, (result, is_error)) in [("take", taken), ("open", opened), ("type", of_type), ("object", of_object)] {
+    for (name, (result, is_error)) in [("take", taken), ("open", opened), ("types", types), ("type", of_type), ("object", of_object)] {
         assert!(!is_error, "{name}: {result}");
     }
     assert_eq!([is_taken, has_types, has_objects, is_found], [true; 4], "{}", told(&agent, ""));

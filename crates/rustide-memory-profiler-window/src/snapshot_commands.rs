@@ -17,6 +17,7 @@ use crate::{
     profiler_commands::{ACTS_ON_PROGRAMS, NOT_OPEN, acting, argument, check_current, enable, parameter, register_reading},
     profiler_view::ProfilerView,
     table_kind::TableKind,
+    view_commands::register_view_commands,
 };
 
 /// The bar of the session: Take Snapshot (MEMPROF-032).
@@ -43,7 +44,7 @@ pub(crate) const CHOOSE_SNAPSHOT: CommandId = CommandId::new("memory-profiler.ch
 pub(crate) const COMPARE: CommandId = CommandId::new("memory-profiler.compare");
 /// Takes back which snapshots are chosen, and ends the comparison (MEMPROF-040).
 pub(crate) const CLEAR_COMPARISON: CommandId = CommandId::new("memory-profiler.clear-comparison");
-/// Shows the types of a snapshot (MEMPROF-030).
+/// Shows a snapshot (MEMPROF-030).
 pub(crate) const OPEN_SNAPSHOT: CommandId = CommandId::new("memory-profiler.open-snapshot");
 /// Shows the objects of a type (MEMPROF-042, MEMPROF-052).
 pub(crate) const OPEN_TYPE: CommandId = CommandId::new("memory-profiler.open-type");
@@ -131,6 +132,7 @@ pub(crate) fn register_snapshot_commands(app: &mut App, service: &Entity<MemoryP
     register_names(app, service)?;
     register_comparing(app, service)?;
     register_views(app, service)?;
+    register_view_commands(app, service)?;
     Ok(())
 }
 

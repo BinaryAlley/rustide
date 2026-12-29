@@ -636,8 +636,14 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Leftover**: the folder of a heap snapshot that a Rustide has not deleted, because it crashed.
 - **Memory analysis**: what one document of the Memory Profiler is about (`MemoryAnalysis`): a memory session, or the
   choice of a program for one.
-- **Table** of the Memory Profiler: the running programs, the types, the objects of a type or a comparison
-  (`TableKind`). Its rows are **arranged**, which is filtered and sorted, in the background (`TableRows`).
+- **Trail**: the subjects by which the user has come to the present one in the Memory Profiler (`Trail`). Each is a
+  **block** (`TrailBlock`), and its **subject** is a snapshot, a comparison, a set or one object (`Subject`).
+- **Opening** of a set: working out in the background which objects belong to it, before it is shown.
+- **Finding** in the overview of a snapshot: objects that stand out for one reason, such as waiting for a finalizer.
+- **Stretch** of the heap: addresses that belong to one generation (`HeapStretch`). Its **fill** is what is used, pinned
+  and free there (`GenerationFill`).
+- **Table** of the Memory Profiler: the running programs, the types, the objects of a set, a comparison, the generations,
+  or the objects around one (`TableKind`). Its rows are **arranged**, which is filtered and sorted, in the background (`TableRows`).
 - **Side** of a comparison: the older of its two snapshots or the newer one (`ComparisonSide`).
 - **Loss on closing**: what a document keeps nowhere else and saving does not write (`DocumentView::loss_on_closing`),
   such as memory snapshots. It is given up only after a question.

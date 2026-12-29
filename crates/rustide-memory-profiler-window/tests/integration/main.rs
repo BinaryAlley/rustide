@@ -2,9 +2,12 @@
 
 mod columns;
 mod going_to_source;
+mod grouping;
 mod held_objects;
 mod keyboard;
 mod memory_profiler_service;
+mod object_views;
+mod overview;
 mod profiler_limits_for_agents;
 mod profiler_limits_shell;
 mod profiler_shell;
@@ -14,3 +17,4 @@ mod shop_language;
 mod snapshots;
 mod source_limits_for_agents;
 mod tables;
+mod trail;

@@ -3,11 +3,11 @@
 use std::{mem, sync::Arc};
 
 use rustide_heap_snapshot::{
-    AnalysisProgress, DirectDominator, DominatorTreeBuffer, HeapObjectsBuffer, HeapRoot, HeapRoots, HeapSnapshotError, HoldingPaths, NumberGroupsBuffer,
-    ObjectColumn, ObjectNumber, ObjectSet, RootDistances, RootKind, SortDirection, TypeNumber, TypeTotal,
+    AnalysisProgress, DirectDominator, DominatorTreeBuffer, HeapObjectsBuffer, HeapRoot, HeapRoots, HeapSnapshotError, HeapStretches, HoldingPaths,
+    NumberGroupsBuffer, ObjectNumber, ObjectSet, RootDistances, RootKind, SortDirection, TypeNumber, TypeTotal,
 };
 
-use crate::{HeapStaticField, HeapType, MemoryQueryError, background_drop::drop_in_background, snapshot_budget::SnapshotReservation};
+use crate::{HeapSet, HeapStaticField, HeapType, MemoryQueryError, background_drop::drop_in_background, snapshot_budget::SnapshotReservation};
 
 /// The heap of a program as it was at a snapshot. Clones are the same heap, and cost nothing.
 ///
@@ -20,11 +20,11 @@ use crate::{HeapStaticField, HeapType, MemoryQueryError, background_drop::drop_i
 #[derive(Debug, Clone)]
 pub struct KeptHeap {
     /// The objects and their types.
-    objects: Arc<KeptObjects>,
+    pub(crate) objects: Arc<KeptObjects>,
     /// What refers to the objects, once it is known.
-    links: Option<Arc<KeptLinks>>,
+    pub(crate) links: Option<Arc<KeptLinks>>,
     /// The dominators and the retained sizes, once they are known.
-    tree: Option<Arc<KeptTree>>,
+    pub(crate) tree: Option<Arc<KeptTree>>,
 }
 
 /// The objects of a snapshot and their types.
@@ -42,6 +42,8 @@ pub(crate) struct KeptObjects {
     pub(crate) by_type: NumberGroupsBuffer,
     /// How many bytes of the heap have objects.
     pub(crate) heap_bytes: u64,
+    /// The stretches of addresses that the heap has.
+    pub(crate) stretches: HeapStretches,
     /// The room that the snapshot takes of what all may have together.
     #[expect(dead_code, reason = "it is only held, and gives the room back when it is dropped")]
     pub(crate) reservation: SnapshotReservation,
@@ -50,10 +52,14 @@ pub(crate) struct KeptObjects {
 /// What refers to the objects of a snapshot.
 #[derive(Debug)]
 pub(crate) struct KeptLinks {
+    /// The objects that each object refers to.
+    pub(crate) references: NumberGroupsBuffer,
     /// The objects that refer to each object.
     pub(crate) holders: NumberGroupsBuffer,
     /// The roots.
     pub(crate) roots: HeapRoots,
+    /// The objects that a root keeps at their addresses.
+    pub(crate) pinned: ObjectSet<'static>,
     /// The static fields, by the numbers of their roots.
     pub(crate) static_fields: Vec<HeapStaticField>,
     /// How far each object is away from a root.
@@ -66,7 +72,7 @@ pub(crate) struct KeptLinks {
 #[derive(Debug)]
 pub(crate) struct KeptTree {
     /// The dominators and the retained sizes.
-    tree: DominatorTreeBuffer,
+    pub(crate) tree: DominatorTreeBuffer,
     /// The retained size of each type.
     retained_by_type: Vec<u64>,
     /// How many bytes have the objects that anything holds.
@@ -190,13 +196,7 @@ impl KeptHeap {
         direction: SortDirection,
         progress: &AnalysisProgress,
     ) -> Result<Vec<ObjectNumber>, MemoryQueryError> {
-        let sorted_by = match column {
-            ObjectListColumn::Address => ObjectColumn::Address,
-            ObjectListColumn::Size => ObjectColumn::Size,
-            ObjectListColumn::RetainedSize => ObjectColumn::RetainedSize(self.tree()?.tree.as_tree()),
-        };
-        let set = ObjectSet::from_range(self.objects.by_type.as_groups().members_of(number.get()));
-        Ok(sorted_by.sort(&set, &self.objects.objects.as_objects(), direction, progress)?)
+        self.objects_of_set(&HeapSet::of_type(number), column, direction, progress)
     }
 
     /// Finds what keeps `object` from being freed (MEMPROF-056).
@@ -217,7 +217,7 @@ impl KeptHeap {
     }
 
     /// Returns the dominators.
-    fn tree(&self) -> Result<&KeptTree, MemoryQueryError> {
+    pub(crate) fn tree(&self) -> Result<&KeptTree, MemoryQueryError> {
         self.tree.as_deref().ok_or(MemoryQueryError::NotReady)
     }
 }
@@ -230,8 +230,9 @@ impl Drop for KeptObjects {
 
 impl Drop for KeptLinks {
     fn drop(&mut self) {
-        let arrays = (mem::take(&mut self.holders), mem::take(&mut self.roots), mem::take(&mut self.static_fields), mem::take(&mut self.distances));
-        drop_in_background(arrays);
+        let links = (mem::take(&mut self.references), mem::take(&mut self.holders), mem::take(&mut self.distances));
+        let roots = (mem::take(&mut self.roots), mem::take(&mut self.pinned), mem::take(&mut self.static_fields));
+        drop_in_background((links, roots));
     }
 }
 
@@ -242,19 +243,13 @@ impl Drop for KeptTree {
 }
 
 impl KeptTree {
-    /// Works out what each of `objects` holds alone. `references` are the objects that each refers to.
+    /// Works out what each of `objects` holds alone.
     ///
     /// # Errors
     ///
     /// Returns a [`HeapSnapshotError`] when `progress` is canceled or there is too little memory.
-    pub(crate) fn work_out(
-        objects: &KeptObjects,
-        links: &KeptLinks,
-        references: NumberGroupsBuffer,
-        progress: &AnalysisProgress,
-    ) -> Result<Self, HeapSnapshotError> {
-        let tree = DominatorTreeBuffer::work_out(&references.as_groups(), &links.holders.as_groups(), &links.roots, &objects.objects.sizes(), progress)?;
-        drop(references);
+    pub(crate) fn work_out(objects: &KeptObjects, links: &KeptLinks, progress: &AnalysisProgress) -> Result<Self, HeapSnapshotError> {
+        let tree = DominatorTreeBuffer::work_out(&links.references.as_groups(), &links.holders.as_groups(), &links.roots, &objects.objects.sizes(), progress)?;
         let (known, told) = (tree.as_tree(), objects.objects.as_objects());
         let retained_by_type = known.retained_by_type(&told, progress)?;
         // What nothing else holds alone retains itself and everything below it, so these sizes have each held object once.

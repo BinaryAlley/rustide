@@ -1,42 +1,25 @@
-//! The [`TableRows`] and [`RowKey`] types.
+//! The [`TableRows`], [`RowKey`] and [`CellValue`] types.
 
-use std::{cmp::Ordering, collections::BTreeMap, ops::Range, sync::Arc, time::UNIX_EPOCH};
+use std::{cmp::Ordering, ops::Range, sync::Arc, time::UNIX_EPOCH};
 
-use rustide_heap_snapshot::{AnalysisProgress, HeapSnapshotError, ObjectNumber, TypeComparison, TypeNumber, TypeTotal, room_for};
-use rustide_user_interface::{ColumnSorting, ListRows, SortDirection, group_digits, local_time_text};
-use rustide_workspace::{KeptHeap, MemoryQueryError, ObjectListColumn, ProfiledProgram};
+use rustide_heap_snapshot::{HeapGeneration, ObjectNumber, TypeComparison, TypeNumber, TypeTotal};
+use rustide_user_interface::{ListRows, RowExpansion, SortDirection, group_digits, local_time_text};
+use rustide_workspace::{KeptHeap, SetFigures};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    name_filter::NameFilter,
-    numbers::{to_number, to_place},
-    ordered_keys::OrderedKeys,
-    table_kind::{TableColumn, TableKind},
+    numbers::to_place,
+    reference_tree::{NodeKind, ReferenceTree},
+    root_text::RootText,
+    row_filter::RowFilter,
+    row_order::{RowOrder, numbered},
+    table_content::{GenerationList, PathSteps, TableContent, TypeList},
+    table_kind::TableColumn,
     type_text::TypeText,
 };
 
 /// What the first row is called, which sums up all others.
 const ALL_TYPES: &str = "All types";
-
-/// What a table is about, of which its rows show a part in an order. A clone is cheap.
-#[derive(Debug, Clone)]
-pub(crate) enum TableContent {
-    /// The running programs by the numbers of their processes.
-    Programs(Arc<BTreeMap<u32, ProfiledProgram>>),
-    /// The types of a snapshot.
-    Types(KeptHeap),
-    /// The objects of a type in a snapshot.
-    Objects(KeptHeap, TypeNumber),
-    /// How the types have changed from the first of two snapshots to the second.
-    Comparison {
-        /// The older snapshot.
-        before: KeptHeap,
-        /// The newer one.
-        after: KeptHeap,
-        /// The types.
-        types: Arc<[TypeComparison]>,
-    },
-}
 
 /// What tells a row apart from every other of its table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,6 +34,14 @@ pub(crate) enum RowKey {
     Object(u32),
     /// The type at this place of the comparison.
     Compared(u32),
+    /// The group of types with this number.
+    Group(u32),
+    /// The part of the heap at this place.
+    Generation(u32),
+    /// The row of a tree of objects with this number.
+    Node(u32),
+    /// The object at this place of a path, or the root behind the last one.
+    Step(u32),
 }
 
 /// What a cell says.
@@ -64,6 +55,8 @@ pub(crate) enum CellValue {
     Number(Option<u64>),
     /// By how much something has grown, or shrunk when it is negative.
     Difference(i64),
+    /// A part of a whole in thousandths.
+    Share(u16),
 }
 
 /// The rows of a table: those of its content that the filter lets through, in the order that the user chose. They are worked out in the background.
@@ -72,14 +65,14 @@ pub(crate) struct TableRows {
     /// What the table is about.
     content: TableContent,
     /// The filter that the rows have passed.
-    filter: NameFilter,
-    /// The rows below the first one with the sum, by their numbers.
-    order: OrderedKeys,
+    filter: RowFilter,
+    /// The rows below the first one with the sum.
+    order: RowOrder,
 }
 
 /// What rows are sorted by.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum SortKey {
+pub(crate) enum SortKey {
     /// A number.
     Number(i64),
     /// A text in small letters, and what decides between equal ones.
@@ -95,6 +88,10 @@ impl RowKey {
             Self::Type(number) => format!("type-{number}"),
             Self::Object(number) => format!("object-{number}"),
             Self::Compared(number) => format!("compared-{number}"),
+            Self::Group(number) => format!("group-{number}"),
+            Self::Generation(number) => format!("generation-{number}"),
+            Self::Node(number) => format!("node-{number}"),
+            Self::Step(number) => format!("step-{number}"),
         }
     }
 
@@ -110,85 +107,31 @@ impl RowKey {
             "type" => Some(Self::Type(number)),
             "object" => Some(Self::Object(number)),
             "compared" => Some(Self::Compared(number)),
+            "group" => Some(Self::Group(number)),
+            "generation" => Some(Self::Generation(number)),
+            "node" => Some(Self::Node(number)),
+            "step" => Some(Self::Step(number)),
             _ => None,
         }
     }
 }
 
+/// Returns what a person calls the part `generation` of the heap.
+pub(crate) const fn generation_name(generation: HeapGeneration) -> &'static str {
+    match generation {
+        HeapGeneration::Generation0 => "Generation 0",
+        HeapGeneration::Generation1 => "Generation 1",
+        HeapGeneration::Generation2 => "Generation 2",
+        HeapGeneration::Large => "Large objects",
+        HeapGeneration::Pinned => "Pinned objects",
+        HeapGeneration::Other => "Other",
+    }
+}
+
+/// What the rows of a table say.
 impl TableContent {
-    /// Returns what the rows are.
-    pub(crate) const fn kind(&self) -> TableKind {
-        match self {
-            Self::Programs(_) => TableKind::Programs,
-            Self::Types(_) => TableKind::Types,
-            Self::Objects(..) => TableKind::Objects,
-            Self::Comparison { .. } => TableKind::Comparison,
-        }
-    }
-
-    /// Returns whether the first row sums up all.
-    const fn has_total(&self) -> bool {
-        matches!(self, Self::Types(_) | Self::Comparison { .. })
-    }
-
-    /// Returns the key of the row with `number`.
-    const fn key(&self, number: u32) -> RowKey {
-        match self {
-            Self::Programs(_) => RowKey::Program(number),
-            Self::Types(_) => RowKey::Type(number),
-            Self::Objects(..) => RowKey::Object(number),
-            Self::Comparison { .. } => RowKey::Compared(number),
-        }
-    }
-
-    /// Returns the rows that `filter` lets through in the order `sorting`. This takes long, so it runs in the background (MEMPROF-130).
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`MemoryQueryError`] when `progress` was canceled or there is too little memory to sort the objects of a type.
-    pub(crate) fn arrange(self, filter: NameFilter, sorting: ColumnSorting, progress: &AnalysisProgress) -> Result<TableRows, MemoryQueryError> {
-        let column = self.kind().column(sorting.column).unwrap_or(TableColumn::Name);
-        let numbers = match &self {
-            Self::Objects(heap, kind) => arranged_objects(heap, *kind, (column, sorting.direction), &filter, progress)?,
-            Self::Programs(programs) => self.arranged(programs.keys().copied(), (column, sorting.direction), &filter, progress)?,
-            Self::Types(heap) => {
-                let used = heap.type_totals().iter().zip(0_u32..).filter(|(total, _)| total.object_count > 0).map(|(_, number)| number);
-                self.arranged(used, (column, sorting.direction), &filter, progress)?
-            }
-            Self::Comparison { types, .. } => self.arranged(0..to_number(types.len()), (column, sorting.direction), &filter, progress)?,
-        };
-        let order = OrderedKeys::new(numbers);
-        if progress.is_canceled() { Err(HeapSnapshotError::Canceled.into()) } else { Ok(TableRows { content: self, filter, order }) }
-    }
-
-    /// Returns those of the rows `numbers` that `filter` lets through, sorted by `column` in `direction`, and equal ones by their numbers.
-    ///
-    /// # Errors
-    ///
-    /// Returns that `progress` was canceled.
-    fn arranged(
-        &self,
-        numbers: impl Iterator<Item = u32>,
-        (column, direction): (TableColumn, SortDirection),
-        filter: &NameFilter,
-        progress: &AnalysisProgress,
-    ) -> Result<Vec<u32>, MemoryQueryError> {
-        let mut found = Vec::new();
-        for number in numbers {
-            if progress.is_canceled() {
-                return Err(HeapSnapshotError::Canceled.into());
-            }
-            let key = self.key(number);
-            if self.find(key, filter).is_some() {
-                found.push((self.sort_key(key, column), number));
-            }
-        }
-        found.sort_unstable_by(|(left, left_number), (right, right_number)| in_direction(left.cmp(right), direction).then(left_number.cmp(right_number)));
-        Ok(found.into_iter().map(|(_, number)| number).collect())
-    }
-
     /// Returns what the row `key` is sorted by in `column`. What is not known yet counts as its nearest neighbor: the own size for the retained one.
-    fn sort_key(&self, key: RowKey, column: TableColumn) -> SortKey {
+    pub(crate) fn sort_key(&self, key: RowKey, column: TableColumn) -> SortKey {
         let number = |value: u64| SortKey::Number(i64::try_from(value).unwrap_or(i64::MAX));
         if let (RowKey::Program(process), TableColumn::Process) = (key, column) {
             return SortKey::Number(i64::from(process));
@@ -197,6 +140,11 @@ impl TableContent {
             let start = programs.get(&process).and_then(|program| program.start);
             let since = start.and_then(|time| time.duration_since(UNIX_EPOCH).ok()).and_then(|time| i64::try_from(time.as_nanos()).ok());
             return SortKey::Number(since.unwrap_or(i64::MIN));
+        }
+        if let (Self::References(tree, _), RowKey::Node(node), TableColumn::Address) = (self, key, column) {
+            // The numbers of the objects are in the order of their addresses.
+            let object = tree.node(node).and_then(|known| if let NodeKind::Object(object) = known.kind { Some(object.get()) } else { None });
+            return SortKey::Number(object.map_or(i64::MIN, i64::from));
         }
         match self.value(key, column) {
             CellValue::Text(text) => SortKey::Text(text.to_lowercase(), String::new()),
@@ -207,27 +155,46 @@ impl TableContent {
                 number(value)
             }
             CellValue::Difference(value) => SortKey::Number(value),
+            CellValue::Share(value) => SortKey::Number(i64::from(value)),
         }
     }
 
     /// Returns what `filter` finds in the row `key`: the column and the parts of its text, or `None` when the row does not match (MEMPROF-062).
-    fn find(&self, key: RowKey, filter: &NameFilter) -> Option<(TableColumn, Vec<Range<usize>>)> {
-        if filter.is_empty() {
+    pub(crate) fn find(&self, key: RowKey, filter: &RowFilter) -> Option<(TableColumn, Vec<Range<usize>>)> {
+        if !self.is_of_wanted_kind(key, filter) {
+            return None;
+        }
+        if filter.text.is_empty() {
             return Some((TableColumn::Name, Vec::new()));
         }
-        let in_text = |column| Some((column, filter.find(&self.value(key, column).text())?));
+        let in_text = |column| Some((column, filter.text.find(&self.value(key, column).text())?));
+        let in_name = || {
+            let CellValue::Type(text) = self.value(key, TableColumn::Name) else { return None };
+            Some((TableColumn::Name, filter.text.find(&text.name)?))
+        };
         match self {
             Self::Programs(_) => in_text(TableColumn::Name).or_else(|| in_text(TableColumn::Process)),
-            Self::Objects(..) => in_text(TableColumn::Address),
-            Self::Types(_) | Self::Comparison { .. } => {
+            Self::Objects(..) | Self::References(..) | Self::Path(_) => in_name().or_else(|| in_text(TableColumn::Address)),
+            Self::Generations(_) => in_text(TableColumn::Name),
+            Self::Types(_) | Self::Comparison { .. } => in_name().or_else(|| {
                 let CellValue::Type(text) = self.value(key, TableColumn::Name) else { return None };
-                let in_namespace = || {
-                    let behind = text.namespace_start();
-                    let parts = filter.find(&text.namespace)?;
-                    Some(parts.into_iter().map(|part| part.start.saturating_add(behind)..part.end.saturating_add(behind)).collect())
-                };
-                Some((TableColumn::Name, filter.find(&text.name).or_else(in_namespace)?))
-            }
+                let behind = text.namespace_start();
+                let parts = filter.text.find(&text.namespace)?;
+                let moved = parts.into_iter().map(|part| part.start.saturating_add(behind)..part.end.saturating_add(behind)).collect();
+                Some((TableColumn::Name, moved))
+            }),
+        }
+    }
+
+    /// Returns whether the type of the row `key` is of the kinds that `filter` lists.
+    fn is_of_wanted_kind(&self, key: RowKey, filter: &RowFilter) -> bool {
+        match (self, key) {
+            (Self::Types(list), RowKey::Type(number)) => filter.kinds.lets_through(&list.heap, TypeNumber::new(number)),
+            (Self::Comparison { before, after, types }, RowKey::Compared(number)) => numbered(types, number).is_none_or(|row| {
+                let in_after = row.type_after.map(|kind| filter.kinds.lets_through(after, kind));
+                in_after.or_else(|| row.type_before.map(|kind| filter.kinds.lets_through(before, kind))).unwrap_or(true)
+            }),
+            _ => true,
         }
     }
 
@@ -244,25 +211,8 @@ impl TableContent {
                     program.map_or_default(|known| known.name.clone())
                 })
             }
-            (Self::Types(heap), RowKey::Total) => total_value(heap.total(), heap.held_bytes(), column),
-            (Self::Types(heap), RowKey::Type(number)) => {
-                let place = to_place(number);
-                let total = heap.type_totals().get(place).copied().unwrap_or_default();
-                let retained = heap.type_retained_sizes().and_then(|sizes| sizes.get(place)).copied();
-                if column == TableColumn::Name { CellValue::Type(TypeText::of(heap, TypeNumber::new(number))) } else { total_value(total, retained, column) }
-            }
-            (Self::Objects(heap, kind), RowKey::Object(number)) => {
-                let object = ObjectNumber::new(number);
-                if column == TableColumn::Address {
-                    CellValue::Text(heap.address_of(object).map_or_default(|address| format!("0x{address:X}")))
-                } else if column == TableColumn::Bytes {
-                    CellValue::Number(Some(heap.size_of(object)))
-                } else if column == TableColumn::RetainedBytes {
-                    CellValue::Number(heap.retained_size_of(object))
-                } else {
-                    CellValue::Type(TypeText::of(heap, *kind))
-                }
-            }
+            (Self::Types(list), _) => type_value(list, key, column),
+            (Self::Objects(heap, _), RowKey::Object(number)) => object_value(heap, ObjectNumber::new(number), column),
             (Self::Comparison { before, after, .. }, RowKey::Total) => {
                 compared_value(&TypeComparison { type_before: None, type_after: None, before: before.total(), after: after.total() }, column)
             }
@@ -271,7 +221,23 @@ impl TableContent {
                 let named = || row.type_after.map(|kind| TypeText::of(after, kind)).or_else(|| Some(TypeText::of(before, row.type_before?)));
                 if column == TableColumn::Name { named().map_or_else(|| CellValue::Text(String::new()), CellValue::Type) } else { compared_value(row, column) }
             }
+            (Self::Generations(list), RowKey::Generation(number)) => generation_value(list, number, column),
+            (Self::References(tree, _), RowKey::Node(number)) => node_value(tree, number, column),
+            (Self::Path(path), RowKey::Step(number)) => step_value(path, number, column),
             _ => CellValue::Text(String::new()),
+        }
+    }
+
+    /// Returns the object in the row `key`, if there is one.
+    pub(crate) fn object_in(&self, key: RowKey) -> Option<ObjectNumber> {
+        match (self, key) {
+            (Self::Objects(..), RowKey::Object(number)) => Some(ObjectNumber::new(number)),
+            (Self::References(tree, _), RowKey::Node(number)) => match tree.node(number)?.kind {
+                NodeKind::Object(object) => Some(object),
+                NodeKind::Group(..) | NodeKind::Root(_) | NodeKind::Cut(_) => None,
+            },
+            (Self::Path(path), RowKey::Step(number)) => numbered(&path.steps, number).copied(),
+            _ => None,
         }
     }
 }
@@ -292,6 +258,7 @@ impl CellValue {
                     Ordering::Greater => format!("+{digits}"),
                 }
             }
+            Self::Share(thousandths) => format!("{:.1} %", f64::from(*thousandths) / 10.0),
         }
     }
 
@@ -302,14 +269,20 @@ impl CellValue {
             Self::Type(text) => json!(text.name),
             Self::Number(number) => json!(number),
             Self::Difference(difference) => json!(difference),
+            Self::Share(thousandths) => json!(f64::from(*thousandths) / 10.0),
         }
     }
 }
 
 impl TableRows {
+    /// Creates the rows of `content` that `filter` lets through in `order`.
+    pub(crate) const fn new(content: TableContent, filter: RowFilter, order: RowOrder) -> Self {
+        Self { content, filter, order }
+    }
+
     /// Returns the rows of nothing.
     pub(crate) fn none() -> Self {
-        Self { content: TableContent::Programs(Arc::default()), filter: NameFilter::default(), order: OrderedKeys::default() }
+        Self { content: TableContent::Programs(Arc::default()), filter: RowFilter::default(), order: RowOrder::default() }
     }
 
     /// Returns what the table is about.
@@ -319,12 +292,12 @@ impl TableRows {
 
     /// Returns how many rows there are without the one with the sum.
     pub(crate) fn found_count(&self) -> usize {
-        self.order.len()
+        self.order.count()
     }
 
     /// Returns whether the first row sums up all. Without any row there is nothing to sum up.
     fn has_total(&self) -> bool {
-        self.content.has_total() && self.order.len() > 0
+        matches!(self.content, TableContent::Types(_) | TableContent::Comparison { .. }) && self.order.count() > 0
     }
 
     /// Returns what the row at `position` says in `column`.
@@ -332,9 +305,26 @@ impl TableRows {
         Some(self.content.value(self.key_at(position)?, column))
     }
 
+    /// Returns how far the row at `position` is indented and how it is folded, or `None` when the rows are no tree.
+    pub(crate) fn tree_place(&self, position: usize) -> Option<(usize, RowExpansion)> {
+        let tree = self.order.tree()?;
+        let Some(place) = position.checked_sub(usize::from(self.has_total())) else { return Some((0, RowExpansion::None)) };
+        tree.row(place).map(|row| (row.level, row.expansion))
+    }
+
+    /// Returns how the row `key` is folded.
+    pub(crate) fn expansion_of(&self, key: RowKey) -> RowExpansion {
+        self.position(key).and_then(|position| self.tree_place(position)).map_or(RowExpansion::None, |(_, expansion)| expansion)
+    }
+
+    /// Returns the row that the row `key` is under, in a tree.
+    pub(crate) fn parent_of(&self, key: RowKey) -> Option<RowKey> {
+        self.order.tree()?.parent_of(key)
+    }
+
     /// Returns the parts of the text in `column` of the row at `position` that the filter has found.
     pub(crate) fn matches_at(&self, position: usize, column: TableColumn) -> Vec<Range<usize>> {
-        let key = self.key_at(position).filter(|key| *key != RowKey::Total);
+        let key = self.key_at(position).filter(|key| !matches!(key, RowKey::Total | RowKey::Group(_)));
         let found = key.and_then(|known| self.content.find(known, &self.filter)).filter(|(place, _)| *place == column);
         found.map_or_default(|(_, parts)| parts)
     }
@@ -355,6 +345,15 @@ impl TableRows {
         if let RowKey::Program(process) = key {
             state.insert(TableColumn::Process.id().to_owned(), json!(process));
         }
+        if let Some((level, expansion)) = self.tree_place(position) {
+            state.insert("level".to_owned(), json!(level));
+            let is_open = match expansion {
+                RowExpansion::None => None,
+                RowExpansion::Collapsed => Some(false),
+                RowExpansion::Expanded => Some(true),
+            };
+            state.insert("isOpen".to_owned(), json!(is_open));
+        }
         Some(Value::Object(state))
     }
 }
@@ -363,108 +362,155 @@ impl ListRows for TableRows {
     type Key = RowKey;
 
     fn row_count(&self) -> usize {
-        self.order.len().saturating_add(usize::from(self.has_total()))
+        self.order.count().saturating_add(usize::from(self.has_total()))
     }
 
     fn key_at(&self, position: usize) -> Option<RowKey> {
-        match (self.has_total(), position) {
-            (true, 0) => Some(RowKey::Total),
-            (true, _) => self.order.key_at(position.saturating_sub(1)).map(|number| self.content.key(number)),
-            (false, _) => self.order.key_at(position).map(|number| self.content.key(number)),
-        }
+        let Some(place) = position.checked_sub(usize::from(self.has_total())) else { return Some(RowKey::Total) };
+        self.order.key_at(place, |number| self.content.key(number))
     }
 
     fn position(&self, key: RowKey) -> Option<usize> {
         let number = match key {
             RowKey::Total => return self.has_total().then_some(0),
-            RowKey::Program(number) | RowKey::Type(number) | RowKey::Object(number) | RowKey::Compared(number) => number,
+            RowKey::Program(number)
+            | RowKey::Type(number)
+            | RowKey::Object(number)
+            | RowKey::Compared(number)
+            | RowKey::Group(number)
+            | RowKey::Generation(number)
+            | RowKey::Node(number)
+            | RowKey::Step(number) => number,
         };
-        let place = self.order.place_of(number).filter(|_| self.content.key(number) == key)?;
-        Some(place.saturating_add(usize::from(self.has_total())))
+        let place = self.order.place_of(key, number)?;
+        let is_same = self.order.tree().is_some() || self.content.key(number) == key;
+        is_same.then(|| place.saturating_add(usize::from(self.has_total())))
     }
 }
 
 /// Returns `order` when the smallest comes first, or the reverse.
-const fn in_direction(order: Ordering, direction: SortDirection) -> Ordering {
+pub(crate) const fn in_direction(order: Ordering, direction: SortDirection) -> Ordering {
     match direction {
         SortDirection::Up => order,
         SortDirection::Down => order.reverse(),
     }
 }
 
-/// Returns the objects of the type `kind` in `heap` whose address matches `filter`, sorted. While the retained sizes are not known, the own sizes take their
-/// place.
-///
-/// # Errors
-///
-/// Returns a [`MemoryQueryError`] when `progress` was canceled or there is too little memory.
-fn arranged_objects(
-    heap: &KeptHeap,
-    kind: TypeNumber,
-    (column, direction): (TableColumn, SortDirection),
-    filter: &NameFilter,
-    progress: &AnalysisProgress,
-) -> Result<Vec<u32>, MemoryQueryError> {
-    let sorted_by = if column == TableColumn::RetainedBytes && heap.type_retained_sizes().is_some() {
-        ObjectListColumn::RetainedSize
-    } else if matches!(column, TableColumn::Bytes | TableColumn::RetainedBytes) {
-        ObjectListColumn::Size
+/// Returns how the address of `object` in `heap` is written.
+fn address_text(heap: &KeptHeap, object: ObjectNumber) -> String {
+    heap.address_of(object).map_or_default(|address| format!("0x{address:X}"))
+}
+
+/// Returns what the row of `object` in `heap` says in `column`.
+fn object_value(heap: &KeptHeap, object: ObjectNumber, column: TableColumn) -> CellValue {
+    if column == TableColumn::Address {
+        CellValue::Text(address_text(heap, object))
+    } else if column == TableColumn::Bytes {
+        CellValue::Number(Some(heap.size_of(object)))
+    } else if column == TableColumn::RetainedBytes {
+        CellValue::Number(heap.retained_size_of(object))
+    } else if column == TableColumn::Name {
+        heap.type_of(object).map_or_else(|| CellValue::Text(String::new()), |number| CellValue::Type(TypeText::of(heap, number)))
     } else {
-        ObjectListColumn::Address
-    };
-    let order = match direction {
-        SortDirection::Up => rustide_heap_snapshot::SortDirection::Ascending,
-        SortDirection::Down => rustide_heap_snapshot::SortDirection::Descending,
-    };
-    let objects = heap.objects_of_type(kind, sorted_by, order, progress)?;
-    let is_found =
-        |object: &ObjectNumber| filter.is_empty() || heap.address_of(*object).is_some_and(|address| filter.find(&format!("0x{address:X}")).is_some());
-    let mut found = room_for(objects.len())?;
-    for object in objects {
-        if progress.is_canceled() {
-            return Err(HeapSnapshotError::Canceled.into());
-        }
-        if is_found(&object) {
-            found.push(object.get());
-        }
+        CellValue::Text(String::new())
     }
-    Ok(found)
+}
+
+/// Returns what the row `key` of the types in `list` says in `column`.
+fn type_value(list: &TypeList, key: RowKey, column: TableColumn) -> CellValue {
+    let figures = list.figures.as_ref();
+    match key {
+        RowKey::Type(number) => {
+            if column == TableColumn::Name {
+                return CellValue::Type(TypeText::of(&list.heap, TypeNumber::new(number)));
+            }
+            let total = figures.and_then(|known| numbered(known.totals(), number)).copied().unwrap_or_default();
+            total_value(total, figures.and_then(SetFigures::retained_sizes).and_then(|sizes| numbered(sizes, number)).copied(), column)
+        }
+        RowKey::Group(number) => {
+            let Some((groups, group)) = list.groups.as_ref().and_then(|groups| Some((groups, groups.group(number)?))) else {
+                return CellValue::Text(String::new());
+            };
+            if column == TableColumn::Name { CellValue::Text(group.name.clone()) } else { total_value(group.total, groups.retained(number), column) }
+        }
+        _ => total_value(figures.map(SetFigures::total).unwrap_or_default(), figures.and_then(SetFigures::retained_total), column),
+    }
+}
+
+/// Returns what the row `number` of the parts of the heap in `list` says in `column`.
+fn generation_value(list: &GenerationList, number: u32, column: TableColumn) -> CellValue {
+    let Some(row) = list.rows.as_deref().and_then(|rows| numbered(rows, number)) else { return CellValue::Text(String::new()) };
+    let whole = row.fill.as_ref().map_or(0, |fill| fill.total_bytes);
+    // How the free memory is split is a matter of the heap and not of some objects in it.
+    let of_all = |value: fn(&rustide_heap_snapshot::GenerationFill) -> u64| {
+        if list.set.is_all() { CellValue::Number(Some(row.fill.as_ref().map_or(0, value))) } else { CellValue::Text(String::new()) }
+    };
+    match column {
+        TableColumn::TotalBytes => CellValue::Number(Some(whole)),
+        TableColumn::ShareUsed => {
+            let thousandths = u128::from(row.total.bytes).saturating_mul(1000).checked_div(u128::from(whole)).unwrap_or_default();
+            CellValue::Share(u16::try_from(thousandths.min(1000)).unwrap_or(1000))
+        }
+        TableColumn::Objects => CellValue::Number(Some(row.total.object_count)),
+        TableColumn::UsedBytes => CellValue::Number(Some(row.total.bytes)),
+        TableColumn::FreePieces => of_all(|fill| fill.free_piece_count),
+        TableColumn::LargestFreePiece => of_all(|fill| fill.largest_free_piece),
+        _ => CellValue::Text(generation_name(row.generation).to_owned()),
+    }
+}
+
+/// Returns what the row `number` of `tree` says in `column`.
+fn node_value(tree: &ReferenceTree, number: u32, column: TableColumn) -> CellValue {
+    let Some(node) = tree.node(number) else { return CellValue::Text(String::new()) };
+    let count = |value: usize| CellValue::Number(Some(u64::try_from(value).unwrap_or(u64::MAX)));
+    match node.kind {
+        NodeKind::Object(object) if column == TableColumn::Roots => CellValue::Number(tree.root_count(object)),
+        NodeKind::Object(_) | NodeKind::Group(..) if column == TableColumn::References => count(node.reference_count),
+        NodeKind::Object(object) => object_value(tree.heap(), object, column),
+        NodeKind::Group(..) | NodeKind::Cut(_) if column == TableColumn::Name => CellValue::Text(tree.note(number).unwrap_or_default()),
+        NodeKind::Root(root) if column == TableColumn::Name => CellValue::Text(RootText::of(tree.heap(), &root, 0).shown()),
+        NodeKind::Group(..) | NodeKind::Cut(_) | NodeKind::Root(_) => CellValue::Text(String::new()),
+    }
+}
+
+/// Returns what the row `number` of `path` says in `column`. The one behind the last object is the root.
+fn step_value(path: &PathSteps, number: u32, column: TableColumn) -> CellValue {
+    if let Some(object) = numbered(&path.steps, number) {
+        return object_value(&path.heap, *object, column);
+    }
+    let roots = path.steps.last().and_then(|object| path.heap.roots_of(*object)).unwrap_or_default();
+    let shown = roots.first().filter(|_| column == TableColumn::Name).map(|root| RootText::of(&path.heap, root, roots.len().saturating_sub(1)).shown());
+    CellValue::Text(shown.unwrap_or_default())
 }
 
 /// Returns what a row with `total` and the retained size `retained` says in `column`.
 fn total_value(total: TypeTotal, retained: Option<u64>, column: TableColumn) -> CellValue {
-    match column {
-        TableColumn::Objects => CellValue::Number(Some(total.object_count)),
-        TableColumn::Bytes => CellValue::Number(Some(total.bytes)),
-        TableColumn::RetainedBytes => CellValue::Number(retained),
-        TableColumn::Name
-        | TableColumn::Process
-        | TableColumn::Start
-        | TableColumn::Address
-        | TableColumn::ObjectsBefore
-        | TableColumn::ObjectsAfter
-        | TableColumn::ObjectsDifference
-        | TableColumn::BytesBefore
-        | TableColumn::BytesAfter
-        | TableColumn::BytesDifference => CellValue::Text(ALL_TYPES.to_owned()),
+    if column == TableColumn::Objects {
+        CellValue::Number(Some(total.object_count))
+    } else if column == TableColumn::Bytes {
+        CellValue::Number(Some(total.bytes))
+    } else if column == TableColumn::RetainedBytes {
+        CellValue::Number(retained)
+    } else {
+        CellValue::Text(ALL_TYPES.to_owned())
     }
 }
 
 /// Returns what the row `types` of a comparison says in a `column` with a number.
 fn compared_value(types: &TypeComparison, column: TableColumn) -> CellValue {
-    match column {
-        TableColumn::ObjectsBefore => CellValue::Number(Some(types.before.object_count)),
-        TableColumn::ObjectsAfter => CellValue::Number(Some(types.after.object_count)),
-        TableColumn::ObjectsDifference => CellValue::Difference(types.object_difference()),
-        TableColumn::BytesBefore => CellValue::Number(Some(types.before.bytes)),
-        TableColumn::BytesAfter => CellValue::Number(Some(types.after.bytes)),
-        TableColumn::BytesDifference => CellValue::Difference(types.byte_difference()),
-        TableColumn::Name
-        | TableColumn::Process
-        | TableColumn::Start
-        | TableColumn::Address
-        | TableColumn::Objects
-        | TableColumn::Bytes
-        | TableColumn::RetainedBytes => CellValue::Text(ALL_TYPES.to_owned()),
+    if column == TableColumn::ObjectsBefore {
+        CellValue::Number(Some(types.before.object_count))
+    } else if column == TableColumn::ObjectsAfter {
+        CellValue::Number(Some(types.after.object_count))
+    } else if column == TableColumn::ObjectsDifference {
+        CellValue::Difference(types.object_difference())
+    } else if column == TableColumn::BytesBefore {
+        CellValue::Number(Some(types.before.bytes))
+    } else if column == TableColumn::BytesAfter {
+        CellValue::Number(Some(types.after.bytes))
+    } else if column == TableColumn::BytesDifference {
+        CellValue::Difference(types.byte_difference())
+    } else {
+        CellValue::Text(ALL_TYPES.to_owned())
     }
 }

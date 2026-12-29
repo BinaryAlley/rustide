@@ -9,6 +9,7 @@ mod fake_host_program;
 mod fake_solution_load;
 mod fake_test_host_program;
 mod file_presence;
+mod heap_set;
 mod hostile_input;
 mod launch_profiles;
 mod launch_settings;

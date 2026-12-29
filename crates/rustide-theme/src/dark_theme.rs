@@ -308,6 +308,15 @@ const fn dark_colors() -> ThemeColors {
         options_group_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                // THEMEDARK-242
         link_text: ThemeColor::rgb(0x83, 0xBE, 0xEB),                           // THEMEDARK-177
         link_disabled_text: ThemeColor::rgb(0x80, 0x80, 0x80),                  // THEMEDARK-177
+        // Our own, chosen so that neighbors can be told apart also by whoever sees fewer colors.
+        memory_profiler_chart: [
+            ThemeColor::rgb(0x33, 0x8C, 0xED),
+            ThemeColor::rgb(0xE7, 0x66, 0x24),
+            ThemeColor::rgb(0x00, 0xA8, 0x88),
+            ThemeColor::rgb(0xD2, 0x8E, 0x05),
+            ThemeColor::rgb(0xE2, 0x4D, 0x8B),
+        ],
+        memory_profiler_chart_rest: ThemeColor::rgb(0x47, 0x47, 0x47),
         not_implemented_text: ThemeColor::rgb(0xF2, 0x5C, 0x5C),                // THEMEDARK-108
         not_implemented_icon_wash: ThemeColor::rgba(0xF2, 0x5C, 0x5C, 0x8C),    // THEMEDARK-109
         toolbar_split_button_divider: ThemeColor::rgb(0x66, 0x66, 0x66),        // THEMEDARK-103
@@ -1409,6 +1418,11 @@ const fn dark_metrics() -> ThemeMetrics {
         memory_profiler_box_height: LogicalPixels::new(24.0),
         memory_profiler_box_gap: LogicalPixels::new(20.0),
         memory_profiler_arrow_size: LogicalPixels::new(8.0),
+        memory_profiler_ring_size: LogicalPixels::new(180.0),
+        memory_profiler_ring_thickness: LogicalPixels::new(26.0),
+        memory_profiler_ring_gap: LogicalPixels::new(2.0),
+        memory_profiler_mark_size: LogicalPixels::new(10.0),
+        memory_profiler_fill_height: LogicalPixels::new(14.0),
         packages_list_fraction: 0.65,
         packages_page_name_size: LogicalPixels::new(15.0),
         packages_heading_size: LogicalPixels::new(18.0),

@@ -8,19 +8,22 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, TextField, TextFieldEvent, ToolbarButton, ToolbarItem, check_box, command_tooltip,
-    dialog_text_field_style, group_digits, icon, is_context_menu_key, to_color, to_pixels, tool_window_toolbar,
+    ActiveTheme, MenuPopup, MenuPopupEvent, TextField, TextFieldEvent, ToolbarButton, ToolbarItem, check_box, command_tooltip, dialog_text_field_style,
+    group_digits, icon, is_context_menu_key, to_color, to_pixels, tool_window_toolbar,
 };
 use rustide_workspace::{MemorySnapshot, MemorySnapshotId, MemorySnapshotState};
 
 use crate::{
+    command_link::command_link,
     memory_analysis::MemoryAnalysis,
+    numbers::share_of,
     profiler_commands::run_later,
     snapshot_commands::{
         BEGIN_RENAME, CANCEL_RENAME, CANCEL_SNAPSHOT, CHOOSE_SNAPSHOT, CLEAR_COMPARISON, COMPARE, DELETE_SNAPSHOT, OPEN_SNAPSHOT, RENAME_SNAPSHOT,
         SELECT_SNAPSHOT, TAKE_SNAPSHOT, WORK_OUT_RETAINED_SIZES,
     },
     snapshot_facts::{SnapshotSizes, left_out_text, problem_text, progress_text, sizes_before, standstill_text},
+    trail_view::render_trail,
 };
 
 /// The list of the snapshots at the left of a document: a tile for each, and below them the two that are chosen for a comparison (MEMPROF-030, MEMPROF-040).
@@ -323,29 +326,11 @@ fn rename(id: MemorySnapshotId, name: String, app: &mut App) {
     run_later(RENAME_SNAPSHOT, of(id).with("name", name), app);
 }
 
-/// Returns `part` as a share of `whole`.
-fn share_of(part: u64, whole: u64) -> f32 {
-    // Thousandths are enough for a bar.
-    let thousandths = u128::from(part).saturating_mul(1000).checked_div(u128::from(whole)).unwrap_or_default();
-    f32::from(u16::try_from(thousandths.min(1000)).unwrap_or_default()) / 1000.0
-}
-
-/// Returns `text` as a link that runs `command` with `arguments`. It is red while the command is not implemented (AGENTS.md rule 30).
+/// Returns `text` as a link that runs `command` with `arguments`, which can name a snapshot.
 fn link(command: CommandId, text: &str, arguments: CommandArguments, theme: &Theme, app: &App) -> gpui::Stateful<Div> {
-    let colors = &theme.colors;
-    let color = if CommandDispatcher::is_implemented(app, command) { colors.link_text } else { colors.not_implemented_text };
-    let id = SharedString::from(format!("{command}-{}", arguments.get("snapshot").unwrap_or_default()));
-    let selector = id.to_string();
-    div()
-        .id(id)
-        .debug_selector(move || selector)
-        .truncate()
-        .text_color(to_color(color))
-        .hover(Styled::underline)
-        .on_click(move |_, _, click_app| run_later(command, arguments.clone(), click_app))
-        .child(text.to_owned())
+    let ending = arguments.get("snapshot").unwrap_or_default().to_owned();
+    command_link(command, &ending, text, arguments, theme, app)
 }
-
 /// Returns the button with the icon `name` that runs `command` on the snapshot `id`.
 fn icon_button(command: CommandId, name: &'static str, id: MemorySnapshotId, window: &Window) -> AnyElement {
     let selector = format!("{command}-{}", id.get());
@@ -424,6 +409,7 @@ impl Render for SnapshotList {
             .flex()
             .flex_col()
             .child(list)
+            .children(render_trail(self.analysis.read(context), &theme, context))
             .children(self.render_choice(&theme, context))
             .children(self.menu.as_ref().map(|(popup, _)| popup.clone()))
     }

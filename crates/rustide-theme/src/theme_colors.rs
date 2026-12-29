@@ -546,6 +546,11 @@ pub struct ThemeColors {
     pub link_text: ThemeColor,
     /// A link that cannot be used now (THEMEDARK-177).
     pub link_disabled_text: ThemeColor,
+    /// The parts of a ring in the overview of a snapshot, the largest first (MEMPROF-066). The first two also show the used and the pinned memory of a part of
+    /// the heap (MEMPROF-068).
+    pub memory_profiler_chart: [ThemeColor; 5],
+    /// The rest of a ring, and the free memory of a part of the heap.
+    pub memory_profiler_chart_rest: ThemeColor,
     /// The text of a control whose command is not implemented yet: a menu row's label, shortcut and submenu arrow, or
     /// a placeholder (THEMEDARK-108).
     pub not_implemented_text: ThemeColor,

@@ -41,6 +41,43 @@ const COMPARISON_COLUMNS: &[&str] = &[
     TableColumn::BytesDifference.id(),
 ];
 
+/// Those of the parts of the heap.
+const GENERATION_COLUMNS: &[&str] = &[
+    TableColumn::Name.id(),
+    TableColumn::TotalBytes.id(),
+    TableColumn::ShareUsed.id(),
+    TableColumn::Objects.id(),
+    TableColumn::UsedBytes.id(),
+    TableColumn::FreePieces.id(),
+    TableColumn::LargestFreePiece.id(),
+];
+
+/// Those of what an object refers to.
+const REFERENCE_COLUMNS: &[&str] = &[
+    TableColumn::Name.id(),
+    TableColumn::Field.id(),
+    TableColumn::Address.id(),
+    TableColumn::References.id(),
+    TableColumn::Bytes.id(),
+    TableColumn::RetainedBytes.id(),
+];
+
+/// Those of what refers to an object.
+const HOLDER_COLUMNS: &[&str] = &[
+    TableColumn::Name.id(),
+    TableColumn::Field.id(),
+    TableColumn::Address.id(),
+    TableColumn::References.id(),
+    TableColumn::Bytes.id(),
+    TableColumn::RetainedBytes.id(),
+];
+
+/// Those of a path to a root.
+const PATH_COLUMNS: &[&str] = &[TableColumn::Name.id(), TableColumn::Field.id(), TableColumn::Address.id(), TableColumn::Bytes.id()];
+
+/// Those of the merged paths to the roots.
+const MERGED_PATH_COLUMNS: &[&str] = &[TableColumn::Name.id(), TableColumn::Roots.id(), TableColumn::Bytes.id()];
+
 impl TableKind {
     /// Returns the setting that keeps how the user arranged the columns.
     pub(crate) const fn columns_setting(self) -> Setting<ColumnArrangement> {
@@ -60,6 +97,26 @@ impl TableKind {
             Self::Comparison => (
                 "memory-profiler.comparison-columns",
                 "The columns of a comparison in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
+            ),
+            Self::Generations => (
+                "memory-profiler.generation-columns",
+                "The columns of the parts of the heap in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
+            ),
+            Self::RefersTo => (
+                "memory-profiler.reference-columns",
+                "The columns of what an object refers to in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
+            ),
+            Self::ReferredToBy => (
+                "memory-profiler.holder-columns",
+                "The columns of what refers to an object in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
+            ),
+            Self::PathSteps => (
+                "memory-profiler.path-columns",
+                "The columns of a path to a root in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
+            ),
+            Self::MergedPaths => (
+                "memory-profiler.merged-path-columns",
+                "The columns of the merged paths to the roots in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
             ),
         };
         Setting { name, default: ColumnArrangement::DEFAULT, description }
@@ -88,6 +145,31 @@ impl TableKind {
                 (CommandId::new("memory-profiler.set-comparison-column-width"), "Set Width of Column of Memory Comparison"),
                 &[COMPARISON_COLUMNS],
             ),
+            Self::Generations => (
+                (CommandId::new("memory-profiler.move-generation-column"), "Move Column of Generations"),
+                (CommandId::new("memory-profiler.set-generation-column-width"), "Set Width of Column of Generations"),
+                &[GENERATION_COLUMNS],
+            ),
+            Self::RefersTo => (
+                (CommandId::new("memory-profiler.move-reference-column"), "Move Column of References"),
+                (CommandId::new("memory-profiler.set-reference-column-width"), "Set Width of Column of References"),
+                &[REFERENCE_COLUMNS],
+            ),
+            Self::ReferredToBy => (
+                (CommandId::new("memory-profiler.move-holder-column"), "Move Column of Referring Objects"),
+                (CommandId::new("memory-profiler.set-holder-column-width"), "Set Width of Column of Referring Objects"),
+                &[HOLDER_COLUMNS],
+            ),
+            Self::PathSteps => (
+                (CommandId::new("memory-profiler.move-path-column"), "Move Column of Path"),
+                (CommandId::new("memory-profiler.set-path-column-width"), "Set Width of Column of Path"),
+                &[PATH_COLUMNS],
+            ),
+            Self::MergedPaths => (
+                (CommandId::new("memory-profiler.move-merged-path-column"), "Move Column of Merged Paths"),
+                (CommandId::new("memory-profiler.set-merged-path-column-width"), "Set Width of Column of Merged Paths"),
+                &[MERGED_PATH_COLUMNS],
+            ),
         };
         ArrangedColumns { move_command, width_command, setting: self.columns_setting(), tables, is_first_fixed: false }
     }
@@ -99,6 +181,11 @@ impl TableKind {
             Self::Types => (CommandId::new("memory-profiler.toggle-type-column"), "Show or Hide Column of Types"),
             Self::Objects => (CommandId::new("memory-profiler.toggle-object-column"), "Show or Hide Column of Objects"),
             Self::Comparison => (CommandId::new("memory-profiler.toggle-comparison-column"), "Show or Hide Column of Memory Comparison"),
+            Self::Generations => (CommandId::new("memory-profiler.toggle-generation-column"), "Show or Hide Column of Generations"),
+            Self::RefersTo => (CommandId::new("memory-profiler.toggle-reference-column"), "Show or Hide Column of References"),
+            Self::ReferredToBy => (CommandId::new("memory-profiler.toggle-holder-column"), "Show or Hide Column of Referring Objects"),
+            Self::PathSteps => (CommandId::new("memory-profiler.toggle-path-column"), "Show or Hide Column of Path"),
+            Self::MergedPaths => (CommandId::new("memory-profiler.toggle-merged-path-column"), "Show or Hide Column of Merged Paths"),
         }
     }
 

@@ -7,12 +7,23 @@ use rustide_theme::Theme;
 use serde_json::{Value, json};
 
 use crate::{
+    held_objects::open_object,
     profiler_shell::{ProfilerShell, grown_heap, profiling, two_programs},
     profiler_window::{click, draw, open_window},
 };
 
 /// The kinds of tables, as the state and the commands call them, each with the word that the commands for its columns have.
-const KINDS: [(&str, &str); 4] = [("programs", "program"), ("types", "type"), ("objects", "object"), ("comparison", "comparison")];
+const KINDS: [(&str, &str); 9] = [
+    ("programs", "program"),
+    ("types", "type"),
+    ("objects", "object"),
+    ("comparison", "comparison"),
+    ("generations", "generation"),
+    ("refers-to", "reference"),
+    ("referred-to-by", "holder"),
+    ("paths", "path"),
+    ("merged-paths", "merged-path"),
+];
 
 /// Returns the shell with a table of `kind` in view.
 ///
@@ -30,6 +41,25 @@ fn showing(kind: &str) -> ProfilerShell {
     shell.run("memory-profiler.take-snapshot", &[]);
     shell.settle();
     shell.open_snapshot(0);
+    let of_object = match kind {
+        "refers-to" => Some("memory-profiler.show-refers-to"),
+        "referred-to-by" => Some("memory-profiler.show-referred-to-by"),
+        "paths" => Some("memory-profiler.show-paths"),
+        "merged-paths" => Some("memory-profiler.show-merged-paths"),
+        _ => None,
+    };
+    if kind == "generations" {
+        shell.run("memory-profiler.show-generations", &[]);
+        shell.settle();
+    }
+    if let Some(view) = of_object {
+        // The delegate, which the list holds and which holds the array.
+        shell.run("memory-profiler.open-type", &[("row", "type-1")]);
+        shell.settle();
+        open_object(&shell, "0x2020");
+        shell.run(view, &[]);
+        shell.settle();
+    }
     if kind == "objects" {
         shell.run("memory-profiler.open-type", &[("row", "type-2")]);
         shell.settle();
@@ -61,6 +91,21 @@ fn width_of(window: &mut VisualTestContext, name: &'static str) -> f32 {
 /// Returns the name of the command that does `action` with the columns of the tables of `kind`.
 fn command(action: &str, kind: &str) -> &'static str {
     match (action, kind) {
+        ("move", "generation") => "memory-profiler.move-generation-column",
+        ("toggle", "generation") => "memory-profiler.toggle-generation-column",
+        ("size", "generation") => "memory-profiler.set-generation-column-width",
+        ("move", "reference") => "memory-profiler.move-reference-column",
+        ("toggle", "reference") => "memory-profiler.toggle-reference-column",
+        ("size", "reference") => "memory-profiler.set-reference-column-width",
+        ("move", "holder") => "memory-profiler.move-holder-column",
+        ("toggle", "holder") => "memory-profiler.toggle-holder-column",
+        ("size", "holder") => "memory-profiler.set-holder-column-width",
+        ("move", "merged-path") => "memory-profiler.move-merged-path-column",
+        ("toggle", "merged-path") => "memory-profiler.toggle-merged-path-column",
+        ("size", "merged-path") => "memory-profiler.set-merged-path-column-width",
+        ("move", "path") => "memory-profiler.move-path-column",
+        ("toggle", "path") => "memory-profiler.toggle-path-column",
+        ("size", "path") => "memory-profiler.set-path-column-width",
         ("move", "program") => "memory-profiler.move-program-column",
         ("move", "type") => "memory-profiler.move-type-column",
         ("move", "object") => "memory-profiler.move-object-column",

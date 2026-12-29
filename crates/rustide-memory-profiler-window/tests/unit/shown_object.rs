@@ -1,5 +1,6 @@
 //! Unit tests for [`ShownObject`].
 
+use gpui::Task;
 use rustide_heap_snapshot::HeapSnapshotError;
 use rustide_process_diagnostics::{
     SessionClock,
@@ -27,7 +28,7 @@ fn drop_when_the_paths_are_searched_should_cancel_the_search() {
     // Arrange
     let mut shown = ShownObject::new(small_heap(), ObjectNumber::new(0));
     let request = shown.request().expect("the heap knows what the search needs");
-    shown.begin(Arc::clone(&request.progress), Task::ready(()));
+    shown.begin(BackgroundWork::new(Arc::clone(&request.progress), Task::ready(())));
     let is_wanted_twice = shown.request().is_some();
     let before = request.search();
 

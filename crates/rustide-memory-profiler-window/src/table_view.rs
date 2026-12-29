@@ -1,13 +1,16 @@
 //! The [`TableView`] type.
 
+use std::rc::Rc;
+
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, SharedString, Styled as _, Subscription, Window, div,
+    Render, SharedString, Styled as _, Subscription, Window, div, point,
 };
-use rustide_commands::{CommandArguments, CommandId, MenuItem};
+use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, ColumnSorting, MenuPopup, MenuPopupEvent, SettingsRegistry,
-    SortDirection, TextField, TextFieldEvent, ToolbarButton, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style, tool_window_toolbar,
+    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, ColumnSorting, MenuPopup, MenuPopupEvent, RowExpansion, SettingsRegistry,
+    SortDirection, TextField, TextFieldEvent, ToolbarButton, ToolbarButtonBounds, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style,
+    tool_window_toolbar,
 };
 use serde_json::{Map, Value};
 
@@ -19,7 +22,12 @@ use crate::{
     snapshot_commands::{GO_TO_SOURCE, OPEN_OBJECT, OPEN_TYPE},
     table_cells::table_content,
     table_kind::{TableColumn, TableKind},
+    table_menu::TableMenu,
     table_rows::{RowKey, TableRows},
+    trail::BlockId,
+    view_commands::{
+        CLOSE_MENU, NEXT_PATH, OPEN_GENERATION, OPEN_GROUPING_MENU, OPEN_KINDS_MENU, OPEN_RETAINED, PREVIOUS_PATH, SHOW_MERGED_PATHS, SHOW_PATHS, TOGGLE_ROW,
+    },
 };
 
 /// The table of a document: the row with the filter and the list (MEMPROF-003). What it lists and what is selected belongs to the [`MemoryAnalysis`].
@@ -30,16 +38,43 @@ pub(crate) struct TableView {
     list: Entity<ColumnList<TableRows>>,
     /// Which table the list has, the number of its rows and the text in place of them.
     listed: Option<(TableKind, u64, Option<SharedString>)>,
+    /// The block of the trail whose table the list has.
+    listed_block: Option<BlockId>,
     /// The filter box.
     filter_field: Entity<TextField>,
     /// The open menu of a row and the subscription to its events.
     row_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// Where the menu was asked for, and whether it is that of a row and not that of the headings. It is opened at the next render, where a window is at hand.
     pending_row_menu: Option<(Point<Pixels>, bool)>,
+    /// The menu of a button above the table as it is drawn, with the subscription to its events. It follows the analysis when the table is drawn.
+    table_menu: Option<(TableMenu, Entity<MenuPopup>, Subscription)>,
+    /// Whether one more frame was asked for because the button of the open menu had not been drawn yet.
+    has_asked_for_frame: bool,
+    /// Where the buttons that the menus hang from were drawn.
+    buttons: MenuButtons,
     /// The focus handle of the table.
     focus_handle: FocusHandle,
     /// The subscriptions to the analysis, the settings, the list and the filter box.
     _subscriptions: [Subscription; 5],
+}
+
+/// Where the buttons above a table were drawn from which menus hang.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MenuButtons {
+    /// The one with the groupings.
+    grouping: ToolbarButtonBounds,
+    /// The one with the kinds of types.
+    kinds: ToolbarButtonBounds,
+}
+
+impl MenuButtons {
+    /// Returns the button of `menu`.
+    const fn button(&self, menu: TableMenu) -> &ToolbarButtonBounds {
+        match menu {
+            TableMenu::Grouping => &self.grouping,
+            TableMenu::Kinds => &self.kinds,
+        }
+    }
 }
 
 impl TableView {
@@ -51,7 +86,7 @@ impl TableView {
         let (selecting, list_focus) = (analysis.clone(), focus_handle.clone());
         let list = context.new(|_| {
             let list = ColumnList::new("memory-profiler-rows", columns, TableRows::none(), move |app| selecting.read(app).selection(), list_focus);
-            list.with_sortable_headings().with_minimum_width(TableColumn::Name.id(), metrics.memory_profiler_name_column_minimum_width)
+            list.with_fold_clicks().with_sortable_headings().with_minimum_width(TableColumn::Name.id(), metrics.memory_profiler_name_column_minimum_width)
         });
         let style = dialog_text_field_style(context);
         let filter_field = context.new(|field_context| TextField::new("", style, field_context).keeping_focus());
@@ -67,9 +102,9 @@ impl TableView {
                     let side = if *column == TableColumn::ObjectsBefore.id() { ComparisonSide::Before } else { ComparisonSide::After };
                     run_later(OPEN_TYPE, CommandArguments::default().with("row", key.text()).with("side", side.name()), list_context);
                 }
-                // The table has no groups, and nothing follows the pointer.
-                ColumnListPointerEvent::ExpanderClicked(_)
-                | ColumnListPointerEvent::ButtonClicked { .. }
+                ColumnListPointerEvent::ExpanderClicked(key) => run_later(TOGGLE_ROW, of_row(*key), list_context),
+                // Nothing follows the pointer.
+                ColumnListPointerEvent::ButtonClicked { .. }
                 | ColumnListPointerEvent::RowHovered(_)
                 | ColumnListPointerEvent::SortingAdded(_)
                 | ColumnListPointerEvent::CellOpened { .. }
@@ -85,9 +120,13 @@ impl TableView {
             analysis: analysis.clone(),
             list,
             listed: None,
+            listed_block: None,
             filter_field,
             row_menu: None,
             pending_row_menu: None,
+            table_menu: None,
+            has_asked_for_frame: false,
+            buttons: MenuButtons::default(),
             focus_handle,
             _subscriptions: subscriptions,
         }
@@ -140,8 +179,10 @@ impl TableView {
 
     /// Gives the list the rows that there are now, if they are others than it has.
     fn refresh_list(&mut self, context: &mut Context<'_, Self>) {
-        let Some(table) = self.analysis.read(context).table() else { return };
-        let (kind, sorting) = (table.kind(), Some(table.sorting()));
+        let analysis = self.analysis.read(context);
+        let block = analysis.trail.present_id();
+        let Some(table) = analysis.table() else { return };
+        let (kind, sorting) = (table.kind(), Some(table.sorting()).filter(|_| table.kind().is_sortable()));
         let message: Option<SharedString> = table.message().map(|text| text.to_owned().into());
         let listed = Some((kind, table.revision(), message.clone()));
         if self.listed == listed {
@@ -150,7 +191,8 @@ impl TableView {
         }
         let rows = table.rows().clone();
         let is_other_kind = self.listed.as_ref().is_none_or(|(before, ..)| *before != kind);
-        self.listed = listed;
+        let is_other_table = is_other_kind || self.listed_block != block;
+        (self.listed, self.listed_block) = (listed, block);
         let columns = is_other_kind.then(|| table_content(kind, &ActiveTheme::of(context).metrics));
         self.list.update(context, |list, list_context| {
             if let Some(content) = columns {
@@ -158,7 +200,7 @@ impl TableView {
             }
             list.set_rows(rows, message, list_context);
             list.set_sorting(sorting, list_context);
-            if is_other_kind {
+            if is_other_table {
                 list.scroll_to_top(list_context);
             }
         });
@@ -173,7 +215,7 @@ impl TableView {
             ColumnListEvent::Selected { key, .. } => select_row(key, context),
             ColumnListEvent::Activated(key) => {
                 select_row(key, context);
-                if let Some(command) = opening(key) {
+                if let Some(command) = self.opening(key, context) {
                     run_later(command, CommandArguments::default(), context);
                 }
             }
@@ -186,7 +228,11 @@ impl TableView {
             }
             ColumnListEvent::HeadingClicked(column) => {
                 // The table always has an order, so that a third click begins anew.
-                let current = self.analysis.read(context).table().map(ShownTable::sorting);
+                let table = self.analysis.read(context).table();
+                if !table.is_some_and(|shown| shown.kind().is_sortable()) {
+                    return;
+                }
+                let current = table.map(ShownTable::sorting);
                 let sorting = ColumnSorting::after_click(current, column).unwrap_or(ColumnSorting { column, direction: SortDirection::Up });
                 let arguments = CommandArguments::default().with("column", sorting.column).with("direction", sorting.direction.name());
                 run_later(SORT, arguments, context);
@@ -199,9 +245,16 @@ impl TableView {
 
     /// Opens the menu of the selected row at `position` in the window, or that of the headings when it is not `is_of_row`.
     fn open_row_menu(&mut self, (position, is_of_row): (Point<Pixels>, bool), window: &mut Window, context: &mut Context<'_, Self>) {
-        let Some(kind) = self.analysis.read(context).table().map(ShownTable::kind) else { return };
-        let mut items = if is_of_row { row_menu(kind) } else { Vec::new() };
-        if is_of_row {
+        let Some(table) = self.analysis.read(context).table() else { return };
+        let (kind, selected) = (table.kind(), table.selected());
+        let mut items = if is_of_row {
+            selected.map_or_default(|key| row_menu(kind, key))
+        } else if TableMenu::Grouping.is_of(kind) {
+            TableMenu::Grouping.rows(table)
+        } else {
+            Vec::new()
+        };
+        if !items.is_empty() {
             items.push(MenuItem::Separator);
         }
         items.push(kind.columns_menu(context));
@@ -217,8 +270,84 @@ impl TableView {
         self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
     }
 
+    /// Returns the command that a double-click on the row `key` runs.
+    fn opening(&self, key: RowKey, app: &App) -> Option<CommandId> {
+        match key {
+            RowKey::Program(_) => Some(ATTACH),
+            RowKey::Type(_) | RowKey::Compared(_) => Some(OPEN_TYPE),
+            RowKey::Generation(_) => Some(OPEN_GENERATION),
+            RowKey::Group(_) => Some(TOGGLE_ROW),
+            RowKey::Object(_) | RowKey::Node(_) | RowKey::Step(_) => {
+                let table = self.analysis.read(app).table()?;
+                let is_object = table.content().object_in(key).is_some();
+                let can_fold = table.rows().expansion_of(key) != RowExpansion::None;
+                is_object.then_some(OPEN_OBJECT).or_else(|| can_fold.then_some(TOGGLE_ROW))
+            }
+            RowKey::Total => None,
+        }
+    }
+
+    /// Opens the selected row of a tree for the key Right and closes it for Left, or goes to the row above it when it is closed. Returns whether the key
+    /// meant that.
+    fn fold(&self, event: &KeyDownEvent, context: &mut Context<'_, Self>) -> bool {
+        let is_right = event.keystroke.key == "right";
+        if event.keystroke.modifiers.modified() || !(is_right || event.keystroke.key == "left") {
+            return false;
+        }
+        let Some(table) = self.analysis.read(context).table() else { return false };
+        let Some(key) = table.selected() else { return false };
+        let parent = table.rows().parent_of(key);
+        match (table.rows().expansion_of(key), is_right) {
+            (RowExpansion::Collapsed, true) | (RowExpansion::Expanded, false) => run_later(TOGGLE_ROW, of_row(key), context),
+            (RowExpansion::Collapsed | RowExpansion::None, false) if parent.is_some() => {
+                if let Some(above) = parent {
+                    select_row(above, context);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Opens or closes the menu above the table as the analysis has it.
+    fn follow_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let analysis = self.analysis.read(context);
+        let wanted = analysis.menu.filter(|menu| analysis.table().is_some_and(|table| menu.is_of(table.kind())));
+        if self.table_menu.as_ref().map(|(menu, ..)| *menu) == wanted {
+            return;
+        }
+        self.table_menu = None;
+        let Some((menu, table)) = wanted.zip(analysis.table()) else {
+            self.has_asked_for_frame = false;
+            return;
+        };
+        let items = menu.rows(table);
+        let Some(bounds) = self.buttons.button(menu).get() else {
+            // The button has a place only after it was drawn, which it is in this frame.
+            if !self.has_asked_for_frame {
+                self.has_asked_for_frame = true;
+                context.on_next_frame(window, |_, _, frame_context| frame_context.notify());
+            }
+            return;
+        };
+        let position = point(bounds.left(), bounds.bottom());
+        let popup = context.new(|popup_context| MenuPopup::new(items, position, window, popup_context));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
+            MenuPopupEvent::Dismissed => {
+                if this.table_menu.take().is_some() && this.analysis.read(popup_context).menu.is_some() {
+                    run_later(CLOSE_MENU, CommandArguments::default(), popup_context);
+                }
+            }
+        });
+        self.table_menu = Some((menu, popup, subscription));
+    }
+
     /// Passes a key pressed in the table, but not in its filter box, on to the list.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.focus_handle.is_focused(window) && self.fold(event, context) {
+            context.stop_propagation();
+            return;
+        }
         if self.focus_handle.is_focused(window) && self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
             context.stop_propagation();
         }
@@ -239,43 +368,74 @@ impl TableView {
     }
 }
 
-/// Returns the controls of the row above a table of `kind`; `place` puts the box for the filter in it.
-pub(crate) fn table_items(kind: TableKind, place: impl FnOnce(ToolbarSearchBox) -> ToolbarSearchBox, app: &App) -> Vec<ToolbarItem> {
+/// Returns the controls of the row above `table`, whose menu `open` is open; `place` puts the box for the filter in it. The buttons with menus record in
+/// `buttons` where they are drawn.
+pub(crate) fn table_items(
+    table: &ShownTable,
+    open: Option<TableMenu>,
+    buttons: &MenuButtons,
+    place: impl FnOnce(ToolbarSearchBox) -> ToolbarSearchBox,
+    app: &App,
+) -> Vec<ToolbarItem> {
+    let kind = table.kind();
     let placeholder = match kind {
         TableKind::Programs => "Filter Programs",
         TableKind::Types | TableKind::Comparison => "Filter Types",
-        TableKind::Objects => "Filter Addresses",
+        TableKind::Generations => "Filter Generations",
+        TableKind::Objects | TableKind::RefersTo | TableKind::ReferredToBy | TableKind::PathSteps | TableKind::MergedPaths => "Filter Objects",
     };
     let width = ActiveTheme::of(app).metrics.diagnostic_search_box_width;
     let filter = ToolbarItem::SearchBox(place(ToolbarSearchBox::new(FILTER, placeholder, width).with_cross().in_its_place()));
-    if kind != TableKind::Programs {
-        return vec![filter];
-    }
-    let attach = ToolbarButton::new(ATTACH, "attach-to-process", command_tooltip(ATTACH, app)).with_text("Attach");
-    let refresh = ToolbarButton::new(REFRESH_PROGRAMS, "refresh", command_tooltip(REFRESH_PROGRAMS, app));
-    vec![ToolbarItem::Button(attach), ToolbarItem::Button(refresh), filter]
-}
-
-/// Returns the menu of a row of a table of `kind`.
-pub(crate) fn row_menu(kind: TableKind) -> Vec<MenuItem> {
+    let icon_button = |command, icon, text| ToolbarItem::Button(ToolbarButton::new(command, icon, command_tooltip(command, app)).with_text(text));
+    let text_button = |command, text: &'static str| ToolbarButton::without_icon(command, text, command_tooltip(command, app));
+    let menu_button = |button: ToolbarButton, menu: TableMenu| {
+        let button = button.with_drop_down_arrow_menu(menu.rows(table)).drop_down_open(open == Some(menu));
+        ToolbarItem::Button(button.recording_bounds(Rc::clone(buttons.button(menu))))
+    };
+    let kinds = || menu_button(ToolbarButton::new(OPEN_KINDS_MENU, "column-filter", command_tooltip(OPEN_KINDS_MENU, app)), TableMenu::Kinds);
     match kind {
-        TableKind::Programs => vec![MenuItem::Command(ATTACH), MenuItem::Command(REFRESH_PROGRAMS)],
-        TableKind::Types => vec![MenuItem::Command(OPEN_TYPE), MenuItem::Command(GO_TO_SOURCE)],
-        TableKind::Objects => vec![MenuItem::Command(OPEN_OBJECT)],
-        TableKind::Comparison => vec![MenuItem::Command(OPEN_TYPE)],
+        TableKind::Programs => {
+            let refresh = ToolbarButton::new(REFRESH_PROGRAMS, "refresh", command_tooltip(REFRESH_PROGRAMS, app));
+            vec![icon_button(ATTACH, "attach-to-process", "Attach"), ToolbarItem::Button(refresh), filter]
+        }
+        TableKind::Types => vec![filter, kinds(), menu_button(text_button(OPEN_GROUPING_MENU, "Group By"), TableMenu::Grouping)],
+        TableKind::Comparison => vec![filter, kinds()],
+        TableKind::PathSteps | TableKind::MergedPaths => {
+            let is_merged = kind == TableKind::MergedPaths;
+            let mut items = vec![
+                ToolbarItem::Button(text_button(SHOW_PATHS, "One by One").checked(!is_merged)),
+                ToolbarItem::Button(text_button(SHOW_MERGED_PATHS, "Merged").checked(is_merged)),
+            ];
+            if !is_merged {
+                items.push(ToolbarItem::Button(text_button(PREVIOUS_PATH, "\u{2190} Previous")));
+                items.push(ToolbarItem::Button(text_button(NEXT_PATH, "Next \u{2192}")));
+            }
+            items.push(filter);
+            items
+        }
+        TableKind::Objects | TableKind::Generations | TableKind::RefersTo | TableKind::ReferredToBy => vec![filter],
     }
 }
 
-/// Returns the command that a double-click on the row `key` runs.
-const fn opening(key: RowKey) -> Option<CommandId> {
-    match key {
-        RowKey::Program(_) => Some(ATTACH),
-        RowKey::Type(_) | RowKey::Compared(_) => Some(OPEN_TYPE),
-        RowKey::Object(_) => Some(OPEN_OBJECT),
-        RowKey::Total => None,
+/// Returns the menu of the row `key` of a table of `kind`, or nothing for a row that offers nothing.
+pub(crate) fn row_menu(kind: TableKind, key: RowKey) -> Vec<MenuItem> {
+    let retained = || MenuItem::CommandRow(MenuCommandRow::new(OPEN_RETAINED).with_argument("row", &key.text()));
+    match (kind, key) {
+        (TableKind::Programs, _) => vec![MenuItem::Command(ATTACH), MenuItem::Command(REFRESH_PROGRAMS)],
+        (TableKind::Types, RowKey::Group(_)) => vec![MenuItem::Command(TOGGLE_ROW)],
+        (TableKind::Types, _) => vec![MenuItem::Command(OPEN_TYPE), retained(), MenuItem::Command(GO_TO_SOURCE)],
+        (TableKind::Comparison, _) => vec![MenuItem::Command(OPEN_TYPE)],
+        (TableKind::Generations, _) => vec![MenuItem::Command(OPEN_GENERATION)],
+        (TableKind::Objects | TableKind::RefersTo | TableKind::ReferredToBy | TableKind::PathSteps | TableKind::MergedPaths, _) => {
+            vec![MenuItem::Command(OPEN_OBJECT), retained()]
+        }
     }
 }
 
+/// Returns the argument that names the row `key`.
+fn of_row(key: RowKey) -> CommandArguments {
+    CommandArguments::default().with("row", key.text())
+}
 /// Selects the row `key` by the command for it.
 fn select_row(key: RowKey, app: &mut App) {
     run_later(SELECT_ROW, CommandArguments::default().with("row", key.text()), app);
@@ -293,9 +453,11 @@ impl Render for TableView {
         if let Some(place) = self.pending_row_menu.take() {
             self.open_row_menu(place, window, context);
         }
+        self.follow_menu(window, context);
         let field = self.filter_field.clone();
-        let kind = self.analysis.read(context).table().map(ShownTable::kind);
-        let items = kind.map_or_default(|known| table_items(known, |search_box| search_box.with_field(field), context));
+        let analysis = self.analysis.read(context);
+        let place = |search_box: ToolbarSearchBox| search_box.with_field(field);
+        let items = analysis.table().map_or_default(|table| table_items(table, analysis.menu, &self.buttons, place, context));
         div()
             .id("memory-profiler-table")
             .track_focus(&self.focus_handle)
@@ -307,5 +469,6 @@ impl Render for TableView {
             .child(tool_window_toolbar(items, context))
             .child(div().flex_1().min_h_0().child(self.list.clone()))
             .children(self.row_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(self.table_menu.as_ref().map(|(_, popup, _)| popup.clone()))
     }
 }

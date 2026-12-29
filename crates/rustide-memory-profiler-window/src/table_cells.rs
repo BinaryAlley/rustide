@@ -32,12 +32,16 @@ fn is_link(rows: &TableRows, position: usize, column: TableColumn) -> bool {
 fn cell(rows: &TableRows, position: usize, column: TableColumn) -> ListCell {
     let Some(value) = rows.value_at(position, column) else { return ListCell::text("") };
     let shown = ListCell::text(&value.text()).with_matches(rows.matches_at(position, column));
+    let shown = match rows.tree_place(position).filter(|_| column == TableColumn::Name) {
+        Some((level, expansion)) => shown.at_level(level).in_tree(expansion),
+        None => shown,
+    };
     match &value {
         CellValue::Type(text) if !text.namespace.is_empty() => shown.with_faded_ending(text.namespace_start()),
         CellValue::Text(_) if matches!(column, TableColumn::Process | TableColumn::Address) => shown.aligned_right(),
         CellValue::Type(_) | CellValue::Text(_) => shown,
         CellValue::Number(Some(count)) if *count > 0 && is_link(rows, position, column) => shown.aligned_right().linked(),
-        CellValue::Number(_) => shown.aligned_right(),
+        CellValue::Number(_) | CellValue::Share(_) => shown.aligned_right(),
         CellValue::Difference(difference) => {
             // An arrow says it too, for whoever cannot tell the colors apart (DIAGTOOLS-082).
             let (mark, tone) = match difference.cmp(&0) {

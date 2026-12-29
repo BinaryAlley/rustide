@@ -108,8 +108,9 @@ Each stage is useful by itself.
 - **MEMPROF-003** (stage 1) — **Its areas** (picture P22): at the left, over the whole height, the trail (MEMPROF-060); right of it, from top
   to bottom, a row of buttons with the views of the present subject, of which the chosen one is highlighted; one line of
   text that says what the view shows; a row with a filter box and Clear; and the view. The trail is about a quarter of the
-  width (picture P22) and a splitter changes that (decision). In stage 1, which has no trail, the left area lists the
-  snapshots (MEMPROF-030).
+  width (picture P22) and a splitter changes that (decision). The left area lists the snapshots (MEMPROF-030), which stand
+  for the session at the top of the trail; below them is the trail, which has at most half of the height and scrolls
+  (decision).
 - **MEMPROF-004** (stage 1) — **Three ways to open it** (decision): Debug > Memory Profiler (`debug.memory-profiler`); Take Snapshot
   and the numbers of a snapshot in Diagnostic Tools, which open this document on that snapshot; from stage 2 on, opening
   a snapshot file as any other file. Without a session it says so and offers the programs of MEMPROF-011. The command
@@ -122,9 +123,11 @@ Each stage is useful by itself.
   have, such as values in one that was told by events, are something else: they are dimmed and say why (decision).
 - **MEMPROF-007** (stage 1) — **The columns of the tables** are arranged by the user as in every list
   ([../shell/list-columns.md](../shell/list-columns.md)): their widths and their order, and which are shown. Each kind of
-  table, that is the programs, the types, the objects and the comparison, has its own arrangement, which holds for all
-  documents and is kept in a setting: `memory-profiler.program-columns`, `memory-profiler.type-columns`,
-  `memory-profiler.object-columns` and `memory-profiler.comparison-columns`. The commands of LISTCOL-011 are there for each,
+  table, that is the programs, the types, the objects, the comparison, the generations, what an object refers to, what
+  refers to it, a path and the merged paths, has its own arrangement, which holds for all documents and is kept in a
+  setting: `memory-profiler.program-columns`, `memory-profiler.type-columns`, `memory-profiler.object-columns`,
+  `memory-profiler.comparison-columns`, `memory-profiler.generation-columns`, `memory-profiler.reference-columns`,
+  `memory-profiler.holder-columns`, `memory-profiler.path-columns` and `memory-profiler.merged-path-columns`. The commands of LISTCOL-011 are there for each,
   `memory-profiler.move-type-column` and `memory-profiler.set-type-column-width` and so on, and one more shows or hides
   a column, `memory-profiler.toggle-type-column`. They work whichever table is in view, also without any. The menu of a
   heading and that of a row have Show Columns with a check mark for each shown column. The first column, Type or Name, says
@@ -330,9 +333,15 @@ Each stage is useful by itself.
   the user came to it, such as the grouping and the type, and how many objects of what size it has; one object shows its
   retained size instead. A click on a block goes back to it with the view it had. The blocks below it stay, dimmed, until
   another subject is opened from there, which takes their place (picture P23 for the dimmed block). Back and Forward go
-  through the views as in an editor (documented P23).
+  through the views as in an editor (documented P23), at most 30 of them. A view that the present subject does not have is
+  that of the nearest block above it, or else below it, that has it. Opening the snapshot at the top of the trail shows it
+  as it was left. When a snapshot or a comparison is deleted, its blocks go, and the view before is shown (decisions).
 - **MEMPROF-061** (stage 2) — **Grouping of types** (documented P5; pictures P2, P18): the heading of the column Type holds
-  Plain List, Namespace, Assembly and Interface. The groups are rows of a tree with the sums of what is below them. With
+  Plain List, Namespace, Assembly and Interface, in the menu that a right click on it opens; the button Group By beside the
+  filter has the same rows, so that they are found (decision). The groups are rows of a tree with the sums of what is below
+  them, which a filter does not change; while something is filtered, the groups with a match are open. Namespaces are inside
+  each other, and types without one have a group of their own (decisions). Left and right close and open a row, and left on
+  a closed one goes to the row above it (decision). With
   Interface a type is below each interface that it has. This needs the assemblies of the program: where they are not
   found, Interface is dimmed (decision).
 - **MEMPROF-062** (stage 1; menu and addresses stage 2, texts stage 4) — **The filter** above each list (documented P5) finds
@@ -348,7 +357,10 @@ Each stage is useful by itself.
   types.
 - **MEMPROF-064** (stage 2) — **The views of a set** (documented P5; pictures P1, P22): Types, Dominators, Similar Retention,
   Objects, Generations, and from stage 5 on Call Tree and Callers. A set with one object opens that object (decision; the
-  product shows Similar Retention, P23).
+  product shows Similar Retention, P23), but a type that is opened shows its objects also when it has only one, because that
+  is what was asked for. The objects of one type have no view Types. Which objects belong to a set is worked out in the
+  background, and it opens when that is known; opening something else ends the work. When there are none, a line below the
+  text of the view says so (decisions).
 
 - **MEMPROF-069** (stage 1) — **The keyboard in the document** (decision). Tab goes from the list of snapshots to the filter box, on to the
   table or the drawing, and round again; Shift+Tab goes the other way. A view that takes the place of the one with the
@@ -366,7 +378,8 @@ Each stage is useful by itself.
 - **MEMPROF-066** (stage 2) — **The rings** (picture P1, documented P3). Largest Types: the five types with the most bytes.
   Largest Retained: the five dominators, or groups of dominators of one type, that keep the most. The whole size stands in
   the middle, the parts are arcs of a ring, and beside it is a list of size and name, in which a name is a link: to the
-  objects of the type, or to Dominators with that one selected.
+  objects of the type, or to Dominators with that one selected. What is left of the whole is one gray arc, Everything else.
+  The whole of Largest Retained is what the roots hold (decisions).
 - **MEMPROF-067** (stage 4; the finding about finalizers stage 2) — **Findings** (documented P3; pictures P1, P2). Each has a
   heading, a sentence of ours that says why it matters, how much memory it is about and a link with the number of objects
   that opens them as a set. Beside it are its five largest objects or groups; a double-click opens one. A finding without
@@ -384,7 +397,8 @@ Each stage is useful by itself.
   generation 2, large, pinned and frozen objects: how many stretches it has, total size, pinned, used and free, and below
   it a bar of that length in which each piece is drawn at its place in one of three colors. The heading opens Generations
   for all objects. The links Pinned Objects and, for a dump, Objects That Nothing Holds open those sets (documented P4).
-  From events, pinned means held by a pinning handle or a pinned local variable (N3).
+  From events, pinned means held by a pinning handle or a pinned local variable (N3). They do not tell the frozen objects
+  apart, so these are in the row Other of MEMPROF-077 and have none here (decision).
 
 ### Dominators
 
@@ -417,7 +431,8 @@ Each stage is useful by itself.
   set of all objects also how far the free memory is split. Its rows are generation 0, 1 and 2, large, pinned and frozen
   objects; a double-click opens one. An object outside of every stretch that the runtime told is in a row Other (decision).
   After the full collection of MEMPROF-032 few objects are left in generation 0, which the text of the view says
-  (decision).
+  (decision). How the free memory is split is told by the number of its pieces and the largest of them. The rows keep their
+  order, and the row Other is there only when it has objects (decisions).
 
 ### One object, further views
 
@@ -425,12 +440,15 @@ Each stage is useful by itself.
   Paths, and from stage 5 on Created At.
 - **MEMPROF-081** (stage 2; names and values stage 4) — **Refers To** (documented P12): the objects that it points to, with
   Field, Type, Address, References, Bytes and Retained Bytes; above them its simple fields with their values, which can be
-  copied. Rows can be opened like a tree (decision). An array shows its elements in groups of 1,000 (decision).
+  copied. Rows can be opened like a tree (decision). An array shows its elements in groups of 1,000 (decision). So does any
+  object with more references than that. Several references to one object are one row with their number. Type is the first
+  column, because it has the arrows of the tree. Until stage 4 the column Field is empty, and the text says why (decisions).
 - **MEMPROF-082** (stage 2) — **Referred To By** (documented P12): the objects that point to it, with the same columns. More
   than 10,000 are cut off, with a line that says how many there are (decision).
 - **MEMPROF-083** (stage 2) — **Paths** has two forms (documented P13). One by One shows the shortest path from one root at a
   time as a list with Field and Type, with arrows to the next root. Merged is a tree that begins at the object and goes
-  towards the roots, with Type, how many roots are reached through the row, and Bytes.
+  towards the roots, with Type, how many roots are reached through the row, and Bytes. An object that several roots hold
+  directly has one path, whose last row names the first of them and how many there are beside it (decision).
 - **MEMPROF-084** (stage 4) — **Values** are those at the moment of the snapshot (documented P12). Strings show their first
   1,000 characters, and more on demand (decision).
 
