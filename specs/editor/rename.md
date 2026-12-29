@@ -199,13 +199,14 @@ Each requirement names its source: **observed**, **documented** (public document
 - **RENAME-037** — **The type's file in detail** (stage 3; decisions, 2026-12-29).
   - **The new file name** is the new name, without `@`, and the extension of the old one. Only the last extension counts: `Basket.Part.cs` is not the file of `Basket`. The file keeps its folder.
   - **When the box is off and disabled**, besides RENAME-008 and RENAME-021: a file or folder of the new name is there, unless only the letter case changes (FILEOP-076); the name is one that no file may have (FILEOP-075), such as `Con`;
-    the file is reached through a link; a project of the solution names the file in an entry of its own, because Rustide does not change project files yet (FILEOP-091); or the document has never been saved. The disk is asked away from
+    the file itself is a link (a link to a folder above it is followed, and changes nothing here); a project of the solution names the file in an entry of its own, because Rustide does not change project files yet (FILEOP-091); or the document has never been saved. The disk is asked away from
     the UI thread, with the places and again for each new name. Only what the user sees is off then: when the name is free again, the box is as the user left it.
   - **At Enter** all of this is checked again. What has come in the way since stops the whole rename as RENAME-032 says: "Nothing was renamed: 'Hamper.cs' already exists."
   - **In the change** the file is renamed after the closed files were written and before the first open document changes. If it cannot be renamed, everything written is put back. A new name never replaces a file, also not one that another
     program makes at that moment. An open document goes along as FILEOP-078 says and stays unsaved.
   - **Undo and Redo** (RENAME-022, UNDOREDO-052) rename the file back and again together with the texts, all or nothing. A file that is in the way, or one that is not there any more, stops them, and the status bar names it.
-    A document that was saved under another name since is not touched; the action then stops with the reason.
+    A document that was saved under another name since is not touched; the action then stops with the reason. The question of UNDOREDO-050 is
+    `edit.take-steps-with-rename` then, or `edit.take-steps-in-closed-files-with-rename` when files that are not open are written too; answering it for all files needs the permissions named below under Agents.
   - **Who hears of it**: Git with both names (FILEOP-191), breakpoints and bookmarks, the language services (FILEOP-192) and the watcher, for which it is Rustide's own (FILEOP-193). The Solution Explorer shows the new name, and a selected file stays selected.
   - **Commands.** `renameFile` of `edit.rename`, and of `edit.set-rename-options` (RENAME-036), is `true` or `false`. Without it `edit.rename` renames the file where the box would be on. `true` where the box would be disabled fails with the
     reason, and nothing is renamed. The state `editor.rename` has `renameFile`: `kind`, which is `none`, `same` or `different`, `isOn`, `isEnabled` and `newPath`.
