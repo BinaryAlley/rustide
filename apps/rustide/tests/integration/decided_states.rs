@@ -125,6 +125,7 @@ const WITHHELD_WHOLE: &[&str] = &[
     "debug.watch-3",
     "debug.watch-4",
     "memory-profiler.rows",
+    "memory-profiler.values",
 ];
 
 /// Returns the identifiers of all states of a new workbench that an agent without permissions reads, and those of the others.

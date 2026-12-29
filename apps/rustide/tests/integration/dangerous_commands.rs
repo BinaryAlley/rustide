@@ -17,7 +17,7 @@ use rustide_git::COMMIT;
 use rustide_packages_window::ASK_PACKAGE_SOURCES;
 use rustide_user_interface::{
     CHANGE_CLOSED_FILES, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService,
-    READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RENAME_AND_MOVE_FILES, RUN_PROGRAMS,
+    READ_PROGRAM_MEMORY, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RENAME_AND_MOVE_FILES, RUN_PROGRAMS,
 };
 use rustide_workspace::HostLaunchOptions;
 
@@ -1146,6 +1146,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("memory-profiler.show-what-holds-it", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.sort", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.take-snapshot", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("memory-profiler.take-snapshot-with-contents", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("memory-profiler.toggle-row", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("output.clear", &[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]),
     ("packages.check-all-updates", &[PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
@@ -1754,7 +1755,18 @@ fn create_when_called_should_list_every_permission_a_command_names() {
 #[test]
 fn create_when_called_should_list_the_permissions_in_the_order_of_the_page() {
     // Arrange
-    let shared = [DISCARD_UNSAVED_WORK, DELETE_FILES, PUSH, OPEN_SOLUTIONS, RUN_PROGRAMS, READ_PROGRAM_OUTPUT, EXIT_RUSTIDE, READ_THE_CLIPBOARD, COMMIT];
+    let shared = [
+        DISCARD_UNSAVED_WORK,
+        DELETE_FILES,
+        PUSH,
+        OPEN_SOLUTIONS,
+        RUN_PROGRAMS,
+        READ_PROGRAM_OUTPUT,
+        READ_PROGRAM_MEMORY,
+        EXIT_RUSTIDE,
+        READ_THE_CLIPBOARD,
+        COMMIT,
+    ];
     // The NuGet windows add theirs after it (NUGET-043).
     let of_the_windows = [RUN_CONTAINERS, REMOVE_CONTAINERS_AND_IMAGES, READ_CONTAINER_CONTENTS, ASK_PACKAGE_SOURCES];
     let not_needed_yet = ["Rename and Move Files", "Change Closed Files"];

@@ -12,7 +12,7 @@ use rustide_workspace::MemorySnapshotId;
 
 use crate::{
     comparison_side::ComparisonSide,
-    memory_analysis::MemoryAnalysis,
+    memory_analysis::{MemoryAnalysis, TakeSnapshot},
     memory_profiler_service::MemoryProfilerService,
     profiler_commands::{ACTS_ON_PROGRAMS, NOT_OPEN, acting, argument, check_current, enable, parameter, register_reading},
     profiler_view::ProfilerView,
@@ -22,6 +22,8 @@ use crate::{
 
 /// The bar of the session: Take Snapshot (MEMPROF-032).
 pub(crate) const TAKE_SNAPSHOT: CommandId = CommandId::new("memory-profiler.take-snapshot");
+/// Takes a snapshot with the texts and values of the program, from a dump of it (MEMPROF-106).
+pub(crate) const TAKE_SNAPSHOT_WITH_CONTENTS: CommandId = CommandId::new("memory-profiler.take-snapshot-with-contents");
 /// The icon of Take Snapshot (MEMPROF-002).
 pub(crate) const TAKE_SNAPSHOT_ICON: &str = "take-snapshot";
 /// Ends the work on a snapshot (MEMPROF-035).
@@ -87,7 +89,7 @@ const DELETE_QUESTION: QuestionKind = QuestionKind {
 /// The value of the input of [`TAKE_SNAPSHOT`] for the program of the debugging session.
 const DEBUGGED: &str = "debugged";
 
-/// The input of [`TAKE_SNAPSHOT`].
+/// The input of [`TAKE_SNAPSHOT`] and [`TAKE_SNAPSHOT_WITH_CONTENTS`].
 const PROGRAM_PARAMETERS: &[CommandParameter] = &[parameter(
     "program",
     "debugged for the program that is debugged, whose document then comes to the front. Without it, it is the program of the document that was in front last.",
@@ -138,7 +140,9 @@ pub(crate) fn register_snapshot_commands(app: &mut App, service: &Entity<MemoryP
 
 /// Registers the commands that take, work on and delete snapshots.
 fn register_work(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
-    register_taking(app, service)?;
+    register_taking(app, service, Command::new(TAKE_SNAPSHOT, "Take Memory Snapshot"), MemoryAnalysis::take_snapshot)?;
+    let with_contents = Command::new(TAKE_SNAPSHOT_WITH_CONTENTS, "Take Memory Snapshot with Contents");
+    register_taking(app, service, with_contents, MemoryAnalysis::take_snapshot_with_contents)?;
     let cancel = on_snapshot(service, MemoryAnalysis::cancel_snapshot);
     let canceling = Command::new(CANCEL_SNAPSHOT, "Cancel Memory Snapshot").with_icon("cancel-build").with_agent_access(ACTS_ON_PROGRAMS);
     CommandDispatcher::register(app, canceling.with_parameters(SNAPSHOT_PARAMETERS), Some(cancel))?;
@@ -154,27 +158,28 @@ fn register_work(app: &mut App, service: &Entity<MemoryProfilerService>) -> Resu
     CommandDispatcher::register(app, deleting.with_parameters(SNAPSHOT_PARAMETERS), Some(delete))
 }
 
-/// Registers the command that takes a snapshot, of the program of the document in front or of the one that is debugged.
-fn register_taking(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+/// Registers `command`, which takes a snapshot by `work`, of the program of the document in front or of the one that is debugged.
+fn register_taking(app: &mut App, service: &Entity<MemoryProfilerService>, command: Command, work: TakeSnapshot) -> Result<(), CommandError> {
+    let id = command.id;
     let taken = service.clone();
     let take: CommandHandler = Rc::new(move |arguments, handler_app| match arguments.get("program") {
         None => {
             let analysis = taken.read(handler_app).current().cloned().ok_or(NOT_OPEN)?;
-            analysis.update(handler_app, MemoryAnalysis::take_snapshot)
+            analysis.update(handler_app, work)
         }
-        Some(DEBUGGED) => taken.update(handler_app, MemoryProfilerService::take_snapshot_of_debugged),
+        Some(DEBUGGED) => taken.update(handler_app, |this, context| this.take_snapshot_of_debugged(work, context)),
         Some(_) => Err("program must be debugged, or left out.".to_owned()),
     });
-    let taking = Command::new(TAKE_SNAPSHOT, "Take Memory Snapshot").with_icon(TAKE_SNAPSHOT_ICON).with_agent_access(ACTS_ON_PROGRAMS);
+    let taking = command.with_icon(TAKE_SNAPSHOT_ICON).with_agent_access(ACTS_ON_PROGRAMS);
     CommandDispatcher::register(app, taking.with_parameters(PROGRAM_PARAMETERS), Some(take))?;
-    enable(app, TAKE_SNAPSHOT, service, MemoryAnalysis::check_can_take);
+    enable(app, id, service, MemoryAnalysis::check_can_take);
     // A run check does not know the arguments, so one of the two programs is enough for it. The handler looks at the right one.
     let checked = service.clone();
     let check = move |run_app: &App| {
         check_current(&checked, MemoryAnalysis::check_can_take, run_app)
             .or_else(|reason| checked.read(run_app).check_can_take_of_debugged(run_app).map_err(|_| reason))
     };
-    CommandDispatcher::set_run_check(app, TAKE_SNAPSHOT, Rc::new(check));
+    CommandDispatcher::set_run_check(app, id, Rc::new(check));
     Ok(())
 }
 

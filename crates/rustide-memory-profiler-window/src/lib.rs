@@ -20,6 +20,7 @@ mod memory_analysis;
 mod memory_profiler_service;
 mod name_filter;
 mod numbers;
+mod object_state;
 mod ordered_keys;
 mod overview_view;
 mod profiled_session;

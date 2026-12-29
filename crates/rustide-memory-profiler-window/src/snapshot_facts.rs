@@ -1,7 +1,7 @@
 //! What the tile of a snapshot says, as values and as state (MEMPROF-030, MEMPROF-033, MEMPROF-034, MEMPROF-141).
 
 use rustide_user_interface::group_digits;
-use rustide_workspace::{MemorySnapshot, MemorySnapshotError, MemorySnapshotProgress, MemorySnapshotStage, MemorySnapshotState};
+use rustide_workspace::{KeptHeap, MemorySnapshot, MemorySnapshotError, MemorySnapshotProgress, MemorySnapshotStage, MemorySnapshotState};
 use serde_json::{Value, json};
 
 use crate::profiled_session::sentence;
@@ -150,6 +150,8 @@ pub(crate) fn snapshot_state(snapshot: &MemorySnapshot, before: Option<SnapshotS
         "problem": problem_text(snapshot),
         "standstill": standstill_text(snapshot),
         "leftOut": left_out_text(snapshot),
+        "hasContents": snapshot.heap().map(KeptHeap::has_contents),
+        "missingContentBytes": snapshot.heap().and_then(KeptHeap::missing_bytes),
         "sizes": sizes.map(|known| json!({
             "processBytes": known.process_bytes,
             "heapBytes": known.heap_bytes,

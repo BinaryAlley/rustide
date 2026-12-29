@@ -459,6 +459,9 @@ Each stage is useful by itself.
   directly has one path, whose last row names the first of them and how many there are beside it (decision).
 - **MEMPROF-084** (stage 4) — **Values** are those at the moment of the snapshot (documented P12). Strings show their first
   1,000 characters, and more on demand (decision).
+  An agent reads the values of the open object in parts in the state `memory-profiler.values` (MEMPROF-144): the fields with
+  their names, the elements of an array, or the characters of a string. A reference has the address and the type of its object,
+  and the first 1,000 characters when that is a string (decision, 2026-12-29).
 
 ### Allocations
 
@@ -537,12 +540,20 @@ Each stage is useful by itself.
   so (N6 for the versions; decision).
 - **MEMPROF-104** (stage 4) — **Dumps** of a process open as a snapshot (documented P19): from Windows, Linux and, from .NET 5
   on, macOS (N8). Rustide makes a file of its own from it, once, and then no longer needs the dump. A dump that holds no
-  heap is refused (N8, "Mini" and "Triage").
+  heap is refused (N8, "Mini" and "Triage"). A dump that the user opens stays as it is. The session has no program then, as
+  one from a file (MEMPROF-102), and how long the program stood still is not known (decision, 2026-12-29).
 - **MEMPROF-105** (stage 4) — **In a dump nothing was collected before**, so it has objects that nothing holds. They are left out
-  of all numbers and are a set of their own (documented P4, P19; the numbers are a decision).
+  of all numbers and are a set of their own (documented P4, P19; the numbers are a decision). Only how full the parts of the
+  heap are counts them, because it is about the heap itself. What is held is known only after the objects were linked, so a
+  snapshot from a dump can be opened only then (decision, 2026-12-29).
 - **MEMPROF-106** (stage 4) — **Take Snapshot with Contents**, below an arrow at Take Snapshot, makes a dump of the program with
   its heap, turns it into a snapshot and deletes the dump (decision). Its description says that the texts and values of the
-  program are in the file.
+  program are in the file. The runtime itself writes the dump, asked over the connection of MEMPROF-110, into the folder of
+  MEMPROF-100. Before that at least twice the private bytes of the program and 1 GB more have to be free on the drive. Nobody
+  can tell the runtime to stop: after a cancellation Rustide waits up to 30 seconds for it, and what is left then goes at the next
+  start. A runtime whose file does not grow for 300 seconds, and a reader that says nothing for 60 seconds, have failed. The
+  command is `memory-profiler.take-snapshot-with-contents`, with the argument of `memory-profiler.take-snapshot`
+  (decisions, 2026-12-29).
 
 ### What the runtime tells and what it does not
 
@@ -576,11 +587,17 @@ Each stage is useful by itself.
 - **MEMPROF-113** (stage 4) — **Dumps are read in a separate .NET process** with ClrMD (MIT, N10), which gives fields with names
   and values, strings, arrays, delegates, the kinds of roots and the generations. It is a mode of the program in `host/`,
   like the ones for builds and tests, never the language host itself, so that a broken dump harms nothing else. It sends
-  what MEMPROF-120 needs; texts and values are asked for by object (decision).
+  what MEMPROF-120 needs (decision). It writes that into three files in the folder of MEMPROF-100, which only the user can
+  read: the objects as the runtime tells them, the bytes of the objects, and where the fields of each type are. The messages have
+  only counts and lengths, never a text of the program. Rustide checks the files as it checks events, works out the texts and
+  values of an object from its bytes when they are looked at, and deletes the files as soon as they are in the snapshot
+  (decision, 2026-12-29).
 - **MEMPROF-114** (stage 4) — **Reading a dump needs a part of the runtime that made it**, and a reader of the same processor
   architecture (N10). Rustide looks for that part beside the runtimes installed on this computer. Only on Windows can it be
   loaded from Microsoft's server (N10), and Rustide asks before it does. Otherwise it names the version that is missing
   (decision).
+  Loading it from the server is not built yet: Rustide uses only the parts of installed runtimes with the same first two numbers
+  of the version, the newest first, and otherwise names the version (2026-12-29).
 - **MEMPROF-115** (all stages) — **Where it works**:
 
   | Program | Events (stage 1) | Dump (stage 4) |
@@ -628,7 +645,7 @@ Each stage is useful by itself.
   All roots hang below one that is made up, and an object that two of them hold is directly below it (decision).
 - **MEMPROF-123** (stage 2) — **The file** begins with a name, a version and a table of its parts, each with its place, length,
   number of entries and a checksum. An unknown version is refused; an unknown part is skipped (decision).
-  The format is that of ADR 0009.
+  The format is that of ADR 0009. A file with the texts and values of a program has version 2, any other version 1.
 - **MEMPROF-124** (stage 1 for the stream, stage 2 for files) — **Nothing that arrives is believed**, neither from a program nor
   from a file (decision; as `rustide-process-diagnostics` does). Every place and length is checked against the size of the
   file before it is used, every number of an object or a type against how many there are; the starts of references must
@@ -717,7 +734,9 @@ Each stage is useful by itself.
   `mcp.allow-read-program-memory`: values of fields, texts of strings, elements of arrays, and everything worked out from
   them, such as the texts in Equal strings or how many objects a filter by text finds (ADR 0006, point 6; decision). The
   memory of a program can hold passwords and the data of people. Without it an agent is told that this is withheld and by
-  which permission.
+  which permission. The state `memory-profiler.values` tells types too, so it needs Read Program Output as well. Saving a
+  snapshot that has contents to a file needs the permission too, because the agent could read the file. Taking one needs only
+  Run Programs, because it tells the agent no text (decision, 2026-12-29).
 - **MEMPROF-145** (stage 1) — **Running programs that an agent sees**, with Read Program Output: name, number and start time,
   never the command line, which can hold secrets, nor the folder of the program (decision). MEMPROF-011 shows none to a
   person either.
@@ -731,9 +750,10 @@ Each stage is useful by itself.
   | Commands | For an agent |
   |---|---|
   | `debug.memory-profiler`, `memory-profiler.refresh-programs`, `memory-profiler.move-splitter`, the commands for columns (MEMPROF-007) | harmless: they give away nothing |
-  | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot` | Run Programs |
+  | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.take-snapshot-with-contents`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot` | Run Programs |
   | `memory-profiler.delete-snapshot`; the answer "Delete" to its question; the answer that closes a document with its snapshots | Delete Files; before exiting also Exit Rustide |
   | `memory-profiler.work-out-retained-sizes` | not possible, user only |
+  | `memory-profiler.save-snapshot` for a snapshot with contents | Read Program Output and Read Program Memory |
   | every other command of the feature: what shows, searches, filters, sorts, selects, chooses, compares or renames | Read Program Output, because what comes of it tells what there is |
 
   Attaching without a process number takes the selected row. An agent without Read Program Output has to give the number then

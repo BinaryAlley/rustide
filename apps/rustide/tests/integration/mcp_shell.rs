@@ -56,7 +56,7 @@ pub(crate) struct Permission {
 }
 
 /// The permissions in the order of the page: Rustide's own groups, and below them the group of the Containers window (MCPOPTIONS-022, CONTAINERS-100).
-pub(crate) const PERMISSIONS: [Permission; 15] = [
+pub(crate) const PERMISSIONS: [Permission; 16] = [
     Permission {
         group: "Your Files",
         name: "Discard Unsaved Work",
@@ -119,6 +119,13 @@ pub(crate) const PERMISSIONS: [Permission; 15] = [
         setting: "mcp.allow-read-program-contents",
         risk: "read what a debugged program writes, such as a password, which programs run, and what is in their memory",
         description: "Agents may read what a program writes while it is debugged, which programs run on this computer, and which types and objects are in the memory of a program. That can hold passwords and other private text, and tells what you work on.",
+    },
+    Permission {
+        group: "Programs",
+        name: "Read Program Memory",
+        setting: "mcp.allow-read-program-memory",
+        risk: "read the texts and values in the memory of a program, such as passwords and the data of people",
+        description: "Agents may read the texts and values that a snapshot with contents holds of the memory of a program, and save them to a file. That can be anything the program works with, such as passwords, keys and the data of people.",
     },
     Permission {
         group: "Rustide",
