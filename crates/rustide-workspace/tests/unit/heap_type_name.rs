@@ -84,6 +84,26 @@ fn from_told_when_the_name_cannot_be_read_should_leave_it_as_it_is() {
     }
 }
 
+/// Covers MEMPROF-045 and MEMPROF-053: what the events and a dump tell of the same type becomes the same name.
+#[test]
+fn as_in_events_when_a_dump_tells_the_types_around_should_be_the_name_from_the_events() {
+    for (from_dump, from_events) in [
+        ("System.Collections.Generic.Dictionary`2+Entry[System.String,System.Int32]", "Entry[System.String,System.Int32]"),
+        ("Shop.Outer+Inner", "Inner"),
+        ("Shop.Outer+Inner[]", "Inner[]"),
+        ("System.Collections.Generic.List`1[Shop.Outer+Inner]", "System.Collections.Generic.List`1[Inner]"),
+        ("Shop.Order", "Shop.Order"),
+        ("not [a name", "not [a name"),
+    ] {
+        // Act
+        let names = [from_dump, from_events].map(HeapTypeName::as_in_events);
+
+        // Assert
+        assert_eq!(names[0], names[1], "{from_dump}");
+    }
+    assert_ne!(HeapTypeName::as_in_events("Shop.Order"), HeapTypeName::as_in_events("Store.Order"));
+}
+
 proptest! {
     #[test]
     fn from_told_when_the_name_is_anything_should_not_be_much_longer(told in "[A-C.+`0-2\\[\\],*&<>\\\\ é]{0,64}") {

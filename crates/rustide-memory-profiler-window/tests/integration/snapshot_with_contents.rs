@@ -1,6 +1,8 @@
 //! Integration tests for snapshots with the texts and values of a program: the command that takes one, and who may read them
 //! (specs/debugger/memory-profiler.md).
 
+use std::fs;
+
 use gpui::MouseButton;
 use rustide_commands::CommandOutcome;
 use rustide_process_diagnostics::fixtures::FakeHeapRuntime;
@@ -280,6 +282,39 @@ fn take_snapshot_with_contents_when_an_agent_may_run_programs_should_tell_no_tex
     assert!(failure(&refused).starts_with(REFUSED) && failure(&refused).contains(RUN_PROGRAMS.name), "{refused:?}");
     assert_eq!((taken, shell.state("/snapshots/0/state")), (CommandOutcome::Completed, json!("complete")));
     assert!(!shell.whole_state(PROFILER).to_string().contains(FakeDump::SECRET));
+}
+
+/// Covers MEMPROF-104: a dump opens like any other file, by the command for snapshots and by that for all files, and its snapshot is shown when it is read.
+#[test]
+fn open_file_when_the_file_is_a_dump_should_show_its_snapshot_and_leave_the_file() {
+    for command in ["memory-profiler.open-file", "file.open-file"] {
+        // Arrange
+        let folder = TempDir::new().expect("there are temporary folders");
+        let path = folder.path().join("yesterday.dmp");
+        fs::write(&path, FakeDump::DUMP_BYTES).expect("the file can be written");
+        let shell = shell_with_dump();
+
+        // Act
+        shell.run(command, &[("path", &path.to_string_lossy())]);
+        shell.wait_until(|known| known.state("/view") == "overview");
+
+        // Assert
+        assert_eq!((shell.state("/snapshots/0/hasContents"), shell.state("/session/origin")), (json!(true), json!("file")), "{command}");
+        assert_eq!(fs::read(&path).ok().as_deref(), Some(FakeDump::DUMP_BYTES), "{command}");
+    }
+}
+
+/// Covers MEMPROF-045 and MEMPROF-104: a dump is not added to a session, and no snapshot is saved as one.
+#[test]
+fn add_file_when_the_file_is_a_dump_should_say_why_not() {
+    // Arrange
+    let shell = shell_with_dump();
+
+    // Act
+    let outcomes = ["memory-profiler.add-file", "memory-profiler.save-snapshot"].map(|command| shell.run(command, &[("path", "C:\\dumps\\yesterday.dmp")]));
+
+    // Assert
+    assert!(outcomes.iter().all(|outcome| failure(outcome).contains(".rtsnapshot")), "{outcomes:?}");
 }
 
 /// Covers MEMPROF-102 and MEMPROF-144: an agent could read the texts in the file, so saving needs the permission for them too.

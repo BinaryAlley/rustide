@@ -4,10 +4,13 @@ use std::{fs, io, path::Path};
 
 use rustide_heap_snapshot::{AnalysisProgress, FieldKind};
 use rustide_host_protocol::DumpRefusal;
-use rustide_process_diagnostics::{HeapSnapshotCapture, HeapSnapshotError, ProcessDiagnosticsError, SessionClock, fixtures::FakeHeapRuntime};
+use rustide_process_diagnostics::{
+    HeapSnapshotCapture, HeapSnapshotError, ProcessDiagnosticsError, SessionClock,
+    fixtures::{FakeHeapRuntime, FakeHeapStep},
+};
 use rustide_workspace::{
-    HeapSet, KeptHeap, MemoryProfiler, MemorySession, MemorySessionError, MemorySnapshotError, MemorySnapshotState, SnapshotDumpError, SnapshotStorageLimits,
-    WantedSet,
+    HeapSet, KeptHeap, MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySnapshotError, MemorySnapshotState, SnapshotDumpError,
+    SnapshotStorageLimits, WantedSet,
     fixtures::{FakeDump, FakeMemoryProfiler},
 };
 use tempfile::TempDir;
@@ -121,6 +124,41 @@ fn take_snapshot_with_contents_when_snapshots_are_kept_should_have_the_contents_
     assert_is_fake(&heap_of(&session));
     let again = profiler.begin_session_with(opened.expect("the snapshot is kept").expect("the file is sound"));
     assert_is_fake(&heap_of(&again));
+}
+
+/// Covers MEMPROF-045: a snapshot from events and one from a dump of the same session are compared by the names of the types.
+#[test]
+fn compare_when_one_snapshot_has_contents_should_match_the_types_by_name() {
+    // Arrange
+    let computer = FakeMemoryProfiler::new();
+    let program = computer.add_program(1, "Shop", FakeHeapRuntime::telling(&FakeHeapStep::small_heap()));
+    computer.set_dump(FakeDump::new());
+    let profiler = computer.start();
+    let mut session = profiler.begin_session(program, &SessionClock::start());
+    let from_events = session.take_snapshot().expect("a snapshot can be taken");
+    FakeMemoryProfiler::settle(&profiler, &mut session);
+    let from_dump = session.take_snapshot_with_contents().expect("a snapshot can be taken");
+    FakeMemoryProfiler::settle(&profiler, &mut session);
+    let names = |id| -> Vec<Option<String>> {
+        let heap = session.snapshot(id).and_then(|snapshot| snapshot.heap()).expect("the snapshot can be opened");
+        heap.types().iter().map(|kind| kind.name.clone()).collect()
+    };
+    let (before, after) = (names(from_events), names(from_dump));
+
+    // Act
+    session.compare(from_events, from_dump).expect("both are finished");
+    FakeMemoryProfiler::settle(&profiler, &mut session);
+
+    // Assert
+    let Some(MemoryComparisonState::Finished(rows)) = session.comparison().map(|comparison| comparison.state()) else { panic!("the comparison is finished") };
+    let name_in = |names: &[Option<String>], number: u32| usize::try_from(number).ok().and_then(|place| names.get(place).cloned()).flatten();
+    for row in rows.iter() {
+        if let (Some(older), Some(newer)) = (row.type_before, row.type_after) {
+            assert_eq!(name_in(&before, older.get()), name_in(&after, newer.get()));
+        }
+    }
+    let common = after.iter().flatten().filter(|name| before.contains(&Some((*name).clone()))).count();
+    assert_eq!(rows.iter().filter(|row| row.type_before.is_some() && row.type_after.is_some()).count(), common);
 }
 
 /// Covers MEMPROF-104: a dump of the user is read into a session without a program, and stays as it is.

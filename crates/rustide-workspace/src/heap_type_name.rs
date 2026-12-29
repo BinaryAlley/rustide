@@ -54,6 +54,16 @@ impl HeapTypeName {
         Self { name, namespace: parsed.namespace, full_name }
     }
 
+    /// Returns the full name of the type `told` as the events of the runtime tell it: a nested type without the types around it and without a namespace, but
+    /// with the arguments of all of them (MEMPROF-045, MEMPROF-053). A dump tells the types around it, so this is where both have the same name.
+    pub(crate) fn as_in_events(told: &str) -> String {
+        let mut characters = told.chars().peekable();
+        let Some(parsed) = ParsedType::read(&mut characters, 0).filter(|_| characters.next().is_none()) else { return told.to_owned() };
+        let mut name = String::new();
+        parsed.without_outer_types().write(&mut name, Namespaces::Written);
+        name
+    }
+
     /// Returns the name without namespaces, such as `List<Order>`.
     pub fn name(&self) -> &str {
         &self.name
@@ -134,6 +144,18 @@ impl ParsedType {
         }
         share_arguments(&mut parts, arguments)?;
         Some(Self { namespace, parts, suffixes })
+    }
+
+    /// Returns the type without the types around it and around its arguments. A type that had some has no namespace then.
+    fn without_outer_types(self) -> Self {
+        let is_nested = self.parts.len() > 1;
+        let (mut innermost, mut arguments) = (None, Vec::new());
+        for mut part in self.parts {
+            arguments.extend(mem::take(&mut part.arguments).into_iter().map(Self::without_outer_types));
+            innermost = Some(part);
+        }
+        let parts = innermost.into_iter().map(|part| NamePart { arguments: mem::take(&mut arguments), ..part }).collect();
+        Self { namespace: if is_nested { String::new() } else { self.namespace }, parts, suffixes: self.suffixes }
     }
 
     /// Writes the type as in C# at the end of `output`.

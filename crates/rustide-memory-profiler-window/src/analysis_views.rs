@@ -329,6 +329,7 @@ impl MemoryAnalysis {
         } else {
             self.follow_trail(context);
         }
+        self.open_first(context);
     }
 
     /// Works out the figures of the overview in the block `id` in the background, if the snapshot knows more than they say.

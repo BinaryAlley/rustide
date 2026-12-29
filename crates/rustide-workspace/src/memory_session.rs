@@ -365,8 +365,9 @@ impl MemorySession {
         let is_in_order = if has_opened { (one.taken_at, first) < (other.taken_at, second) } else { first < second };
         let (before, after) = if is_in_order { (first, second) } else { (second, first) };
         let (heap_before, heap_after) = (self.open_heap(before)?, self.open_heap(after)?);
-        // Another run of a program gives its types other numbers.
-        let compare = if has_opened { compare_types_by_name } else { compare_types };
+        // Another run of a program gives its types other numbers, and a dump need not know them by those of the events.
+        let is_mixed = heap_before.has_contents() != heap_after.has_contents();
+        let compare = if has_opened || is_mixed { compare_types_by_name } else { compare_types };
         let follower = self.follower.clone();
         let progress = Arc::new(AnalysisProgress::default());
         let (number, news, thread_progress) = (self.next_comparison, self.sender.clone(), Arc::clone(&progress));

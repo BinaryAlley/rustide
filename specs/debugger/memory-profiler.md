@@ -343,6 +343,10 @@ Each stage is useful by itself.
   The snapshot comes into the session with **Add from File** in the bar of the session, by `memory-profiler.add-file`, and is
   a tile like the others. The events of the runtime tell no assembly, so types are the same when their full names are, and a
   type without a name is never the same as another. The one that was taken first is the older one (decision, 2026-12-29).
+  A snapshot with contents is compared with one without in the same way, also within a session. Only the first knows the
+  types around a nested type, so both are compared by the name that the events tell (MEMPROF-053). When several types of one
+  snapshot have that name, such as `Entry<string>` in two collections, nobody can tell which is which, and each of them has a
+  row of its own (decision, 2026-12-29).
 
 ### One snapshot: the list of types
 
@@ -631,6 +635,9 @@ Each stage is useful by itself.
   on, macOS (N8). Rustide makes a file of its own from it, once, and then no longer needs the dump. A dump that holds no
   heap is refused (N8, "Mini" and "Triage"). A dump that the user opens stays as it is. The session has no program then, as
   one from a file (MEMPROF-102), and how long the program stood still is not known (decision, 2026-12-29).
+  A file that ends with `.dmp` opens like any other file and by `memory-profiler.open-file`; its document says how far the
+  reading is and shows the overview when it has ended. A dump cannot be added to a session: its snapshot is saved to a file
+  first, and that is added (decision, 2026-12-29).
 - **MEMPROF-105** (stage 4) — **In a dump nothing was collected before**, so it has objects that nothing holds. They are left out
   of all numbers and are a set of their own (documented P4, P19; the numbers are a decision). Only how full the parts of the
   heap are counts them, because it is about the heap itself. What is held is known only after the objects were linked, so a
@@ -852,7 +859,7 @@ Each stage is useful by itself.
   person either.
 - **MEMPROF-146** (stage 2) — **Files of an agent** are only in the folders it may use, for opening and saving (AGENTS.md rule
   63). The folder of MEMPROF-101 is closed to it as a folder; it reaches those snapshots through the commands (decision).
-  A path that a command gets has to end with `.rtsnapshot` (decision, 2026-12-29).
+  A path that a command gets has to end with `.rtsnapshot`, or for `memory-profiler.open-file` with `.dmp` (decision, 2026-12-29).
 
 - **MEMPROF-147** (stage 1) — **What each command needs from an agent** (decision, 2026-12-25). The permission is looked at before
   anything else, so a refusal is the same whatever the arguments are and whatever is open (MCPOPTIONS-040).

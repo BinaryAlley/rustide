@@ -68,6 +68,8 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) file_text: Option<String>,
     /// The work that reads a file.
     pub(crate) reading: Option<BackgroundWork>,
+    /// Whether the first snapshot opens as soon as it can, because the user has opened its dump (MEMPROF-104).
+    pub(crate) opens_first: bool,
     /// The session, once there is one.
     pub(crate) session: Option<ProfiledSession>,
     /// The snapshots that are chosen for a comparison, at most two, the one that was chosen first at the beginning (MEMPROF-040).
@@ -120,6 +122,7 @@ impl MemoryAnalysis {
             listing_kept: None,
             file_text: None,
             reading: None,
+            opens_first: false,
             programs: Some(programs),
             session: None,
             chosen: Vec::new(),
