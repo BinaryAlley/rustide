@@ -45,7 +45,7 @@ const OPEN_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 const TEXT_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "text",
-        description: "The whole text of the field. It can begin with the prefix of a filter: f: for files, t: for types, m: for members, x: for lines of text.",
+        description: "The whole text of the field. It can begin with the prefix of a filter: f: for files, t: for types, m: for members, x: for lines of text, r: for the files that were open last, s: for types and members.",
         kind: ParameterKind::Text,
         is_required: true,
     },
@@ -58,8 +58,12 @@ const TEXT_PARAMETERS: &[CommandParameter] = &[
 ];
 
 /// The input of [`SET_FILTER`].
-const FILTER_PARAMETERS: &[CommandParameter] =
-    &[CommandParameter { name: "filter", description: "files, types, members, text or none.", kind: ParameterKind::Text, is_required: true }];
+const FILTER_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "filter",
+    description: "files, types, members, text, recent-files, symbols or none.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
 
 /// The input of [`SET_SCOPE`].
 const SCOPE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
@@ -97,6 +101,8 @@ pub(crate) fn register_commands(app: &mut App, feature: &Entity<GoToAll>) -> Res
         (Command::new(CommandId::new("edit.go-to-type"), "Go To Type...").with_shortcut("Ctrl+1, Ctrl+T"), Some(SearchFilter::Types)),
         (Command::new(CommandId::new("edit.go-to-member"), "Go To Member...").with_shortcut("Alt+\\"), Some(SearchFilter::Members)),
         (Command::new(CommandId::new("edit.go-to-text"), "Go To Text...").with_shortcut("Shift+Alt+F"), Some(SearchFilter::Text)),
+        (Command::new(CommandId::new("edit.go-to-recent-file"), "Go To Recent File...").with_shortcut("Ctrl+1, Ctrl+R"), Some(SearchFilter::RecentFiles)),
+        (Command::new(CommandId::new("edit.go-to-symbol"), "Go To Symbol...").with_shortcut("Ctrl+1, Ctrl+S"), Some(SearchFilter::Symbols)),
     ];
     for (command, filter) in openers {
         let (opened, enabled) = (feature.clone(), feature.clone());

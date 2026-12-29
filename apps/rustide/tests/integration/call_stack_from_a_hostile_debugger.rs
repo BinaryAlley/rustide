@@ -189,7 +189,7 @@ fn set_current_frame_when_the_source_is_no_ordinary_file_should_open_nothing() {
 
         // Act
         let of_agent = paused.shell.run_as_an_agent(&[], SET_CURRENT, &[("frame", &number)]);
-        paused.shell.run_as_a_person("edit.go-to-symbol", &[]);
+        paused.shell.run_as_a_person("edit.encapsulate-field", &[]);
         let status_before = paused.shell.state("shell.status-bar");
         let choosing = paused.shell.run_as_a_person(SET_CURRENT, &[("frame", &number)]);
         let is_said = !failure(&choosing).is_empty() || paused.shell.state("shell.status-bar") != status_before;

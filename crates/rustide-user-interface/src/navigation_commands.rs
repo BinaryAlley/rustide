@@ -22,6 +22,9 @@ pub const CLOSE_NAVIGATION_HISTORY_LIST: CommandId = CommandId::new("view.close-
 /// Goes to a row of the history list: a click on the row (NAVHIST-013, NAVHIST-040).
 pub const CHOOSE_FROM_NAVIGATION_HISTORY: CommandId = CommandId::new("view.choose-from-navigation-history");
 
+/// Edit > Go To > Go To Last Edit Location (NAVHIST-043).
+const GO_TO_LAST_EDIT_LOCATION: CommandId = CommandId::new("edit.go-to-last-edit-location");
+
 /// The input of the command that goes to a row of the history list.
 const ROW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "row",
@@ -74,6 +77,7 @@ pub(crate) fn register_navigation_commands(app: &mut App, documents: &Entity<Doc
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(CLOSE_NAVIGATION_HISTORY_LIST, "Close Navigation History List"), Some(close))?;
+    register_last_edit(app, &service)?;
     let choose_service = service.clone();
     let choose: CommandHandler = Rc::new(move |arguments, handler_app| {
         let text = arguments.get("row").unwrap_or_default();
@@ -88,8 +92,22 @@ pub(crate) fn register_navigation_commands(app: &mut App, documents: &Entity<Doc
     StateRegistry::register(
         app,
         "shell.navigation-history",
-        "The navigation history: its places as the history list shows them, newest first, each with its document and position or its tool window and selected item, its row text and whether it is the current place, and withheld, the reason, where the line of a document is not told; whether Navigate Backward and Navigate Forward can go anywhere; and whether the list is open.",
+        "The navigation history: its places as the history list shows them, newest first, each with its document and position or its tool window and selected item, its row text and whether it is the current place, and withheld, the reason, where the line of a document is not told; whether Navigate Backward and Navigate Forward can go anywhere; whether the list is open; and lastEdit, the path and the line of the last edit, or null.",
         Rc::new(move |reader_app| service.read(reader_app).to_json(reader_app)),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.navigation-history") })
+}
+
+/// Registers Go To Last Edit Location, which is disabled without an edit (NAVHIST-043, NAVHIST-044).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when it is already registered.
+fn register_last_edit(app: &mut App, service: &Entity<NavigationService>) -> Result<(), CommandError> {
+    let (going, enabled) = (service.clone(), service.clone());
+    let go: CommandHandler = Rc::new(move |_, handler_app| NavigationService::go_to_last_edit(&going, handler_app));
+    let command = Command::new(GO_TO_LAST_EDIT_LOCATION, "Go To Last Edit Location").with_shortcut("Ctrl+Shift+Bkspce");
+    CommandDispatcher::register(app, command, Some(go))?;
+    CommandDispatcher::set_enablement(app, GO_TO_LAST_EDIT_LOCATION, Rc::new(move |enabled_app| enabled.read(enabled_app).has_last_edit()));
+    Ok(())
 }

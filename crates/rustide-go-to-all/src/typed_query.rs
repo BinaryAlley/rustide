@@ -51,7 +51,11 @@ impl TypedQuery {
 
     /// Returns whether what `filter` stands for is looked for.
     pub(crate) fn wants(&self, filter: SearchFilter) -> bool {
-        self.filter.is_none_or(|limit| limit == filter)
+        match self.filter {
+            None => true,
+            Some(SearchFilter::Symbols) => matches!(filter, SearchFilter::Types | SearchFilter::Members | SearchFilter::Symbols),
+            Some(limit) => limit == filter,
+        }
     }
 
     /// Returns the line that the text names, if it ends in one and files are looked for.

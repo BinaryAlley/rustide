@@ -51,13 +51,25 @@ const SCOPE_OF_MEMBERS: Setting<SearchScope> =
 const SCOPE_OF_TEXT: Setting<SearchScope> =
     scope_setting("go-to-all.scope-of-text", "Where Go To All looks for lines of text: entire-solution, current-project or current-document.");
 
+/// Where it looks for the files that were open last.
+const SCOPE_OF_RECENT_FILES: Setting<SearchScope> = scope_setting(
+    "go-to-all.scope-of-recent-files",
+    "Where Go To All looks for the files that were open last: entire-solution, current-project or current-document.",
+);
+
+/// Where it looks for types and members together.
+const SCOPE_OF_SYMBOLS: Setting<SearchScope> =
+    scope_setting("go-to-all.scope-of-symbols", "Where Go To All looks for types and members together: entire-solution, current-project or current-document.");
+
 /// Every scope setting with its filter.
-const SCOPES: [(Option<SearchFilter>, &Setting<SearchScope>); 5] = [
+const SCOPES: [(Option<SearchFilter>, &Setting<SearchScope>); 7] = [
     (None, &SCOPE),
     (Some(SearchFilter::Files), &SCOPE_OF_FILES),
     (Some(SearchFilter::Types), &SCOPE_OF_TYPES),
     (Some(SearchFilter::Members), &SCOPE_OF_MEMBERS),
     (Some(SearchFilter::Text), &SCOPE_OF_TEXT),
+    (Some(SearchFilter::RecentFiles), &SCOPE_OF_RECENT_FILES),
+    (Some(SearchFilter::Symbols), &SCOPE_OF_SYMBOLS),
 ];
 
 /// Returns the setting `name` for a scope, which is the entire solution until the user chooses another.
@@ -74,7 +86,7 @@ pub(crate) struct BoxChoices {
     /// The options, without a text.
     options: TextQuery,
     /// The scope of each filter.
-    scopes: [(Option<SearchFilter>, SearchScope); 5],
+    scopes: [(Option<SearchFilter>, SearchScope); 7],
 }
 
 impl BoxChoices {

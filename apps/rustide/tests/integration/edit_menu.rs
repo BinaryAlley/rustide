@@ -50,8 +50,8 @@ const EDIT_ROWS: [Row; 29] = [
     Row::Submenu("Refactor", true),
     Row::Submenu("Repeated Edit Suggestions", false),
     Row::Line,
-    Row::Red("edit.next-method", "Next Method", None, None),
-    Row::Red("edit.previous-method", "Previous Method", None, None),
+    Row::Runs("edit.next-method", "Next Method", None, None),
+    Row::Runs("edit.previous-method", "Previous Method", None, None),
 ];
 
 /// The rows of the submenus (MENUBAR-031), except Repeated Edit Suggestions, which has none. Their icons are not specified and not compared.
@@ -66,14 +66,14 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
             Row::Runs("edit.go-to-text", "Go To Text...", Some("Shift+Alt+F"), None),
             Row::Runs("edit.go-to-all", "Go To All...", Some("Ctrl+T"), None),
             Row::Runs("edit.go-to-file", "Go To File...", None, None),
-            Row::Red("edit.go-to-recent-file", "Go To Recent File...", Some("Ctrl+1, Ctrl+R"), None),
+            Row::Runs("edit.go-to-recent-file", "Go To Recent File...", Some("Ctrl+1, Ctrl+R"), None),
             Row::Runs("edit.go-to-type", "Go To Type...", Some("Ctrl+1, Ctrl+T"), None),
             Row::Runs("edit.go-to-member", "Go To Member...", Some("Alt+\\"), None),
-            Row::Red("edit.go-to-symbol", "Go To Symbol...", Some("Ctrl+1, Ctrl+S"), None),
+            Row::Runs("edit.go-to-symbol", "Go To Symbol...", Some("Ctrl+1, Ctrl+S"), None),
             Row::Line,
             Row::Runs("edit.next-issue", "Go To Next Issue in File", Some("Alt+PgDn"), None),
             Row::Runs("edit.previous-issue", "Go To Previous Issue in File", Some("Alt+PgUp"), None),
-            Row::Red("edit.go-to-last-edit-location", "Go To Last Edit Location", Some("Ctrl+Shift+Bkspce"), None),
+            Row::Runs("edit.go-to-last-edit-location", "Go To Last Edit Location", Some("Ctrl+Shift+Bkspce"), None),
         ],
     ),
     (
@@ -198,8 +198,11 @@ const HIDE_SELECTION: Row = Row::Red("edit.hide-selection", "Hide Selection", No
 const START_AUTOMATIC_OUTLINING: Row = Row::Runs("edit.start-automatic-outlining", "Start Automatic Outlining", None, None);
 
 /// The working rows that need more than a text document (MENUBAR-031): what makes each one enabled.
-const ROWS_WITH_A_CONDITION: [(&str, &str); 2] =
-    [("edit.skip-next-matching-caret", "edit.insert-next-matching-caret"), ("edit.contract-selection", "edit.expand-selection")];
+const ROWS_WITH_A_CONDITION: [(&str, &str); 3] = [
+    ("edit.skip-next-matching-caret", "edit.insert-next-matching-caret"),
+    ("edit.contract-selection", "edit.expand-selection"),
+    ("edit.go-to-last-edit-location", "edit.duplicate"),
+];
 
 /// The commands that act on what has the focus (MENUBAR-030), in the order the cases below list whether they are enabled.
 pub(crate) const FOCUSED_COMMANDS: [&str; 6] = ["edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.select-all"];
@@ -459,7 +462,8 @@ fn is_enabled_when_the_focus_is_in_different_places_should_follow_what_the_rows_
             // Find in Files and Replace in Files open a window and need neither a document nor the focus (FINDFILES-001). Without a document Quick Find and
             // Quick Replace open the same window (QUICKFIND-001). The box of Go To All needs neither, too (GOTOALL-001).
             let opens_the_window = matches!(command, "edit.find-in-files" | "edit.replace-in-files" | "edit.quick-find" | "edit.quick-replace")
-                || matches!(command, "edit.go-to-all" | "edit.go-to-file" | "edit.go-to-type" | "edit.go-to-member" | "edit.go-to-text");
+                || matches!(command, "edit.go-to-all" | "edit.go-to-file" | "edit.go-to-type" | "edit.go-to-member" | "edit.go-to-text")
+                || matches!(command, "edit.go-to-recent-file" | "edit.go-to-symbol");
             // There is no bookmark yet, so only the first one can be set (BOOKMARK-004, BOOKMARK-023, BOOKMARK-030).
             let needs_a_bookmark = submenu == "Bookmarks" && command != "edit.toggle-bookmark";
             let has_condition = needs_a_bookmark || ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
@@ -469,7 +473,8 @@ fn is_enabled_when_the_focus_is_in_different_places_should_follow_what_the_rows_
     }
 }
 
-/// Covers MENUBAR-031: Skip Next Matching Caret needs a second caret, and Contract Selection something that was expanded.
+/// Covers MENUBAR-031 and NAVHIST-044: Skip Next Matching Caret needs a second caret, Contract Selection something that was expanded, and Go To Last Edit
+/// Location an edit.
 #[test]
 fn is_enabled_when_a_row_needs_more_than_a_document_should_follow_the_carets_and_the_selection() {
     for (command, condition) in ROWS_WITH_A_CONDITION {

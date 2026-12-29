@@ -96,6 +96,7 @@ mod language_support;
 mod last_zoom;
 mod line_spacing;
 mod mark_note;
+mod method_navigation;
 mod navigation_bar;
 mod overwrite_mode;
 mod parameter_info;

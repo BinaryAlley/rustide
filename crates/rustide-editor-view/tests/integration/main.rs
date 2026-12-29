@@ -59,6 +59,7 @@ mod line_spacing;
 mod loading_from_disk_for_agents;
 mod margin_settings;
 mod mark_note;
+mod method_navigation;
 mod navigation_bar;
 mod new_file_contents;
 mod opening_at_places;

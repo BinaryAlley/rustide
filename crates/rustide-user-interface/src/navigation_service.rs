@@ -69,6 +69,8 @@ struct ParticipatingToolWindow {
 pub struct NavigationService {
     /// The places.
     history: NavigationHistory,
+    /// The place of the last edit, or none (NAVHIST-043): a history of its own with one place at most, so that it follows its text as the others do.
+    last_edit: NavigationHistory,
     /// Whether the history list is open.
     is_list_open: bool,
     /// Whether the service is going to a place, so that what that does is not recorded (NAVHIST-022).
@@ -125,9 +127,13 @@ impl NavigationService {
         }
         let place = NavigationPlace::Document { path: path.to_path_buf(), position: caret };
         let left = this.tool_window_left(app);
-        Self::change(&service, app, |changed| match left {
-            Some(left) => changed.history.record_jump(Some(left), place),
-            None => changed.history.record_edit(place),
+        Self::change(&service, app, |changed| {
+            changed.last_edit.clear();
+            changed.last_edit.record_jump(None, place.clone());
+            match left {
+                Some(left) => changed.history.record_jump(Some(left), place),
+                None => changed.history.record_edit(place),
+            }
         });
     }
 
@@ -141,7 +147,10 @@ impl NavigationService {
         let Some(service) = Self::global(app) else { return };
         let replaced = before.position_of(change.start)..before.position_of(change.old_end);
         let new_end = after.position_of(change.new_end);
-        service.update(app, |this, _| this.history.map_through_edit(path, replaced, new_end));
+        service.update(app, |this, _| {
+            this.last_edit.map_through_edit(path, replaced.clone(), new_end);
+            this.history.map_through_edit(path, replaced, new_end);
+        });
     }
 
     /// Records that the user works in the tool window `id`, as showing it or clicking into it does (NAVHIST-024): a
@@ -161,14 +170,21 @@ impl NavigationService {
             let subscription = context.subscribe(documents, |this, _, event: &DocumentWellEvent, context| match event {
                 DocumentWellEvent::Closed(path) => {
                     DocumentEdits::note_closed(context, path);
-                    this.changing(context, |changed| changed.history.remove_document(path));
+                    this.changing(context, |changed| {
+                        changed.last_edit.remove_document(path);
+                        changed.history.remove_document(path);
+                    });
                 }
                 DocumentWellEvent::ChangesDiscarded(path) => DocumentEdits::report_discarded(context, path),
-                DocumentWellEvent::PathChanged { from, to } => this.changing(context, |changed| changed.history.rename_document(from, to)),
+                DocumentWellEvent::PathChanged { from, to } => this.changing(context, |changed| {
+                    changed.last_edit.rename_document(from, to);
+                    changed.history.rename_document(from, to);
+                }),
                 DocumentWellEvent::Activated(_) | DocumentWellEvent::ChangedOnDisk(_) => {}
             });
             Self {
                 history: NavigationHistory::new(),
+                last_edit: NavigationHistory::new(),
                 is_list_open: false,
                 is_navigating: false,
                 tool_windows: BTreeMap::new(),
@@ -222,6 +238,7 @@ impl NavigationService {
     pub(crate) fn clear(app: &mut App) {
         if let Some(service) = Self::global(app) {
             Self::change(&service, app, |changed| {
+                changed.last_edit.clear();
                 changed.history.clear();
                 changed.is_list_open = false;
             });
@@ -255,6 +272,25 @@ impl NavigationService {
         let target = service.update(app, |this, _| this.history.go_to(index, caret));
         let target = target.ok_or_else(|| format!("The navigation history has no row {row}."))?;
         Self::go_to_place(service, target, app)
+    }
+
+    /// Returns whether there is an edit to go back to (NAVHIST-044).
+    pub(crate) fn has_last_edit(&self) -> bool {
+        self.last_edit.current().is_some()
+    }
+
+    /// Goes to the place of the last edit, as a jump from where the user is (NAVHIST-043, NAVHIST-045).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing happened: nothing was edited, or the place cannot be reached.
+    pub(crate) fn go_to_last_edit(service: &Entity<Self>, app: &mut App) -> Result<(), String> {
+        let this = service.read(app);
+        let place = this.last_edit.current().cloned().ok_or_else(|| "Nothing was edited in an open document yet.".to_owned())?;
+        let left = this.place_here(app);
+        Self::go_to_place(service, place.clone(), app)?;
+        Self::change(service, app, |changed| changed.history.record_jump(left, place));
+        Ok(())
     }
 
     /// Opens the history list, or closes it when it is open (NAVHIST-010).
@@ -330,7 +366,16 @@ impl NavigationService {
             "canNavigateBackward": self.history.can_navigate_backward(),
             "canNavigateForward": self.history.can_navigate_forward(),
             "isListOpen": self.is_list_open,
+            "lastEdit": self.last_edit_state(),
         })
+    }
+
+    /// Returns the place of the last edit as automation shows it (NAVHIST-045).
+    fn last_edit_state(&self) -> Value {
+        match self.last_edit.current() {
+            Some(NavigationPlace::Document { path, position }) => json!({ "path": path.to_string_lossy(), "line": position.line.get().saturating_add(1) }),
+            Some(NavigationPlace::ToolWindow { .. }) | None => Value::Null,
+        }
     }
 
     /// Goes to `place` without recording anything (NAVHIST-022, NAVHIST-030): brings its document to the front and
@@ -431,10 +476,9 @@ impl NavigationService {
         }
     }
 
-    /// Returns what the main window shows of the service: whether it can go backward and forward, and whether the list
-    /// is open.
-    fn shown_state(&self) -> (bool, bool, bool) {
-        (self.history.can_navigate_backward(), self.history.can_navigate_forward(), self.is_list_open)
+    /// Returns what the main window shows of the service: whether it can go backward and forward and to the last edit, and whether the list is open.
+    fn shown_state(&self) -> [bool; 4] {
+        [self.history.can_navigate_backward(), self.history.can_navigate_forward(), self.has_last_edit(), self.is_list_open]
     }
 }
 

@@ -40,6 +40,7 @@ use crate::{
     invisible_characters::register_white_space_command,
     language_support::{data_file_contents, has_slash_line_comments, is_brace_language, is_data_file},
     last_zoom::LAST_ZOOM,
+    method_navigation::register_method_navigation,
     navigation_bar::register_navigation_bar,
     parameter_info::register_parameter_info,
     peek_definition::register_peek_definition,
@@ -146,6 +147,7 @@ fn register_view_settings(app: &mut App) -> Result<(), CommandError> {
 /// Returns [`CommandError::DuplicateId`] when some of it is already registered.
 fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_navigation_bar(app)?;
+    register_method_navigation(app)?;
     register_reference_hints(app)?;
     register_highlights(app)?;
     register_symbol_information(app)?;

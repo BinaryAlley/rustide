@@ -31,7 +31,7 @@ use crate::{
     go_to_state::register_state,
     go_to_window::GoToWindow,
     line_search::{LineSources, search_lines},
-    name_search::{FoundRows, NameSources, recent_or_file_row, search_names},
+    name_search::{FoundRows, NameSources, matching_files, recent_or_file_row, search_names},
     recent_files::RecentFiles,
     search_filter::SearchFilter,
     search_place::{SearchPlace, SearchReach},
@@ -199,6 +199,10 @@ impl GoToAll {
 
     /// Returns what stands in the field at first, behind the prefix, and the row that is selected again when that was searched last.
     fn first_text(&self, filter: Option<SearchFilter>, text: Option<&Guarded<String>>, app: &App) -> (Guarded<String>, Option<RowIdentity>) {
+        if filter == Some(SearchFilter::RecentFiles) {
+            // The list is what the user wants to see, and not what of it fits the word at the caret (GOTOALL-024).
+            return (text.cloned().unwrap_or_else(|| "".into()), None);
+        }
         let words = text.cloned().or_else(|| self.word_at_caret(app)).or_else(|| self.last.as_ref().map(|last| last.text.clone())).unwrap_or_else(|| "".into());
         let same = self.last.as_ref().filter(|last| last.filter == filter && last.text.unguarded() == words.unguarded());
         (words, same.and_then(|last| last.chosen.clone()))
@@ -443,8 +447,9 @@ impl GoToAll {
         let Some(session) = self.session.as_mut() else { return };
         session.message = None;
         let query = session.query();
-        if query.is_empty() {
-            let rows = if query.filter.is_none() { self.recent_rows(context) } else { Vec::new() };
+        let wants_recent_files = query.filter == Some(SearchFilter::RecentFiles);
+        if query.is_empty() || wants_recent_files {
+            let rows = if wants_recent_files || query.filter.is_none() { self.recent_rows(&query, context) } else { Vec::new() };
             let Some(emptied) = self.session.as_mut() else { return };
             emptied.names.begin(None);
             emptied.lines.begin(None);
@@ -572,13 +577,19 @@ impl GoToAll {
         self.follow_selection(context);
     }
 
-    /// Returns the rows for the files that were open last (GOTOALL-005). Those that are none of the solution's are left out once its files are known.
-    fn recent_rows(&self, app: &App) -> Vec<Arc<FoundRow>> {
-        let (active, access) = (self.active_document(app), self.session.as_ref().map(|session| &session.access));
-        let is_shown =
-            |path: &&Path| (self.files.files.is_empty() || self.files.get(path).is_some()) && access.is_some_and(|access| access.check(path, None).is_ok());
-        let row = |path: &Path| Arc::new(recent_or_file_row(path, RowKind::RecentFile, &self.files));
-        self.recent.without(active.as_deref()).filter(is_shown).map(row).collect()
+    /// Returns the rows for the files that were open last and that `query` asks for (GOTOALL-005, GOTOALL-024). Those that are none of the solution's are left
+    /// out once its files are known.
+    fn recent_rows(&self, query: &TypedQuery, app: &App) -> Vec<Arc<FoundRow>> {
+        let Some(session) = self.session.as_ref() else { return Vec::new() };
+        let active = self.active_document(app);
+        let reach = query.filter.map(|_| SearchReach { place: self.search_place(session, app), access: session.access.clone() });
+        let is_shown = |path: &&Path| {
+            (self.files.files.is_empty() || self.files.get(path).is_some())
+                && session.access.check(path, None).is_ok()
+                && reach.as_ref().is_none_or(|limit| limit.holds(path, &self.files))
+        };
+        let rows = self.recent.without(active.as_deref()).filter(is_shown).map(|path| recent_or_file_row(path, RowKind::RecentFile, &self.files));
+        if query.is_empty() { rows.map(Arc::new).collect() } else { matching_files(rows, &query.text) }
     }
 
     /// Returns the file of the active document.
@@ -731,7 +742,8 @@ impl GoToAll {
 
     /// Looks for the names again unless there is no text, or the search for them has yet to end.
     fn search_names_again(&mut self, context: &mut Context<'_, Self>) {
-        if self.session.as_ref().is_some_and(|session| session.names.task.is_none() && !session.query().is_empty()) {
+        let looks_for_names = |query: &TypedQuery| !query.is_empty() && query.filter != Some(SearchFilter::RecentFiles);
+        if self.session.as_ref().is_some_and(|session| session.names.task.is_none() && looks_for_names(&session.query())) {
             self.search_names(context);
         }
     }

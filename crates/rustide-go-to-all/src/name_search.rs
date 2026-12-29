@@ -260,6 +260,23 @@ fn files_with_line(place: &LinePlace, sources: &NameSources) -> FoundRows {
     FoundRows { rows, has_more: best.has_more }
 }
 
+/// Returns those of `rows`, which stand for whole files, whose name or path matches `text`, the best match first and equal ones in the order they have
+/// (GOTOALL-024).
+pub(crate) fn matching_files(rows: impl Iterator<Item = FoundRow>, text: &str) -> Vec<Arc<FoundRow>> {
+    let pattern = NamePattern::new(text);
+    let mut hits: Vec<(MatchQuality, Arc<FoundRow>)> = rows
+        .filter_map(|row| {
+            let RowPlace::Path { text: place, .. } = &row.place else { return None };
+            let found = pattern.match_file(&row.title, place)?;
+            let (title_marks, marks) = if found.quality == MatchQuality::Path { (Vec::new(), found.marks) } else { (found.marks, Vec::new()) };
+            let place = RowPlace::Path { text: place.clone(), marks };
+            Some((found.quality, Arc::new(FoundRow { title_marks, place, ..row })))
+        })
+        .collect();
+    hits.sort_by_key(|(quality, _)| *quality);
+    hits.into_iter().map(|(_, row)| row).collect()
+}
+
 /// Returns the row of the kind `kind` for the file at `path`, whether or not it is one of the solution.
 pub(crate) fn recent_or_file_row(path: &Path, kind: RowKind, files: &SolutionFiles) -> FoundRow {
     let title = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
