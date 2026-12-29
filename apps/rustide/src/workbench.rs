@@ -28,6 +28,7 @@ use rustide_immediate_window::register_immediate_window;
 use rustide_memory_profiler_window::{MemoryProfilerService, register_memory_profiler};
 use rustide_new_project::{ProjectCreationOptions, register_new_project, register_project_creation};
 use rustide_output_window::OutputWindow;
+use rustide_packages_window::{PackagesOptions, register_packages_window};
 use rustide_platform::{can_show_console_window, local_state_folder, show_console_window, system_code_page, windows_bring_an_icon};
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
@@ -169,6 +170,7 @@ impl Workbench {
         // It follows the debugging sessions by itself.
         register_diagnostic_tools_window(app, &docking)?;
         let memory_profiler = register_memory_profiler(app, &solution, &documents, start_profiler)?;
+        let packages_options = PackagesOptions::new(host_options.clone());
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;
@@ -178,6 +180,7 @@ impl Workbench {
         register_git_changes_window(app, &git, &docking)?;
         register_git_repository_window(app, &git)?;
         register_containers_window(app, &docking)?;
+        register_packages_window(app, &solution, &documents, &packages_options)?;
         let bound = install_key_bindings(app);
         tracing::debug!(bound, "key bindings installed");
         Ok(Self { solution, explorer, docking, documents, git, memory_profiler })
