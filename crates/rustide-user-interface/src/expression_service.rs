@@ -445,8 +445,8 @@ impl ExpressionService {
     fn run(&mut self, number: u64, plan: EvaluationStep, context: &mut Context<'_, Self>) {
         let Some(open) = self.open.get_mut(&number) else { return };
         open.reading = None;
-        let (call, origin, has_set) = (open.call, open.request.origin, open.has_set);
-        if !has_set && let Err(reason) = AgentPermissions::check_going_on_for(context, origin, &[&RUN_PROGRAMS]) {
+        let (call, origin) = (open.call, open.request.origin);
+        if let Err(reason) = AgentPermissions::check_going_on_for(context, origin, &[&RUN_PROGRAMS]) {
             return self.end(number, ExpressionEnd::Forbidden { reason }, context);
         }
         let taken = self.debug.update(context, |debug, debug_context| debug.evaluate_plan(call, number, plan, debug_context));
@@ -473,7 +473,7 @@ impl ExpressionService {
     }
 
     /// Has the target of the expression `number` read, which was an assignment that told no value, and returns whether it is. Nothing that has effects runs for
-    /// it, and what was set is not set again (EXPREAD-022).
+    /// it, and what was set is not set again (EXPREAD-022). An agent needs its permission for this too (MCPOPTIONS-041).
     fn read_target(&mut self, number: u64, context: &mut Context<'_, Self>) -> bool {
         let Some(open) = self.open.get(&number).filter(|open| !open.has_set && open.request.value.is_none()) else { return false };
         let Some(reader) = open.reader.clone() else { return false };
@@ -515,7 +515,7 @@ impl ExpressionService {
     /// (MCPOPTIONS-041). What the language still reads is checked when it is to run.
     fn follow_permissions(&mut self, context: &mut Context<'_, Self>) {
         let mut refused = Vec::new();
-        for (number, open) in self.open.iter_mut().filter(|(_, open)| open.reading.is_none() && !open.has_set) {
+        for (number, open) in self.open.iter_mut().filter(|(_, open)| open.reading.is_none()) {
             if let Err(reason) = AgentPermissions::check_going_on_for(context, open.request.origin, &[&RUN_PROGRAMS]) {
                 open.refusal = Some(reason);
                 refused.push(*number);

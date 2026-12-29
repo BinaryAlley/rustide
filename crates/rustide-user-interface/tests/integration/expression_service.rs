@@ -691,3 +691,45 @@ fn evaluate_when_the_language_fails_too_late_should_tell_the_failure_to_whoever_
     assert_eq!(with, ExpressionEnd::Failed(ExpressionFailure::Refused { words: "it broke".to_owned() }));
     assert_eq!(shell.reader.asked().len(), 1);
 }
+
+/// Covers EXPREAD-022 and MCPOPTIONS-041: reading what an assignment of an agent has set runs something in the program once more, so it needs the permission
+/// too, both when the language has read it only after the permission was gone and when it waits behind something then. The assignment ends as one that has run.
+#[test]
+fn evaluate_when_the_permission_of_an_agent_is_gone_after_its_assignment_should_not_read_what_was_set() {
+    // Arrange
+    let shell = ExpressionShell::new().expect("the shell can be set up");
+    shell.debugged.shell.context.update(|app| {
+        switch_mcp(app, true);
+        switch_agent_permissions_on(app, &[RUN_PROGRAMS.name]);
+    });
+    for (typed, setter, target) in [("box.Width = 5", "box.set_Width(5)", "box.Width"), ("box.Depth = 6", "box.set_Depth(6)", "box.Depth")] {
+        shell.reader.set_answer(typed, Ok(readable(ask(setter), true)));
+        shell.reader.set_target(typed, target);
+        shell.debugged.fake_adapter.set_no_value(setter);
+        shell.debugged.fake_adapter.set_values(target, &["5"]);
+    }
+    shell.reader.set_answer("begun", Ok(readable(ask("begun"), false)));
+    shell.debugged.fake_adapter.hold_next_value("begun", "1");
+    let (program, call) = shell.pause(1).expect("the program is paused");
+    let is_asked = |target: &str| shell.reader.asked().iter().any(|asked| asked.expression == target);
+    let numbers = ["box.Width = 5", "box.Depth = 6"]
+        .map(|typed| shell.request(call, ExpressionRequest { origin: CommandOrigin::Agent(None), ..wanted(typed) }).expect("the program is paused"));
+    let are_set = shell.debugged.wait_until(|_| is_asked("box.Width") && is_asked("box.Depth"));
+    let begun = shell.evaluate(call, "begun").expect("the program is paused");
+    shell.debugged.wait_until(|_| asked_of(&program).contains(&"begun".to_owned()));
+    shell.reader.answer_waiting("box.Width", Ok(readable(ask("box.Width"), false)));
+    shell.settle();
+
+    // Act
+    shell.debugged.shell.context.update(|app| switch_agent_permissions_off(app, &[RUN_PROGRAMS.name]));
+    shell.settle();
+    shell.reader.answer_waiting("box.Depth", Ok(readable(ask("box.Depth"), false)));
+    program.answer_late();
+    let ends = numbers.map(|number| shell.end_of(number).expect("it ends").end);
+    let begun_end = shell.end_of(begun).expect("it ends").end;
+
+    // Assert
+    assert_eq!((are_set, value_of(&begun_end)), (true, Some("1")));
+    assert_eq!(ends, [ExpressionEnd::NoValue, ExpressionEnd::NoValue]);
+    assert_eq!(asked_of(&program), ["box.set_Width(5)", "box.set_Depth(6)", "begun"]);
+}
