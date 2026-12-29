@@ -3,18 +3,34 @@
 use std::{fmt, io, path::PathBuf};
 
 use rustide_heap_snapshot::{MAXIMUM_OBJECT_COUNT, MAXIMUM_REFERENCE_COUNT};
-use rustide_platform::{ProcessMeter, RuntimeProgram, free_memory, runtime_programs};
-use rustide_process_diagnostics::{HeapSnapshotCapture, HeapSnapshotEvents, SessionClock, entry_assembly_file};
+use rustide_platform::{ProcessMeter, RuntimeProgram, end_process, free_memory, runtime_programs};
+use rustide_process_diagnostics::{
+    HeapSnapshotCapture, HeapSnapshotEvents, ProcessDiagnostics, ProcessDiagnosticsError, ProcessDiagnosticsEvents, SessionClock, collect_garbage,
+    entry_assembly_file,
+};
 
 use crate::ProfiledProgram;
 
 /// Starts to take a heap snapshot of the process with a number, by a clock, into a new file.
 type StartCapture = Box<dyn Fn(u32, &SessionClock, PathBuf) -> (HeapSnapshotCapture, HeapSnapshotEvents) + Send + Sync>;
 
-/// What the Memory Profiler asks the operating system and the runtimes of other programs, and how much it may keep. All of these calls block.
+/// Starts to measure the memory of the process with a number, by a clock.
+type StartMeasuring = Box<dyn Fn(u32, &SessionClock) -> (ProcessDiagnostics, ProcessDiagnosticsEvents) + Send + Sync>;
+
+/// Ends the process with a number unless the question whether it is another program now is answered with yes.
+type EndProgram = Box<dyn Fn(u32, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync>;
+
+/// What the Memory Profiler asks the operating system and the runtimes of other programs, and how much it may keep. All of these calls but
+/// [`Self::start_measuring`] block.
 pub(crate) struct MemoryTools {
     /// Starts to take a heap snapshot.
     pub(crate) start_capture: StartCapture,
+    /// Starts to measure the memory of a program while it runs, which returns at once (MEMPROF-023).
+    pub(crate) start_measuring: StartMeasuring,
+    /// Lets the program with a number collect its garbage (MEMPROF-024).
+    pub(crate) collect_garbage: Box<dyn Fn(u32) -> Result<(), ProcessDiagnosticsError> + Send + Sync>,
+    /// Ends a program (MEMPROF-020).
+    pub(crate) end_program: EndProgram,
     /// Lists the running .NET programs of the user.
     pub(crate) running_programs: Box<dyn Fn() -> io::Result<Vec<RuntimeProgram>> + Send + Sync>,
     /// Returns the file with which the program with a number began.
@@ -63,6 +79,9 @@ impl Default for MemoryTools {
     fn default() -> Self {
         Self {
             start_capture: Box::new(HeapSnapshotCapture::start),
+            start_measuring: Box::new(ProcessDiagnostics::start_for_memory),
+            collect_garbage: Box::new(collect_garbage),
+            end_program: Box::new(end_process),
             running_programs: Box::new(runtime_programs),
             entry_assembly: Box::new(entry_assembly_file),
             process_memory: Box::new(memory_of_process),

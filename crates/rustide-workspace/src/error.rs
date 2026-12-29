@@ -254,6 +254,9 @@ pub enum MemorySessionError {
     /// The session is about a snapshot from a file, so there is no program to ask.
     #[error("the snapshot comes from a file, so there is no program to take another one of")]
     FromFile,
+    /// The program is asked to do something already.
+    #[error("the program is still collecting its garbage")]
+    Collecting,
     /// The session has no such snapshot.
     #[error("there is no such snapshot")]
     UnknownSnapshot,

@@ -25,6 +25,10 @@ pub(crate) enum NewsKind {
     Snapshot(u64, SnapshotNews),
     /// The comparison with this number is finished.
     Compared(u64, Result<Arc<[TypeComparison]>, MemorySnapshotError>),
+    /// The collection that was asked for is over, or why there was none.
+    Collected(Result<(), String>),
+    /// The program was asked to end, or why it could not be.
+    EndAsked(Result<(), String>),
 }
 
 /// What is new about a snapshot.

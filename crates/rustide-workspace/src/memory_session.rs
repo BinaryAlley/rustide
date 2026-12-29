@@ -1,10 +1,15 @@
 //! The [`MemorySession`] type.
 
-use std::{iter, mem, sync::Arc, thread, time::SystemTime};
+use std::{
+    iter, mem,
+    sync::Arc,
+    thread,
+    time::{Duration, SystemTime},
+};
 
 use async_channel::{Receiver, Sender};
 use rustide_heap_snapshot::{AnalysisProgress, DominatorTreeBuffer};
-use rustide_process_diagnostics::SessionClock;
+use rustide_process_diagnostics::{ProcessDiagnostics, ProcessDiagnosticsEvents, SessionClock};
 
 use crate::{
     KeptHeap, MemoryComparison, MemoryComparisonState, MemorySessionError, MemorySessionNews, MemorySnapshot, MemorySnapshotId, MemorySnapshotStage,
@@ -51,6 +56,10 @@ pub struct MemorySession {
     comparison: Option<MemoryComparison>,
     /// The number of the next comparison.
     next_comparison: u64,
+    /// Whether the program was asked to collect its garbage and has not ended that.
+    is_collecting: bool,
+    /// Why the last collection that was asked for, or the end of the program, has failed.
+    request_problem: Option<String>,
     /// Where the threads send their news.
     sender: Sender<MemorySessionNews>,
     /// Where the news arrive.
@@ -85,6 +94,8 @@ impl MemorySession {
             next_work: 1,
             comparison: None,
             next_comparison: 1,
+            is_collecting: false,
+            request_problem: None,
             sender,
             news,
         }
@@ -141,6 +152,7 @@ impl MemorySession {
         let id = MemorySnapshotId::new(self.next_id);
         let (work, mut taker) = self.begin_work(MemorySnapshotStage::Starting)?;
         let (program, clock) = (self.program.clone(), self.clock.clone());
+        let session_time = clock.session_time();
         let (name, taken_at) = (format!("Snapshot {}", self.next_name), SystemTime::now());
         taker.description = Some(self.description(name.clone(), taken_at));
         spawn("memory snapshot", move || taker.take(&program, &clock))?;
@@ -155,6 +167,7 @@ impl MemorySession {
             missing_before: None,
             attempt_error: None,
             taken_at,
+            session_time: Some(session_time),
             file: None,
             is_opened: false,
         });
@@ -185,6 +198,7 @@ impl MemorySession {
             missing_before: None,
             attempt_error: None,
             taken_at,
+            session_time: None,
             file: Some(file),
             is_opened: true,
         });
@@ -332,6 +346,82 @@ impl MemorySession {
         }
     }
 
+    /// Returns the time on the clock of the session.
+    pub fn session_time(&self) -> Duration {
+        self.clock.session_time()
+    }
+
+    /// Starts to measure the memory of the program while it runs, or returns `None` when there is no program that can be asked (MEMPROF-023).
+    pub fn measure_memory(&self) -> Option<(ProcessDiagnostics, ProcessDiagnosticsEvents)> {
+        (self.connection == Connection::Attached).then(|| (self.core.tools.start_measuring)(self.program.process_id, &self.clock))
+    }
+
+    /// Returns why the last collection that was asked for, or the end of the program, has failed.
+    pub fn request_problem(&self) -> Option<&str> {
+        self.request_problem.as_deref()
+    }
+
+    /// Checks whether the program can be asked to collect its garbage now.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::check_can_take`], or [`MemorySessionError::Collecting`].
+    pub fn check_can_collect(&self) -> Result<(), MemorySessionError> {
+        self.check_can_take()?;
+        if self.is_collecting { Err(MemorySessionError::Collecting) } else { Ok(()) }
+    }
+
+    /// Lets the program collect all of its garbage, in the background (MEMPROF-024).
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::check_can_collect`], or [`MemorySessionError::NoThread`].
+    pub fn collect_garbage(&mut self) -> Result<(), MemorySessionError> {
+        self.check_can_collect()?;
+        let (core, program, news) = (Arc::clone(&self.core), self.program.clone(), self.sender.clone());
+        spawn("garbage collection", move || {
+            let outcome = if core.tools.is_replaced(&program) {
+                Err(MemorySessionError::ProgramEnded.to_string())
+            } else {
+                (core.tools.collect_garbage)(program.process_id).map_err(|error| error.to_string())
+            };
+            send(&news, NewsKind::Collected(outcome));
+        })?;
+        (self.is_collecting, self.request_problem) = (true, None);
+        Ok(())
+    }
+
+    /// Checks whether the program can be ended.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemorySessionError::ProgramEnded`], [`MemorySessionError::Detached`] or [`MemorySessionError::FromFile`].
+    pub const fn check_can_end(&self) -> Result<(), MemorySessionError> {
+        match self.connection {
+            Connection::Attached => Ok(()),
+            Connection::Ended => Err(MemorySessionError::ProgramEnded),
+            Connection::Detached => Err(MemorySessionError::Detached),
+            Connection::NoProgram => Err(MemorySessionError::FromFile),
+        }
+    }
+
+    /// Ends the program itself, in the background (MEMPROF-020). Another program that has got its number meanwhile is left alone. That the program is gone is
+    /// told by [`Self::end_program`] as always.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::check_can_end`], or [`MemorySessionError::NoThread`].
+    pub fn stop_program(&mut self) -> Result<(), MemorySessionError> {
+        self.check_can_end()?;
+        let (core, program, news) = (Arc::clone(&self.core), self.program.clone(), self.sender.clone());
+        spawn("end of a program", move || {
+            let outcome = (core.tools.end_program)(program.process_id, &|| core.tools.is_replaced(&program));
+            send(&news, NewsKind::EndAsked(outcome.map_err(|error| format!("the program could not be ended: {error}"))));
+        })?;
+        self.request_problem = None;
+        Ok(())
+    }
+
     /// Takes note that the program has ended. No more snapshots can be taken; one that is being taken goes on, and fails if the program had not told
     /// everything.
     pub fn end_program(&mut self) {
@@ -368,6 +458,8 @@ impl MemorySession {
                     }
                 }
             }
+            NewsKind::Collected(outcome) => (self.is_collecting, self.request_problem) = (false, outcome.err()),
+            NewsKind::EndAsked(outcome) => self.request_problem = outcome.err(),
             NewsKind::Compared(number, result) => {
                 if let Some(comparison) = self.comparison.as_mut().filter(|comparison| comparison.number == number) {
                     comparison.state = match result {

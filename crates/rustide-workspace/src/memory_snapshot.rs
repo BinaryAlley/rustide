@@ -30,6 +30,8 @@ pub struct MemorySnapshot {
     pub(crate) attempt_error: Option<MemorySnapshotError>,
     /// When it was taken.
     pub(crate) taken_at: SystemTime,
+    /// When it was asked for on the clock of its session, unless it was opened from a file.
+    pub(crate) session_time: Option<Duration>,
     /// Its file, if it has one.
     pub(crate) file: Option<Arc<SnapshotFile>>,
     /// Whether it was opened from a file, so that its types have other numbers than those of the session.
@@ -86,6 +88,11 @@ impl MemorySnapshot {
     /// Returns when it was taken.
     pub const fn taken_at(&self) -> SystemTime {
         self.taken_at
+    }
+
+    /// Returns when it was asked for on the clock of its session, or `None` for one that was opened from a file (MEMPROF-025).
+    pub const fn session_time(&self) -> Option<Duration> {
+        self.session_time
     }
 
     /// Returns whether it is in a file, so that nothing is lost when its session is closed (MEMPROF-100).
