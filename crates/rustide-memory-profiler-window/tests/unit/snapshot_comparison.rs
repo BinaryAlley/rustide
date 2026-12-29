@@ -1,15 +1,17 @@
 //! Unit tests for "Snapshot Comparison".
 
-use crate::snapshot_comparison::{BarPiece, SurvivalSizes, bar_pieces};
+use rustide_workspace::ObjectSums;
+
+use crate::snapshot_comparison::{BarPiece, bar_pieces};
 
 /// Covers MEMPROF-046: the older snapshot has what survived and what is dead, the newer one what survived and what is new.
 #[test]
 fn bar_pieces_when_it_is_known_what_survived_should_divide_the_bars() {
     // Arrange
-    let survival = SurvivalSizes { survived: 70, new: 50, dead: 30 };
+    let sums = ObjectSums { survived_bytes: 70, new_bytes: 50, dead_bytes: 30 };
 
     // Act
-    let [older, newer] = bar_pieces([100, 120], Some(survival));
+    let [older, newer] = bar_pieces([100, 120], Some(sums));
 
     // Assert
     assert_eq!(older, [(BarPiece::Survived, 70), (BarPiece::Dead, 30)]);

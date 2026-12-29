@@ -12,8 +12,8 @@ use rustide_platform::ProcessTree;
 use rustide_process_diagnostics::SessionClock;
 use rustide_user_interface::{ActiveTheme, ListSelection, group_digits};
 use rustide_workspace::{
-    KeptHeap, MemoryComparison, MemoryProfiler, MemorySession, MemorySessionError, MemorySessionNews, MemorySnapshot, MemorySnapshotId, ProfiledProgram,
-    ProgramListingEvent, StoredSnapshot,
+    KeptHeap, MemoryComparison, MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySessionNews, MemorySnapshot, MemorySnapshotId,
+    ObjectSums, ProfiledProgram, ProgramListingEvent, StoredSnapshot,
 };
 
 use crate::{
@@ -27,7 +27,6 @@ use crate::{
     profiler_view::ProfilerView,
     program_list::ProgramList,
     shown_table::ShownTable,
-    snapshot_comparison::SurvivalSizes,
     storage_settings::apply_storage,
     table_content::TableContent,
     table_kind::TableKind,
@@ -70,8 +69,6 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) session: Option<ProfiledSession>,
     /// The snapshots that are chosen for a comparison, at most two, the one that was chosen first at the beginning (MEMPROF-040).
     pub(crate) chosen: Vec<MemorySnapshotId>,
-    /// How much survived from one of the two chosen snapshots to the other, once somebody has followed the objects (MEMPROF-046).
-    pub(crate) survival: Option<SurvivalSizes>,
     /// What the dialog Snapshot on Condition holds while it is open (MEMPROF-026).
     pub(crate) condition_form: Option<ConditionForm>,
     /// The snapshot whose name is being changed.
@@ -123,7 +120,6 @@ impl MemoryAnalysis {
             programs: Some(programs),
             session: None,
             chosen: Vec::new(),
-            survival: None,
             condition_form: None,
             renaming: None,
             selected: None,
@@ -521,7 +517,6 @@ impl MemoryAnalysis {
             }
             self.chosen.push(id);
         }
-        self.survival = None;
         context.notify();
         Ok(())
     }
@@ -553,7 +548,6 @@ impl MemoryAnalysis {
     pub(crate) fn clear_comparison(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_can_clear()?;
         self.chosen.clear();
-        self.survival = None;
         self.session_to_change()?.clear_comparison();
         self.follow_session(context);
         Ok(())
@@ -562,6 +556,24 @@ impl MemoryAnalysis {
     /// Returns the comparison of the session.
     pub(crate) fn comparison(&self) -> Option<&MemoryComparison> {
         self.session.as_ref()?.memory.comparison()
+    }
+
+    /// Returns how many bytes of the two chosen snapshots have survived, are new and are dead, which the comparison of just these two knows (MEMPROF-046).
+    ///
+    /// # Errors
+    ///
+    /// Returns why that is not known, as a sentence.
+    pub(crate) fn chosen_sums(&self) -> Result<ObjectSums, String> {
+        let [before, after] = self.check_can_compare()?;
+        let of_these = self.comparison().filter(|comparison| (comparison.before(), comparison.after()) == (before, after));
+        let comparison = of_these.ok_or("Compare the snapshots to see which of them survived.")?;
+        match comparison.state() {
+            MemoryComparisonState::Working => Err("The snapshots are being compared.".to_owned()),
+            MemoryComparisonState::Finished(_) => {
+                comparison.object_sums().ok_or_else(|| comparison.objects().and_then(Result::err).map_or_default(|reason| sentence(reason)))
+            }
+            MemoryComparisonState::Failed(error) => Err(sentence(error)),
+        }
     }
 
     /// Begins to compare the two chosen snapshots, and shows that (MEMPROF-041).

@@ -291,7 +291,8 @@ Each stage is useful by itself.
   snapshot (MEMPROF-040) with its color, its name and a long bar: for the older one what survived and what is dead in the
   newer one, for the newer one what survived and what is new, each with its size in bytes. All bars have the same scale.
   While it is not known which objects survived, the bar shows only the size of the snapshot, and a line says why. With none
-  chosen the part says how to choose, and with one that another is needed.
+  chosen the part says how to choose, and with one that another is needed. What survived is known from the comparison of just
+  these two (MEMPROF-043), so before that the line says to compare them (decision, 2026-12-29).
 - **MEMPROF-040** (stage 1) — **Choosing them**: with two boxes checked, a part below the tiles names both, with bars for their sizes, and has Compare and
   Clear (picture P2; from stage 3 on as MEMPROF-046 says). The older one is always what the newer one is compared with, whichever was checked first (documented P15). A
   third checked box takes the place of the one that was checked first (decision).
@@ -777,6 +778,7 @@ Each stage is useful by itself.
   `memory-profiler.start-condition` and `memory-profiler.stop-condition`. Times
   are milliseconds since the session began.
 - **MEMPROF-141** (stage 1) — **State** (decision): the session, the snapshots with their progress and why one failed, the
+  two chosen snapshots with the pieces of their bars and the line below them, the
   comparison (whether it is one object by object, why not, and then the bytes that survived, are new and are dead), the subject and its view, and the rows of the present table in parts
   ([../shell/reading-long-state.md](../shell/reading-long-state.md)). Paths are told as lists of type, field and address
   with the root at the end, so that an agent can find a leak without a picture. They are the rows while What Holds It is

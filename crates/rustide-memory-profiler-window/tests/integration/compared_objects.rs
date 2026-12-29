@@ -79,6 +79,49 @@ fn run_when_the_objects_were_followed_should_list_surviving_new_and_dead_ones() 
     assert_eq!(state, [json!(true), Value::Null, json!(200_032), json!(1_024), json!(24)]);
 }
 
+/// Covers MEMPROF-046 and MEMPROF-141: the bars on the page of the session show what survived, is new and is dead, but only of the two that were compared.
+#[test]
+fn run_when_the_objects_were_followed_should_divide_the_bars_of_the_chosen_snapshots() {
+    // Arrange
+    let shell = compared(true);
+    let [older, newer] = [0, 1].map(|place| shell.state(&format!("/snapshots/{place}/snapshot")));
+    let choose = |place: usize| shell.run("memory-profiler.choose-snapshot", &[("snapshot", &shell.snapshot_id(place))]);
+
+    // Act
+    shell.run("memory-profiler.show-session", &[]);
+    let divided = shell.state("/choice");
+    shell.run("memory-profiler.clear-comparison", &[]);
+    let cleared = shell.state("/choice");
+    choose(0);
+    choose(1);
+    let chosen_again = shell.state("/choice");
+
+    // Assert
+    let piece = |label: &str, bytes: u64| json!({ "label": label, "bytes": bytes });
+    let bars = json!([
+        { "snapshot": older, "pieces": [piece("Survived", 200_032), piece("Dead", 24)] },
+        { "snapshot": newer, "pieces": [piece("Survived", 200_032), piece("New", 1_024)] },
+    ]);
+    assert_eq!((divided, cleared), (json!({ "bars": bars, "line": null }), Value::Null));
+    assert_eq!(chosen_again.pointer("/bars/0/pieces/0/label"), Some(&json!("Objects")));
+    assert!(chosen_again.pointer("/line").and_then(Value::as_str).is_some_and(|line| line.contains("Compare the snapshots")), "{chosen_again}");
+}
+
+/// Covers MEMPROF-046: without following them the bars show the sizes alone, and the line says why.
+#[test]
+fn run_when_the_objects_were_not_followed_should_show_the_sizes_and_say_why() {
+    // Arrange
+    let shell = compared(false);
+
+    // Act
+    shell.run("memory-profiler.show-session", &[]);
+
+    // Assert
+    let choice = shell.state("/choice");
+    assert_eq!(choice.pointer("/bars/1/pieces").and_then(Value::as_array).map(Vec::len), Some(1));
+    assert!(choice.pointer("/line").and_then(Value::as_str).is_some_and(|line| line.contains("Follow Objects")), "{choice}");
+}
+
 /// Covers MEMPROF-043: new objects open in the newer snapshot and dead ones in the older one, and nothing else can be asked for.
 #[test]
 fn run_when_new_or_dead_objects_are_opened_should_open_them_where_they_are() {

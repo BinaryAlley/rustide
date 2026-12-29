@@ -4,7 +4,8 @@ use gpui::{AnyElement, App, InteractiveElement as _, IntoElement as _, ParentEle
 use rustide_commands::CommandId;
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
 use rustide_user_interface::{ToolbarButton, ToolbarItem, command_tooltip, group_digits, to_color, to_pixels, tool_window_toolbar};
-use rustide_workspace::MemorySnapshot;
+use rustide_workspace::{MemorySnapshot, ObjectSums};
+use serde_json::{Value, json};
 
 use crate::{
     memory_analysis::MemoryAnalysis,
@@ -20,19 +21,34 @@ const NONE_CHOSEN: &str = "Check the boxes of two snapshots to compare them.";
 /// What it says with one.
 const ONE_CHOSEN: &str = "Check the box of another snapshot to compare both.";
 
-/// Why the bars show no more than the sizes.
-const NOT_FOLLOWED: &str =
-    "The bars show the bytes of the objects. Which of them survived is not known, because Rustide does not follow objects from one snapshot to the next yet.";
+/// The two chosen snapshots with their bars, the older one first.
+pub(crate) struct ChosenBars<'analysis> {
+    /// Each snapshot with the pieces of its bar and their bytes.
+    rows: [(&'analysis MemorySnapshot, Vec<(BarPiece, u64)>); 2],
+    /// Why the bars show no more than the sizes, when they do not.
+    line: Option<String>,
+}
 
-/// How many bytes of the objects of two snapshots are in both or only in one of them. Whoever follows the objects works them out (MEMPROF-043).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SurvivalSizes {
-    /// The bytes of the objects in both.
-    pub(crate) survived: u64,
-    /// The bytes of those that only the newer one has.
-    pub(crate) new: u64,
-    /// The bytes of those that only the older one has.
-    pub(crate) dead: u64,
+impl<'analysis> ChosenBars<'analysis> {
+    /// Returns the bars for the snapshots that are chosen in `analysis`, or `None` before two are.
+    pub(crate) fn of(analysis: &'analysis MemoryAnalysis) -> Option<Self> {
+        let [older, newer] = analysis.chosen_pair()?;
+        let bytes = [older, newer].map(|snapshot| SnapshotSizes::of(snapshot).map_or_default(|sizes| sizes.object_bytes));
+        let sums = analysis.chosen_sums();
+        let line = sums.as_ref().err().map(|reason| format!("The bars show the bytes of all objects. {reason}"));
+        let [of_older, of_newer] = bar_pieces(bytes, sums.ok());
+        Some(Self { rows: [(older, of_older), (newer, of_newer)], line })
+    }
+
+    /// Returns what a person sees of them as state (MEMPROF-141).
+    pub(crate) fn state(&self) -> Value {
+        let piece_state = |(piece, bytes): &(BarPiece, u64)| json!({ "label": piece.label(), "bytes": bytes });
+        let bars = self.rows.each_ref().map(|(snapshot, pieces)| {
+            let states: Vec<Value> = pieces.iter().map(piece_state).collect();
+            json!({ "snapshot": snapshot.id().get(), "pieces": states })
+        });
+        json!({ "bars": bars, "line": self.line })
+    }
 }
 
 /// What a piece of a bar stands for.
@@ -71,12 +87,12 @@ impl BarPiece {
 }
 
 /// Returns the pieces of the bars of the older and the newer snapshot, whose objects have `bytes`.
-pub(crate) fn bar_pieces(bytes: [u64; 2], survival: Option<SurvivalSizes>) -> [Vec<(BarPiece, u64)>; 2] {
-    survival.map_or_else(
+pub(crate) fn bar_pieces(bytes: [u64; 2], sums: Option<ObjectSums>) -> [Vec<(BarPiece, u64)>; 2] {
+    sums.map_or_else(
         || bytes.map(|size| vec![(BarPiece::Objects, size)]),
-        |sizes| {
-            let survived = (BarPiece::Survived, sizes.survived);
-            [vec![survived, (BarPiece::Dead, sizes.dead)], vec![survived, (BarPiece::New, sizes.new)]]
+        |known| {
+            let survived = (BarPiece::Survived, known.survived_bytes);
+            [vec![survived, (BarPiece::Dead, known.dead_bytes)], vec![survived, (BarPiece::New, known.new_bytes)]]
         },
     )
 }
@@ -95,21 +111,19 @@ pub(crate) fn render_comparison(analysis: &MemoryAnalysis, theme: &Theme, app: &
         .border_t_1()
         .border_color(to_color(theme.colors.pane_border))
         .child("Snapshot Comparison");
-    let line = |text: &'static str| div().text_color(secondary).child(text);
-    let Some(pair) = analysis.chosen_pair() else {
-        return part.child(line(if analysis.chosen.is_empty() { NONE_CHOSEN } else { ONE_CHOSEN })).into_any_element();
+    let line = |text: String| div().text_color(secondary).child(text);
+    let Some(bars) = ChosenBars::of(analysis) else {
+        return part.child(line(if analysis.chosen.is_empty() { NONE_CHOSEN } else { ONE_CHOSEN }.to_owned())).into_any_element();
     };
-    let bytes = pair.map(|snapshot| SnapshotSizes::of(snapshot).map_or_default(|sizes| sizes.object_bytes));
-    let bars = bar_pieces(bytes, analysis.survival);
     let sum = |pieces: &[(BarPiece, u64)]| pieces.iter().fold(0_u64, |sum, (_, size)| sum.saturating_add(*size));
-    let largest = bars.iter().map(|pieces| sum(pieces)).max().unwrap_or_default();
-    let rows = pair.into_iter().zip(&bars).map(|(snapshot, pieces)| render_row(snapshot, pieces, largest, theme));
+    let largest = bars.rows.iter().map(|(_, pieces)| sum(pieces)).max().unwrap_or_default();
+    let rows = bars.rows.iter().map(|(snapshot, pieces)| render_row(snapshot, pieces, largest, theme));
     let button = |command: CommandId, icon_name: &'static str, text: &'static str| {
         ToolbarItem::Button(ToolbarButton::new(command, icon_name, command_tooltip(command, app)).with_text(text))
     };
     let buttons = tool_window_toolbar(vec![button(COMPARE, "compare", "Compare"), button(CLEAR_COMPARISON, "close", "Clear")], app);
     let chosen = div().debug_selector(|| "memory-profiler-choice".to_owned()).flex().flex_col().gap(gap).children(rows);
-    part.child(chosen).children(analysis.survival.is_none().then(|| line(NOT_FOLLOWED))).child(buttons).into_any_element()
+    part.child(chosen).children(bars.line.map(line)).child(buttons).into_any_element()
 }
 
 /// Returns the row of `snapshot`, whose bar has `pieces` and is as long as its share of the `largest`.
