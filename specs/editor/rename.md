@@ -148,8 +148,7 @@ Each requirement names its source: **observed**, **documented** (public document
   - the buttons Apply, the default, and Cancel. Apply renames what is ticked. Cancel or Esc goes back to the box, which
     still has the new name in it.
 
-  The dialog can be made larger. Rustide draws it in the theme (decision). It may come in a stage of its own; until then the
-  box leaves out the words about Shift+Enter (decision; AGENTS.md rule 30).
+  The dialog can be made larger. Rustide draws it in the theme (decision). RENAME-038 has the details.
 - **RENAME-021** — **The type's file** (observed). With "Rename symbol's file" on, `Basket.cs` becomes `Hamper.cs` on disk,
   in the Solution Explorer and in the document's tab, which stays open where it is. A type that shares its file with others
   still has its file renamed when the names are the same (inferred). When a file of the new name exists, the check
@@ -177,7 +176,7 @@ Each requirement names its source: **observed**, **documented** (public document
     the places..." until then. Where the language's name differs from the word, as at `[Mark]` (RENAME-027), the field takes the language's name unless something was typed.
   - **While typing.** An Enter that still waits for an answer is dropped by the next key. Only what is surely no name is told without the language: white space or an ASCII sign other than `_` in it, a digit
     first, or more than 512 code units.
-  - **Enter** asks at once for what is not known yet. If the rename then stops (RENAME-032), the box stays with the new name. Shift+Enter does nothing until the preview is there, and row 5 is "Enter to rename".
+  - **Enter** asks at once for what is not known yet. If the rename then stops (RENAME-032), the box stays with the new name.
   - **Row 2** has a warning mark for a name that is taken, and an error mark for one that is not valid.
   - **What gives it up**, besides RENAME-018: the keyboard going to another editor, the document being saved under another name, the solution being loaded again (RENAME-004) and the end of the language host (RENAME-033).
     The first Undo in the editor only gives up the rename, and takes nothing back; its keys do so also in a document that has nothing to take back. When another document changes, or the language services know more, the places are asked for again.
@@ -221,6 +220,24 @@ Each requirement names its source: **observed**, **documented** (public document
       `kind` is `same`.
     - Where the new path is a link that leads out of an agent's folders, its rename is refused as one that would change a file there.
     - While the pending changes filter or a search is shown in the Solution Explorer, a renamed file can lose the selection to the node beside it.
+- **RENAME-038** — **The preview in detail** (stage 4; decisions, 2026-12-29, except where marked). It is the dialog of QUICKACT-011, which has everything that is not said here: keys, sizes, the code, folding, what an agent reads.
+  - **Opening.** Shift+Enter works wherever Enter does, and like it asks at once for what is not known yet. The next key in the field, Esc and Enter give a preview up that is not open yet. With an empty name or the old one there is
+    nothing to preview: the box stays, and the status bar says "There is no new name to preview." With a name that is not valid it does nothing but say so, as Enter does. When the changes cannot be shown, no dialog opens, the box stays, and the status bar has the reason.
+  - **Tree.** The first row has the old name with the icon of the command, and not the full name with the icon of its kind: the messages of the language host tell neither. Below it are the files, the one with the box first, and one row for each
+    line on which something changes, from the top, by the line in the old text. A file that two paths lead to has one row and is changed once.
+  - **Check boxes** stand between the arrow and the icon (observed). A row with only some of what is below it ticked has a filled square; a click there ticks all of it. Space does the same for the selected row. A click on a box does not select the row.
+  - **The code** shows each file with all of its changes, ticked or not.
+  - **The type's file** (RENAME-021) has no row of its own (none is seen in the captures). When it will be renamed, its row says "Basket.cs → Hamper.cs". It is renamed if at least one line in it is ticked, and keeps its name otherwise.
+  - **A name that is taken** (RENAME-016) is told below the heading, with a warning mark: "The name is already used here. Apply renames anyway."
+  - **Apply** renames what is ticked, in one step that Undo takes back as a whole, and closes the dialog and the box. With nothing ticked nothing is changed, the dialog stays, and the status bar says "Nothing is ticked, so nothing would change."
+    When the open rename is not the one any more that the dialog shows, because its text, name or check boxes are others or it was given up, nothing is renamed and the status bar says so. A file that has changed since stops the rename as RENAME-032 says. The dialog
+    closes in both cases, since what it shows is not true any more, and the box stays if it is still open.
+  - **Cancel and Esc** go back to the box with the typed name and the keyboard in it. The keyboard in the dialog's code does not give the rename up.
+  - **Commands.** `edit.preview-rename` is Shift+Enter and acts on the open rename of the window. `edit.tick-previewed-change` ticks the row `row`, or takes its tick away: as `ticked` says, `true` or `false`, and without it as a click does. It fails in a dialog without
+    check boxes. Neither needs a permission.
+  - **State** `editor.previewed-changes` has for this dialog besides: `isTicked` for each row, `null` where only some of it is ticked; `newPath` for a file that will be renamed; and `warning`, the sentence about a name that is taken, or `null`.
+  - **Agents.** The limits are those of QUICKACT-030 and RENAME-034. No dialog opens for an agent when one of the files, or the new path of one, is outside its folders, links resolved, or closed to it; that is decided before a file is read, and no name is told.
+    Apply needs the same permissions as `edit.apply-rename`, for what is ticked, and fails at any conflict, whichever lines are ticked.
 - **RENAME-024** — **Settings** (decision). Kept between runs: whether the check boxes are folded away, Include comments and
   Include strings, as `rename.show-options` (on), `rename.include-comments` (off) and `rename.include-strings` (off), which are on no page of the options window. OPTCSHARP-004 has two rows about rename: "Rename asynchronously" is left out there, and "Where
   should the rename UI be shown?" has only its value "Show UI Inline", which is what this spec describes, so the row is not

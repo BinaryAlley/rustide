@@ -133,7 +133,7 @@ Each requirement names its source: **observed**, **documented** (public document
   - *Tree*: "Changes", below it a row for each file, the active one first, and below that a row for each changed place with its first line of text without its
     indentation, cut after 1,000 characters, or "(empty lines)" when it has no text (decision for both). Lines that follow each other and are changed are one place. When a file changes only in how its lines end,
     those lines are the changed ones (decision, 2026-12-28). All is unfolded and the first row is selected; a row can be folded (decision). There are no
-    check boxes here. A long row is not cut, and the tree scrolls to the side.
+    check boxes here; the dialog of rename has them (RENAME-038). A long row is not cut, and the tree scrolls to the side.
   - *Code*: the whole file as it would be, in an editor that cannot be changed. Every changed place is on dark blue in a thin gray frame, line by line, from the first
     character that is no space to the end of the line; an empty line has no mark. A place where text only goes away has the first line of that as its row, and no
     mark in the code (decision).
@@ -289,6 +289,14 @@ request is answered exactly once, a cancelled one too.
   - An action that would open more than 100 files is not applied: "This would open 140 files. Choose a smaller scope." (decision; open question 3).
   - The step is called after the action's title.
   - The caret stays at its place in the code (QUICKACT-012). With `newName` the box of rename opens there afterwards; its rename is a step of its own.
+    In detail (decisions, 2026-12-29):
+    - The caret goes to the start of the name, and the box opens as with F2 (RENAME-004), also after Apply in the dialog Preview Changes. Esc keeps the name that the action has made.
+    - The host takes the place from the public annotation of Roslyn that marks the name to rename (`RenameAnnotation`). Of several marked places it tells one in the file that the action was asked for, if there is one there, and the first in the text otherwise.
+      Where Roslyn marks none, `newName` is `null` and no box opens.
+    - It opens only for a person, in the document in which the action was chosen, and only while that has the text that the action made. An agent that applies an action gets no box, since nobody
+      asked for one; it can use `edit.rename`. When the name is in another file, no box opens and no document is brought to the front.
+    - A box that cannot open, for example because the solution is being loaded, is no failure of the action.
+    - An answer whose `newName` has a path that is none of its `files`, or a place outside the new text of the document asked about, is refused as a whole.
   - The frontend refuses an answer as RENAME-033 says. An unknown `kind`, scope or `reason` cannot be read at all, as in the other messages, and counts as an error of the host. In a list it refuses a number that comes twice, a place outside the text and what is beyond the limits; there is then no glyph, and the log has the reason.
 - **QUICKACT-029** — **A name typed over** (stage 4). The frontend remembers the old name when a name in a declaration is changed by typing. `renameTypedRequest` has `requestId`, `path`, `version`, `start` and `end` of the
   name as it stands now, and `oldName`. The host puts the old name back in a copy of the solution and renames there. `renameTypedResponse` has the outcomes of RENAME-029, with all edits in the offsets of the version that was sent and
