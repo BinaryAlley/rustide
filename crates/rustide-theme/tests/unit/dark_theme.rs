@@ -1510,3 +1510,22 @@ fn dark_theme_when_changes_are_previewed_should_tell_the_changed_places_apart() 
     assert!(metrics.previewed_changes_tree_height.get() < metrics.previewed_changes_minimum_height.get());
     assert!(metrics.previewed_changes_minimum_height.get() < metrics.previewed_changes_height.get());
 }
+
+/// Covers PROJPROP-002 to PROJPROP-004 and PROJPROP-020 to PROJPROP-023: the parts of the page with the properties of a project fit into each other, and
+/// what is marked stands out from the ground.
+#[test]
+fn dark_theme_when_called_should_give_the_properties_of_a_project_their_room() {
+    // Act
+    let theme = dark_theme();
+    let (metrics, colors) = (theme.metrics, theme.colors);
+
+    // Assert
+    assert!(metrics.project_properties_section_indent.get() > 0.0, "sections stand below their category");
+    assert!(metrics.project_properties_section_height.get() < metrics.project_properties_category_height.get());
+    assert!(metrics.project_properties_several_lines_height.get() > metrics.project_properties_text_box_height.get());
+    assert!(metrics.project_properties_description_width.get() > metrics.project_properties_box_width.get());
+    assert!(metrics.project_properties_result_bar_width.get() > metrics.project_properties_set_bar_width.get());
+    assert!(colors.project_properties_row_hover_fill.brightness() > colors.editor_surface.brightness());
+    assert!(colors.project_properties_chosen_section_fill.brightness() > colors.project_properties_row_hover_fill.brightness());
+    assert_ne!(colors.project_properties_set_bar, colors.project_properties_result_bar);
+}

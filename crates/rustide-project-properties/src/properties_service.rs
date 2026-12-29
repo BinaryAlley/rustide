@@ -177,13 +177,14 @@ impl ProjectPropertiesService {
     /// Returns, as a sentence, that it is no project.
     pub(crate) fn project_of_node(&self, key: Option<&str>, app: &App) -> Result<PathBuf, String> {
         let not_a_project = || "Only the properties of projects can be shown. Select a project.".to_owned();
-        let project = match key {
-            None => SelectedProject::now(app).map(Path::to_path_buf).ok_or_else(not_a_project)?,
-            Some(wanted) => {
-                let projects = self.solution.read(app).session().map(|session| session.solution().project_paths()).unwrap_or_default();
-                projects.into_iter().find(|path| NodeKey::of_project(path).to_string() == wanted).ok_or_else(not_a_project)?
-            }
+        // The selected project can be one of the solution before.
+        let projects = self.solution.read(app).session().map(|session| session.solution().project_paths()).unwrap_or_default();
+        let selected = SelectedProject::now(app);
+        let is_meant = |path: &PathBuf| match key {
+            None => selected.is_some_and(|own| is_same_path(own, path)),
+            Some(wanted) => NodeKey::of_project(path).to_string() == wanted,
         };
+        let project = projects.into_iter().find(is_meant).ok_or_else(not_a_project)?;
         FileAccess::now(app).check(&project, None)?;
         Ok(project)
     }

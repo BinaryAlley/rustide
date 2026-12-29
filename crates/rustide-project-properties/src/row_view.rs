@@ -14,7 +14,7 @@ use rustide_user_interface::{
 
 use crate::{
     page_content::{PropertyCell, ShownRow},
-    properties_commands::{BROWSE, SET, SHOW_DOCUMENTATION},
+    properties_commands::{BROWSE, OPEN_PROJECT_FILE, SET, SHOW_DOCUMENTATION},
     properties_document::{ControlKey, PropertiesDocument, is_checked, value_arguments},
     properties_page::shown_label,
     property_row::RowControl,
@@ -56,7 +56,7 @@ impl RowRenderer<'_> {
             .child(self.render_name(shown))
             .when(!matches!(shown.row.control, RowControl::Check { .. }) || shown.variation.is_any(), |row| row.child(self.render_description(shown)))
             .children(shown.cells.iter().map(|cell| self.render_cell(shown, cell)))
-            .children(shown.lock.as_ref().map(|text| self.render_note(id, text)))
+            .children(shown.lock.as_ref().map(|text| self.render_note(id, text).child(self.render_link_to_file(id))))
             .children(shown.note.as_ref().map(|text| self.render_note(id, text)))
             .children(self.render_problem(id));
         let menu = self.context.listener(move |this: &mut PropertiesDocument, event: &MouseDownEvent, window, context| {
@@ -151,6 +151,21 @@ impl RowRenderer<'_> {
             .max_w(to_pixels(self.theme.metrics.project_properties_description_width))
             .text_color(to_color(self.theme.colors.text_dim))
             .child(text.to_owned())
+    }
+
+    /// Returns the link that opens the project file, for the row `id`, which can be changed only there.
+    fn render_link_to_file(&self, id: &'static str) -> AnyElement {
+        let name = format!("project-property-file-{id}");
+        let click = self.context.listener(|this: &mut PropertiesDocument, _, _, context| this.run(OPEN_PROJECT_FILE, CommandArguments::default(), context));
+        div()
+            .id(ElementId::Name(name.clone().into()))
+            .debug_selector(move || name)
+            .cursor_pointer()
+            .hover(gpui::Styled::underline)
+            .text_color(to_color(self.theme.colors.link_text))
+            .child("Open the project file")
+            .on_click(click)
+            .into_any_element()
     }
 
     /// Returns why the last change of the row `id` was not made (PROJPROP-036).

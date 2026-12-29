@@ -8,7 +8,7 @@ use super::*;
 #[test]
 fn now_when_a_project_was_selected_should_return_it_until_something_else_is() {
     // Arrange
-    let mut context = TestAppContext::single();
+    let context = TestAppContext::single();
     let project = PathBuf::from("River.Gate.csproj");
 
     context.update(|app| {

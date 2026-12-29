@@ -164,6 +164,12 @@ library `River.Core`.
   page of a project; others set a property, by name and optionally configuration, and reset it. The state gives for each
   row its name, written value, result, whether the project file sets it, and by configuration where it varies. Build
   events are commands that a build runs, so setting them as an agent needs the permission that running programs needs.
+  The commands are `project-properties.open`, `.set`, `.reset`, `.vary`, `.unify`, `.search`, `.show-section`, `.browse`,
+  `.show-documentation` and `.open-project-file`, beside `solution-explorer.properties`; the state is
+  `project-properties.pages`. A property is named by its identifier in the state, its label or the MSBuild property. A
+  permission is looked at when a command runs and once more before the file is written, also for a step back that brings
+  the commands of an event back. An agent acts on and reads only projects in its folders. Opening the documentation
+  needs the permission to run programs, as all web pages do.
 
 ## Measurements
 
@@ -197,6 +203,19 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-41-34.png (t
 - **Several frameworks** (`TargetFrameworks`): the list is disabled and shows them as they are written, with a link to
   the file (decision).
 
+## Details decided while building
+
+- **PROJPROP-024**: "Vary value by ..." changes only the page until a value is given; then the file says it.
+- **PROJPROP-031**: a step back puts the whole text before the change back, and is refused when something else has
+  changed the file since.
+- **PROJPROP-032**: choosing an empty entry of a list, or taking the last symbol out, removes the entry. An emptied text
+  box writes an empty entry, because that is another thing than the default; "Reset" removes it.
+- **PROJPROP-036**: the place a value comes from is named only for files of the solution, not for those of .NET itself.
+- **PROJPROP-041**: "Target OS" is refused for .NET Core 3.1 and older, which know no systems. The two rows of a chosen
+  system show for Windows only. A version of .NET later than the installed SDK can be chosen, with a note at the row.
+  After a change of the framework the packages are restored as after every change of packages.
+- **A project that does not load** keeps its page, since its file can still be changed.
+- **Before and after a build**: a target that does more than run commands is shown and changed only in the file.
 ## Out of scope
 
 - Win32 resources other than the icon, strong naming, publishing, code analysis, resources and the rows under Advanced.

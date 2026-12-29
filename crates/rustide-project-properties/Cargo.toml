@@ -24,5 +24,9 @@ gpui = { workspace = true, features = ["test-support"] }
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }
 
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
 [lints]
 workspace = true

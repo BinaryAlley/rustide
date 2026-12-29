@@ -49,6 +49,7 @@ mod output_over_mcp;
 mod packages_over_mcp;
 mod peek_definition_limits_over_mcp;
 mod peek_definition_over_mcp;
+mod project_properties_over_mcp;
 mod project_reference_limits_over_mcp;
 mod project_references_over_mcp;
 mod quick_find_over_mcp;

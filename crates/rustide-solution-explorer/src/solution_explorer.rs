@@ -731,6 +731,8 @@ impl SolutionExplorer {
         let node_id = self.find_node(key)?;
         self.new_selection = None;
         self.shown_tree_mut()?.select(node_id);
+        // Features act on the project whose row is selected (PROJPROP-001).
+        SelectedProject::select(context, self.path_to_open(None, OpenedNode::Project).ok());
         self.follow_selection(context);
         self.refresh_rows(context);
         if let Some(row) = self.shown_tree().and_then(ExplorerTree::selected_row) {
@@ -1179,8 +1181,6 @@ fn handler_for_selection(id: CommandId, explorer: Entity<SolutionExplorer>) -> O
             explorer.update(app, |this, context| this.select_node(arguments.get("node").unwrap_or_default(), context))?;
             let project = explorer.read(app).selection_saving.as_ref().and_then(SelectionSaving::project);
             ProjectUsedLast::select(app, project);
-            let own = explorer.read(app).path_to_open(None, OpenedNode::Project).ok();
-            SelectedProject::select(app, own);
             preview_selected_file(&explorer, app);
             Ok(())
         }),

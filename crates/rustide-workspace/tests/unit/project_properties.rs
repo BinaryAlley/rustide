@@ -333,3 +333,31 @@ proptest! {
         prop_assert_eq!(after.text(), NEW_PROGRAM);
     }
 }
+
+/// Covers PROJPROP-033 and PROJPROP-034.
+#[test]
+fn without_pair_value_when_two_configurations_have_values_should_take_out_that_of_the_pair_alone() {
+    // Arrange
+    let both = project(WITH_DEBUG_GROUP).with_pair_value("Optimize", "false", &pair("Release"));
+
+    // Act
+    let changed = both.without_pair_value("Optimize", &pair("Debug"));
+
+    // Assert
+    let left = changed.entries("Optimize");
+    assert_eq!(left.iter().map(|entry| (entry.value.as_str(), &entry.scope)).collect::<Vec<_>>(), [("false", &PropertyScope::Pair(pair("Release")))]);
+    assert!(!changed.text().contains("Debug|AnyCPU"), "a group that becomes empty goes: {}", changed.text());
+}
+
+/// Covers PROJPROP-034.
+#[test]
+fn without_pair_value_when_only_other_entries_are_there_should_change_nothing() {
+    // Arrange
+    let file = project(WITH_DEBUG_GROUP);
+
+    // Act
+    let changed = file.without_pair_value("Nullable", &pair("Debug"));
+
+    // Assert
+    assert_eq!(changed.text(), WITH_DEBUG_GROUP);
+}
