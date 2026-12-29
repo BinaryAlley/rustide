@@ -3,7 +3,7 @@
 use std::{
     collections::{HashSet, VecDeque},
     mem,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -12,7 +12,7 @@ use gpui::{App, ClipboardItem, Context, Entity, EntityId, Subscription, Task};
 use rustide_debug_adapter::{CallFrameId, DebuggedVariable, VariableScope, VariableSetId};
 use rustide_editor_view::{CurrentCall, PlaceInDocument};
 use rustide_user_interface::{
-    DebugPhase, DebugService, DebuggedVariables, DocumentWell, EarlierTexts, SelectionChange, Setting, SettingsRegistry, drop_in_background,
+    DebugPhase, DebugService, DebuggedVariables, DocumentWell, EarlierTexts, PausePlace, SelectionChange, Setting, SettingsRegistry, drop_in_background,
 };
 use rustide_workspace::{PausedFrames, SourcePosition};
 
@@ -888,13 +888,14 @@ impl VariablesService {
         missing.into_iter().map(|id| MemberOwner { id, watch: None }).collect()
     }
 
-    /// Looks in the background for the names in the statement that the frame is at, in the text of the open document (VARIABLES-064).
+    /// Looks in the background for the names in the statement that the frame is at, where that is in the text of the open document now (VARIABLES-064,
+    /// EXPREAD-027).
     fn find_names(&mut self, context: &mut Context<'_, Self>) {
         self.search = None;
         let was_unknown = matches!(self.names, StatementNames::Unknown);
-        let position = self.frame.as_ref().filter(|_| self.is_paused).and_then(|frame| Some((frame.path.clone()?, frame.statement)));
-        let position = position.filter(|(_, statement)| statement.line > 0);
-        let searched = position.and_then(|(path, statement)| self.search_in(&path, statement, context));
+        let expressions = self.expressions().filter(|_| self.is_paused);
+        let place = expressions.and_then(|service| service.read(context).place_of_current_call(context).ok());
+        let searched = place.and_then(|place| Self::search_at(&place, context));
         self.names = if searched.is_some() { StatementNames::Searching } else { StatementNames::Unknown };
         self.search = searched;
         // Typing in another document comes here too, and changes nothing then.
@@ -903,14 +904,12 @@ impl VariablesService {
         }
     }
 
-    /// Returns the task that looks for the names of the statement at `statement` of the file at `path`, or `None` when no open document has its text.
-    fn search_in(&self, path: &Path, statement: SourcePosition, context: &mut Context<'_, Self>) -> Option<Task<()>> {
-        let entry = self.documents.read(context).find(path).filter(|entry| !entry.is_loading(context))?;
-        let surface = entry.text_surface(context).ok().flatten()?;
+    /// Returns the task that looks for the names of the statement at `place`, or `None` when the language of its document does not know its statements.
+    fn search_at(place: &PausePlace, context: &mut Context<'_, Self>) -> Option<Task<()>> {
+        let surface = place.entry.text_surface(context).ok().flatten()?;
         let provider = surface.structure_provider(context).filter(|provider| provider.knows_pause_places())?;
-        let text = surface.text_snapshot(context)?;
+        let (text, offset) = (place.text.clone(), place.offset);
         let finding = context.background_executor().spawn(async move {
-            let offset = statement.offset_in(&text)?;
             let mut names = names_of_statements(&text, &provider.pause_places(&text)?, offset);
             names.insert(EXCEPTION.to_owned());
             Some(names)
