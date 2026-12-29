@@ -146,8 +146,8 @@ internal sealed class AskedSource : IDisposable
             await RequireFolderAsync().ConfigureAwait(false);
             return;
         }
+        // A server with the older protocol has no index, and offers everything.
         bool isOffered = await AskAsync(async (repository, end) =>
-            // A server with the older protocol has no index, and offers everything.
             await repository.GetResourceAsync<ServiceIndexResourceV3>(end).ConfigureAwait(false) is not { } index
             || index.Entries.Any(entry => entry.Type.Split('/')[0] == resource)).ConfigureAwait(false);
         if (!isOffered)

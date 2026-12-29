@@ -79,8 +79,7 @@ internal static class PackageDescriber
                 LicenseOf(found.LicenseMetadata, found.LicenseUrl, found.PackageDetailsUrl),
                 found.RequireLicenseAcceptance,
                 found.DownloadCount is >= 0 and var count ? (ulong)count : null,
-                // A hidden version is published in 1900, which means never.
-                found.Published is { Year: > 1900 } published ? published.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null,
+                DayOf(found.Published),
                 PackageFields.LinkOf(found.ProjectUrl),
                 PackageFields.LinkOf(found.PackageDetailsUrl),
                 PackageFields.LinkOf(reportPage),
@@ -113,6 +112,10 @@ internal static class PackageDescriber
             groups,
             leftOutCount);
     }
+
+    // A hidden version is published in 1900, which means never.
+    private static string? DayOf(DateTimeOffset? published) =>
+        published is { Year: > 1900 } moment ? moment.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
 
     private static PackageIdentity IdentityOf(NuGetIdentity package) =>
         PackageFields.IsPackageName(package.Id) && PackageFields.VersionOf(package.Version) is { } version

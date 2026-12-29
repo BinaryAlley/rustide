@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 
 namespace Rustide.Host.Packages;
@@ -19,6 +20,12 @@ internal sealed class SourceHandler(HttpMessageHandler connections, bool isSafe,
 
     private const int MaximumRedirectionCount = 10;
 
+    // NuGet tries oftener by itself, and on some systems each time takes seconds, although nothing listens there.
+    private const int MaximumConnectionFailureCount = 2;
+
+    // How often each server could not be reached.
+    private readonly ConcurrentDictionary<string, int> _connectionFailures = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly HttpMessageInvoker _connections = new(connections, disposeHandler: false);
 
     /// <inheritdoc/>
@@ -26,10 +33,10 @@ internal sealed class SourceHandler(HttpMessageHandler connections, bool isSafe,
     {
         if (!IsAllowed(request.RequestUri))
         {
-            throw new HttpRequestException(HttpRequestError.SecureConnectionError, "The source names an address that is less safe than its own.");
+            throw new HttpRequestException(HttpRequestError.InvalidResponse, "The source names an address that is less safe than its own.");
         }
         bool staysHere = request.Options.TryGetValue(StaysHere, out bool stays) && stays;
-        HttpResponseMessage response = await _connections.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        HttpResponseMessage response = await SendOnAsync(request, cancellationToken).ConfigureAwait(false);
         // One that is not followed goes back as it is, and is no success for NuGet.
         for (int count = 0; count < MaximumRedirectionCount && !staysHere && TargetOf(response, request.RequestUri!) is { } target && IsAllowed(target); count++)
         {
@@ -37,7 +44,7 @@ internal sealed class SourceHandler(HttpMessageHandler connections, bool isSafe,
             request.RequestUri = target;
             // It was made for the server before.
             request.Headers.Authorization = null;
-            response = await _connections.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            response = await SendOnAsync(request, cancellationToken).ConfigureAwait(false);
         }
         StreamContent content = new(new AnswerStream(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), Allowance.Value ?? new AnswerAllowance(), end));
         foreach ((string name, IEnumerable<string> values) in response.Content.Headers)
@@ -56,6 +63,24 @@ internal sealed class SourceHandler(HttpMessageHandler connections, bool isSafe,
             _connections.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    private async Task<HttpResponseMessage> SendOnAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        string server = request.RequestUri!.Authority;
+        if (_connectionFailures.GetValueOrDefault(server) >= MaximumConnectionFailureCount)
+        {
+            throw new HttpRequestException(HttpRequestError.ConnectionError, $"No connection could be made to the server {request.RequestUri.Host}.");
+        }
+        try
+        {
+            return await _connections.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception) when (exception.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError)
+        {
+            _connectionFailures.AddOrUpdate(server, 1, (_, count) => count + 1);
+            throw;
+        }
     }
 
     private static Uri? TargetOf(HttpResponseMessage response, Uri from) =>
