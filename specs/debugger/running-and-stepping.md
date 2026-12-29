@@ -232,7 +232,7 @@ The stages are shared by the three specs of this folder.
   stays as it was: `stopped`, and without a `lastEnd` of this start, which never had a session.
 - **DEBUGRUN-124** (stage 3) — **Restart**, `debug.restart` (Ctrl+Shift+F5), ends the session as Stop Debugging does and starts
   the same project again as `debug.start` does, with the build before it (decision, 2026-12-25). It is enabled while the
-  program runs or is paused.
+  program runs or is paused. For the programs of a profile see DEBUGRUN-160.
   - **The same project** is the one of the session, also when another one is the startup item by now. When it cannot be
     started any more, the command fails and says why, and the session goes on.
   - The new session pauses at breakpoints as every start does, and not at the first statement, whichever command began the
@@ -953,6 +953,84 @@ runtime runs in the program before any code of the program.
     no command does it, and Rustide has no message for it. The description of the state says so.
   - **Run Programs** is what a start needs, as before (DEBUGRUN-078), and it is asked again when the build has ended (MCPOPTIONS-066). When the
     answer is no by then, no window opens and no debugger starts.
+
+### Several programs
+
+A launch profile can start two or more programs with the debugger (REFS-046). What was seen of that is in the open
+questions 17 to 23, question 6 of [breakpoints.md](breakpoints.md) and question 9 of [variables.md](variables.md).
+
+- **DEBUGRUN-152** (stage 3) — **One session over several programs** (observed; the rest is a decision). All programs
+  that a profile starts with "Start" belong to one session. Each has a debugger of its own, so that one that hangs or
+  breaks down takes only its own program with it. They are started in the order of the profile, the next one when the
+  one before it was started. There is one Continue, one Break All, one Stop Debugging, one Restart. A program that the
+  profile starts without the debugger does not belong to the session. With one program everything is as it was.
+- **DEBUGRUN-153** (stage 3) — **The current program** (observed). One of the programs is the current one, at first the one
+  that was started first. The state of the session, Call Stack, Locals, Autos, Watch, Immediate, the statement of the
+  pause, the box about an exception and Diagnostic Tools are of it.
+  - **A program that stops by itself** (at a breakpoint, an exception, the end of a step) while the current one runs
+    becomes the current one.
+  - **Choosing** another program (DEBUGRUN-163) makes it the current one. When it is paused, its place in the source is
+    opened, as at a pause; when it runs, only the current program changes.
+  - **When the current program ends**, the next is one that has stopped by itself and was not shown yet, or else the first
+    that is paused, or else the first (decision).
+  - **What belongs to a pause** ends with the choice of another program as it does when the program runs on: an
+    expression that is still being evaluated is given up, and a late answer of a program that is not the current one any
+    more is dropped (AGENTS.md rule 25; decision).
+- **DEBUGRUN-154** (stage 3) — **All stop together** (observed). When a program stops, the others are paused too, also one
+  that comes to run only then. The option "Break all processes when one process breaks" (OPTDEBUG-001),
+  `debug.break-all-programs`, on by default, decides it. While it is off, only the program that stopped is paused
+  (decision). **Break All** pauses all in both cases, and the program that was started first is the current one then
+  (observed). A program that the debugger could not pause goes on running; the list says so, and Output says why.
+- **DEBUGRUN-155** (stage 3) — **Going on** (observed). Continue lets all paused programs run. A step is taken by the
+  current one, and the other paused ones run meanwhile; when it is done, all are paused again as DEBUGRUN-154 says. When
+  another program stops first, the session stops there, that program is the current one, and nothing of the step is
+  told. A program that is paused only when the user has let the session go on already runs on by itself (decision).
+  **Running to a place** (DEBUGRUN-120) lets all run, and the place counts for every program; the first that comes to it
+  is the current one, and the place is forgotten for all.
+- **DEBUGRUN-156** (stage 3) — **Two programs that stop at the same moment** (observed: the session stops once for each;
+  how is a decision). The first of which the debugger tells is the current one. The other waits, paused where it stands.
+  The next Continue, step or run to a place lets nothing run, but makes the one that waits the current one, as if it had
+  stopped now. So no stop is missed. A program that was only paused together with the others does not wait.
+- **DEBUGRUN-157** (stage 3) — **Breakpoints and exceptions** (observed: one row for a breakpoint; decision for the rest).
+  Every program is told every breakpoint and the exceptions to stop at, also one that is started later and every change
+  meanwhile. A breakpoint counts as bound when it is bound in one program. Its hits in all programs are counted
+  together for the user; its conditions, its hit count condition and the breakpoint that it waits for count in each
+  program by itself.
+- **DEBUGRUN-158** (stage 3) — **One program ends** by itself, breaks down with its debugger, is terminated or detached
+  (observed): the others go on, paused or running as they are. The session ends with the last one, and `lastEnd` of
+  `debug.session` is about that one.
+- **DEBUGRUN-159** (stage 3) — **One cannot be started** (decision). When a program with the debugger cannot be started after
+  the build has succeeded, a session with only some of the programs would mislead: the ones that were started with the
+  debugger end, those that wait are not started, and the status bar says which program could not be started and why.
+  Programs that were started without the debugger go on. **Stop Debugging** ends all debugged programs, also one whose
+  debugger is still being started, and what waits of the profile is not started.
+- **DEBUGRUN-160** (stage 3) — **Restart** ends the debugged programs and starts all of the profile anew that belong to the
+  session, also one that has ended meanwhile (observed). A program without the debugger is started again only when its
+  first copy has ended, so that there are never two (decision; the product starts a second copy). The same holds for one
+  that was detached.
+- **DEBUGRUN-161** (stage 3) — **Detach and terminate one program** (observed), whether it runs or is paused, without a
+  question. A terminated one ends at once. A detached one runs on without the debugger, from its pause too; Rustide does not
+  end it later. The debugger can refuse; the status bar says so then, and the program is debugged as before (decision). A
+  console window that Rustide opened for it (DEBUGRUN-140) stays with it and closes with Rustide (DEBUGRUN-143).
+- **DEBUGRUN-162** (stage 3) — **Output** has one text "Debug" for all (observed). What a program writes stands there as it
+  comes, without a name. While a session has had two or more programs, each line that Rustide writes about one names its
+  project (decision). Pieces of lines of two programs do not come into one line.
+- **DEBUGRUN-163** (stage 3) — **The commands** (decision). Each takes the number of the process as `processId`, and fails
+  when no debugged program has it.
+
+  | Id | Label | Needs | What it does |
+  |---|---|---|---|
+  | `debug.choose-program` | Switch To Process | nothing, as Switch To Frame | makes the program the current one |
+  | `debug.detach-program` | Detach Process | Run Programs | DEBUGRUN-161 |
+  | `debug.terminate-program` | Terminate Process | Run Programs | DEBUGRUN-161 |
+
+- **DEBUGRUN-164** (stage 3) — **State `debug.programs`** (decision): `programs`, the debugged programs in the order of
+  their start, empty without a session. Each has `startNumber`, `name` and `project` as `debug.session`, `path` (the file
+  that was started), `state` (`starting`, `running` or `paused`), `isCurrent`, and, when known, `processId`, `processName`
+  and, while paused, `pauseReason`. `hasUnseenStop` is there and true for one that waits as DEBUGRUN-156 says.
+  - `debug.session` is about the current program, with the fields of DEBUGRUN-076. In a session of several, `pauseCount`
+    grows also when another paused program becomes the current one. `how` of `lastEnd` can be `detached`.
+  - In `debug.starts` the start of a detached program is `detached`.
 
 ### Settings and automation
 

@@ -46,7 +46,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
   | General | Ask before deleting all breakpoints | check box in a list (new) | on | — | — | `debug.confirm-delete-all-breakpoints` (OPTDEBUG-027) |
-  | General | Break all processes when one process breaks | check box in a list (new) | on | — | — | planned: a session has one process (DEBUGRUN-001) |
+  | General | Break all processes when one process breaks | check box in a list (new) | on | — | — | `debug.break-all-programs` (OPTDEBUG-034) |
   | General | Break when exceptions cross AppDomain or managed/native boundaries (Managed only) | check box in a list (new) | off | — | — | left out: only the old .NET Framework has application domains |
   | General | Enable address-level debugging | check box in a list (new) | on | — | disassembly, registers and breakpoints at addresses | planned: there is no disassembly |
   | General | ↳ Show disassembly if source is not available | check box in a list (new) | off | depends on the one above (inferred) | — | planned: as the one above |
@@ -167,6 +167,9 @@ about application domains and partial trust, which only the old .NET Framework h
   a window that waits already stays. It holds for programs under the debugger only (STARTBAR-023). On Linux and macOS,
   where there is no such window, the row is there and works on nothing yet, so it is in the not-implemented red. Agents may
   change it (decision, 2026-12-25).
+- **OPTDEBUG-034** (stage 3) — **Break all processes when one process breaks**, `debug.break-all-programs`, on by default
+  (observed). It matters only while two or more programs are debugged, and says what DEBUGRUN-154 describes. A change
+  counts from the next pause on. Agents may change it (decision, 2026-12-29).
 
 ### Debugging > .NET / C++ Hot Reload
 

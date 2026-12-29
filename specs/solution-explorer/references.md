@@ -127,7 +127,8 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   documentation). Below: the check box "Share profile".
 - **REFS-043** (stage 2) — **Actions** are "None", "Start" and "Start without debugging"; at first every project has
   "None". "Debug Target" can be chosen once the action is not "None", and holds the launch profiles of that project (the
-  second half inferred: it was empty for a program without any). Choosing "Multiple startup projects" while there is no
+  second half inferred: it was empty for a program without any; open question 3 tells what was seen later, and Rustide's
+  list stays as it is, decision). Choosing "Multiple startup projects" while there is no
   profile makes a first one, "New Profile"; the next is "New Profile (1)" (observed).
 - **REFS-044** (stage 2) — **Where profiles are kept** (public documentation; observed): beside the solution file, in
   `Water.slnLaunch` when "Share profile" is checked and in `Water.slnLaunch.user` when not. Both hold a JSON list of `{
@@ -174,12 +175,14 @@ choice of this project). Labels in quotes are the observed ones. The examples us
   none of the projects can be started, nothing is built. When the build fails or is cancelled, or the solution is closed,
   those that wait are not started.
   - **Start Without Debugging** starts all of them without the debugger, whatever their action says.
-  - **Start**, Step Into and Step Over start the one whose action is "Start" with the debugger and the others beside it.
+  - **Start**, Step Into and Step Over start those whose action is "Start" with the debugger and the others beside them.
+    With Step Into and Step Over the first of them pauses at its first statement (decision).
     When no project has that action, Start starts all without the debugger, and the two steps start nothing and say why.
-  - **More than one with the debugger is not there yet**: with two or more projects whose action is "Start", Start builds
-    nothing, starts nothing and says so.
-  - Running to a place (DEBUGRUN-120) needs exactly one project with the debugger. **Restart** starts only the debugged
-    project again. **Stop Debugging** ends only the debugged program; those beside it go on (open question 1).
+  - **Two or more with the debugger** are one debugging session
+    (`../debugger/running-and-stepping.md`, DEBUGRUN-152 to DEBUGRUN-164). When one of these cannot be started after the
+    build, none of them is debugged (DEBUGRUN-159).
+  - Running to a place (DEBUGRUN-120) needs a project with the debugger. **Restart** is DEBUGRUN-160. **Stop Debugging**
+    ends only the debugged programs; those beside them go on (open question 1).
 
 ### Agents
 
@@ -382,6 +385,7 @@ Captures, in `plan/inspiration/observer-2026-12-25/`: 2026-12-25-23-31-19.png, 2
    several programs can be debugged at once.
    **Observed 2026-12-29:** in the product it does not: the program with "Start without debugging" goes on running after
    Stop Debugging, and Restart starts one more copy of it (`../debugger/running-and-stepping.md`, question 21).
+   *Decided 2026-12-29:* no, also with several debugged programs; Restart starts no second copy (DEBUGRUN-160).
 2. The public documentation does not show in which field of a profile "Debug Target" (REFS-043) is kept. Rustide keeps
    such a field like everything that it does not know, and neither reads nor writes it, until an allowed source shows it.
    **Observed 2026-12-29:** a profile holds the field `DebugTarget` in the entry of a project, beside `Path` and

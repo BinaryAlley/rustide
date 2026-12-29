@@ -557,7 +557,8 @@ THEMEDARK-309, THEMEDARK-310 and THEMEDARK-680 to THEMEDARK-685.
 4. How does the dialog of Edit labels... look? No capture shows it. Default: as BREAKPOINT-069 says.
 5. What do Undo and Redo of the window take back? The captures show them only dimmed. Default: they stay in the
    not-implemented red until BREAKPOINT-006 is built.
-6. What happens at a breakpoint when several programs are debugged in one session?
+6. What happens at a breakpoint when several programs are debugged in one session? Rustide does as
+   `running-and-stepping.md` says, DEBUGRUN-153 to DEBUGRUN-157.
    **Observed 2026-12-29**, with North and South running and a breakpoint in the source of North only:
    - **All debugged programs stop**: the window Processes says "Break" for both, though South met no breakpoint. The
      program without the debugger is not part of the session (`running-and-stepping.md`, question 17). The product has an

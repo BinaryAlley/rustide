@@ -611,7 +611,8 @@ Sizes are screen pixels at 100%, measured on captures.
      dimmed then, with its button, because the program's state may have changed (2026-12-28-01-25-01.png).
    - **The arrow** opens the expressions evaluated before, the newest first, also those of an earlier opening in the
      session (2026-12-28-01-25-03.png). No requirement names this.
-9. Of which program are the values when several are debugged in one session?
+9. Of which program are the values when several are debugged in one session? In Rustide too of the current one
+   (`running-and-stepping.md`, DEBUGRUN-153).
    **Observed 2026-12-29**, with North stopped at a breakpoint and South stopped with it:
    - **Everything follows the current program** (`running-and-stepping.md`, question 19). Locals and Autos show the
      variables of its current frame (2026-12-29-13-01-46.png, 2026-12-29-13-02-04.png). A watch is evaluated anew when
