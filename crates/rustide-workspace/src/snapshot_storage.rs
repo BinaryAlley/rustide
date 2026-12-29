@@ -3,9 +3,10 @@
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::{
+    cell::Cell,
     ffi::OsStr,
     fs::{self, File},
-    io::{self, Read as _, Seek as _, SeekFrom, Write as _},
+    io::{self, ErrorKind, Read as _, Seek as _, SeekFrom, Write as _},
     path::{Path, PathBuf},
     process,
     sync::{
@@ -21,6 +22,7 @@ use rustide_heap_snapshot::AnalysisProgress;
 use crate::{
     KeptHeap, MemorySnapshotError, SnapshotFileError,
     left_copies::remove_if_there,
+    memory_tools::FreeSpace,
     read_snapshot::read_snapshot,
     snapshot_description::{MAXIMUM_DESCRIPTION_LENGTH, SnapshotDescription},
     snapshot_file::SnapshotFile,
@@ -47,6 +49,11 @@ pub struct SnapshotStorageLimits {
     pub maximum_bytes: u64,
     /// After how many days a snapshot goes that nobody has opened.
     pub maximum_days: u64,
+}
+
+impl SnapshotStorageLimits {
+    /// How many bytes stay free on the drive of the folder, whatever the limits are (MEMPROF-153).
+    pub const MINIMUM_FREE_SPACE: u64 = 5 * 1024 * 1024 * 1024;
 }
 
 /// A snapshot that was kept when its session was closed (MEMPROF-101).
@@ -102,15 +109,17 @@ impl SnapshotStorage {
     }
 
     /// Writes `heap` with its `description` to a file that stays, and returns the heap as the file has it. Where files cannot be read as if they were memory,
-    /// that is the same heap. Returns `None` when no snapshot is kept.
+    /// that is the same heap. Returns `None` when no snapshot is kept. How many bytes are free on the drive of a folder is what `free_space` says.
     ///
     /// # Errors
     ///
-    /// Returns a [`MemorySnapshotError`] when the file cannot be written or `progress` is canceled. Then there is none.
+    /// Returns a [`MemorySnapshotError`] when the file cannot be written, it would leave less than [`SnapshotStorageLimits::MINIMUM_FREE_SPACE`] free, or
+    /// `progress` is canceled. Then there is none.
     pub(crate) fn keep(
         &self,
         heap: &KeptHeap,
         description: &SnapshotDescription,
+        free_space: &FreeSpace,
         progress: &AnalysisProgress,
     ) -> Result<Option<(KeptHeap, Arc<SnapshotFile>)>, MemorySnapshotError> {
         let Some(folder) = self.folder() else { return Ok(None) };
@@ -118,7 +127,16 @@ impl SnapshotStorage {
         let number = self.next_number.fetch_add(1, Ordering::Relaxed);
         let path = folder.join(format!("{NAME_START}{}-{}-{number}.{ENDING}", description.taken_at, process::id()));
         let unfinished = path.with_extension(UNFINISHED_ENDING);
-        let written = WrittenSnapshot::new(heap, description)?.write(|_| new_file(&unfinished), |file, bytes| file.write_all(bytes), progress);
+        // Others write to the drive too, so what is free is looked at again before each piece.
+        let is_too_full = Cell::new(false);
+        let check = |bytes: u64| {
+            is_too_full.set(!leaves_enough(free_space(&folder)?, bytes));
+            if is_too_full.get() { Err(io::Error::from(ErrorKind::StorageFull)) } else { Ok(()) }
+        };
+        let begin = |length: u64| check(length).and_then(|()| new_file(&unfinished));
+        let write = |file: &mut File, bytes: &[u8]| check(u64::try_from(bytes.len()).unwrap_or(u64::MAX)).and_then(|()| file.write_all(bytes));
+        let written = WrittenSnapshot::new(heap, description)?.write(begin, write, progress);
+        let written = written.map_err(|error| if is_too_full.get() { too_full().into() } else { error });
         // The file has to be closed before it gets its name.
         let named = written.map(drop).and_then(|()| Ok(fs::rename(&unfinished, &path).map_err(unwritable)?));
         if let Err(error) = named {
@@ -207,6 +225,16 @@ impl SnapshotStorage {
             }
         }
     }
+}
+
+/// Returns that a file would leave too little room.
+const fn too_full() -> SnapshotFileError {
+    SnapshotFileError::DriveFull { minimum: SnapshotStorageLimits::MINIMUM_FREE_SPACE }
+}
+
+/// Returns whether `bytes` more on a drive with `free` free bytes leave enough of them.
+const fn leaves_enough(free: u64, bytes: u64) -> bool {
+    free >= SnapshotStorageLimits::MINIMUM_FREE_SPACE.saturating_add(bytes)
 }
 
 /// Returns the file `path` as one that is there now and that only the user can read.

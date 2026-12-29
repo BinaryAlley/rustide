@@ -1,9 +1,13 @@
 //! The [`MemoryTools`] and [`ProcessMemory`] types.
 
-use std::{fmt, io, path::PathBuf, time::Duration};
+use std::{
+    fmt, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use rustide_heap_snapshot::{MAXIMUM_OBJECT_COUNT, MAXIMUM_REFERENCE_COUNT};
-use rustide_platform::{ProcessMeter, RuntimeProgram, end_process, free_memory, runtime_programs};
+use rustide_platform::{ProcessMeter, RuntimeProgram, end_process, free_memory, free_space, runtime_programs};
 use rustide_process_diagnostics::{
     HeapSnapshotCapture, HeapSnapshotEvents, ProcessDiagnostics, ProcessDiagnosticsError, ProcessDiagnosticsEvents, SessionClock, SurvivalEvent, SurvivalWatch,
     collect_garbage, entry_assembly_file,
@@ -30,6 +34,9 @@ type StartMeasuring = Box<dyn Fn(u32, &SessionClock) -> (ProcessDiagnostics, Pro
 /// Ends the process with a number unless the question whether it is another program now is answered with yes.
 type EndProgram = Box<dyn Fn(u32, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync>;
 
+/// Returns how many bytes are free on the drive of a folder.
+pub(crate) type FreeSpace = dyn Fn(&Path) -> io::Result<u64> + Send + Sync;
+
 /// What the Memory Profiler asks the operating system and the runtimes of other programs, and how much it may keep. All of these calls but
 /// [`Self::start_measuring`] and [`Self::start_survival_watch`] block.
 pub(crate) struct MemoryTools {
@@ -53,6 +60,8 @@ pub(crate) struct MemoryTools {
     pub(crate) process_memory: Box<dyn Fn(u32) -> ProcessMemory + Send + Sync>,
     /// Returns how many bytes of memory are free.
     pub(crate) free_memory: Box<dyn Fn() -> io::Result<u64> + Send + Sync>,
+    /// Returns how much is free on the drive on which snapshots are kept (MEMPROF-153).
+    pub(crate) free_space: Box<FreeSpace>,
     /// How many objects all kept snapshots have at most (MEMPROF-124).
     pub(crate) maximum_objects: u64,
     /// How many references all kept snapshots have at most.
@@ -102,6 +111,7 @@ impl Default for MemoryTools {
             entry_assembly: Box::new(entry_assembly_file),
             process_memory: Box::new(memory_of_process),
             free_memory: Box::new(free_memory),
+            free_space: Box::new(free_space),
             maximum_objects: u64::try_from(MAXIMUM_OBJECT_COUNT).unwrap_or(u64::MAX),
             maximum_references: u64::try_from(MAXIMUM_REFERENCE_COUNT).unwrap_or(u64::MAX),
         }

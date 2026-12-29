@@ -77,6 +77,8 @@ struct ComputerContent {
     replaced_after_listing: Option<u32>,
     /// How much memory is free each time that this is asked for. The last one stays; without any it is without end.
     free_memory: VecDeque<u64>,
+    /// How much is free on the drive each time that this is asked for. The last one stays; without any it is without end.
+    free_space: VecDeque<u64>,
     /// How many more questions about the memory are answered before one is held back, if one is.
     questions_until_hold: Option<usize>,
     /// Whether a question is held back now.
@@ -161,6 +163,11 @@ impl FakeMemoryProfiler {
         self.computer.content.lock().free_memory = answers.into_iter().collect();
     }
 
+    /// Lets as many bytes be free on the drive for kept snapshots as `answers` say, one each time that it is asked for. The last one stays.
+    pub fn set_free_space(&self, answers: impl IntoIterator<Item = u64>) {
+        self.computer.content.lock().free_space = answers.into_iter().collect();
+    }
+
     /// Lets all snapshots together have at most `objects` objects and `references` references, in a profiler that is started after this.
     pub fn set_maximum(&self, objects: u64, references: u64) {
         self.computer.content.lock().maximum = Some((objects, references));
@@ -211,7 +218,7 @@ impl FakeMemoryProfiler {
     pub fn start(&self) -> MemoryProfiler {
         let of = || Arc::clone(&self.computer);
         let (runtimes, programs, files, processes, memory) = (of(), of(), of(), of(), of());
-        let (measured, collecting, ending, listeners) = (of(), of(), of(), of());
+        let (measured, collecting, ending, listeners, drive) = (of(), of(), of(), of(), of());
         let standard = MemoryTools::default();
         let mut tools = MemoryTools {
             start_capture: Box::new(move |process_id, clock, path| {
@@ -234,6 +241,7 @@ impl FakeMemoryProfiler {
                 if processes.content.lock().ended.contains(&process_id) { ProcessMemory::Ended } else { ProcessMemory::Known(PROCESS_BYTES) }
             }),
             free_memory: Box::new(move || Ok(memory.next_free_memory())),
+            free_space: Box::new(move |_| Ok(drive.next_free_space())),
             survival_limit: standard.survival_limit,
             maximum_objects: standard.maximum_objects,
             maximum_references: standard.maximum_references,
@@ -316,6 +324,13 @@ impl FakeComputer {
                 (listener.0)(event);
             }
         }
+    }
+
+    /// Returns how much is free on the drive now.
+    fn next_free_space(&self) -> u64 {
+        let answers = &mut self.content.lock().free_space;
+        let next = if answers.len() > 1 { answers.pop_front() } else { answers.front().copied() };
+        next.unwrap_or(u64::MAX)
     }
 
     /// Returns the running programs.

@@ -87,7 +87,7 @@ impl SnapshotTaker {
     }
 
     /// Writes a snapshot that has ended as `end` to a file that stays, with `description`, when everything about it is known (MEMPROF-100). One that cannot be
-    /// written stays in memory, and closing its document asks.
+    /// written stays in memory, and closing its document asks. The session is told why (MEMPROF-153).
     fn store(
         &self,
         (objects, links): (&Arc<KeptObjects>, &Arc<KeptLinks>),
@@ -100,13 +100,13 @@ impl SnapshotTaker {
         }
         self.work.begin_stage(MemorySnapshotStage::WritingFile);
         let heap = KeptHeap { objects: Arc::clone(objects), links: Some(Arc::clone(links)), tree: Some(Arc::clone(tree)) };
-        match self.core.storage.keep(&heap, &description, self.work.analysis()) {
+        match self.core.storage.keep(&heap, &description, &*self.core.tools.free_space, self.work.analysis()) {
             Ok(Some((heap, file))) => Ok(SnapshotEnd::Stored { heap, file }),
             Ok(None) => Ok(end),
             Err(_) if self.work.analysis().is_canceled() => Err(HeapSnapshotError::Canceled.into()),
             Err(error) => {
                 tracing::warn!(%error, "a heap snapshot is not kept in a file");
-                Ok(end)
+                Ok(SnapshotEnd::Unkept { tree: Arc::clone(tree), error })
             }
         }
     }

@@ -146,6 +146,8 @@ pub(crate) fn snapshot_state(snapshot: &MemorySnapshot, before: Option<SnapshotS
             "total": progress.total,
         })),
         "problem": problem_text(snapshot),
+        "isInFile": snapshot.is_in_file(),
+        "notKeptBecause": snapshot.storage_error().map(|error| sentence(error)),
         "standstill": standstill_text(snapshot),
         "leftOut": left_out_text(snapshot),
         "sizes": sizes.map(|known| json!({

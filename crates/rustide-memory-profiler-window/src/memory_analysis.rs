@@ -10,10 +10,10 @@ use std::{
 use gpui::{App, Context, Task};
 use rustide_platform::ProcessTree;
 use rustide_process_diagnostics::SessionClock;
-use rustide_user_interface::{ActiveTheme, ListSelection, group_digits};
+use rustide_user_interface::{ActiveTheme, ListSelection, StatusMessage, group_digits};
 use rustide_workspace::{
-    KeptHeap, MemoryComparison, MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySessionNews, MemorySnapshot, MemorySnapshotId,
-    ObjectSums, ProfiledProgram, ProgramListingEvent, StoredSnapshot,
+    KeptHeap, MemoryComparison, MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySessionNews, MemorySnapshot,
+    MemorySnapshotError, MemorySnapshotId, ObjectSums, ProfiledProgram, ProgramListingEvent, StoredSnapshot,
 };
 
 use crate::{
@@ -301,11 +301,20 @@ impl MemoryAnalysis {
 
     /// Takes `news` of the session.
     fn take_news(&mut self, news: MemorySessionNews, context: &mut Context<'_, Self>) {
-        if let Some(session) = &mut self.session {
-            session.memory.take_news(news);
-            self.follow_session(context);
+        let Some(session) = &mut self.session else { return };
+        let unkept_before = unkept(&session.memory).count();
+        session.memory.take_news(news);
+        if let Some(error) = unkept(&session.memory).nth(unkept_before) {
+            let text = format!("The snapshot is only in memory and goes when its document is closed. {}", sentence(error));
+            StatusMessage::set(context, text);
         }
+        self.follow_session(context);
     }
+}
+
+/// Returns why snapshots of `memory` could not be kept in a file, for each of which that is so (MEMPROF-153).
+fn unkept(memory: &MemorySession) -> impl Iterator<Item = &MemorySnapshotError> {
+    memory.snapshots().iter().filter_map(MemorySnapshot::storage_error)
 }
 
 /// The snapshots of the session.

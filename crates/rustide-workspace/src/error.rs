@@ -203,6 +203,12 @@ pub enum SnapshotFileError {
         /// What the operating system reported.
         reason: String,
     },
+    /// Writing the file would leave too little room on its drive (MEMPROF-153).
+    #[error("less than {} GB would stay free on the drive for kept snapshots", minimum / (1024 * 1024 * 1024))]
+    DriveFull {
+        /// How many bytes have to stay free.
+        minimum: u64,
+    },
     /// The file does not begin as those with a snapshot do.
     #[error("this is no file with a memory snapshot")]
     NoSnapshot,

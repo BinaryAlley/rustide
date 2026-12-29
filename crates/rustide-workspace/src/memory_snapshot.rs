@@ -32,6 +32,8 @@ pub struct MemorySnapshot {
     pub(crate) taken_at: SystemTime,
     /// When it was asked for on the clock of its session, unless it was opened from a file.
     pub(crate) session_time: Option<Duration>,
+    /// Why it could not be kept in a file, if that has failed.
+    pub(crate) storage_error: Option<MemorySnapshotError>,
     /// Its file, if it has one.
     pub(crate) file: Option<Arc<SnapshotFile>>,
     /// Whether it was opened from a file, so that its types have other numbers than those of the session.
@@ -98,6 +100,11 @@ impl MemorySnapshot {
     /// Returns whether it is in a file, so that nothing is lost when its session is closed (MEMPROF-100).
     pub const fn is_in_file(&self) -> bool {
         self.file.is_some()
+    }
+
+    /// Returns why it could not be kept in a file, so that it is only in memory (MEMPROF-153). It is `None` when nobody has tried.
+    pub const fn storage_error(&self) -> Option<&MemorySnapshotError> {
+        self.storage_error.as_ref()
     }
 
     /// Returns whether it was opened from a file (MEMPROF-045, MEMPROF-102).

@@ -16,6 +16,7 @@ use crate::{
     MemorySnapshotState, OpenedSnapshot, ProfiledProgram, SnapshotCopy, UnfollowedError,
     background_drop::drop_in_background,
     characters_in_one_line,
+    kept_heap::KeptTree,
     memory_comparison::{ComparedSnapshots, compare_objects, compare_types, compare_types_by_name},
     memory_profiler::ProfilerCore,
     memory_session_news::{NewsKind, SnapshotEnd, SnapshotNews},
@@ -176,6 +177,7 @@ impl MemorySession {
             attempt_error: None,
             taken_at,
             session_time: Some(session_time),
+            storage_error: None,
             file: None,
             is_opened: false,
         });
@@ -207,6 +209,7 @@ impl MemorySession {
             attempt_error: None,
             taken_at,
             session_time: None,
+            storage_error: None,
             file: Some(file),
             is_opened: true,
         });
@@ -574,11 +577,10 @@ fn take_snapshot_news(snapshot: &mut MemorySnapshot, news: SnapshotNews) {
             snapshot.work = None;
             let missing_before = snapshot.missing_before.take();
             snapshot.state = match (end, missing_before) {
-                (SnapshotEnd::Complete(tree), _) => {
-                    if let Some(heap) = &mut snapshot.heap {
-                        heap.add_tree(tree);
-                    }
-                    MemorySnapshotState::Complete
+                (SnapshotEnd::Complete(tree), _) => complete(snapshot, tree),
+                (SnapshotEnd::Unkept { tree, error }, _) => {
+                    snapshot.storage_error = Some(error);
+                    complete(snapshot, tree)
                 }
                 (SnapshotEnd::Stored { heap, file }, _) => {
                     // The user can have changed the name since the work has begun.
@@ -598,6 +600,14 @@ fn take_snapshot_news(snapshot: &mut MemorySnapshot, news: SnapshotNews) {
             };
         }
     }
+}
+
+/// Gives `snapshot` the last that was missing, which is `tree`, and returns its state.
+fn complete(snapshot: &mut MemorySnapshot, tree: Arc<KeptTree>) -> MemorySnapshotState {
+    if let Some(heap) = &mut snapshot.heap {
+        heap.add_tree(tree);
+    }
+    MemorySnapshotState::Complete
 }
 
 /// Starts a thread with `name` that does `work`.

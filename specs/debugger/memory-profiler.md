@@ -596,6 +596,13 @@ Each stage is useful by itself.
   free. That is before the program is asked for anything. While events arrive Rustide checks again after each 64 MB that it has
   written, and stops when less than 1 GB is left. 1 GB is 1,024 MB of 1,024 KB, and exactly that much is enough. The tile says that too
   little space is free (decision).
+- **MEMPROF-153** (stage 2) — **The drive never fills up with kept snapshots** (decision, 2026-12-29). 5 GB (of 1,024 MB of
+  1,024 KB) stay free on the drive of the folder, whatever `memory-profiler.storage-limit` allows. Rustide looks before it
+  writes the file, whose length it knows then, and again before each piece, because others write there too. A snapshot
+  that would leave less is not kept: nothing stays of its file, no other snapshot is deleted for it, it stays in memory with
+  everything that can be done with it, and closing its document asks as MEMPROF-100 says. The status bar says that it is
+  only in memory and why, and so it does after any other failure to keep one. Save As goes where the user says, without
+  this limit.
 - **MEMPROF-102** (stage 2) — **Save As** writes one snapshot to one file with the ending `.rtsnapshot`, which Rustide opens like
   any file, also on another computer or system (documented P21 for giving it to others). It holds the names of types and
   fields, and values when they were taken, which the dialog says (decision).

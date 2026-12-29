@@ -13,8 +13,8 @@ use rustide_process_diagnostics::{
     fixtures::{FakeHeapRuntime, FakeHeapStep},
 };
 use rustide_workspace::{
-    MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySnapshotError, MemorySnapshotId, SnapshotFileError, SnapshotStorageLimits,
-    fixtures::FakeMemoryProfiler,
+    MemoryComparisonState, MemoryProfiler, MemorySession, MemorySessionError, MemorySnapshotError, MemorySnapshotId, MemorySnapshotState, SnapshotFileError,
+    SnapshotStorageLimits, fixtures::FakeMemoryProfiler,
 };
 use tempfile::TempDir;
 
@@ -86,6 +86,51 @@ fn take_snapshot_when_nothing_is_kept_should_write_no_file() {
     FakeMemoryProfiler::settle(&profiler, &mut session);
     assert!(session.snapshot(id).is_some_and(|snapshot| snapshot.heap().is_some() && !snapshot.is_in_file()));
     assert_eq!((before, profiler.stored_snapshots().len()), (1, 1));
+}
+
+/// Covers MEMPROF-153: a snapshot that would leave too little room is not kept, also when the room goes while its file is written, and nothing stays of it.
+#[test]
+fn take_snapshot_when_the_drive_would_be_too_full_should_keep_it_in_memory_and_say_why() {
+    let minimum = SnapshotStorageLimits::MINIMUM_FREE_SPACE;
+    for (case, answers) in [("no room for the file", vec![minimum]), ("the room goes meanwhile", vec![u64::MAX, u64::MAX, minimum])] {
+        // Arrange
+        let folder = TempDir::new().expect("there are temporary folders");
+        let (computer, profiler, mut session, _) = with_snapshot(folder.path());
+        let before = profiler.stored_snapshots();
+        computer.set_free_space(answers);
+
+        // Act
+        let id = session.take_snapshot().expect("a snapshot can be taken");
+
+        // Assert
+        FakeMemoryProfiler::settle(&profiler, &mut session);
+        let snapshot = session.snapshot(id).expect("it was taken");
+        assert_eq!((snapshot.state(), snapshot.is_in_file()), (&MemorySnapshotState::Complete, false), "{case}");
+        let expected = MemorySnapshotError::from(SnapshotFileError::DriveFull { minimum });
+        assert_eq!(snapshot.storage_error(), Some(&expected), "{case}");
+        assert_eq!(profiler.stored_snapshots(), before, "{case}: what was kept before stays, and nothing else is there");
+        let is_unfinished = |path: &PathBuf| path.extension().is_some_and(|ending| ending == "part");
+        assert!(!paths_in(folder.path()).iter().any(is_unfinished), "{case}: nothing stays of the file");
+    }
+}
+
+/// Covers MEMPROF-153: hardly more than what has to stay free and the file is enough.
+#[test]
+fn take_snapshot_when_enough_stays_free_should_keep_it() {
+    // Arrange
+    let folder = TempDir::new().expect("there are temporary folders");
+    let (computer, profiler, mut session, _) = with_snapshot(folder.path());
+    let length = profiler.stored_snapshots().first().expect("one is kept").bytes;
+    // The description of the second one can be a little longer.
+    computer.set_free_space([SnapshotStorageLimits::MINIMUM_FREE_SPACE + length + 1024]);
+
+    // Act
+    let id = session.take_snapshot().expect("a snapshot can be taken");
+
+    // Assert
+    FakeMemoryProfiler::settle(&profiler, &mut session);
+    let kept = session.snapshot(id).expect("it was taken");
+    assert_eq!((kept.is_in_file(), kept.storage_error()), (true, None));
 }
 
 /// Covers MEMPROF-038 and MEMPROF-100.

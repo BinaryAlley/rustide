@@ -4,7 +4,8 @@ use std::{fs, path::Path};
 
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_process_diagnostics::fixtures::FakeHeapStep;
-use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry};
+use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StatusMessage};
+use rustide_workspace::SnapshotStorageLimits;
 use tempfile::TempDir;
 
 use crate::profiler_shell::{ProfilerShell, profiling, two_programs};
@@ -130,6 +131,31 @@ fn close_document_when_its_snapshot_is_kept_should_not_ask() {
     // Assert
     assert!(matches!(closed, CommandOutcome::Completed), "{closed:?}");
     assert!(shell.titles().is_empty());
+}
+
+/// Covers MEMPROF-153 and MEMPROF-141: the status bar and the state say that a snapshot is only in memory because the drive is too full, and closing asks.
+#[test]
+fn take_snapshot_when_the_drive_is_too_full_should_say_that_it_is_not_kept() {
+    // Arrange
+    let folder = TempDir::new().expect("there are temporary folders");
+    let computer = two_programs();
+    computer.set_free_space([SnapshotStorageLimits::MINIMUM_FREE_SPACE]);
+    let shell = ProfilerShell::new(computer).expect("the shell starts");
+    keep_in(&shell, folder.path());
+    shell.open_with_programs(2);
+    shell.run("memory-profiler.attach", &[("process", "30")]);
+
+    // Act
+    shell.run("memory-profiler.take-snapshot", &[]);
+    shell.settle();
+
+    // Assert
+    let status = shell.context.read(|app| StatusMessage::text(app).to_string());
+    assert!(status.contains("only in memory") && status.contains("5 GB"), "{status}");
+    assert_eq!((shell.state("/snapshots/0/state"), shell.state("/snapshots/0/isInFile")), ("complete".into(), false.into()));
+    assert!(shell.state("/snapshots/0/notKeptBecause").as_str().is_some_and(|reason| reason.contains("5 GB")));
+    let closed = shell.run("window.close-document", &[]);
+    assert!(matches!(closed, CommandOutcome::Asked { .. }), "{closed:?}");
 }
 
 /// Covers MEMPROF-146: an agent without the permission neither saves nor opens anything.

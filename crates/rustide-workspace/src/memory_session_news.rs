@@ -60,6 +60,13 @@ pub(crate) enum SnapshotEnd {
         /// The file.
         file: Arc<SnapshotFile>,
     },
+    /// Everything is known, but the snapshot could not be kept in a file.
+    Unkept {
+        /// What holds the objects.
+        tree: Arc<KeptTree>,
+        /// Why not.
+        error: MemorySnapshotError,
+    },
     /// The retained sizes were not worked out, because so many bytes of memory are missing or were refused (MEMPROF-125).
     WithoutRetainedSizes(u64),
     /// It has failed or was canceled.
