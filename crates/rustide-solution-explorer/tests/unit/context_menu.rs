@@ -2,13 +2,13 @@
 
 use std::collections::HashSet;
 
-use rustide_commands::{CommandId, MenuItem};
+use rustide_commands::{CommandAvailability, CommandId, MenuItem};
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 
 use crate::{
     context_menu::context_menu,
     explorer_commands::{COLLAPSE_ALL_DESCENDANTS, CONFIGURE_STARTUP_PROJECTS, PROPERTIES, command_id, explorer_commands},
-    menu_facts::MenuFacts,
+    menu_facts::{MenuFacts, NodeOwner},
 };
 
 /// Every kind of node that has a menu.
@@ -292,6 +292,35 @@ fn context_menu_when_node_is_the_solution_or_a_solution_folder_should_list_what_
 
         // Assert
         assert_eq!(rows.as_deref(), Some(&expected[..]), "case: {kind:?}");
+    }
+}
+
+/// Covers FILEOP-082 and NOTDONE-001: Rename of what the solution file names is a command that is not implemented, so its row is red; for the files and folders
+/// of a project it works.
+#[test]
+fn context_menu_when_the_solution_file_names_the_node_should_have_the_rename_that_is_not_implemented() {
+    // Arrange
+    let of_solution = |kind| MenuFacts { owner: NodeOwner::Solution, ..MenuFacts::new(kind, true) };
+    let cases = [
+        (of_solution(NodeKind::Solution), "rename-in-solution"),
+        (of_solution(NodeKind::SolutionFolder), "rename-in-solution"),
+        (of_solution(NodeKind::File(FileKind::Yaml)), "rename-in-solution"),
+        (MenuFacts::new(NodeKind::Project(ProjectKind::CSharp), true), "rename-in-solution"),
+        (MenuFacts::new(NodeKind::Folder, true), "rename"),
+        (MenuFacts::new(NodeKind::File(FileKind::CSharp), true), "rename"),
+    ];
+    let commands = explorer_commands();
+
+    for (facts, expected) in cases {
+        // Act
+        let names = row_names(&context_menu(facts));
+
+        // Assert
+        let renaming: Vec<_> = names.iter().filter(|name| name.starts_with("rename")).collect();
+        assert_eq!(renaming, [expected], "case: {facts:?}");
+        let command = commands.iter().find(|command| command.id == command_id(expected)).expect("the command is there");
+        assert_eq!((command.label, command.shortcut), ("Rename", Some("F2")), "case: {facts:?}");
+        assert_eq!(command.availability == CommandAvailability::Available, expected == "rename", "case: {facts:?}");
     }
 }
 

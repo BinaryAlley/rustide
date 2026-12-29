@@ -4,12 +4,12 @@
 //! What can be told from the names and the tree is checked at once. Everything that asks the disk runs in the background (AGENTS.md rule 24). The operation
 //! keeps whoever started it, so that an agent's operation counts as the agent's to its end (MCPOPTIONS-055).
 
-use std::{path::PathBuf, sync::Arc};
+use std::{iter, path::PathBuf, sync::Arc};
 
 use gpui::{App, AppContext as _, Context};
 use rustide_commands::CommandArguments;
 use rustide_user_interface::{CommandDispatcher, FileAccess, FileChangesError, FileRenameError, StatusMessage, rename_items};
-use rustide_workspace::{NodeId, NodeKind, ProjectState, RenamePlan, SolutionTree, item_name_of};
+use rustide_workspace::{NodeId, NodeKind, ProjectState, RenamePlan, SolutionNode, SolutionTree, item_name_of};
 
 use crate::{
     SolutionExplorer,
@@ -97,6 +97,11 @@ impl SolutionExplorer {
     /// Returns whether the selected node can be renamed now (FILEOP-004, FILEOP-007).
     pub(crate) fn can_rename_here(&self, app: &App) -> bool {
         self.check_can_operate(app).is_ok() && self.item_to_rename(None, app).is_ok()
+    }
+
+    /// Returns whether the selected node is something that the solution file names, of which Rustide cannot change the name yet (FILEOP-082).
+    pub(crate) fn is_part_of_solution_selected(&self) -> bool {
+        self.node_to_rename(None).is_ok_and(|(tree, node_id)| is_part_of_solution(tree, node_id))
     }
 
     /// Returns the name that `item` gets when `typed` is typed for it. It looks only at the names and the tree, so it can be asked with every key; whether the
@@ -234,6 +239,18 @@ impl SolutionExplorer {
             }
         }
         context.notify();
+    }
+}
+
+/// Returns whether the node `node_id` of `tree` is the solution, a solution folder, a file in one, or a project.
+fn is_part_of_solution(tree: &SolutionTree, node_id: NodeId) -> bool {
+    let above = |node: &SolutionNode| node.parent().and_then(|parent| tree.node(parent));
+    match tree.node(node_id) {
+        Some(node) if matches!(node.kind(), NodeKind::File(_)) => {
+            iter::successors(Some(node), |below| above(below)).all(|ancestor| !matches!(ancestor.kind(), NodeKind::Project(_) | NodeKind::FailedProject))
+        }
+        Some(node) => matches!(node.kind(), NodeKind::Solution | NodeKind::SolutionFolder | NodeKind::Project(_) | NodeKind::FailedProject),
+        None => false,
     }
 }
 

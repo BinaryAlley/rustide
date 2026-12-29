@@ -336,7 +336,9 @@ operations must look and work the same.
   these names; the message is the one above the requirements. Whether that is so is read from the files on the disk when
   the rename begins. The solution, solution folders, the files in these and projects say "Rustide cannot rename <name>
   yet." until their stages. A linked file says "<name> is a link, which has no name of its own.", and so does a file or
-  folder that is a link on the disk. Anything else in the tree says "<name> cannot be renamed.".
+  folder that is a link on the disk. Anything else in the tree says "<name> cannot be renamed.". In the menus of the
+  solution, solution folders, the files in these and projects, Rename is a command of its own that is not implemented, so
+  the row is red and not dimmed (NOTDONE-001; decision, 2026-12-29).
 - **FILEOP-083** (stage 3) — **What must be still while a name changes** (decision, 2026-12-29). A document that is being
   saved is waited for, and one that somebody wants to save meanwhile is saved under the new name afterwards. When a
   document of a file concerned opens, closes or gets another name between the check and the change, nothing is renamed, or
@@ -598,6 +600,7 @@ operations must look and work the same.
   | `solution-explorer.add-new-folder` | `node`, `name` | as above | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 1 |
   | `solution-explorer.delete` | `node`, `nodes` | FILEOP-007 | Delete Files | 2 |
   | `solution-explorer.rename` | `node`, `name`; with `name` no field opens | FILEOP-007 | Rename and Move Files | 3 |
+  | `solution-explorer.rename-in-solution` | | the solution, a solution folder, a file in one or a project is selected | Rename and Move Files | 8 and 9 |
   | `solution-explorer.set-rename-text`, `solution-explorer.confirm-rename`, `solution-explorer.cancel-rename` | `text` for the first | a name is being edited | the second Rename and Move Files, the others harmless | 3 |
   | `solution-explorer.cut`, `solution-explorer.copy` | `node`, `nodes` | FILEOP-007 | harmless: nothing changes on disk | 5 |
   | `solution-explorer.paste` | `node` | FILEOP-122 | Rename and Move Files, whatever is on the clipboard | 5 |

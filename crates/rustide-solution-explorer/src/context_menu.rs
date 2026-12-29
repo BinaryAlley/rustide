@@ -178,7 +178,7 @@ fn solution_menu(facts: MenuFacts) -> Vec<Row> {
             Line,
         ],
         paste_rows(facts),
-        &[Run("rename"), Line, Run("copy-full-path"), Run("open-folder-in-file-explorer"), Run("open-in-terminal"), Run("save-as-solution-filter")],
+        &[Run("rename-in-solution"), Line, Run("copy-full-path"), Run("open-folder-in-file-explorer"), Run("open-in-terminal"), Run("save-as-solution-filter")],
         rows_if(facts.contents == NodeContents::FailedProject, &[Run("load-all-projects")]),
         &[Run("hide-unloaded-projects"), Line, Run("properties")],
     ]
@@ -196,7 +196,7 @@ fn solution_folder_menu(facts: MenuFacts) -> Vec<Row> {
         COLLAPSE_GROUP,
         &[Line, Run("cut")],
         paste_rows(facts),
-        &[Dimmed("remove"), Run("rename"), Line, Dimmed("reload-project")],
+        &[Dimmed("remove"), Run("rename-in-solution"), Line, Dimmed("reload-project")],
         unload,
         &[Run("hide-folder"), Dimmed("unhide-folders"), Line, Run("properties")],
     ]
@@ -235,7 +235,7 @@ fn project_menu(kind: ProjectKind, facts: MenuFacts) -> Vec<Row> {
         paste_rows(facts),
         &[
             Dimmed("remove"),
-            Run("rename"),
+            Run("rename-in-solution"),
             Line,
             Run("unload-project"),
             Run("load-direct-dependencies"),
@@ -313,6 +313,12 @@ fn file_menu(kind: FileKind, facts: MenuFacts) -> Vec<Row> {
     let can_have_children = kind == FileKind::CSharp || facts.contents == NodeContents::NestedFiles;
     let collapse: &[Row] = if can_have_children { COLLAPSE_GROUP } else { SCOPE_GROUP };
     let removal: &[Row] = if is_own { &[Run("delete")] } else { &[Run("remove")] };
+    // A file of a solution folder is named by the solution file (FILEOP-082).
+    let renaming: &[Row] = match facts.owner {
+        NodeOwner::Project | NodeOwner::OlderProject => &[Run("rename")],
+        NodeOwner::Solution => &[Run("rename-in-solution")],
+        NodeOwner::Link => &[],
+    };
     [
         &[Run("open"), Run("open-with"), Line, Submenu("Code Cleanup", &[]), Line],
         rows_if(facts.has_tests, TESTS),
@@ -322,7 +328,7 @@ fn file_menu(kind: FileKind, facts: MenuFacts) -> Vec<Row> {
         rows_if(is_own, &[Run("exclude-from-project")]),
         &[Line, Run("cut"), Run("copy")],
         removal,
-        rows_if(facts.owner != NodeOwner::Link, &[Run("rename")]),
+        renaming,
         &[Line, Run("copy-full-path"), Run("open-containing-folder"), Line, Run("properties")],
     ]
     .concat()

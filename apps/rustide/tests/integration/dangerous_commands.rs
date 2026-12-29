@@ -1132,6 +1132,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("solution-explorer.reload-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.reload-project-with-dependencies", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.rename", &[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
+    ("solution-explorer.rename-in-solution", &[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
     ("solution-explorer.resolve-errors", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.run-tests", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.start-new-instance", &[PermissionNeed::Always(&RUN_PROGRAMS)]),

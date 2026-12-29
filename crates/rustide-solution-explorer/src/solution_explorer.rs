@@ -35,11 +35,11 @@ use crate::{
         CANCEL_REFERENCES, CANCEL_RENAME, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, CLOSE_TOOLBAR_OVERFLOW, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE,
         COMPARE_FILES, COMPARE_WITH, CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, CONFIRM_RENAME, COPY_FULL_PATH,
         CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME,
-        KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE, RENAME, SEARCH, SEARCH_FOR,
-        SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM,
-        SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SET_RENAME_TEXT, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT,
-        TOGGLE_REFERENCE, TOOLBAR_OVERFLOW, build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands, properties_placeholder,
-        restore_packages_placeholder,
+        KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE, RENAME, RENAME_IN_SOLUTION,
+        SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_REFERENCE,
+        SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SET_RENAME_TEXT, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS,
+        SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, TOOLBAR_OVERFLOW, build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands,
+        properties_placeholder, restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::{ExplorerTree, RowDetails},
@@ -368,7 +368,7 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 20] = [
+        let enablements: [(CommandId, ExplorerEnablement); 21] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
             // The same holds for the feature with the NuGet windows.
@@ -386,7 +386,9 @@ impl SolutionExplorer {
             (ADD_PROJECT_REFERENCE, Self::can_add_references_here),
             (CONFIRM_REFERENCES, |this, enabled_app| this.check_can_confirm_references(enabled_app).is_ok()),
             (REMOVE, Self::can_remove),
+            // Both have the shortcut F2, and each is for what the other one does not rename.
             (RENAME, Self::can_rename_here),
+            (RENAME_IN_SOLUTION, |this, _enabled_app| this.is_part_of_solution_selected()),
             (SET_RENAME_TEXT, |this, _enabled_app| this.is_editing_name()),
             (CONFIRM_RENAME, |this, _enabled_app| this.is_editing_name()),
             (CANCEL_RENAME, |this, _enabled_app| this.is_editing_name()),
