@@ -324,12 +324,17 @@ internal sealed class PackageServer : IDisposable
         return known;
     }
 
-    private static JsonObject With(MadePackage package, JsonObject entry)
+    private JsonObject With(MadePackage package, JsonObject entry)
     {
         entry["id"] = package.Name;
         entry["version"] = package.Version;
         entry["authors"] = package.Authors;
         entry["description"] = package.Description;
+        if (FileOf(package, "icon") is not null)
+        {
+            // A server gives a picture that lies in the package an address of its own.
+            entry["iconUrl"] = PlaceOf($"flat/{package.LowerName}/{package.LowerVersion}/icon");
+        }
         foreach ((string name, JsonNode? value) in JsonNode.Parse(package.Served)!.AsObject())
         {
             entry[name] = value?.DeepClone();
