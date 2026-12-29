@@ -62,6 +62,8 @@ pub(crate) const FILTER_SOLUTION_TYPES: CommandId = CommandId::new("memory-profi
 pub(crate) const OPEN_GROUPING_MENU: CommandId = CommandId::new("memory-profiler.open-grouping-menu");
 /// Opens the menu with the kinds of types.
 pub(crate) const OPEN_KINDS_MENU: CommandId = CommandId::new("memory-profiler.open-kinds-menu");
+/// Opens the menu at Take Snapshot (MEMPROF-106).
+pub(crate) const OPEN_TAKING_MENU: CommandId = CommandId::new("memory-profiler.open-taking-menu");
 /// Closes the open menu.
 pub(crate) const CLOSE_MENU: CommandId = CommandId::new("memory-profiler.close-menu");
 /// Opens what only the queue of finalizers holds (MEMPROF-067).
@@ -259,6 +261,9 @@ fn register_menus(app: &mut App, service: &Entity<MemoryProfilerService>) -> Res
     let kinds = acting(service, |this, _, context| this.open_menu(Some(TableMenu::Kinds), context));
     register_reading(app, Command::new(OPEN_KINDS_MENU, "Choose Kinds of Types").with_icon("column-filter"), kinds)?;
     enable(app, OPEN_KINDS_MENU, service, |this| this.check_can_open_menu(TableMenu::Kinds));
+    let taking = acting(service, |this, _, context| this.open_menu(Some(TableMenu::Taking), context));
+    register_reading(app, Command::new(OPEN_TAKING_MENU, "Choose What Memory Snapshot Has"), taking)?;
+    enable(app, OPEN_TAKING_MENU, service, |this| this.check_can_open_menu(TableMenu::Taking));
     let close = acting(service, |this, _, context| this.open_menu(None, context));
     register_reading(app, Command::new(CLOSE_MENU, "Close Menu of Memory Profiler"), close)
 }

@@ -1201,6 +1201,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("memory-profiler.open-retained", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.open-snapshot", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.open-similar", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
+    ("memory-profiler.open-taking-menu", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.open-type", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.open-waiting-for-finalizer", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.point-in-graph", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),

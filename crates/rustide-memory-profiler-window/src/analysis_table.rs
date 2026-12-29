@@ -147,12 +147,15 @@ impl MemoryAnalysis {
         Ok(())
     }
 
-    /// Checks that the table in view has `menu`.
+    /// Checks that the table in view has `menu`, or that there is a session whose bar has it.
     ///
     /// # Errors
     ///
-    /// Returns that it does not.
+    /// Returns that there is not.
     pub(crate) fn check_can_open_menu(&self, menu: TableMenu) -> Result<(), String> {
+        if menu == TableMenu::Taking {
+            return self.session().map(|_| ()).ok_or_else(|| "There is no session.".to_owned());
+        }
         let is_there = self.table().is_some_and(|table| menu.is_of(table.kind()));
         if is_there { Ok(()) } else { Err("No table with types is in view.".to_owned()) }
     }

@@ -1,6 +1,9 @@
 //! The [`ProfilerDocument`] type.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
@@ -19,6 +22,7 @@ use crate::{
     condition_commands::{SNAPSHOT_ON_CONDITION, STOP_CONDITION},
     dominator_view::DominatorView,
     graph_commands::{COLLECT_GARBAGE, END_PROGRAM},
+    hanging_menu::{HangingMenu, MenuButtons},
     holding_view::{DrawnObject, HoldingView},
     memory_analysis::{MemoryAnalysis, NO_SESSION, TITLE},
     overview_view::OverviewView,
@@ -31,11 +35,13 @@ use crate::{
     snapshot_commands::{SHOW_COMPARISON, SHOW_OBJECTS, SHOW_TYPES, SHOW_WHAT_HOLDS_IT, TAKE_SNAPSHOT, TAKE_SNAPSHOT_ICON},
     snapshot_files::{ADD_FILE, OPEN_FILE, OPEN_KEPT, kept_name},
     table_kind::TableKind,
+    table_menu::{TableMenu, taking_rows},
     table_view::TableView,
     trail_block::Subject,
     trail_view::render_trail,
     view_commands::{
-        SHOW_DOMINATORS, SHOW_GENERATIONS, SHOW_MERGED_PATHS, SHOW_OVERVIEW, SHOW_PATHS, SHOW_REFERRED_TO_BY, SHOW_REFERS_TO, SHOW_SIMILAR_RETENTION,
+        OPEN_TAKING_MENU, SHOW_DOMINATORS, SHOW_GENERATIONS, SHOW_MERGED_PATHS, SHOW_OVERVIEW, SHOW_PATHS, SHOW_REFERRED_TO_BY, SHOW_REFERS_TO,
+        SHOW_SIMILAR_RETENTION,
     },
 };
 
@@ -69,6 +75,8 @@ pub(crate) struct ProfilerDocument {
     page: Entity<SessionPage>,
     /// The border between the trail and the view. The share that it has is the one of the analysis.
     split: ViewSplit,
+    /// The menu that hangs from Take Snapshot in the bar (MEMPROF-106).
+    taking_menu: HangingMenu,
     /// The subscription that draws the document again when the analysis changes.
     _observation: Subscription,
 }
@@ -90,7 +98,8 @@ impl ProfilerDocument {
         let page = context.new(|page_context| SessionPage::new(analysis, page_context));
         let shown = analysis.read(context);
         let (path, title, split) = (shown.path().to_path_buf(), shown.title().into(), ViewSplit::new(TRAIL_SPLIT, shown.snapshots_share()));
-        Self { path, title, analysis: analysis.clone(), table, overview, holding, dominators, similar, page, split, _observation: observation }
+        let taking_menu = HangingMenu::default();
+        Self { path, title, analysis: analysis.clone(), table, overview, holding, dominators, similar, page, split, taking_menu, _observation: observation }
     }
 
     /// Gives the keyboard to the view that is shown now when it was in one that has gone (MEMPROF-069).
@@ -216,8 +225,9 @@ impl ProfilerDocument {
     }
 }
 
-/// Returns the bar of `session`: the program at the left and the buttons at the right (MEMPROF-020).
-fn render_session_bar(session: &ProfiledSession, theme: &Theme, app: &App) -> AnyElement {
+/// Returns the bar of `session`: the program at the left and the buttons at the right (MEMPROF-020). `taking` has the button that takes a snapshot, and whether
+/// its menu is open.
+fn render_session_bar(session: &ProfiledSession, taking: (&MenuButtons, bool), theme: &Theme, app: &App) -> AnyElement {
     let program = session.memory.program();
     let ending = match session.connection() {
         _ if session.origin == SessionOrigin::File => " (from a file)",
@@ -234,7 +244,7 @@ fn render_session_bar(session: &ProfiledSession, theme: &Theme, app: &App) -> An
         .border_b_1()
         .border_color(to_color(theme.colors.pane_border))
         .child(div().debug_selector(|| "memory-profiler-program".to_owned()).flex_1().min_w_0().px(gap).truncate().child(name))
-        .child(tool_window_toolbar(session_items(session, app), app))
+        .child(tool_window_toolbar(session_items(session, taking, app), app))
         .into_any_element()
 }
 
@@ -245,11 +255,13 @@ const TAKE_SNAPSHOT_TOOLTIP: &str =
 /// What the button that lets the program collect its garbage says about it (MEMPROF-024).
 const COLLECT_GARBAGE_TOOLTIP: &str = "Let the program collect the garbage of all generations. It stands still until that is done.";
 
-/// Returns the buttons of the bar of `session`.
-fn session_items(session: &ProfiledSession, app: &App) -> Vec<ToolbarItem> {
+/// Returns the buttons of the bar of `session`. The one that takes a snapshot records in `buttons` where it is drawn, and its menu can be open.
+fn session_items(session: &ProfiledSession, (buttons, is_menu_open): (&MenuButtons, bool), app: &App) -> Vec<ToolbarItem> {
     // Why it is dimmed takes the place of what it does (MEMPROF-037).
     let tooltip = session.take_refusal().unwrap_or_else(|| TAKE_SNAPSHOT_TOOLTIP.to_owned());
     let take = ToolbarButton::new(TAKE_SNAPSHOT, TAKE_SNAPSHOT_ICON, tooltip).with_text("Take Snapshot");
+    let take = take.with_drop_down_menu(OPEN_TAKING_MENU, taking_rows()).drop_down_open(is_menu_open);
+    let take = take.recording_bounds(Rc::clone(buttons.button(TableMenu::Taking)));
     let collect = session.memory.check_can_collect().map_or_else(|error| sentence(&error), |()| COLLECT_GARBAGE_TOOLTIP.to_owned());
     let collect = ToolbarButton::without_icon(COLLECT_GARBAGE, "Collect Garbage", collect);
     // While a condition is active the button ends it (MEMPROF-026).
@@ -349,9 +361,12 @@ impl DocumentView for ProfilerDocument {
 impl Render for ProfilerDocument {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         self.keep_focus(window, context);
+        let is_taking = self.analysis.read(context).menu == Some(TableMenu::Taking);
+        let wanted = is_taking.then(|| (TableMenu::Taking, taking_rows()));
+        self.taking_menu.follow(wanted, (|this: &mut Self| &mut this.taking_menu, &self.analysis), window, context);
         let theme = ActiveTheme::of(context);
         let analysis = self.analysis.read(context);
-        let bar = analysis.session().map(|session| render_session_bar(session, &theme, context));
+        let bar = analysis.session().map(|session| render_session_bar(session, (&self.taking_menu.buttons, is_taking), &theme, context));
         let programs = analysis.programs().map(|programs| self.render_programs(programs, &theme, context));
         let session = analysis.session().map(|shown| self.render_session(shown, &theme, context));
         let file_text = analysis.file_text.clone().map(|text| {
@@ -371,5 +386,6 @@ impl Render for ProfilerDocument {
             .children(programs)
             .children(file_text)
             .children(session)
+            .children(self.taking_menu.popup())
     }
 }

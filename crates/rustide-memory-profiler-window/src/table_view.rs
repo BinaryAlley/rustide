@@ -4,19 +4,19 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, SharedString, Styled as _, Subscription, Window, div, point,
+    Render, SharedString, Styled as _, Subscription, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
 use rustide_heap_snapshot::ObjectChange;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, ColumnSorting, MenuPopup, MenuPopupEvent, RowExpansion, SettingsRegistry,
-    SortDirection, TextField, TextFieldEvent, ToolbarButton, ToolbarButtonBounds, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style,
-    tool_window_toolbar,
+    SortDirection, TextField, TextFieldEvent, ToolbarButton, ToolbarItem, ToolbarSearchBox, command_tooltip, dialog_text_field_style, tool_window_toolbar,
 };
 use serde_json::{Map, Value};
 
 use crate::{
     comparison_side::{CHANGES, ComparisonSide, change_label, change_name},
+    hanging_menu::{HangingMenu, MenuButtons},
     memory_analysis::MemoryAnalysis,
     profiler_commands::{ATTACH, FILTER, REFRESH_PROGRAMS, SELECT_ROW, SORT, run_later},
     shown_table::ShownTable,
@@ -28,8 +28,8 @@ use crate::{
     table_rows::{RowKey, TableRows},
     trail::BlockId,
     view_commands::{
-        CLOSE_MENU, NEXT_PATH, ONLY_THIS_PATH, OPEN_DOMINATORS, OPEN_GENERATION, OPEN_GROUPING_MENU, OPEN_KINDS_MENU, OPEN_RETAINED, OPEN_SIMILAR,
-        PREVIOUS_PATH, SET_MIDDLE, SHOW_MERGED_PATHS, SHOW_PATHS, TOGGLE_ROW,
+        NEXT_PATH, ONLY_THIS_PATH, OPEN_DOMINATORS, OPEN_GENERATION, OPEN_GROUPING_MENU, OPEN_KINDS_MENU, OPEN_RETAINED, OPEN_SIMILAR, PREVIOUS_PATH,
+        SET_MIDDLE, SHOW_MERGED_PATHS, SHOW_PATHS, TOGGLE_ROW,
     },
 };
 
@@ -49,35 +49,12 @@ pub(crate) struct TableView {
     row_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// Where the menu was asked for, and whether it is that of a row and not that of the headings. It is opened at the next render, where a window is at hand.
     pending_row_menu: Option<(Point<Pixels>, bool)>,
-    /// The menu of a button above the table as it is drawn, with the subscription to its events. It follows the analysis when the table is drawn.
-    table_menu: Option<(TableMenu, Entity<MenuPopup>, Subscription)>,
-    /// Whether one more frame was asked for because the button of the open menu had not been drawn yet.
-    has_asked_for_frame: bool,
-    /// Where the buttons that the menus hang from were drawn.
-    buttons: MenuButtons,
+    /// The menu of a button above the table. It follows the analysis when the table is drawn.
+    table_menu: HangingMenu,
     /// The focus handle of the table.
     focus_handle: FocusHandle,
     /// The subscriptions to the analysis, the settings, the list and the filter box.
     _subscriptions: [Subscription; 5],
-}
-
-/// Where the buttons above a table were drawn from which menus hang.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct MenuButtons {
-    /// The one with the groupings.
-    grouping: ToolbarButtonBounds,
-    /// The one with the kinds of types.
-    kinds: ToolbarButtonBounds,
-}
-
-impl MenuButtons {
-    /// Returns the button of `menu`.
-    const fn button(&self, menu: TableMenu) -> &ToolbarButtonBounds {
-        match menu {
-            TableMenu::Grouping => &self.grouping,
-            TableMenu::Kinds => &self.kinds,
-        }
-    }
 }
 
 impl TableView {
@@ -131,9 +108,7 @@ impl TableView {
             filter_field,
             row_menu: None,
             pending_row_menu: None,
-            table_menu: None,
-            has_asked_for_frame: false,
-            buttons: MenuButtons::default(),
+            table_menu: HangingMenu::default(),
             focus_handle,
             _subscriptions: subscriptions,
         }
@@ -324,34 +299,9 @@ impl TableView {
     /// Opens or closes the menu above the table as the analysis has it.
     fn follow_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let analysis = self.analysis.read(context);
-        let wanted = analysis.menu.filter(|menu| analysis.table().is_some_and(|table| menu.is_of(table.kind())));
-        if self.table_menu.as_ref().map(|(menu, ..)| *menu) == wanted {
-            return;
-        }
-        self.table_menu = None;
-        let Some((menu, table)) = wanted.zip(analysis.table()) else {
-            self.has_asked_for_frame = false;
-            return;
-        };
-        let items = menu.rows(table);
-        let Some(bounds) = self.buttons.button(menu).get() else {
-            // The button has a place only after it was drawn, which it is in this frame.
-            if !self.has_asked_for_frame {
-                self.has_asked_for_frame = true;
-                context.on_next_frame(window, |_, _, frame_context| frame_context.notify());
-            }
-            return;
-        };
-        let position = point(bounds.left(), bounds.bottom());
-        let popup = context.new(|popup_context| MenuPopup::new(items, position, window, popup_context));
-        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
-            MenuPopupEvent::Dismissed => {
-                if this.table_menu.take().is_some() && this.analysis.read(popup_context).menu.is_some() {
-                    run_later(CLOSE_MENU, CommandArguments::default(), popup_context);
-                }
-            }
-        });
-        self.table_menu = Some((menu, popup, subscription));
+        let wanted = analysis.menu.zip(analysis.table()).filter(|(menu, table)| menu.is_of(table.kind()));
+        let wanted = wanted.map(|(menu, table)| (menu, menu.rows(table)));
+        self.table_menu.follow(wanted, (|this: &mut Self| &mut this.table_menu, &self.analysis), window, context);
     }
 
     /// Passes a key pressed in the table, but not in its filter box, on to the list.
@@ -481,7 +431,7 @@ impl Render for TableView {
         let field = self.filter_field.clone();
         let analysis = self.analysis.read(context);
         let place = |search_box: ToolbarSearchBox| search_box.with_field(field);
-        let items = analysis.table().map_or_default(|table| table_items(table, analysis.menu, &self.buttons, place, context));
+        let items = analysis.table().map_or_default(|table| table_items(table, analysis.menu, &self.table_menu.buttons, place, context));
         div()
             .id("memory-profiler-table")
             .track_focus(&self.focus_handle)
@@ -493,6 +443,6 @@ impl Render for TableView {
             .child(tool_window_toolbar(items, context))
             .child(div().flex_1().min_h_0().child(self.list.clone()))
             .children(self.row_menu.as_ref().map(|(popup, _)| popup.clone()))
-            .children(self.table_menu.as_ref().map(|(_, popup, _)| popup.clone()))
+            .children(self.table_menu.popup())
     }
 }

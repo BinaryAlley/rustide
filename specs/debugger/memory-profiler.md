@@ -626,7 +626,9 @@ Each stage is useful by itself.
   snapshot from a dump can be opened only then (decision, 2026-12-29).
 - **MEMPROF-106** (stage 4) — **Take Snapshot with Contents**, below an arrow at Take Snapshot, makes a dump of the program with
   its heap, turns it into a snapshot and deletes the dump (decision). Its description says that the texts and values of the
-  program are in the file. The runtime itself writes the dump, asked over the connection of MEMPROF-110, into the folder of
+  program are in the file. The arrow opens a menu with both kinds of snapshots, by `memory-profiler.open-taking-menu`; the
+  row for the one with contents names the texts and values, and its tooltip is that description (decision, 2026-12-29).
+  The runtime itself writes the dump, asked over the connection of MEMPROF-110, into the folder of
   MEMPROF-100. Before that at least twice the private bytes of the program and 1 GB more have to be free on the drive. Nobody
   can tell the runtime to stop: after a cancellation Rustide waits up to 30 seconds for it, and what is left then goes at the next
   start. A runtime whose file does not grow for 300 seconds, and a reader that says nothing for 60 seconds, have failed. The

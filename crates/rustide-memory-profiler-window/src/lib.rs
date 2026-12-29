@@ -20,6 +20,7 @@ mod graph_area;
 mod graph_commands;
 mod graph_painter;
 mod graph_press;
+mod hanging_menu;
 mod holding_box;
 mod holding_picture;
 mod holding_spot;

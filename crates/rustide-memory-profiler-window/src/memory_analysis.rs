@@ -86,7 +86,7 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) opening: Option<BackgroundWork>,
     /// Why objects were not opened, until something else is.
     pub(crate) notice: Option<String>,
-    /// The open menu above the table.
+    /// The open menu above the table or in the bar of the session.
     pub(crate) menu: Option<TableMenu>,
     /// The selection while no table is in view.
     pub(crate) no_selection: ListSelection<TableRows>,
@@ -377,6 +377,7 @@ impl MemoryAnalysis {
         apply_storage(&self.profiler, context);
         apply_following(&self.profiler, context);
         self.session_to_change()?.take_snapshot().map_err(|error| sentence(&error))?;
+        self.menu = None;
         self.note_snapshot_for_condition();
         context.notify();
         Ok(())
@@ -390,6 +391,7 @@ impl MemoryAnalysis {
     pub(crate) fn take_snapshot_with_contents(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         apply_storage(&self.profiler, context);
         self.session_to_change()?.take_snapshot_with_contents().map_err(|error| sentence(&error))?;
+        self.menu = None;
         context.notify();
         Ok(())
     }

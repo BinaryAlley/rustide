@@ -11,6 +11,7 @@ use tempfile::TempDir;
 use crate::{
     profiler_limits_shell::{PROFILER, REFUSED, failure},
     profiler_shell::ProfilerShell,
+    profiler_window::{draw, open_window},
 };
 
 /// The state with the texts and values of the open object.
@@ -64,6 +65,40 @@ fn take_snapshot_with_contents_when_a_program_is_attached_should_let_a_person_re
     assert_eq!((names, &order["kind"], &order["count"]), (vec![json!("Next"), json!("Count")], &json!("fields"), &json!(2)));
     assert_eq!((&order["values"][0]["value"]["text"], &order["values"][1]["value"]), (&json!(FakeDump::SECRET), &json!(FakeDump::COUNT)));
     assert_eq!((&text["kind"], &text["values"][0]["text"]), (&json!("text"), &json!(FakeDump::SECRET)));
+}
+
+/// Covers MEMPROF-106: the arrow at Take Snapshot opens a menu with both kinds of snapshots, and taking one closes it.
+#[test]
+fn open_taking_menu_when_a_program_is_attached_should_stay_open_until_a_snapshot_is_taken() {
+    // Arrange
+    let shell = shell_with_dump();
+    let mut window = open_window(&shell);
+
+    // Act
+    let opened = shell.run("memory-profiler.open-taking-menu", &[]);
+    draw(&mut window);
+    draw(&mut window);
+    let menu = shell.state("/menu");
+    shell.run(TAKE, &[]);
+    shell.settle();
+    draw(&mut window);
+
+    // Assert
+    assert_eq!((opened, menu, shell.state("/menu")), (CommandOutcome::Completed, json!("taking"), json!(null)));
+}
+
+/// Covers MEMPROF-106: without a session there is no such menu.
+#[test]
+fn open_taking_menu_when_there_is_no_session_should_say_why() {
+    // Arrange
+    let shell = ProfilerShell::new(FakeMemoryProfiler::new()).expect("the shell starts");
+    shell.open_with_programs(0);
+
+    // Act
+    let refused = shell.run("memory-profiler.open-taking-menu", &[]);
+
+    // Assert
+    assert!(!matches!(refused, CommandOutcome::Completed), "{refused:?}");
 }
 
 /// Covers MEMPROF-140: with `debugged` the command is about the program that is debugged, and there is none.
