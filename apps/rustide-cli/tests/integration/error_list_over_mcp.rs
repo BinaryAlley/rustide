@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, tool_call, tool_result};
 
+/// A description of two lines.
+const ODD: &str = "odd\nand more of it";
+
 /// Returns the entry `description` of `severity`, at the line 2 of the file at `path`.
 fn entry(severity: Severity, description: &str, path: PathBuf) -> ErrorListEntry {
     ErrorListEntry {
@@ -25,8 +28,8 @@ fn entry(severity: Severity, description: &str, path: PathBuf) -> ErrorListEntry
     }
 }
 
-/// Covers ERRORLIST-025, ERRORLIST-026, ERRORLIST-060 to ERRORLIST-063 and BUILDBASE-003 and MENUBAR-030. None of it needs a permission but the help, which
-/// starts the browser.
+/// Covers ERRORLIST-018, ERRORLIST-025, ERRORLIST-026, ERRORLIST-029, ERRORLIST-060 to ERRORLIST-063 and BUILDBASE-003 and MENUBAR-030. None of it needs a
+/// permission but the help, which starts the browser.
 #[test]
 fn serve_mcp_when_an_agent_works_with_the_error_list_should_do_what_a_person_can() {
     // Arrange
@@ -38,7 +41,7 @@ fn serve_mcp_when_an_agent_works_with_the_error_list_should_do_what_a_person_can
     let _workbench = context.update(|app| Workbench::create_with_git(app, host, git_that_reads_nothing())).expect("the workbench is created once");
     let source = context.update(|app| ErrorListService::source(app, "Test")).expect("no feature has this source");
     source.begin_run(1);
-    for (severity, description) in [(Severity::Error, "broken"), (Severity::Warning, "doubtful"), (Severity::Warning, "odd"), (Severity::Message, "a hint")] {
+    for (severity, description) in [(Severity::Error, "broken"), (Severity::Warning, "doubtful"), (Severity::Warning, ODD), (Severity::Message, "a hint")] {
         source.add(entry(severity, description, file.clone()));
     }
     source.publish();
@@ -59,6 +62,13 @@ fn serve_mcp_when_an_agent_works_with_the_error_list_should_do_what_a_person_can
     // Act
     let shown = call(&[("command_view_error-list", json!({})), ("state_error-list_entries", json!({})), ("state_error-list_window", json!({}))]);
     let id = |position: usize| shown.get(1).map_or_else(String::new, |(list, _)| list["entries"][position]["id"].to_string());
+    let odd = shown.get(1).and_then(|(list, _)| list["entries"].as_array()?.iter().find(|entry| entry["description"] == ODD)).cloned().unwrap_or_default();
+    let arranged = call(&[
+        ("command_error-list_toggle-column", json!({ "column": "source" })),
+        ("command_error-list_toggle-details", json!({ "entry": odd["id"].to_string() })),
+        ("command_error-list_show-project-rank", json!({})),
+        ("state_error-list_window", json!({})),
+    ]);
     let used = call(&[
         ("command_error-list_toggle-warnings", json!({})),
         ("command_error-list_select-entry", json!({ "entry": id(0) })),
@@ -80,6 +90,9 @@ fn serve_mcp_when_an_agent_works_with_the_error_list_should_do_what_a_person_can
     // Assert
     let errors = |results: &[(Value, bool)]| results.iter().map(|(_, is_error)| *is_error).collect::<Vec<bool>>();
     assert_eq!((errors(&shown), errors(&used)), (vec![false; 3], vec![false, false, false, false, false, false, true, false]), "{shown:?}\n{used:?}");
+    assert_eq!(errors(&arranged), [false, false, true, false], "{arranged:?}");
+    let rows = arranged[3].0["rows"].as_array().cloned().unwrap_or_default();
+    assert!(rows.iter().any(|row| row["source"] == "Test") && rows.iter().any(|row| row["details"] == "and more of it"), "{rows:?}");
     let button =
         |window: &Value| window["toolbar"].as_array().into_iter().flatten().find(|control| control["command"] == "error-list.toggle-warnings").cloned();
     let texts = [&shown[2].0, &used[4].0].map(|window| button(window).map(|control| control["text"].clone()));

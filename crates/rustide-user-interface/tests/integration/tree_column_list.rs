@@ -9,7 +9,8 @@ use gpui::{
 };
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
-    ActiveTheme, CellTone, ColumnList, ColumnListContent, ColumnListEvent, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, RowExpansion,
+    ActiveTheme, CellTone, ColumnList, ColumnListContent, ColumnListEvent, ColumnListPointerEvent, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection,
+    RowExpansion,
 };
 use serde_json::json;
 
@@ -138,6 +139,38 @@ fn render_when_the_fold_mark_is_clicked_should_activate_the_row_and_select_nothi
 
     // Assert
     assert_eq!(events.take(), [ColumnListEvent::Activated(2)]);
+}
+
+/// Covers ERRORLIST-029: a list whose rows do something else when they are activated tells its owner of a click on the arrow by itself.
+#[test]
+fn with_fold_clicks_when_the_fold_mark_is_clicked_should_not_activate_the_row() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
+    let (activated, folded) = (Rc::new(RefCell::new(Vec::new())), Rc::new(RefCell::new(Vec::new())));
+    let (told, told_apart) = (Rc::clone(&activated), Rc::clone(&folded));
+    let (_tree_window, window) = context.add_window_view(move |_, view_context| {
+        let selection = view_context.new(|_| ListSelection::default());
+        let (selected, focus_handle) = (selection.clone(), view_context.focus_handle());
+        let list =
+            view_context.new(|_| ColumnList::new("tree", content(), Branches(Arc::new(ROWS)), move |app| selected.read(app), focus_handle).with_fold_clicks());
+        view_context.subscribe(&list, move |_, _, event: &ColumnListEvent<usize>, _| told.borrow_mut().push(*event)).detach();
+        let on_pointer = move |_: &mut TreeWindow, _: Entity<_>, event: &ColumnListPointerEvent<usize>, _: &mut Context<'_, TreeWindow>| {
+            if let ColumnListPointerEvent::ExpanderClicked(key) = event {
+                told_apart.borrow_mut().push(*key);
+            }
+        };
+        view_context.subscribe(&list, on_pointer).detach();
+        TreeWindow { list, _selection: selection }
+    });
+    let mut window = window.clone();
+    let fold = bounds(&mut window, "tree-row-2-fold").center();
+
+    // Act
+    window.simulate_click(fold, Modifiers::none());
+
+    // Assert
+    assert_eq!((activated.take(), folded.take()), (Vec::new(), vec![2]));
 }
 
 /// Covers TESTEXP-022: the duration stands at the right of its column, whatever its length.

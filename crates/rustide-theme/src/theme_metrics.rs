@@ -1012,7 +1012,7 @@ pub struct ThemeMetrics {
     pub error_list_box_width: LogicalPixels,
     /// The search box in the Error List's toolbar (ERRORLIST-002).
     pub error_list_search_box_width: LogicalPixels,
-    /// The Error List's column with the glyph of the severity (ERRORLIST-003).
+    /// The Error List's column with the glyph of the severity (ERRORLIST-003) and the triangle of the details before it (ERRORLIST-029).
     pub error_list_severity_width: LogicalPixels,
     /// The Error List's column Code.
     pub error_list_code_width: LogicalPixels,
@@ -1022,6 +1022,12 @@ pub struct ThemeMetrics {
     pub error_list_file_width: LogicalPixels,
     /// The Error List's column Line.
     pub error_list_line_width: LogicalPixels,
+    /// The Error List's column Path (ERRORLIST-018, as the ones below).
+    pub error_list_path_width: LogicalPixels,
+    /// The Error List's column Column.
+    pub error_list_column_width: LogicalPixels,
+    /// The Error List's columns Source and Tool.
+    pub error_list_source_width: LogicalPixels,
     /// The box for the scope in the Task List's toolbar (THEMEDARK-480, as the ones below).
     pub task_list_scope_box_width: LogicalPixels,
     /// The search box in the Task List's toolbar.

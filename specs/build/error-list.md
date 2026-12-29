@@ -53,7 +53,7 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 
   | Heading | Content | Width at first |
   |---|---|---|
-  | (none) | the glyph of the severity | 24 px |
+  | (none) | the glyph of the severity, with room for the triangle of ERRORLIST-029 before it | 38 px |
   | Code | the code, such as CS0103, as a link | 70 px |
   | Description | the message's text | what is left |
   | Project | the project's name | 140 px |
@@ -105,7 +105,11 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   full path. The documentation also names Category, and Tool, the program or task the entry comes from; they come last
   (public documentation; their place is a decision). The row "Lock column widths" of the same menu is not listed until
   somebody asks for it (observed; decision). Which columns are shown is remembered for the IDE (inferred), with their
-  widths and order, which came earlier (ERRORLIST-017).
+  widths and order, which came earlier (ERRORLIST-017). Path, Column, Source and Tool are hidden at first; they are
+  300 px, 60 px, 100 px and 100 px wide. Until the user moves one, the columns stand in the order of the menu. Project
+  Rank waits for the references between the projects (TASKLIST-003), and no source names a category, so the rows of
+  these two are in the red. Hiding a column changes nothing but what is drawn, searched and copied: the entries stay
+  sorted, grouped and filtered by it (decision, 2026-12-29).
 - **ERRORLIST-019** (stage 3) — **Scope** (public documentation): "Entire Solution", "Open Documents", "Current
   Project", the project of the active document or of the item selected in Solution Explorer, whichever was used last,
   and "Current Document". The product also has "Changed Documents", before "Open Documents", and lists Entire
@@ -125,6 +129,7 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   Clear All Filters resets scope, column filters, search and severity buttons, and is disabled when there is nothing to
   reset. The numbers count every entry, shown or not. A value that only comes later is shown, the mark is the funnel
   itself, and the list looks and works like that of Find Results (FINDFILES-086, FINDFILES-089) (decision, 2026-12-28).
+  The filter of Category waits for its column (ERRORLIST-018).
 - **ERRORLIST-021** (stage 3) — **Grouping**: the context menu offers "Grouping" with Severity, Code, Project, Path,
   File and Source (observed). Choosing the checked row again ends the grouping (decision). A group has a row with its
   name and its number of entries, and can be collapsed as a tree node (SETREE-009). There is one level of groups, in
@@ -167,7 +172,13 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 - **ERRORLIST-029** (stage 3) — **Details**: a triangle before the glyph opens, under the row, the whole description on
   as many lines as it needs, with the further lines of the message and the places it names (public documentation:
   published screenshot for the triangle; the content is inferred). Only entries whose text has more to show have the
-  triangle.
+  triangle: those with several lines, or with more than 120 characters. A line of the details goes across all columns
+  and is as tall as a row; a longer one goes on in the next after a space, and at most the first 10,000 characters are
+  shown, as in the tooltip. The places are those that the lines name themselves, as plain text. The lines cannot be
+  selected, are not copied, and the keys pass over them. A click on the triangle selects nothing; Right shows and Left
+  hides the details of the entry selected last, also while the column of the glyph is hidden. Several entries can show
+  their details. They stay while the entry does, through sorting, filters and groups, and are not kept when Rustide
+  ends (decision, 2026-12-29).
 - **ERRORLIST-030** (stage 2) — **Code link**: clicking a code, or F1 with an entry selected, opens its documentation
   page in the operating system's browser, when the entry came with an address or the code is one of the .NET compilers',
   SDK's or package manager's (public documentation for both ways). Other codes are plain text (decision). Nothing is
@@ -243,7 +254,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 
 - **ERRORLIST-060** (stage 1) — **State `error-list.entries`**, a long state (LONGSTATE-001) whose list is the entries
   shown, in the order shown: each with an id, severity, code, description, project, full path of the file, line, column,
-  end line and end column, tool, source, address of its documentation, and whether it is selected. Other fields: the
+  end line and end column, tool, source, address of its documentation, and whether it is selected; an entry that has
+  details (ERRORLIST-029) also says in `isShowingDetails` whether they are shown. Other fields: the
   number of entries shown, the position of the first one returned, the counts for each severity (shown and in total),
   the severity buttons, scope, order, filters, grouping and search, the number of the build the list is of, and whether
   entries were left out (ERRORLIST-041). `isArranging` says that another choice of what is shown is still being worked
@@ -257,11 +269,15 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   `error-list.move-column` and `error-list.set-column-width` (LISTCOL-011). An id stays valid until the entry is
   replaced; an unknown one is refused with a message (AGENTS.md rule 22). From stage 3: `error-list.set-scope`,
   `error-list.set-column-filter`, `error-list.clear-all-filters`, `error-list.group-by`, `error-list.toggle-column`,
-  `error-list.toggle-details`. From stage A: `error-list.select-source`.
+  `error-list.toggle-details`. `error-list.show-project-rank` and `error-list.show-category` do nothing yet and say so
+  (ERRORLIST-018). From stage A: `error-list.select-source`.
 - **ERRORLIST-064** (stage 1) — **State `error-list.window`**: what a person sees of the window besides the entries: the
   toolbar, the columns, the rows on the screen with the text of each cell, the text of an empty list, the line about
   entries that were left out, and the context menu. The scope, order, filters, grouping and search of ERRORLIST-060 join
-  the entries' state with the stage that brings them (decision, 2026-12-19).
+  the entries' state with the stage that brings them (decision, 2026-12-19). The row of a group has its text as `group`
+  and a line of details has it as `details`, whichever columns are shown. An agent that is not told a description
+  (MCPOPTIONS-054) is not told its details either: a line that a person has open has the reason in their place, and
+  `error-list.toggle-details` refuses such an entry (decision, 2026-12-29).
 - **ERRORLIST-062** (stage 1) — The toolbar's controls are listed with command, tooltip, whether each is enabled and
   `isImplemented` (NOTDONE-006). Tooltips: "Scope of the list", "Show or hide errors", "Show or hide warnings", "Show or
   hide messages", "Clear All Filters", "Source of the entries" (decision, our words).

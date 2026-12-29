@@ -227,8 +227,9 @@ impl ListCell {
 
     /// Returns the cell as that of a row of a tree with any number of levels: all of it is indented by its level, and before its icon and its text it has
     /// the room of the arrow that folds a row, and the arrow itself unless `expansion` is [`RowExpansion::None`]. A click on the arrow activates the row
-    /// ([`crate::ColumnListEvent::Activated`]) and selects nothing. A list with groups ([`Self::with_expansion`]) has its expanders in a strip of their
-    /// own instead (TESTEXP-020).
+    /// ([`crate::ColumnListEvent::Activated`]) and selects nothing, unless the owner wants to hear of it by itself
+    /// ([`crate::ColumnList::with_fold_clicks`]). A list with groups ([`Self::with_expansion`]) has its expanders in a strip of their own instead
+    /// (TESTEXP-020).
     #[must_use]
     pub const fn in_tree(mut self, expansion: RowExpansion) -> Self {
         self.tree_expansion = Some(expansion);

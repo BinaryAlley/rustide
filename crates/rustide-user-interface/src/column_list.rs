@@ -112,6 +112,15 @@ enum HeadingClicks {
     SortBySeveral,
 }
 
+/// What a click on the arrow that folds a row is for the owner of a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FoldClicks {
+    /// The same as opening the row.
+    Activate,
+    /// Something else, because opening the row is for something else.
+    TellApart,
+}
+
 /// The line behind a heading while the user drags it.
 #[derive(Debug, Clone, Copy)]
 struct LineDrag {
@@ -203,7 +212,9 @@ struct FrameColumns {
 /// - As text ([`ColumnListLook::Text`]) it scrolls to the side as far as its widest line goes ([`ListRows::widest_row`]).
 /// - It can show a tree: the owner gives it the rows that are unfolded, each with its level, and marks the cells of one column as those of a tree
 ///   ([`ListCell::in_tree`]). The arrow of a row that can be folded activates the row when it is clicked, and the owner folds it or unfolds it and gives the
-///   list the rows that are there then. Which keys fold is up to the owner, which sees every key first.
+///   list the rows that are there then. Which keys fold is up to the owner, which sees every key first. An owner whose rows do something else when they are
+///   activated hears of a click on the arrow by itself ([`Self::with_fold_clicks`]).
+/// - Rows that cannot be selected ([`ListRows::can_be_selected`]) can stand anywhere, such as further lines about the row above them. The keys pass over them.
 /// - A cell can have a check box ([`ListCell::with_check`]). A click on it changes nothing itself either: the owner runs its command
 ///   ([`ColumnListEvent::CheckClicked`]), and the box shows what the cell says after that.
 /// - Its rows can stand in groups inside each other: the owner gives it the rows that are shown, with a cell across all columns for each group
@@ -272,6 +283,8 @@ pub struct ColumnList<R: ListRows> {
     hovered_row: Option<R::Key>,
     /// Whether the owner is told which cell the user double-clicks.
     tells_opened_cells: bool,
+    /// What a click on the arrow that folds a row is.
+    fold_clicks: FoldClicks,
     /// The row that the user drags or has just pressed.
     row_drag: Option<RowDrag<R::Key>>,
     /// The text box in place of the text of a cell, while there is one.
@@ -347,6 +360,7 @@ impl<R: ListRows> ColumnList<R> {
             tells_hovered_rows: false,
             hovered_row: None,
             tells_opened_cells: false,
+            fold_clicks: FoldClicks::Activate,
             row_drag: None,
             text_box: None,
             group_levels: 0,
@@ -403,6 +417,14 @@ impl<R: ListRows> ColumnList<R> {
     #[must_use]
     pub const fn with_opened_cells(mut self) -> Self {
         self.tells_opened_cells = true;
+        self
+    }
+
+    /// Returns the list as one that tells its owner of a click on the arrow that folds a row ([`ListCell::in_tree`]) as
+    /// [`ColumnListPointerEvent::ExpanderClicked`], and not as activating the row.
+    #[must_use]
+    pub const fn with_fold_clicks(mut self) -> Self {
+        self.fold_clicks = FoldClicks::TellApart;
         self
     }
 
@@ -638,13 +660,22 @@ impl<R: ListRows> ColumnList<R> {
             }
             _ => return false,
         };
-        let selectable = (target..=last).find_map(|position| self.rows.key_at(position).filter(|key| self.rows.can_be_selected(*key)));
-        if let Some(key) = selectable {
+        let goes_up = matches!(event.keystroke.key.as_str(), "up" | "pageup" | "home");
+        if let Some(key) = self.selectable_from(target, goes_up, current) {
             self.focus_heading(None, context);
             self.scroll_to(key, context);
             context.emit(ColumnListEvent::Selected { key, change: if modifiers.shift { SelectionChange::Range } else { SelectionChange::Only } });
         }
         true
+    }
+
+    /// Returns the row that a key reaches whose way ends at `target`: that one, or the next one that can be selected on the way of the key, which `goes_up` or
+    /// down. Without one there it is the nearest one on the other side, unless that is `current`, from which a key that goes down stays where it is.
+    fn selectable_from(&self, target: usize, goes_up: bool, current: Option<R::Key>) -> Option<R::Key> {
+        let selectable = |position: usize| self.rows.key_at(position).filter(|key| self.rows.can_be_selected(*key));
+        let above = || (0..=target).rev().find_map(selectable);
+        let below = || (target..self.rows.row_count()).find_map(selectable);
+        if goes_up { above().or_else(below) } else { below().or_else(|| above().filter(|key| current != Some(*key))) }
     }
 
     /// Returns the columns as state, left to right: the id and the heading of each. Plain text has none.
@@ -1439,10 +1470,10 @@ impl<R: ListRows> ColumnList<R> {
         place.pl(left).pr(px(metrics.list_cell_inset.get())).children(expander).child(text).into_any_element()
     }
 
-    /// Returns the room of the arrow that folds the row `key` at `position`, with the arrow when the row can be folded. A click on it activates the row,
-    /// and the row around it does not hear of it.
+    /// Returns the room of the arrow that folds the row `key` at `position`, with the arrow when the row can be folded. A click on it activates the row, or is
+    /// told by itself ([`Self::with_fold_clicks`]), and the row around it does not hear of it.
     fn render_fold_slot(&self, entity: &Entity<Self>, (position, key): (usize, R::Key), expansion: RowExpansion, theme: &Theme, window: &Window) -> Div {
-        let (name, clicked) = (self.name, entity.clone());
+        let (name, clicked, fold_clicks) = (self.name, entity.clone(), self.fold_clicks);
         let slot = div().w(px(theme.metrics.list_fold_slot_width.get())).h_full().flex_none().flex().items_center().justify_center();
         let mark = match expansion {
             RowExpansion::None => return slot,
@@ -1455,7 +1486,10 @@ impl<R: ListRows> ColumnList<R> {
                 app.stop_propagation();
                 clicked.update(app, |list, context| {
                     list.focus_heading(None, context);
-                    context.emit(ColumnListEvent::Activated(key));
+                    match fold_clicks {
+                        FoldClicks::Activate => context.emit(ColumnListEvent::Activated(key)),
+                        FoldClicks::TellApart => context.emit(ColumnListPointerEvent::ExpanderClicked(key)),
+                    }
                 });
             },
         )

@@ -36,7 +36,7 @@ fn context_menu_when_read_should_list_the_rows_of_the_spec() {
         .collect();
     let separator = json!(["separator", "", "", "", null]);
     let expected = [
-        json!(["submenu", "", "Show Columns", "", false]),
+        json!(["submenu", "", "Show Columns", "", true]),
         json!(["submenu", "", "Grouping", "", true]),
         separator.clone(),
         json!(["command", COPY, "Copy", "Ctrl+C", true]),

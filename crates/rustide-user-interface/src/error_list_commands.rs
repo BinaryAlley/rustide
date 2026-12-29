@@ -52,6 +52,8 @@ pub const COPY_ENTRIES: CommandId = CommandId::new("error-list.copy");
 pub const COPY_ENTRY_ROW: CommandId = CommandId::new("error-list.copy-row");
 /// Opens the documentation page of a code: a click on it (ERRORLIST-030).
 pub const SHOW_ENTRY_HELP: CommandId = CommandId::new("error-list.show-help");
+/// Shows or hides the details of an entry: a click on the triangle before its glyph (ERRORLIST-029).
+pub const TOGGLE_ENTRY_DETAILS: CommandId = CommandId::new("error-list.toggle-details");
 /// Goes to the next entry (ERRORLIST-027).
 pub const NEXT_ENTRY: CommandId = CommandId::new("error-list.next-entry");
 /// Goes to the previous entry (ERRORLIST-027).
@@ -129,7 +131,12 @@ const SEARCH_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 
 /// The inputs of the command that filters by a column.
 const COLUMN_FILTER_PARAMETERS: &[CommandParameter] = &[
-    CommandParameter { name: "column", description: "The column whose values are meant: code, project or file.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter {
+        name: "column",
+        description: "The column whose values are meant: code, project, file or tool.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
     CommandParameter {
         name: "value",
         description: "The value whose entries are meant, as the entries have it, which can be empty. All values that there are now are meant when it is left out.",
@@ -159,7 +166,7 @@ const GROUP_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 const SORT_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "column",
-        description: "The id of the column that the entries are sorted by, as the state error-list.window lists the columns.",
+        description: "The id of the column that the entries are sorted by, shown or not: severity, code, description, project, path, file, line, column, source or tool.",
         kind: ParameterKind::Text,
         is_required: true,
     },
@@ -246,7 +253,8 @@ fn go_beside(documents: &Entity<DocumentWell>, is_forward: bool, app: &mut App) 
     Ok(())
 }
 
-/// Registers the commands that go from entry to entry, copy entries and open the page about a code (ERRORLIST-027, ERRORLIST-030, ERRORLIST-045).
+/// Registers the commands that go from entry to entry, copy entries, show their details and open the page about a code (ERRORLIST-027, ERRORLIST-029,
+/// ERRORLIST-030, ERRORLIST-045).
 ///
 /// # Errors
 ///
@@ -273,6 +281,22 @@ fn register_entry_commands(app: &mut App, documents: &Entity<DocumentWell>) -> R
     let copy_row_command = in_the_list(Command::new(COPY_ENTRY_ROW, "Copy Row").with_shortcut("Ctrl+Shift+C")).with_parameters(OPTIONAL_ENTRY_PARAMETERS);
     let copy_row: CommandHandler = Rc::new(|arguments, handler_app| ErrorListService::copy_row(handler_app, entry_or_current(arguments, handler_app)?));
     CommandDispatcher::register(app, copy_row_command, Some(copy_row))?;
+    let details: CommandHandler = Rc::new(|arguments, handler_app| {
+        let id = entry_or_current(arguments, handler_app)?;
+        ErrorListService::toggle_details(handler_app, id)
+    });
+    let details_command = Command::new(TOGGLE_ENTRY_DETAILS, "Show or Hide Details of Error").with_parameters(OPTIONAL_ENTRY_PARAMETERS);
+    CommandDispatcher::register(app, details_command, Some(details))?;
+    register_help_command(app)
+}
+
+/// Registers the command that opens the page about a code (ERRORLIST-030).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when it is already registered.
+fn register_help_command(app: &mut App) -> Result<(), CommandError> {
+    let in_the_list = |command: Command| command.with_shortcut_context(ERROR_LIST_KEY_CONTEXT);
     // Only this one starts another program (ERRORLIST-063).
     let help_command = in_the_list(Command::new(SHOW_ENTRY_HELP, "Show Error Help").with_shortcut("F1"))
         .with_parameters(OPTIONAL_ENTRY_PARAMETERS)

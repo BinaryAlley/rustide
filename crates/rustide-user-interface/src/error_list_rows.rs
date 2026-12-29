@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rustide_workspace::{ErrorListSnapshot, ListedEntry, Severity};
 
-use crate::{ErrorGroup, ErrorRowKey, ListRows, error_list_arrangement::ErrorListArrangement};
+use crate::{ErrorGroup, ErrorRowKey, ListRows, RowExpansion, error_details::has_details, error_list_arrangement::ErrorListArrangement};
 
 /// The entries that the Error List shows at one moment: those of a snapshot whose severities are not hidden (ERRORLIST-010), or, once the user has narrowed the
 /// list in another way, those of an arrangement that was worked out in the background (ERRORLIST-040). Nothing it answers takes longer the more entries there
@@ -60,9 +60,26 @@ impl ErrorListRows {
         self.arrangement.as_ref().map_or(&[], |arrangement| arrangement.groups())
     }
 
-    /// Returns the group whose row is at `position`, or `None` for the row of an entry.
+    /// Returns the group whose row is at `position`, or `None` for every other row.
     pub fn group_at(&self, position: usize) -> Option<&ErrorGroup> {
         self.arrangement.as_ref()?.group_at(position)
+    }
+
+    /// Returns the line of details in the row at `position` with its entry, or `None` for every other row (ERRORLIST-029).
+    pub fn detail_at(&self, position: usize) -> Option<(&ListedEntry, &str)> {
+        let (in_snapshot, line) = self.arrangement.as_ref()?.detail_at(position)?;
+        Some((self.snapshot.entries().get(in_snapshot)?, line))
+    }
+
+    /// Returns whether `listed` has details and whether they are below its row (ERRORLIST-029).
+    pub fn details_of(&self, listed: &ListedEntry) -> RowExpansion {
+        if !has_details(&listed.entry.description) {
+            return RowExpansion::None;
+        }
+        match self.arrangement.as_ref().and_then(|arrangement| arrangement.position(ErrorRowKey::Detail { entry: listed.id, line: 0 })) {
+            Some(_) => RowExpansion::Expanded,
+            None => RowExpansion::Collapsed,
+        }
     }
 
     /// Returns how many entries the filters leave, those in collapsed groups included.
@@ -78,7 +95,7 @@ impl ErrorListRows {
         }
     }
 
-    /// Returns the entry of the row at `position`, or `None` for the row of a group.
+    /// Returns the entry of the row at `position`, or `None` for the row of a group and for a line of details.
     pub fn entry_at(&self, position: usize) -> Option<&ListedEntry> {
         if let Some(arrangement) = &self.arrangement {
             return self.snapshot.entries().get(arrangement.entry_at(position)?);
@@ -125,6 +142,13 @@ impl ListRows for ErrorListRows {
             before = before.saturating_add(range.len());
         }
         None
+    }
+
+    fn can_be_selected(&self, key: ErrorRowKey) -> bool {
+        match key {
+            ErrorRowKey::Entry(_) | ErrorRowKey::Group(_) => true,
+            ErrorRowKey::Detail { .. } => false,
+        }
     }
 }
 

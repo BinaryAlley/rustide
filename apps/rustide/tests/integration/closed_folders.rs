@@ -1013,6 +1013,51 @@ fn answer_request_when_an_agent_promotes_a_peek_view_on_a_closed_file_should_ref
     }
 }
 
+/// Covers ERRORLIST-029 and ERRORLIST-064 with MCPOPTIONS-054: the details of an entry about a closed file are the words of its description. An agent cannot
+/// show them, is not told whether there are any, and does not read them while a person has them open.
+#[test]
+fn answer_request_when_an_entry_about_a_closed_file_has_details_should_not_tell_an_agent_what_they_say() {
+    for (name, is_told) in [(HOOK, false), (SETTINGS, false), (ORDINARY, true)] {
+        // Arrange
+        let shell = ClosedFolderShell::new().expect("the workbench opens");
+        shell.shell.run("view.error-list", &[]);
+        let source = shell.shell.context.update(|app| ErrorListService::source(app, "Example")).expect("no feature has this source");
+        source.add(ErrorListEntry {
+            severity: Severity::Error,
+            code: None,
+            description: "alpha\nbeta".to_owned(),
+            project: None,
+            place: Some(EntryPlace { path: shell.path(name), start: Some(SourcePosition { line: 1, column: None }), end: None }),
+            tool: None,
+            help_address: None,
+        });
+        source.publish();
+        shell.settle();
+        let id = shell.shell.state("error-list.entries").pointer("/entries/0/id").map(Value::to_string).unwrap_or_default();
+        let read_by_agent = |state: &str| {
+            let request = AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None };
+            let response = shell.shell.context.update(|app| CommandDispatcher::run_for(app, AGENT, |agent_app| answer_request(request, agent_app)));
+            format!("{response:?}")
+        };
+
+        // Act
+        let outcome = run_as_an_agent(&shell, "error-list.toggle-details", &[("entry", &id)]);
+        shell.settle();
+        if !is_told {
+            shell.shell.run("error-list.toggle-details", &[("entry", &id)]);
+            shell.settle();
+        }
+        let (entries, window) = (read_by_agent("error-list.entries"), read_by_agent("error-list.window"));
+
+        // Assert
+        assert_eq!(matches!(outcome, RunOutcome::Completed { .. }), is_told, "{name}: {outcome:?}");
+        let shown = shell.shell.state("error-list.window").to_string();
+        assert!(shown.contains(r#""details":"beta""#), "{name}: a person sees the details: {shown}");
+        assert_eq!((entries.contains("isShowingDetails"), window.contains("beta")), (is_told, is_told), "{name}: {entries}\n{window}");
+        assert!(is_told || !entries.contains("beta"), "{name}: {entries}");
+    }
+}
+
 /// Covers DIAG-050 with MCPOPTIONS-054: what is found while a person types in a closed file can hold words of it. An agent reads that there is an entry, but
 /// not what it says, neither among the entries nor in the window, and all of it about an ordinary file.
 #[test]
