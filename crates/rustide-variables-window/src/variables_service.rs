@@ -12,7 +12,8 @@ use gpui::{App, ClipboardItem, Context, Entity, EntityId, Subscription, Task};
 use rustide_debug_adapter::{CallFrameId, DebuggedVariable, VariableScope, VariableSetId};
 use rustide_editor_view::{CurrentCall, PlaceInDocument};
 use rustide_user_interface::{
-    DebugPhase, DebugService, DebuggedVariables, DocumentWell, EarlierTexts, PausePlace, SelectionChange, Setting, SettingsRegistry, drop_in_background,
+    DebugPhase, DebugService, DebuggedVariables, DocumentWell, EarlierTexts, PausePlace, SelectionChange, Setting, SettingsRegistry, copy_to_clipboard,
+    drop_in_background,
 };
 use rustide_workspace::{PausedFrames, SourcePosition};
 
@@ -527,7 +528,7 @@ impl VariablesService {
     ///
     /// Returns that no variable is selected.
     pub(crate) fn copy(&self, kind: VariablesWindowKind, columns: &[VariableColumn], app: &App) -> Result<(), String> {
-        app.write_to_clipboard(ClipboardItem::new_string(self.view(kind).selected_text(columns)?));
+        copy_to_clipboard(ClipboardItem::new_string(self.view(kind).selected_text(columns)?), app);
         Ok(())
     }
 

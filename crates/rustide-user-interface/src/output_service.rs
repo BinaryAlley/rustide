@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::{
     AgentPermissions, CommandDispatcher, DocumentEdits, DocumentEditsEvent, FileAccess, OutputReading, OutputViewport, StatePart, StateReader, StateRegistry,
-    drop_in_background, error_list_service::severity_name, text_between::text_between_told,
+    clipboard_history::copy_to_clipboard, drop_in_background, error_list_service::severity_name, text_between::text_between_told,
 };
 
 /// How long changes of an output are collected before the next time they are taken over: about a frame (OUTPUT-041).
@@ -287,13 +287,13 @@ impl OutputService {
         let check = FileAccess::now(app).for_listed_texts(app);
         let copied = move || text_between_told(&snapshot, start, end, |index| withheld_line(&snapshot.line(index)?, &check));
         if is_short {
-            app.write_to_clipboard(ClipboardItem::new_string(copied()));
+            copy_to_clipboard(ClipboardItem::new_string(copied()), app);
             return Ok(());
         }
         let copying = app.background_spawn(async move { copied() });
         app.spawn(async move |task_app| {
             let text = copying.await;
-            task_app.update(|copied_app| copied_app.write_to_clipboard(ClipboardItem::new_string(text)));
+            task_app.update(|copied_app| copy_to_clipboard(ClipboardItem::new_string(text), copied_app));
         })
         .detach();
         Ok(())

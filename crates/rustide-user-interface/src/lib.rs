@@ -25,6 +25,7 @@ mod check_box;
 mod check_state;
 mod checked_opening;
 mod chosen_frame;
+mod clipboard_history;
 mod closed_file;
 mod closed_folder;
 mod closed_folders;
@@ -439,6 +440,7 @@ pub use check_box::{check_box, mixed_check_box, outlined_check_box, radio_button
 pub use check_state::CheckState;
 pub use checked_opening::{open_if_allowed, open_source, when_loaded};
 pub use chosen_frame::ChosenFrame;
+pub use clipboard_history::{ClipboardHistory, CopiedEntry, copy_to_clipboard};
 pub use closed_file::read_closed_file;
 pub use closed_folder::ClosedFolder;
 pub use closed_folders::ClosedFolders;

@@ -9,7 +9,7 @@ use gpui::{
 use rustide_commands::{CommandOrigin, Guarded, ReadingNeeds};
 
 use super::{TextField, TextFieldEvent, TextFieldStyle};
-use crate::{CommandDispatcher, READ_PROGRAM_OUTPUT, SharedSearch, UndoDirection};
+use crate::{ClipboardHistory, CommandDispatcher, READ_PROGRAM_OUTPUT, SharedSearch, UndoDirection};
 
 /// The style the tests draw fields in.
 const STYLE: TextFieldStyle =
@@ -677,6 +677,28 @@ fn key_down_when_text_with_a_tab_is_pasted_should_keep_the_tab() {
     assert_eq!(fixture.read(), ("a\tb c".to_owned(), 5..5));
     let [tab, space] = [1..2, 3..4].map(|range| fixture.place_of(range).expect("the text is drawn").size.width);
     assert!((tab - space * 4.0).abs() < px(1.0), "tab: {tab:?}, space: {space:?}");
+}
+
+/// Covers MENUBAR-057 and MENUBAR-059: what is copied from a field is recorded, unless agents may not read it. The clipboard gets it either way.
+#[test]
+fn copy_selection_when_the_text_is_kept_from_agents_should_not_record_it() {
+    for (is_secret, expected) in [(false, vec!["hunter2".to_owned()]), (true, Vec::new())] {
+        // Arrange
+        let mut fixture = FieldFixture::new("hunter2");
+        fixture.window.update(|_, app| ClipboardHistory::start(app));
+        if is_secret {
+            fixture.field.update(&mut fixture.window, |field, _| field.set_reading_needs(&ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT))));
+        }
+
+        // Act
+        fixture.window.simulate_keystrokes("ctrl-a ctrl-c");
+
+        // Assert
+        let recorded = fixture.window.update(|_, app| ClipboardHistory::texts(app));
+        let recorded: Vec<String> = recorded.iter().map(|entry| entry.text.to_string()).collect();
+        assert_eq!(recorded, expected, "case: {is_secret}");
+        assert_eq!(fixture.window.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("hunter2"), "case: {is_secret}");
+    }
 }
 
 /// Covers OPTIONS-082: a field is for everybody until its owner says that it is the user's alone, and the user goes on typing in it then.

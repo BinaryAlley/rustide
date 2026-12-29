@@ -20,7 +20,7 @@ use rustide_editor_view::StructureProviders;
 use rustide_text::{EncodingDetection, TextVersion};
 use rustide_user_interface::{
     AgentFolders, ClosedFolders, ColumnSorting, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, FileAccess, FileKey, ListRows as _, ListScope,
-    ListSelection, ScopeDocument, SelectionChange, SettingsRegistry, SolutionService, StatePart, SystemEncoding, drop_in_background,
+    ListSelection, ScopeDocument, SelectionChange, SettingsRegistry, SolutionService, StatePart, SystemEncoding, copy_to_clipboard, drop_in_background,
 };
 use rustide_workspace::{EditLog, SolutionTree};
 use serde_json::{Value, json};
@@ -569,7 +569,7 @@ impl TaskListService {
         if lines.is_empty() {
             return Err("No task is selected.".to_owned());
         }
-        app.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        copy_to_clipboard(ClipboardItem::new_string(lines.join("\n")), app);
         Ok(())
     }
 

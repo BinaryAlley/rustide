@@ -9,6 +9,7 @@ use rustide_editor_view::{CompletedInput as _, register_completion_host};
 use rustide_language::CompletionTrigger;
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, CommandHandler, DISCARD_UNSAVED_WORK, OutputReading, READ_PROGRAM_OUTPUT, RUN_PROGRAMS, StartingCommandHandler,
+    copy_to_clipboard,
 };
 
 use crate::immediate_service::{CLEAR_LABEL, ImmediateService, NEXT_LABEL, PASTE_LABEL, PREVIOUS_LABEL, SET_LABEL};
@@ -175,14 +176,14 @@ fn register_text_commands(app: &mut App, service: &Entity<ImmediateService>) -> 
     };
     let cut = acting(service, |this, _, context| {
         let text = this.cut(context).ok_or_else(|| "No text of the last line is selected.".to_owned())?;
-        context.write_to_clipboard(ClipboardItem::new_string(text));
+        copy_to_clipboard(ClipboardItem::new_string(text), context);
         Ok(())
     });
     CommandDispatcher::register(app, with_key(CUT, "Cut", "Ctrl+X").with_icon("cut").with_agent_access(LINE_IS_THE_USERS), Some(cut))?;
     enable_while(app, CUT, service, |this| this.selection_in_last_line().is_some());
     let copy = acting(service, |this, _, context| {
         let text = this.selected_text().ok_or_else(|| "No text is selected.".to_owned())?;
-        context.write_to_clipboard(ClipboardItem::new_string(text));
+        copy_to_clipboard(ClipboardItem::new_string(text), context);
         Ok(())
     });
     CommandDispatcher::register(app, with_key(COPY, "Copy", "Ctrl+C").with_icon("copy").with_agent_access(READS_PROGRAM), Some(copy))?;

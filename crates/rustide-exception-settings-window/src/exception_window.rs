@@ -5,6 +5,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui::{AnyView, App, AppContext as _, Bounds, ClipboardItem, Context, Entity, Pixels, Point, ScrollHandle, Size, Subscription, Task, point, px, size};
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, DebugService, MarkNote, NoteWindow, READ_PROGRAM_OUTPUT, RegistrationError, Setting, SettingsRegistry, StateRegistry,
+    copy_to_clipboard,
 };
 use serde_json::{Map, Value, json};
 
@@ -204,7 +205,7 @@ impl ExceptionWindow {
     /// Returns that the program is not paused at an exception.
     pub(crate) fn copy_details(&self, app: &App) -> Result<(), String> {
         let shown = self.shown.as_ref().ok_or_else(not_thrown)?;
-        app.write_to_clipboard(ClipboardItem::new_string(shown.text.details.clone()));
+        copy_to_clipboard(ClipboardItem::new_string(shown.text.details.clone()), app);
         Ok(())
     }
 

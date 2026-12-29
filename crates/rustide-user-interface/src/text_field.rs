@@ -13,6 +13,7 @@ use rustide_text::LineEnding;
 
 use crate::{
     AgentPermissions, CaretBlink, CommandDispatcher, HistoryStep, TakenStep, TextHistory, UndoDirection, agent_refusal,
+    clipboard_history::copy_to_clipboard,
     text_field_area::FieldScrolling,
     text_field_caret::{CaretPlace, DrawnText},
     text_field_in_use::TextFieldInUse,
@@ -402,7 +403,13 @@ impl TextField {
     pub fn copy_selection(&self, app: &App) -> Result<(), String> {
         self.check_reading(app)?;
         if let Some(selected) = self.text.get(self.selection()).filter(|selected| !selected.is_empty()) {
-            app.write_to_clipboard(ClipboardItem::new_string(LineEnding::of_system().apply_to(selected)));
+            let item = ClipboardItem::new_string(LineEnding::of_system().apply_to(selected));
+            if self.is_for_user_only() || !self.reading_needs.is_empty() {
+                // A secret is never recorded (MENUBAR-059).
+                app.write_to_clipboard(item);
+            } else {
+                copy_to_clipboard(item, app);
+            }
         }
         Ok(())
     }

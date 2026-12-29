@@ -20,7 +20,9 @@ use serde_json::{Value, json};
 use crate::{
     ColumnSorting, CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, ERROR_COLUMNS_SETTING, ErrorColumn, ErrorGrouping,
     ErrorListRows, ErrorListSource, ErrorRowKey, FileAccess, FilterValue, ListRows as _, ListScope, ListSelection, ProjectUsedLast, ScopeDocument,
-    SelectionChange, Setting, SettingsRegistry, SolutionService, SortDirection, StatePart, StateRegistry, drop_in_background,
+    SelectionChange, Setting, SettingsRegistry, SolutionService, SortDirection, StatePart, StateRegistry,
+    clipboard_history::copy_to_clipboard,
+    drop_in_background,
     error_filters::{ErrorFilters, FilterChange},
     error_grouping::ERROR_GROUPING_SETTING,
     error_list_arrangement::ErrorListArrangement,
@@ -472,7 +474,7 @@ impl ErrorListService {
         if lines.len() > 1 {
             lines.insert(0, columns.iter().map(|column| column.label()).collect::<Vec<_>>().join("\t"));
         }
-        app.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        copy_to_clipboard(ClipboardItem::new_string(lines.join("\n")), app);
         Ok(())
     }
 
@@ -485,7 +487,7 @@ impl ErrorListService {
         let rows = Self::global_if_any(app).ok_or_else(|| unknown_entry(id))?.read(app).rows(app);
         let listed = rows.snapshot().entry(id).ok_or_else(|| unknown_entry(id))?;
         let fields: Vec<String> = all_fields(listed, &told(listed, app)).iter().map(|field| in_one_cell(field)).collect();
-        app.write_to_clipboard(ClipboardItem::new_string(fields.join("\t")));
+        copy_to_clipboard(ClipboardItem::new_string(fields.join("\t")), app);
         Ok(())
     }
 
