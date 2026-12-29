@@ -6,8 +6,8 @@ use std::{
 };
 
 use rustide_heap_snapshot::{
-    AnalysisProgress, GenerationFill, HeapGeneration, HeapSnapshotError, ObjectNumber, RetentionGroup, RootPaths, TypeComparison, TypeNumber, TypeTotal,
-    room_for,
+    AnalysisProgress, GenerationFill, HeapGeneration, HeapSnapshotError, ObjectComparison, ObjectNumber, RetentionGroup, RootPaths, TypeComparison, TypeNumber,
+    TypeTotal, room_for,
 };
 use rustide_user_interface::{ColumnSorting, RowExpansion, SortDirection};
 use rustide_workspace::{HeapSet, KeptHeap, MemoryQueryError, ObjectListColumn, ProfiledProgram, SetFigures, SimilarRetention};
@@ -42,6 +42,8 @@ pub(crate) enum TableContent {
         after: KeptHeap,
         /// The types.
         types: Arc<[TypeComparison]>,
+        /// Which objects are in both, when they were followed (MEMPROF-043).
+        objects: Option<Arc<ObjectComparison>>,
     },
     /// The parts of the heap with the objects of a set.
     Generations(GenerationList),
@@ -153,7 +155,8 @@ impl TableContent {
             Self::Programs(_) => TableKind::Programs,
             Self::Types(_) => TableKind::Types,
             Self::Objects(..) => TableKind::Objects,
-            Self::Comparison { .. } => TableKind::Comparison,
+            Self::Comparison { objects: Some(_), .. } => TableKind::ComparedObjects,
+            Self::Comparison { objects: None, .. } => TableKind::Comparison,
             Self::Generations(_) => TableKind::Generations,
             Self::References(tree, _) => match tree.source() {
                 TreeSource::RefersTo => TableKind::RefersTo,

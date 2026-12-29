@@ -4,15 +4,18 @@
 use std::sync::Arc;
 
 use gpui::{AppContext as _, Context};
-use rustide_heap_snapshot::{AnalysisProgress, ObjectNumber, TypeNumber, TypeTotal};
+use rustide_heap_snapshot::{AnalysisProgress, ObjectChange, ObjectNumber, TypeNumber, TypeTotal};
 use rustide_user_interface::ListRows as _;
-use rustide_workspace::{ChosenSet, HeapSet, KeptHeap, MemoryComparisonState, MemoryQueryError, MemorySnapshot, MemorySnapshotId, WantedSet};
+use rustide_workspace::{
+    ChangedObjects, ChosenSet, HeapSet, KeptHeap, MemoryComparison, MemoryComparisonState, MemoryQueryError, MemorySnapshot, MemorySnapshotId, WantedSet,
+};
 
 use crate::{
     background_work::BackgroundWork,
-    comparison_side::ComparisonSide,
+    comparison_side::{ComparisonSide, change_label},
     dominator_rows::DominatorRows,
     memory_analysis::MemoryAnalysis,
+    numbers::to_place,
     profiled_session::sentence,
     profiler_view::ProfilerView,
     reference_tree::{ReferenceTree, TreeSource},
@@ -28,6 +31,9 @@ use crate::{
     type_groups::TypeGrouping,
     type_text::TypeText,
 };
+
+/// Why nothing of a comparison object by object can be opened.
+const NO_COMPARED_OBJECTS: &str = "No comparison object by object is in view.";
 
 /// What a row stands for that can be opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +133,7 @@ impl MemoryAnalysis {
             | ProfilerView::Table(TableKind::Types | TableKind::Objects | TableKind::Generations | TableKind::Dominators | TableKind::Similar) => {
                 (self.opened.is_some(), "No snapshot is open.")
             }
-            ProfilerView::Table(TableKind::Comparison) => (self.comparison().is_some(), "No snapshots were compared."),
+            ProfilerView::Table(TableKind::Comparison | TableKind::ComparedObjects) => (self.comparison().is_some(), "No snapshots were compared."),
             ProfilerView::WhatHoldsIt | ProfilerView::Table(TableKind::RefersTo | TableKind::ReferredToBy | TableKind::PathSteps | TableKind::MergedPaths) => {
                 (self.trail.with_view(view).is_some(), "No object was opened.")
             }
@@ -224,11 +230,16 @@ impl MemoryAnalysis {
 
     /// Begins to work out what the present view shows, as far as that is not known and nothing works on it.
     fn work_out_view(&mut self, context: &mut Context<'_, Self>) {
+        let compared = ProfilerView::Table(self.comparison_kind());
+        if let Some(block) = self.trail.present_mut().filter(|block| matches!(block.subject, Subject::Comparison(_))) {
+            // Only a finished comparison knows whether it is one of objects.
+            block.view = compared;
+        }
         let Some((id, block)) = self.trail.present_id().zip(self.trail.present()) else { return };
         let view = block.view;
         let heap = block.subject.snapshot().and_then(|snapshot| self.open_heap(snapshot).ok());
         let content = match view {
-            ProfilerView::Table(TableKind::Comparison) => self.comparison_content(),
+            ProfilerView::Table(TableKind::Comparison | TableKind::ComparedObjects) => self.comparison_content(),
             ProfilerView::Table(kind) => heap.clone().and_then(|known| content_of(&block.subject, kind, known)),
             ProfilerView::Overview | ProfilerView::WhatHoldsIt => None,
         };
@@ -252,12 +263,19 @@ impl MemoryAnalysis {
         }
     }
 
+    /// Returns the kind of table that the comparison has: one of objects when they were followed, and otherwise one of types (MEMPROF-043, MEMPROF-044).
+    pub(crate) fn comparison_kind(&self) -> TableKind {
+        let has_objects = self.comparison().and_then(MemoryComparison::objects).is_some_and(|objects| objects.is_ok());
+        if has_objects { TableKind::ComparedObjects } else { TableKind::Comparison }
+    }
+
     /// Returns what the table of the comparison is about, once the comparison is finished.
     fn comparison_content(&self) -> Option<TableContent> {
         let comparison = self.comparison()?;
         let MemoryComparisonState::Finished(types) = comparison.state() else { return None };
         let (before, after) = (self.open_heap(comparison.before()).ok()?, self.open_heap(comparison.after()).ok()?);
-        Some(TableContent::Comparison { before, after, types: Arc::clone(types) })
+        let objects = comparison.objects().and_then(Result::ok).map(Arc::clone);
+        Some(TableContent::Comparison { before, after, types: Arc::clone(types), objects })
     }
 
     /// Lets the document show what the session has now, after a snapshot, its retained sizes or a comparison came or went.
@@ -427,7 +445,7 @@ impl MemoryAnalysis {
     /// Returns that the row is of no type, or that the snapshot has no objects of it.
     pub(crate) fn open_type(&mut self, row: Option<&str>, side: Option<ComparisonSide>, context: &mut Context<'_, Self>) -> Result<(), String> {
         const NO_TYPE: &str = "The row is of no type.";
-        if self.table().is_some_and(|table| table.kind() == TableKind::Comparison) {
+        if self.table().is_some_and(|table| matches!(table.content(), TableContent::Comparison { .. })) {
             let (table, key) = self.find_row(row, "No type is selected.")?;
             let (TableContent::Comparison { types, .. }, RowKey::Compared(number)) = (table.content(), key) else { return Err(NO_TYPE.to_owned()) };
             let compared = numbered(types, number).ok_or(NO_TYPE)?;
@@ -449,6 +467,49 @@ impl MemoryAnalysis {
         }
         let opening = Opening { parent, snapshot, heap, kind: Some(kind), text };
         self.begin_opening(opening, move |heap, progress| heap.choose(&WantedSet::OfType(set, kind), progress), context);
+        Ok(())
+    }
+
+    /// Returns the row `row` of a comparison of objects, or the selected one, when it has objects that have become `change`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such row, or that it has no such objects.
+    pub(crate) fn compared_row(&self, row: Option<&str>, change: ObjectChange) -> Result<RowKey, String> {
+        let (table, key) = self.find_row(row, "No type is selected.")?;
+        let TableContent::Comparison { objects: Some(objects), .. } = table.content() else { return Err(NO_COMPARED_OBJECTS.to_owned()) };
+        let numbers = if let RowKey::Compared(number) = key { objects.row(to_place(number)) } else { Some(objects.total()) };
+        let has_any = numbers.is_some_and(|known| known.of(change).object_count > 0);
+        if has_any { Ok(key) } else { Err("There are no such objects.".to_owned()) }
+    }
+
+    /// Shows the objects of the row `key` of a comparison that have become `change`, in the snapshot at `side` (MEMPROF-043). They are looked for in the
+    /// background.
+    ///
+    /// # Errors
+    ///
+    /// Returns that no objects are compared any more, or that this snapshot has none of these.
+    pub(crate) fn open_compared(&mut self, (key, change): (RowKey, ObjectChange), side: ComparisonSide, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if ComparisonSide::only_one_with(change).is_some_and(|only| only != side) {
+            return Err("New objects are only in the newer snapshot, and dead ones only in the older one.".to_owned());
+        }
+        let content = self.table().map(ShownTable::content);
+        let Some(TableContent::Comparison { before, after, types, objects: Some(objects) }) = content else { return Err(NO_COMPARED_OBJECTS.to_owned()) };
+        let compared = self.comparison().ok_or(NO_COMPARED_OBJECTS)?;
+        let is_newer = side == ComparisonSide::After;
+        let (snapshot, heap) = if is_newer { (compared.after(), after.clone()) } else { (compared.before(), before.clone()) };
+        let kind = if let RowKey::Compared(number) = key {
+            let row = numbered(types, number).ok_or("The table has no such row.")?;
+            Some(if is_newer { row.type_after } else { row.type_before }.ok_or("That snapshot has no objects of the type.")?)
+        } else {
+            None
+        };
+        let label = change_label(change);
+        let text = kind.map_or_else(|| label.to_owned(), |number| format!("{label}: {}", TypeText::of(&heap, number).full_name));
+        let changed = ChangedObjects { comparison: Arc::clone(objects), change, is_newer, kind };
+        let parent = self.trail.present_id().ok_or(NO_COMPARED_OBJECTS)?;
+        let opening = Opening { parent, snapshot, heap, kind, text };
+        self.begin_opening(opening, move |known, progress| known.choose(&WantedSet::Changed(changed), progress), context);
         Ok(())
     }
 

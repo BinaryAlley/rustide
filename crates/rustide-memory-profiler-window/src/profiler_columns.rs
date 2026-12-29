@@ -41,6 +41,19 @@ const COMPARISON_COLUMNS: &[&str] = &[
     TableColumn::BytesDifference.id(),
 ];
 
+/// Those of the comparison object by object.
+const COMPARED_OBJECT_COLUMNS: &[&str] = &[
+    TableColumn::Name.id(),
+    TableColumn::SurvivingObjects.id(),
+    TableColumn::NewObjects.id(),
+    TableColumn::DeadObjects.id(),
+    TableColumn::ObjectsDifference.id(),
+    TableColumn::SurvivingBytes.id(),
+    TableColumn::NewBytes.id(),
+    TableColumn::DeadBytes.id(),
+    TableColumn::BytesDifference.id(),
+];
+
 /// Those of the parts of the heap.
 const GENERATION_COLUMNS: &[&str] = &[
     TableColumn::Name.id(),
@@ -104,6 +117,10 @@ impl TableKind {
                 "memory-profiler.comparison-columns",
                 "The columns of a comparison in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
             ),
+            Self::ComparedObjects => (
+                "memory-profiler.compared-object-columns",
+                "The columns of a comparison object by object in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
+            ),
             Self::Generations => (
                 "memory-profiler.generation-columns",
                 "The columns of the parts of the heap in the Memory Profiler: the shown ones, their order, and the widths of those that were dragged.",
@@ -159,6 +176,11 @@ impl TableKind {
                 (CommandId::new("memory-profiler.set-comparison-column-width"), "Set Width of Column of Memory Comparison"),
                 &[COMPARISON_COLUMNS],
             ),
+            Self::ComparedObjects => (
+                (CommandId::new("memory-profiler.move-compared-object-column"), "Move Column of Compared Objects"),
+                (CommandId::new("memory-profiler.set-compared-object-column-width"), "Set Width of Column of Compared Objects"),
+                &[COMPARED_OBJECT_COLUMNS],
+            ),
             Self::Generations => (
                 (CommandId::new("memory-profiler.move-generation-column"), "Move Column of Generations"),
                 (CommandId::new("memory-profiler.set-generation-column-width"), "Set Width of Column of Generations"),
@@ -205,6 +227,7 @@ impl TableKind {
             Self::Types => (CommandId::new("memory-profiler.toggle-type-column"), "Show or Hide Column of Types"),
             Self::Objects => (CommandId::new("memory-profiler.toggle-object-column"), "Show or Hide Column of Objects"),
             Self::Comparison => (CommandId::new("memory-profiler.toggle-comparison-column"), "Show or Hide Column of Memory Comparison"),
+            Self::ComparedObjects => (CommandId::new("memory-profiler.toggle-compared-object-column"), "Show or Hide Column of Compared Objects"),
             Self::Generations => (CommandId::new("memory-profiler.toggle-generation-column"), "Show or Hide Column of Generations"),
             Self::RefersTo => (CommandId::new("memory-profiler.toggle-reference-column"), "Show or Hide Column of References"),
             Self::ReferredToBy => (CommandId::new("memory-profiler.toggle-holder-column"), "Show or Hide Column of Referring Objects"),

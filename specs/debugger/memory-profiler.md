@@ -667,7 +667,8 @@ Each stage is useful by itself.
   A reference to an address where no object begins is left out and counted. It does not make the snapshot incomplete, but the
   snapshot says how many there were (decision). So is a root that leads to no object.
   Following objects (MEMPROF-044) has limits of its own: 4 million stretches for one collection or waiting to be put in order,
-  16 million pieces of memory that are followed from one snapshot on, and 30 seconds after a snapshot for its collection to be
+  16 million pieces of memory that are followed from one snapshot on, 8 million stretches of collections that nobody was led
+  through yet, and 30 seconds after a snapshot for its collection to be
   told. Beyond them the comparison is by type (decision).
   The limits for objects and references hold for all kept snapshots together. A snapshot that would pass them fails and
   says so; none that is kept is dropped for it (decision).
@@ -717,14 +718,14 @@ Each stage is useful by itself.
   and 62; decision): `debug.memory-profiler`, `memory-profiler.attach`, `memory-profiler.detach`,
   `memory-profiler.take-snapshot`, `memory-profiler.cancel-snapshot`, `memory-profiler.delete-snapshot`,
   `memory-profiler.rename-snapshot`, `memory-profiler.compare`, `memory-profiler.open-type`,
-  `memory-profiler.open-object`, and one for each view. Beside these there are commands for the smaller steps, such as
+  `memory-profiler.open-compared`, `memory-profiler.open-object`, and one for each view. Beside these there are commands for the smaller steps, such as
   filtering, sorting, selecting a row, a box or the tile of a snapshot, choosing a snapshot for a comparison and working
   out the retained sizes all the same. What the keys do is done by the same commands.
   `memory-profiler.take-snapshot` takes the argument `program`: with `debugged` it is about the program that is debugged,
   whose document it opens and brings to the front, and that is how Diagnostic Tools runs it. Without the argument it is
   about the document that was in front last. When there can be no snapshot, no document opens (decision).
 - **MEMPROF-141** (stage 1) — **State** (decision): the session, the snapshots with their progress and why one failed, the
-  comparison, the subject and its view, and the rows of the present table in parts
+  comparison (whether it is one object by object, why not, and then the bytes that survived, are new and are dead), the subject and its view, and the rows of the present table in parts
   ([../shell/reading-long-state.md](../shell/reading-long-state.md)). Paths are told as lists of type, field and address
   with the root at the end, so that an agent can find a leak without a picture. They are the rows while What Holds It is
   shown, those of the shared stretch first, each with the name by which the commands call it (decision).

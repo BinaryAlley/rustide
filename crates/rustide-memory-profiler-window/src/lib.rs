@@ -12,6 +12,7 @@ mod comparison_side;
 mod dominator_chart;
 mod dominator_rows;
 mod dominator_view;
+mod following_setting;
 mod holding_box;
 mod holding_picture;
 mod holding_spot;

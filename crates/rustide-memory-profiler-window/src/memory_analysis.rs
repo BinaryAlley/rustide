@@ -20,6 +20,7 @@ use crate::{
     analysis_views::comparison_block,
     background_work::BackgroundWork,
     dominator_chart::ChartForm,
+    following_setting::apply_following,
     profiled_session::{ProfiledSession, SessionConnection, SessionOrigin, sentence},
     profiler_view::ProfilerView,
     program_list::ProgramList,
@@ -352,6 +353,7 @@ impl MemoryAnalysis {
     /// Returns why that is not possible now.
     pub(crate) fn take_snapshot(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         apply_storage(&self.profiler, context);
+        apply_following(&self.profiler, context);
         self.session_to_change()?.take_snapshot().map_err(|error| sentence(&error))?;
         context.notify();
         Ok(())

@@ -32,7 +32,7 @@ impl TableMenu {
     pub(crate) const fn is_of(self, kind: TableKind) -> bool {
         match self {
             Self::Grouping => matches!(kind, TableKind::Types),
-            Self::Kinds => matches!(kind, TableKind::Types | TableKind::Comparison),
+            Self::Kinds => matches!(kind, TableKind::Types | TableKind::Comparison | TableKind::ComparedObjects),
         }
     }
 
