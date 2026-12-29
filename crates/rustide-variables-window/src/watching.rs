@@ -8,7 +8,7 @@ use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{DebuggedVariable, VariableSetId};
 use rustide_user_interface::{
     DockingService, EffectsRule, EvaluatedExpression, ExitWork, ExpressionEnd, ExpressionRequest, ExpressionService, PlainSyntax, ReadingsOutdated,
-    RegistrationError, SolutionState, StatusMessage, register_exit_work,
+    RegistrationError, SolutionService, SolutionState, StatusMessage, register_exit_work,
 };
 use rustide_workspace::{RememberedWatches, SolutionStateFolder};
 
@@ -337,9 +337,27 @@ impl VariablesService {
                     tracing::debug!("the watches of a solution were read after Rustide had let go of the windows");
                 }
             });
-            WatchedSolution { folder, reading: Some(reading), is_handed_over: false }
+            WatchedSolution { folder, reading: Some(reading), is_handed_over: false, telling: None }
         });
         self.show_watches(context);
+    }
+
+    /// Says `message` in the status bar, but not before the solution is loaded: the end of the load says that Rustide is ready, and the message would be gone.
+    fn tell_after_load(&mut self, message: String, context: &mut Context<'_, Self>) {
+        let loading = SolutionService::main(context).filter(|service| service.read(context).is_loading());
+        let Some((loading, watched)) = loading.zip(self.watches.solution.as_mut()) else {
+            StatusMessage::set(context, message);
+            return;
+        };
+        watched.telling = Some(context.observe(&loading, move |this, known, loaded_context| {
+            if known.read(loaded_context).is_loading() {
+                return;
+            }
+            if let Some(solution) = &mut this.watches.solution {
+                solution.telling = None;
+            }
+            StatusMessage::set(loaded_context, message.clone());
+        }));
     }
 
     /// Takes the watches that were kept with the solution, before those that were added meanwhile, and says how many have no room beside these (VARIABLES-139).
@@ -358,7 +376,7 @@ impl VariablesService {
         }
         if left_out > 0 {
             let words = if left_out == 1 { "1 watch that was".to_owned() } else { format!("{left_out} watches that were") };
-            StatusMessage::set(context, format!("{words} kept with the solution had no room any more: a window has at most 1,000."));
+            self.tell_after_load(format!("{words} kept with the solution had no room any more: a window has at most 1,000."), context);
         }
         self.evaluate_next(context);
         self.show_watches(context);

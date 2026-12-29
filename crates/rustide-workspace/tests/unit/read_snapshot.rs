@@ -1,6 +1,14 @@
 //! Unit tests for [`read_snapshot`] and the [`WrittenSnapshot`] that it reads.
 
-use std::{borrow::Cow, fs, path::Path, sync::Arc};
+use std::{
+    borrow::Cow,
+    fs,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use rustide_heap_snapshot::{
     AnalysisProgress, HeapGeneration, HeapObjectsBuffer, HeapRoot, HeapRoots, HeapStretch, HeapStretches, NumberGroupsBuffer, ObjectAddresses, ObjectNumber,
@@ -87,10 +95,12 @@ fn file_with_part(kind: PartKind, content: &[u8]) -> Vec<u8> {
     })
 }
 
-/// Writes `bytes` to a file in `folder` and reads the snapshot in it.
+/// Writes `bytes` to a new file in `folder` and reads the snapshot in it. What was read before may still keep its file open, because it is dropped in the
+/// background.
 #[expect(clippy::unwrap_in_result, reason = "What fails here is no part of what the tests look at, and a test cannot go on without it.")]
 fn read(folder: &Path, bytes: &[u8]) -> Result<(KeptHeap, SnapshotDescription), MemorySnapshotError> {
-    let path = folder.join("read.rtsnapshot");
+    static NUMBER: AtomicUsize = AtomicUsize::new(0);
+    let path = folder.join(format!("read-{}.rtsnapshot", NUMBER.fetch_add(1, Ordering::Relaxed)));
     fs::write(&path, bytes).expect("the folder can be written");
     let file = Arc::new(SnapshotFile::open(&path)?);
     let budget = Arc::new(SnapshotBudget::new(100, 100));

@@ -115,8 +115,7 @@ fn take_snapshot_with_contents_when_snapshots_are_kept_should_have_the_contents_
     // Arrange
     let (_computer, profiler, mut session) = session_with(FakeDump::new());
     let storage = TempDir::new().expect("a folder can be created");
-    profiler.set_default_storage_folder(storage.path().to_owned());
-    profiler.set_storage(SnapshotStorageLimits::default());
+    profiler.set_storage(SnapshotStorageLimits { folder: Some(storage.path().to_owned()), maximum_bytes: u64::MAX, maximum_days: 30 });
 
     // Act
     session.take_snapshot_with_contents().expect("a snapshot can be taken");

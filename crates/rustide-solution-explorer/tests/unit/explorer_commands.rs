@@ -127,7 +127,7 @@ fn explorer_commands_when_called_should_let_agents_stop_a_file_operation() {
     assert_eq!(parameters, [("number", false)]);
 }
 
-/// Covers REFS-051: the commands for references work, with what agents need for each.
+/// Covers REFS-023 and REFS-051: the commands for references work, with what agents need for each. What Remove needs depends on whether it removes a package.
 #[test]
 fn explorer_commands_when_called_should_have_the_commands_for_references() {
     // Arrange
@@ -146,8 +146,8 @@ fn explorer_commands_when_called_should_have_the_commands_for_references() {
     let confirm = find("confirm-references").map(|command| command.agent_access);
     assert!(matches!(confirm, Some(AgentAccess::DependsOnState { .. })), "{confirm:?}");
     let remove = find("remove").map(|command| (command.availability, command.agent_access, command.shortcut));
-    let needs = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]);
-    assert_eq!(remove, Some((CommandAvailability::Available, needs, Some("Del"))));
+    let Some((CommandAvailability::Available, AgentAccess::DependsOnState { explanation }, Some("Del"))) = remove else { panic!("{remove:?}") };
+    assert!(explanation.contains("packages.uninstall") && explanation.contains(DELETE_FILES.name), "{explanation}");
 }
 
 /// Covers FILEOP-200, FILEOP-201 and FILEOP-210: what works with stage 1 and what is still red, with the shortcuts that work everywhere.

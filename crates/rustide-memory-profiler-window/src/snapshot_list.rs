@@ -5,7 +5,7 @@ use std::mem;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, relative,
+    Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
@@ -31,6 +31,9 @@ use crate::{
     snapshot_files::SAVE_SNAPSHOT,
     tile_places::tile_beside,
 };
+
+/// How wide the border of a tile is.
+const TILE_BORDER: Pixels = px(1.0);
 
 /// The snapshots on the page of a session: a tile for each, side by side in the order of time (MEMPROF-019, MEMPROF-030).
 /// What it lists belongs to the [`MemoryAnalysis`].
@@ -171,11 +174,12 @@ impl SnapshotList {
         selected.filter(|_| is_other)
     }
 
-    /// Returns an element that fills the tile around it and scrolls the page until that is in view. Only when it is laid out is it known where the tile is.
+    /// Returns an element that fills the tile around it within its border and scrolls the page until the tile is in view. Only when it is laid out is it known
+    /// where the tile is.
     fn render_scrolling(&self, context: &Context<'_, Self>) -> impl IntoElement + use<> {
         let (page, list) = (self.page.clone(), context.weak_entity());
         let check = move |bounds: Bounds<Pixels>, _: &mut Window, app: &mut App| {
-            if bring_into_view(&page, bounds) {
+            if bring_into_view(&page, bounds.dilate(TILE_BORDER)) {
                 app.defer(move |later_app| {
                     if list.update(later_app, |_, list_context| list_context.notify()).is_err() {
                         tracing::debug!("the list of snapshots that was drawn is gone");

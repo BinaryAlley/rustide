@@ -1,12 +1,16 @@
 //! Integration tests for the field in which the name of a file or folder is edited in the tree (specs/solution-explorer/file-operations.md, FILEOP-030,
 //! FILEOP-070 to FILEOP-073, FILEOP-077, FILEOP-084 to FILEOP-086, FILEOP-210, FILEOP-212 and FILEOP-214).
 
-use std::{collections::BTreeSet, fs};
+use std::fs;
 
 use gpui::{App, Modifiers, MouseButton, ScrollDelta, ScrollEvent, VisualTestContext, point, px, size};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, RENAME_AND_MOVE_FILES, StateRegistry, to_color};
+use rustide_user_interface::{
+    CommandDispatcher, RENAME_AND_MOVE_FILES, StateRegistry,
+    fixtures::{switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
+    to_color,
+};
 use rustide_workspace::fixtures::SampleSolutionFolder;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -83,9 +87,15 @@ fn type_text(window: &mut VisualTestContext, text: &str) {
 /// Runs the command `id` with `pairs` as an agent that may rename when it `may_rename`, and lets what it started finish.
 fn run_as_an_agent(shell: &SearchShell, may_rename: bool, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
     let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
-    let names = if may_rename { BTreeSet::from([RENAME_AND_MOVE_FILES.name]) } else { BTreeSet::new() };
-    let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), &arguments, app);
-    let outcome = shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names, run));
+    let outcome = shell.context.update(|app| {
+        switch_mcp(app, true);
+        if may_rename {
+            switch_agent_permissions_on(app, &[RENAME_AND_MOVE_FILES.name]);
+        } else {
+            switch_agent_permissions_off(app, &[RENAME_AND_MOVE_FILES.name]);
+        }
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app))
+    });
     shell.context.run_until_parked();
     outcome
 }
@@ -320,6 +330,7 @@ fn simulate_click_when_the_field_is_clicked_should_leave_it_open_and_do_nothing_
     // Arrange
     let (files, mut window) = shell_with_field().expect("the shell can be set up");
     let middle = bounds_of(&mut window, FIELD).center();
+    let opened = files.shell.opened();
 
     // Act
     click(&mut window, FIELD);
@@ -330,7 +341,7 @@ fn simulate_click_when_the_field_is_clicked_should_leave_it_open_and_do_nothing_
     // Assert
     assert_eq!(text_of(&files.shell), json!("Customer.cs"));
     assert_eq!(files.shell.state().get("isContextMenuOpen"), Some(&json!(false)));
-    assert_eq!(files.shell.opened(), Vec::<String>::new());
+    assert_eq!(files.shell.opened(), opened);
 }
 
 /// Covers FILEOP-084 and FILEOP-070 with UNDOREDO-012: the keys of the tree move the caret in the field, and Ctrl+Z undoes what was typed there.
@@ -339,10 +350,13 @@ fn simulate_keystrokes_when_keys_of_the_tree_are_pressed_in_the_field_should_act
     // Arrange
     let (files, mut window) = shell_with_field().expect("the shell can be set up");
     let rows = files.shell.rows();
-    type_text(&mut window, "Client");
+    let typed = "Client";
+    type_text(&mut window, typed);
 
     // Act
-    press(&mut window, "ctrl-z");
+    for _ in typed.chars() {
+        press(&mut window, "ctrl-z");
+    }
     let undone = text_of(&files.shell);
     press(&mut window, "home down left up delete");
 

@@ -430,7 +430,6 @@ fn state_when_a_project_is_selected_should_have_the_rows_of_its_kind() {
         load.fail_project("Sample.Library.Tests");
     })
     .expect("the shell can be set up");
-    let test_project = changed(LIBRARY, &[("\nClean\n", "\nClean\nView >\n")]);
     let web_project = changed(LIBRARY, &[("\nClean\n", "\nClean\nView >\n  View in Browser\n")]);
     let older_format = changed(
         LIBRARY,
@@ -446,7 +445,7 @@ fn state_when_a_project_is_selected_should_have_the_rows_of_its_kind() {
 
     let loaded = [
         ("Project(", "Sample.Library", LIBRARY.to_owned()),
-        ("Project(", "Sample.Library.Tests", test_project),
+        ("Project(", "Sample.Library.Tests", LIBRARY.to_owned()),
         ("Project(", "Sample.App", web_project.clone()),
     ];
     let without_tests = [

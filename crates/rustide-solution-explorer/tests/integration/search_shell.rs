@@ -13,6 +13,7 @@ use gpui::{
     SharedString, Styled as _, Task, TestAppContext, TestDispatcher, VisualTestContext, Window, div, point, px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_platform::PathDestination;
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_user_interface::{
     CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, MainWindow, Setting, SettingsRegistry,
@@ -112,6 +113,15 @@ impl DocumentView for SampleDocument {
     fn save(&mut self, _context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
         let text = self.unsaved_text.take();
         Task::ready(text.map_or(Ok(()), |text| fs::write(&self.path, text).map_err(|error| error.to_string())))
+    }
+
+    fn can_follow_rename(&self) -> bool {
+        true
+    }
+
+    fn follow_rename(&mut self, (path, _destination): (PathBuf, PathDestination), context: &mut Context<'_, Self>) {
+        self.path = path;
+        context.notify();
     }
 
     fn state(&self, _app: &App) -> Value {

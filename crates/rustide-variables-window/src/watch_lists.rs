@@ -50,6 +50,8 @@ pub(crate) struct WatchedSolution {
     pub(crate) reading: Option<Task<()>>,
     /// Whether what was added before that was handed over to be kept, so that it is not kept twice.
     pub(crate) is_handed_over: bool,
+    /// Waits for the end of the load to say how many watches are left out; `None` when there is nothing to say (VARIABLES-139).
+    pub(crate) telling: Option<Subscription>,
 }
 
 /// What the watches need of the rest of Rustide.

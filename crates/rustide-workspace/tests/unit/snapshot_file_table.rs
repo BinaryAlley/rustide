@@ -71,8 +71,8 @@ fn read_when_the_beginning_is_hostile_should_refuse_the_file() {
         (16, 3_u32.to_le_bytes().to_vec(), SnapshotFileError::UnknownVersion { version: 3 }),
         (20, u32::MAX.to_le_bytes().to_vec(), SnapshotFileError::Damaged { part: "table" }),
         (20, 256_u32.to_le_bytes().to_vec(), SnapshotFileError::CutOff),
-        // The kind of the second part.
-        (first, PartKind::ObjectTypes.number().to_le_bytes().to_vec(), addresses.clone()),
+        // The kind of the second part, whose entries have another length.
+        (first, PartKind::ObjectTypes.number().to_le_bytes().to_vec(), SnapshotFileError::Damaged { part: PartKind::ObjectTypes.name() }),
         // A place in the table, one where no number can begin, and one that no number of 64 bits reaches with the length.
         (first + 8, 0_u64.to_le_bytes().to_vec(), addresses.clone()),
         (first + 8, 113_u64.to_le_bytes().to_vec(), addresses.clone()),

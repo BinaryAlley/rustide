@@ -1,10 +1,13 @@
 //! Integration tests for renaming files and folders with the command Rename and a name (specs/solution-explorer/file-operations.md, FILEOP-070 to FILEOP-083
 //! and FILEOP-210).
 
-use std::{collections::BTreeSet, fs};
+use std::fs;
 
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, RENAME_AND_MOVE_FILES, StateRegistry};
+use rustide_user_interface::{
+    CommandDispatcher, RENAME_AND_MOVE_FILES, StateRegistry,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -344,14 +347,15 @@ fn rename_when_an_agent_asks_should_need_the_permission() {
     for is_allowed in [false, true] {
         // Arrange
         let files = FileShell::new().expect("the shell can be set up");
-        let names_on: BTreeSet<&'static str> = is_allowed.then_some(RENAME_AND_MOVE_FILES.name).into_iter().collect();
         let arguments = CommandArguments::default().with("node", files.key(CUSTOMER)).with("name", "Client.cs");
 
         // Act
         let outcome = files.shell.context.update(|app| {
-            CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| {
-                CommandDispatcher::run(CommandId::new(RENAME), &arguments, agent_app)
-            })
+            switch_mcp(app, true);
+            if is_allowed {
+                switch_agent_permissions_on(app, &[RENAME_AND_MOVE_FILES.name]);
+            }
+            CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| CommandDispatcher::run(CommandId::new(RENAME), &arguments, agent_app))
         });
         files.shell.context.run_until_parked();
 

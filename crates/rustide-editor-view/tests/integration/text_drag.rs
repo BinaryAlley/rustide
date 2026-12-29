@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::{
     peek_definition::{peek, peeking_shell_on},
     sticky_scroll::{code, number_at, scroll_down, shell_with_code, shell_with_placeholders},
-    text_surface_shell::{LOWER, SurfaceShell, line_range, lower_fill, numbered_lines, place_of},
+    text_surface_shell::{LOWER, SurfaceShell, line_range, lower_fill, numbered_lines, place_of, surface_of},
 };
 
 /// The setting that switches dragging.
@@ -277,16 +277,24 @@ const TAB_BEHIND: &str = "document-tab-Behind.txt";
 fn shell_with_two_documents() -> Result<SurfaceShell, String> {
     let mut shell = SurfaceShell::new("Behind.txt", BEHIND)?;
     shell.fixture.open("Text.txt", TEXT)?;
+    shell.surface = surface_of(&shell.fixture)?;
     shell.draw();
     select(&mut shell, 4..8);
     Ok(shell)
 }
 
-/// Takes the selected text over the tab `tab` with the button held, and returns where the pointer is then.
+/// Takes the selected text over the tab `tab` with the button held, and returns where the pointer is then. The shell has the surface of the document that is in
+/// front from then on.
+///
+/// # Panics
+///
+/// Panics when that document shows no text, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a drag that reaches no text must fail the test")]
 fn drag_over_tab(shell: &mut SurfaceShell, from: Point<Pixels>, tab: &'static str) -> Point<Pixels> {
     press(shell, from, Modifiers::none());
     let over = bounds(shell, tab).map_or_default(|drawn| drawn.center());
     move_to(shell, over, Modifiers::none());
+    shell.surface = surface_of(&shell.fixture).expect("the document in front shows its text");
     over
 }
 

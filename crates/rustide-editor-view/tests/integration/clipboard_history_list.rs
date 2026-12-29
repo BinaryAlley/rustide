@@ -273,6 +273,7 @@ fn paste_from_clipboard_history_when_pasting_should_do_what_paste_does() {
 fn paste_from_clipboard_history_when_a_box_was_copied_should_paste_a_box() {
     // Arrange
     let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.choose_setting("editor.box-selection", json!(true));
     fixture.open("Notes.txt", "one\ntwo\n").expect("the file opens");
     for id in ["editor.column-extend-down", "editor.column-extend-right", "edit.copy"] {
         fixture.run(id, &[]);

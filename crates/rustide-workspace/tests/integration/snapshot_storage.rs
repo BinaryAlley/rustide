@@ -212,7 +212,9 @@ fn compare_when_a_snapshot_is_from_another_session_should_match_the_types_by_nam
     let comparison = other.comparison().expect("it was asked for");
     assert_eq!((comparison.before(), comparison.after()), (opened, own));
     let MemoryComparisonState::Finished(rows) = comparison.state() else { panic!("the comparison is finished") };
-    let named = other.snapshot(own).and_then(|snapshot| snapshot.heap()).expect("it is finished").types().iter().filter(|kind| kind.name.is_some()).count();
+    let heap = other.snapshot(own).and_then(|snapshot| snapshot.heap()).expect("it is finished");
+    // A type without objects has no row.
+    let named = heap.types().iter().zip(heap.type_totals()).filter(|(kind, total)| kind.name.is_some() && total.object_count > 0).count();
     assert_eq!(rows.iter().filter(|row| row.type_before.is_some() && row.type_after.is_some() && row.byte_difference() == 0).count(), named);
     assert!(other.delete_snapshot(opened) && path.exists(), "the file of the user stays");
 }

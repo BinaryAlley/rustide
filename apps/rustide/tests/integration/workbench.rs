@@ -349,18 +349,18 @@ fn open_main_window_when_shortcuts_are_pressed_should_run_their_commands_where_t
     // Act
     window.simulate_keystrokes("ctrl-[ s");
     let global = window.update(|_, app| StatusMessage::text(app));
-    window.simulate_keystrokes("f2");
+    window.simulate_keystrokes("alt-enter");
     let in_explorer = window.update(|_, app| StatusMessage::text(app));
     window.update(|window, app| {
         window.blur(app);
         StatusMessage::set(app, StatusMessage::READY);
     });
-    window.simulate_keystrokes("f2");
+    window.simulate_keystrokes("alt-enter");
     let outside_explorer = window.update(|_, app| StatusMessage::text(app));
 
     // Assert
     assert_eq!(global.as_ref(), "Sync with Active Document is not available in Rustide yet.");
-    assert_eq!(in_explorer.as_ref(), "Rename is not available in Rustide yet.");
+    assert_eq!(in_explorer.as_ref(), "Only the properties of projects can be shown. Select a project.");
     assert_eq!(outside_explorer.as_ref(), StatusMessage::READY);
 }
 

@@ -369,12 +369,9 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 60] = [
 ];
 
 /// The commands whose rows have a shorter label in the Add submenu, where "Add" stands before them already: identifier and the label everywhere else
-/// (FILEOP-200), or stand in the menu of what they are for: Rename is a command of its own for files and folders (FILEOP-082).
-const LONG_LABELS: [(&str, &str); 3] = [
-    ("solution-explorer.add-shared-project-reference", "Add Shared Project Reference..."),
-    ("solution-explorer.add-com-reference", "Add COM Reference..."),
-    ("solution-explorer.rename-in-solution", "Rename Solution or Project"),
-];
+/// (FILEOP-200).
+const LONG_LABELS: [(&str, &str); 2] =
+    [("solution-explorer.add-shared-project-reference", "Add Shared Project Reference..."), ("solution-explorer.add-com-reference", "Add COM Reference...")];
 
 /// What agents need for OK in the dialog for references (REFS-051).
 const CONFIRM_NEEDS: &str = "It needs Delete Files when a reference was unchecked, and nothing otherwise.";

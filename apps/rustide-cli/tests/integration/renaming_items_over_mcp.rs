@@ -1,10 +1,10 @@
 //! The behavior tests of renaming files and folders of the solution through MCP alone, against a real workbench (specs/solution-explorer/file-operations.md,
 //! FILEOP-210 to FILEOP-213; ADR 0006, Rename and Move Files).
 
-use std::{collections::BTreeSet, fs};
+use std::fs;
 
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, RENAME_AND_MOVE_FILES};
+use rustide_user_interface::{CommandDispatcher, RENAME_AND_MOVE_FILES, fixtures::switch_agent_permissions_on};
 use rustide_workspace::fixtures::SampleSolutionFolder;
 use serde_json::{Value, json};
 
@@ -17,7 +17,8 @@ const RENAME: &str = "command_solution-explorer_rename";
 fn rename_as_an_agent(session: &FilesSession, files: &SampleSolutionFolder, below: &str, name: &str) -> CommandOutcome {
     let arguments = CommandArguments::default().with("node", node(files, "Sample.Library", below)).with("name", name);
     let outcome = session.context.update(|app| {
-        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), BTreeSet::from([RENAME_AND_MOVE_FILES.name]), |agent_app| {
+        switch_agent_permissions_on(app, &[RENAME_AND_MOVE_FILES.name]);
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| {
             CommandDispatcher::run(CommandId::new("solution-explorer.rename"), &arguments, agent_app)
         })
     });

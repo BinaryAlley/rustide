@@ -78,7 +78,7 @@ impl WordsDialog {
                 TextFieldEvent::Changed => this.take_typed(context),
                 TextFieldEvent::Submitted(_) | TextFieldEvent::Cancelled => {}
             }),
-            context.observe(view, |this, _, context| this.follow_form(context)),
+            context.observe_in(view, window, |this, _, window, context| this.follow_form(window, context)),
             context.observe_global::<ActiveTheme>(|_, context| context.notify()),
         ];
         Self {
@@ -105,10 +105,14 @@ impl WordsDialog {
         }
     }
 
-    /// Shows the text of the form in the box when a command changed it.
-    fn follow_form(&self, context: &mut Context<'_, Self>) {
+    /// Shows the text of the form in the box when a command changed it. Once Add has emptied the box, it is dimmed, and the box has the keyboard again
+    /// (BREAKPOINT-069).
+    fn follow_form(&self, window: &mut Window, context: &mut Context<'_, Self>) {
         context.notify();
         let Some((text, _)) = self.form(context) else { return };
+        if text.is_empty() && self.labels.add_focus().is_focused(window) {
+            window.focus(&self.field.focus_handle(context), context);
+        }
         self.field.update(context, |field, field_context| {
             if field.text() != text {
                 field.set_text(&text, field_context);

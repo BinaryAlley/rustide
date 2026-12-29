@@ -31,7 +31,7 @@ const OLDER_FORMAT: [&str; 34] = [
     "cut",
     "paste",
     "remove",
-    "rename",
+    "rename-in-solution",
     "---",
     "unload-project",
     "load-direct-dependencies",

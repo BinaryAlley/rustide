@@ -169,7 +169,9 @@ fn uninstall_when_the_window_has_just_opened_should_wait_for_the_packages() {
             .read(|app| changing.shell.documents.read(app).active().map(|entry| entry.path().to_path_buf()))
             .expect("the window has a tab");
         let closed = changing.shell.context.update(|app| changing.shell.documents.update(app, |well, context| well.close(&path, context)));
-        changing.shell.settle();
+        changing.shell.context.run_until_parked();
+        // The host has ended with the last window, and the next window starts another one.
+        drop(changing.shell.process.borrow_mut().take());
         changing.restore_as([PackageRestoreEnd::Succeeded]);
 
         // Act

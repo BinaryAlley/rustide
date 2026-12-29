@@ -469,7 +469,7 @@ fn next_split_pane_when_a_peek_view_is_open_should_let_each_pane_keep_its_own_ro
     shell.run(NEXT_PANE, &[]);
     shell.draw();
     let while_other_focused = (bounds(&mut shell, "editor-embedded"), place_of(&mut shell, second_line..second_line + 1));
-    shell.run("editor.move-page-down", &[]);
+    shell.run("editor.caret-page-down", &[]);
     let after_page = state_at(&shell.fixture, &format!("{UPPER}/caret/line"));
     shell.run(NEXT_PANE, &[]);
     shell.draw();

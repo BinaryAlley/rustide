@@ -7,7 +7,7 @@ use gpui::MouseButton;
 use rustide_commands::CommandOutcome;
 use rustide_process_diagnostics::fixtures::FakeHeapRuntime;
 use rustide_user_interface::{READ_PROGRAM_MEMORY, READ_PROGRAM_OUTPUT, RUN_PROGRAMS};
-use rustide_workspace::fixtures::{FakeDump, FakeMemoryProfiler};
+use rustide_workspace::fixtures::{FakeDump, FakeMemoryProfiler, SolutionOnDisk};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -80,7 +80,7 @@ fn take_snapshot_with_contents_when_a_program_is_attached_should_let_a_person_re
     shell.settle();
     open_object_of(&shell, "Order");
     let order = shell.whole_state(VALUES);
-    open_object_of(&shell, "String");
+    open_object_of(&shell, "string");
     let text = shell.whole_state(VALUES);
 
     // Assert
@@ -124,6 +124,7 @@ fn open_equal_strings_when_a_finding_is_opened_should_open_its_objects() {
     click(&mut window, "memory-profiler-equal-strings-0", MouseButton::Left, 2);
     shell.settle();
     let strings = (shell.state("/view"), shell.rows(0, 1).get("rowCount").cloned());
+    let listed = shell.rows(0, 10);
     let unknown = ["0", "2", "first"].map(|group| shell.run("memory-profiler.open-equal-strings", &[("group", group)]));
     shell.run("memory-profiler.open-event-handlers", &[]);
     shell.settle();
@@ -132,7 +133,11 @@ fn open_equal_strings_when_a_finding_is_opened_should_open_its_objects() {
     shell.settle();
 
     // Assert
-    assert_eq!(strings, (json!("types"), Some(json!(1))));
+    assert_eq!(strings, (json!("types"), Some(json!(2))), "the row of all types and the one of the strings: {listed}");
+    assert_eq!(
+        ["/rows/0/row", "/rows/1/name", "/rows/1/objects"].map(|at| listed.pointer(at)),
+        [Some(&json!("total")), Some(&json!("string")), Some(&json!(2))]
+    );
     assert!(unknown.iter().all(|outcome| !failure(outcome).is_empty()), "{unknown:?}");
     assert_eq!((held, shell.state("/subject/address")), (json!("0x4000"), json!("0x5000")));
 }
@@ -648,9 +653,12 @@ fn add_file_when_the_file_is_a_dump_should_say_why_not() {
 #[test]
 fn save_snapshot_when_it_has_contents_should_need_the_permission_to_read_them() {
     // Arrange
-    let folder = TempDir::new().expect("there are temporary folders");
-    let path = folder.path().join("orders.rtsnapshot");
+    let mut solution = SolutionOnDisk::new();
+    solution.add_project("Shop", &["Shop/Order.cs"]);
+    // Agents may write into the folder of the open solution.
+    let path = solution.solution_folder().join("orders.rtsnapshot");
     let shell = shell_with_dump();
+    shell.open_solution(&solution);
     shell.run(TAKE, &[]);
     shell.settle();
     let (id, path_text) = (shell.snapshot_id(0), path.to_string_lossy().into_owned());
@@ -664,5 +672,5 @@ fn save_snapshot_when_it_has_contents_should_need_the_permission_to_read_them() 
     shell.wait_until(|_| path.exists());
 
     // Assert
-    assert!(failure(&refused).contains(READ_PROGRAM_MEMORY.name) && !was_written, "{refused:?}");
+    assert!(failure(&refused).contains(READ_PROGRAM_MEMORY.name) && !was_written, "{}", failure(&refused));
 }

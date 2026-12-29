@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{AppContext as _, Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, TextField, TreeNameField, TreeRow, TreeView, dialog_text_field_style};
+use rustide_user_interface::{ActiveTheme, TextField, TreeNameField, TreeRow, TreeView, dialog_text_field_style, text_width};
 
 /// The row whose name is edited in these tests.
 const EDITED_ROW: usize = 2;
@@ -78,11 +78,12 @@ fn set_name_field_when_a_row_is_edited_should_leave_the_name_where_it_was() {
     window.update(|_, app| tree_view.update(app, |view, view_context| view.set_name_field(None, view_context)));
     window.run_until_parked();
     let name = window.debug_bounds("tree-row-2-text").expect("the name is drawn");
+    let text = window.update(|drawn, _| text_width(drawn, &Theme::dark(), "Row 2")).ceil();
 
     // Assert
     let border = px(1.0);
     assert_eq!(frame.left() + border + inset, name.left(), "{frame:?} around {name:?}");
-    assert!(frame.right() > name.right(), "{frame:?} around {name:?}");
+    assert_eq!(frame.right() - name.left(), text + px(7.0), "{frame:?} around {name:?}");
 }
 
 /// Covers FILEOP-070: the field begins at the upper edge of the row, over the frame that the selected row keeps, and leaves some of the row free below it.

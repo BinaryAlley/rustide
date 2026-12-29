@@ -396,7 +396,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   - **The check boxes** (observed for one breakpoint; decision for several): checked for a label that all selected
     breakpoints have, filled for one that some of them have, unchecked for the others. A click on the check box, or Space on
     the row that the arrow keys chose, takes a checked label away and gives any other one to all of them.
-  - **Add** puts the text into the list as the last label, checked, and empties the box (observed). A label that is in the
+  - **Add** puts the text into the list as the last label, checked, and empties the box (observed), which has the keyboard then,
+    because Add is dimmed (decision, 2026-12-30). A label that is in the
     list already, whatever its capitals, is checked there. A comma stands between two labels (decision). Add is dimmed
     while the box has no text that can be a label (observed for the empty box).
   - **OK**, and Enter in the box, give a text in the box as Add does, and then every selected breakpoint the checked labels.

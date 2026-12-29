@@ -167,8 +167,10 @@ fn apply_when_only_some_is_ticked_should_rename_that_as_one_step() {
         // Assert
         assert_eq!(shell.texts(), expected, "without {what}: {}", status_bar(&shell.renaming.fixture));
         assert_eq!((shell.preview_for(CommandOrigin::User), shell.state()), (Value::Null, Value::Null), "without {what}");
-        shell.run_for(CommandOrigin::User, "edit.undo-last-global-action", &[]);
-        assert_eq!(shell.texts(), (CART.to_owned(), SHELF.to_owned()), "without {what}");
+        // A rename in the open file only is an ordinary step (RENAME-022).
+        let undo = if what == "the closed file" { "edit.undo" } else { "edit.undo-last-global-action" };
+        shell.run_for(CommandOrigin::User, undo, &[]);
+        assert_eq!(shell.texts(), (CART.to_owned(), SHELF.to_owned()), "undone without {what}");
     }
 }
 

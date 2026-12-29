@@ -154,10 +154,10 @@ fn rename_items_when_a_file_is_open_should_take_its_document_and_nested_files_al
 
     // Assert
     assert_eq!((outcome, names(&shell, "")), (Ok(()), ["data", "new.more.txt", "new.txt"].map(str::to_owned).to_vec()));
-    assert_eq!(shell.open_names(), ["new.txt", "a.txt", "new.more.txt"]);
+    assert_eq!(shell.open_names(), ["new.more.txt", "a.txt", "new.txt"]);
     assert_eq!((shell.texts(["new.txt"]), shell.on_disk("new.txt")), (["typed old text".to_owned()], BEFORE.to_owned()));
     assert_eq!(shell.global_enabled(), (false, false));
-    shell.run("edit.undo", &[]);
+    shell.run("edit.undo", &[("path", &shell.path("new.txt").to_string_lossy())]);
     assert_eq!((shell.texts(["new.txt"]), names(&shell, "").len()), ([BEFORE.to_owned()], 3), "undo takes back what was typed, not the name");
 }
 
@@ -177,7 +177,7 @@ fn rename_items_when_a_folder_has_unsaved_documents_should_take_them_along() {
     // Assert
     assert_eq!((outcome, names(&shell, "")), (Ok(()), ["kept", "old.more.txt", "old.txt"].map(str::to_owned).to_vec()));
     let open = ["kept/a.txt", "old.txt", "kept/deep/b.txt"].map(|name| shell.entry(name).is_some());
-    assert_eq!((open, shell.open_names()), ([true; 3], ["a.txt", "old.txt", "b.txt"].map(str::to_owned).to_vec()));
+    assert_eq!((open, shell.open_names()), ([true; 3], ["b.txt", "old.txt", "a.txt"].map(str::to_owned).to_vec()));
     assert_eq!(shell.texts(["kept/a.txt", "kept/deep/b.txt"]), ["typed old text"; 2]);
     assert_eq!(["kept/a.txt", "kept/deep/b.txt"].map(|name| shell.on_disk(name)), [BEFORE; 2]);
     shell.run("file.save-all", &[]);
@@ -316,7 +316,8 @@ fn rename_items_when_documents_come_and_go_meanwhile_should_rename_all_or_nothin
 
             // Act
             if is_opened && is_there {
-                shell.open("data/a.txt");
+                // By the end of this its document can have gone along to the new name.
+                shell.run("file.open-file", &[("path", &shell.path("data/a.txt").to_string_lossy())]);
             } else if !is_opened && shell.entry("data/a.txt").is_some() {
                 shell.close("a.txt", "dont-save");
             }

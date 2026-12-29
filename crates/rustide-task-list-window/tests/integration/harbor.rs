@@ -206,7 +206,8 @@ pub(crate) fn seen_by_a_person(shell: &TaskListShell, window: &mut VisualTestCon
 }
 
 /// Returns every registered state as automation gives it, by its name: the state as it is read whole, and for a long state also as many of its entries
-/// as one answer holds.
+/// as one answer holds. The history of the clipboard is left out: it has what a person copied, whatever that is, and needs a permission of its own
+/// (MCPOPTIONS-060).
 pub(crate) fn every_state(shell: &TaskListShell) -> Vec<(&'static str, Value)> {
     shell.context.read(|app| {
         let read = |id: &str| {
@@ -214,7 +215,7 @@ pub(crate) fn every_state(shell: &TaskListShell) -> Vec<(&'static str, Value)> {
             let part = StateRegistry::read_part(app, id, StatePart::new(Some(0), Some(StatePart::MAXIMUM_COUNT))).unwrap_or_default();
             Value::Array(vec![whole, part])
         };
-        StateRegistry::states(app).into_iter().map(|(id, _)| (id, read(id))).collect()
+        StateRegistry::states(app).into_iter().filter(|(id, _)| *id != "edit.clipboard-history").map(|(id, _)| (id, read(id))).collect()
     })
 }
 

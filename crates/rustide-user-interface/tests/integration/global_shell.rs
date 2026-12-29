@@ -22,8 +22,8 @@ use rustide_text::{ByteOffset, LineEnding, ReversibleEdits, TextEdit, TextEncodi
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ChangedFile, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentSaveAs, DocumentView, DocumentWell,
-    FileChangesError, FileRename, GlobalActions, NavigationService, SaveTarget, SolutionService, StateRegistry, StatusMessage, TextStep, UndoDirection,
-    register_docking_commands, register_document_editor, register_shell_commands, register_shell_states, rename_items,
+    FileChangesError, FileRename, GlobalActions, NavigationService, SaveTarget, SolutionService, StateRegistry, StatusMessage, TextFromDisk, TextStep,
+    UndoDirection, register_docking_commands, register_document_editor, register_shell_commands, register_shell_states, rename_items,
 };
 use rustide_workspace::{HostLaunchOptions, KnownText, RenamePlan, TextFile};
 use serde_json::Value;
@@ -166,6 +166,12 @@ impl DocumentView for TextDocument {
         self.edit(context, |model| model.put_change(change, "Change")).map_err(|error| error.to_string())
     }
 
+    fn take_from_disk(&mut self, text: TextFromDisk, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.edit(context, |model| model.put_change(text.change, "Load")).map_err(|error| error.to_string())?;
+        self.model.mark_saved();
+        Ok(())
+    }
+
     fn step_count(&self, direction: UndoDirection) -> usize {
         match direction {
             UndoDirection::Undo => self.model.undo_step_count(),
@@ -251,12 +257,13 @@ impl GlobalShell {
                 app,
                 DocumentEditorFactory {
                     id: "text",
-                    can_open: |path| path.extension().is_some_and(|extension| extension == "txt"),
+                    can_open: |path| path.extension().is_some_and(|extension| extension == "txt" || extension == "csproj"),
                     open: Rc::new(move |path, open_app| {
                         let text = fs::read_to_string(&path).unwrap_or_default();
                         let view = open_app.new(|view_context| TextDocument {
                             destination: PathDestination::of(&path),
-                            model: EditorModel::new(&text, LineEnding::LineFeed, EditorSettings::default()),
+                            // A byte order mark is no text.
+                            model: EditorModel::new(text.trim_start_matches('\u{feff}'), LineEnding::LineFeed, EditorSettings::default()),
                             focus_handle: view_context.focus_handle(),
                             is_loading: TextDocument::is_called(&path, "late"),
                             path,
