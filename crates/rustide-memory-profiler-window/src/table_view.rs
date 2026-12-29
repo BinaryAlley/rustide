@@ -245,8 +245,15 @@ impl TableView {
 
     /// Opens the menu of the selected row at `position` in the window, or that of the headings when it is not `is_of_row`.
     fn open_row_menu(&mut self, (position, is_of_row): (Point<Pixels>, bool), window: &mut Window, context: &mut Context<'_, Self>) {
-        let Some((kind, selected)) = self.analysis.read(context).table().map(|table| (table.kind(), table.selected())) else { return };
-        let mut items = selected.filter(|_| is_of_row).map_or_default(|key| row_menu(kind, key));
+        let Some(table) = self.analysis.read(context).table() else { return };
+        let (kind, selected) = (table.kind(), table.selected());
+        let mut items = if is_of_row {
+            selected.map_or_default(|key| row_menu(kind, key))
+        } else if TableMenu::Grouping.is_of(kind) {
+            TableMenu::Grouping.rows(table)
+        } else {
+            Vec::new()
+        };
         if !items.is_empty() {
             items.push(MenuItem::Separator);
         }

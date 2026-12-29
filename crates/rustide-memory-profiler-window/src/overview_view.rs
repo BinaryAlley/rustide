@@ -260,7 +260,7 @@ fn render_figures(overview: &ShownOverview, figures: &OverviewFigures, theme: &T
     let rings = div().flex().gap(gap + gap).child(render_ring(&types, theme, app)).child(retained).into_any_element();
     let missing = MISSING_FINDINGS.map(|(command, label)| div().flex().child(command_link(command, "found", label, CommandArguments::default(), theme, app)));
     let missing = div().flex().flex_col().children(missing).into_any_element();
-    vec![rings, render_heap(figures, theme, app), render_waiting(overview, figures.waiting.as_ref(), theme, app), missing]
+    vec![rings, render_waiting(overview, figures.waiting.as_ref(), theme, app), missing, render_heap(figures, theme, app)]
 }
 
 impl Focusable for OverviewView {

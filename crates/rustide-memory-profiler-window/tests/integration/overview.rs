@@ -107,7 +107,7 @@ fn simulate_click_when_a_type_of_the_ring_is_clicked_should_open_its_objects() {
     // Arrange
     let shell = with_overview();
     let mut window = open_window(&shell);
-    let places = ["memory-profiler-largest-types", "memory-profiler-heap", "memory-profiler-finalizers"]
+    let places = ["memory-profiler-largest-types", "memory-profiler-finalizers", "memory-profiler-heap"]
         .map(|name| window.debug_bounds(name).map(|bounds| bounds.top()));
     let is_ordered = places.iter().all(Option::is_some) && places.is_sorted();
 
