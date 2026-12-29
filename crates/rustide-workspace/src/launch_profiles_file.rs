@@ -2,8 +2,6 @@
 
 use std::{
     collections::HashSet,
-    fs::File,
-    io::{self, Read as _},
     path::{Path, PathBuf},
 };
 
@@ -12,7 +10,7 @@ use rustide_text::{EncodingDetection, LineEnding, TextEncoding};
 
 use crate::{
     FileFingerprint, FileSave, LaunchAction, LaunchProfile, LaunchProfileKey, LaunchProfilesError, LaunchProject, SolutionSaves, TextFile,
-    ordered_json::OrderedJson, solution_file::resolve_path,
+    error::LimitedReadError, limited_file::read_limited, ordered_json::OrderedJson, solution_file::resolve_path,
 };
 
 /// The field with the name of a profile.
@@ -216,20 +214,10 @@ impl LaunchProfilesFile {
     ///
     /// Returns [`LaunchProfilesError::Unreadable`] and [`LaunchProfilesError::TooLarge`].
     fn bytes(&self) -> Result<Option<Vec<u8>>, LaunchProfilesError> {
-        let unreadable = |reason: String| LaunchProfilesError::Unreadable { file: self.name(), reason };
-        let is_file = match self.path.metadata() {
-            Ok(found) => found.is_file(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(unreadable(error.to_string())),
-        };
-        // A pipe or a device could answer never or without an end.
-        if !is_file {
-            return Err(unreadable("it is not a file".to_owned()));
-        }
-        let mut content = Vec::new();
-        let limit = u64::try_from(MOST_BYTES).unwrap_or(u64::MAX).saturating_add(1);
-        File::open(&self.path).and_then(|file| file.take(limit).read_to_end(&mut content)).map_err(|error| unreadable(error.to_string()))?;
-        if content.len() > MOST_BYTES { Err(LaunchProfilesError::TooLarge { file: self.name() }) } else { Ok(Some(content)) }
+        read_limited(&self.path, MOST_BYTES).map_err(|error| match error {
+            LimitedReadError::TooLarge => LaunchProfilesError::TooLarge { file: self.name() },
+            LimitedReadError::Unreadable { reason } => LaunchProfilesError::Unreadable { file: self.name(), reason },
+        })
     }
 
     /// Returns `content` as the text of the file.

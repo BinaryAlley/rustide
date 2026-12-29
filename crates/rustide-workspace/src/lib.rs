@@ -89,9 +89,11 @@ mod launch_profile;
 mod launch_profile_change;
 mod launch_profiles;
 mod launch_profiles_file;
+mod launch_settings;
 mod left_copies;
 mod left_copy;
 mod left_pause;
+mod limited_file;
 mod line_breakpoint;
 mod live_entries;
 mod live_report;
@@ -135,6 +137,7 @@ mod pending_debug_answer;
 mod pending_evaluation;
 mod pending_response;
 mod placed_selection;
+mod plain_json;
 mod plan_answer;
 mod plan_runner;
 mod profiled_program;
@@ -203,6 +206,7 @@ mod solution_state_folder;
 mod solution_state_lock;
 mod solution_tree;
 mod source_position;
+mod split_arguments;
 mod standstill_watch;
 mod startup_choice;
 mod state_file_name;
@@ -256,9 +260,10 @@ pub use entry_sources::EntrySources;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
     AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileEditsError, FileOperationError, HostMessageError,
-    LaunchProfilesError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, PackageReferencesError, ProjectAdditionError,
-    ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError, RememberedConfigurationsFileError,
-    SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError, WindowLayoutFileError, WorkspaceError,
+    LaunchProfilesError, LaunchSettingsError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, PackageReferencesError,
+    ProjectAdditionError, ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError, RecoveryError,
+    RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SolutionFileEditError, SolutionStateError, TextFileError,
+    WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -292,6 +297,7 @@ pub use late_environment::LateEnvironment;
 pub use launch_profile::{LaunchAction, LaunchProfile, LaunchProfileKey, LaunchProject};
 pub use launch_profile_change::LaunchProfileChange;
 pub use launch_profiles::{LaunchProfiles, LaunchProfilesRead};
+pub use launch_settings::LaunchSettings;
 pub use left_copies::LeftCopies;
 pub use left_copy::{LeftCopy, LeftCopyId};
 pub use line_breakpoint::LineBreakpoint;

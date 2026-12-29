@@ -35,7 +35,9 @@ pub use console_server::ConsoleServer;
 pub use console_window::ConsoleWindow;
 pub use console_window_opener::{CONSOLE_COMMAND, ConsoleWindowOpener, DEBUGGED_FLAG};
 pub use error::ConsoleError;
-pub use hook_environment::{CONSOLE_PIPE_VARIABLE, CONSOLE_PROCESS_VARIABLE, CONSOLE_SECRET_VARIABLE, STARTUP_HOOKS_VARIABLE, hook_environment};
+pub use hook_environment::{
+    CONSOLE_PIPE_VARIABLE, CONSOLE_PROCESS_VARIABLE, CONSOLE_SECRET_VARIABLE, HOOK_SEPARATOR, STARTUP_HOOKS_VARIABLE, hook_environment,
+};
 pub use hook_step::HookStep;
 pub use host_conversation::HostConversation;
 pub use message_from_console::MessageFromConsole;

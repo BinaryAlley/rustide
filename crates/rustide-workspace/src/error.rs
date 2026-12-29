@@ -2,7 +2,8 @@
 //! [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`], [`RecentSolutionsFileError`], [`ProjectChoicesFileError`],
 //! [`BreakpointsFileError`], [`SharedBreakpointsFileError`],
 //! [`BreakpointSettingsError`], [`SolutionStateError`], [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`],
-//! [`PackageReferencesError`], [`DebugSessionError`], [`MemorySnapshotError`], [`MemorySessionError`] and [`MemoryQueryError`] types.
+//! [`PackageReferencesError`], [`LaunchSettingsError`], [`LimitedReadError`], [`DebugSessionError`], [`MemorySnapshotError`], [`MemorySessionError`] and
+//! [`MemoryQueryError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -913,6 +914,67 @@ impl FileOperationError {
             Self::AlreadyExists { path }
         } else {
             Self::Failed { path, reason: FailureReason::of(error), system_message: error.to_string() }
+        }
+    }
+}
+
+/// Why a file with a limit of its size was not read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum LimitedReadError {
+    /// It is larger than the limit.
+    #[error("it is too large")]
+    TooLarge,
+    /// It could not be read.
+    #[error("{reason}")]
+    Unreadable {
+        /// What the operating system reported, or what is there instead.
+        reason: String,
+    },
+}
+
+/// Why the launch settings of a project cannot be used (DEBUGRUN-184). The texts are parts of the sentence that the user sees. None of them has a value of the
+/// file in it, since that can be secret.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LaunchSettingsError {
+    /// The file could not be read.
+    #[error("its Properties/launchSettings.json cannot be read: {reason}")]
+    Unreadable {
+        /// What the operating system reported, or what is there instead.
+        reason: String,
+    },
+    /// The file is larger than any that Rustide reads.
+    #[error("its Properties/launchSettings.json is too large")]
+    TooLarge,
+    /// The file is not valid JSON.
+    #[error("its Properties/launchSettings.json is not valid at line {line}, column {column}")]
+    Broken {
+        /// The line of the mistake, counted from one.
+        line: usize,
+        /// Its column, counted from one.
+        column: usize,
+    },
+    /// A setting has another kind of value than it should.
+    #[error("its Properties/launchSettings.json has a value of the wrong kind ({setting})")]
+    WrongKind {
+        /// The setting.
+        setting: String,
+    },
+    /// A setting names a property of MSBuild that Rustide does not know.
+    #[error("its Properties/launchSettings.json names a property of MSBuild that Rustide does not know there ({setting})")]
+    UnknownProperty {
+        /// The setting.
+        setting: String,
+    },
+    /// The working folder does not exist.
+    #[error("the workingDirectory in its Properties/launchSettings.json is not there")]
+    NoWorkingFolder,
+}
+
+impl From<LimitedReadError> for LaunchSettingsError {
+    fn from(error: LimitedReadError) -> Self {
+        match error {
+            LimitedReadError::TooLarge => Self::TooLarge,
+            LimitedReadError::Unreadable { reason } => Self::Unreadable { reason },
         }
     }
 }

@@ -52,6 +52,7 @@ mod exiting;
 mod fake_starter;
 mod hostile_input;
 mod launch_profiles;
+mod launch_settings;
 mod maximum_parallel_projects;
 mod missing_program;
 mod next_statement;

@@ -32,7 +32,7 @@ const SET_STARTUP_CHOICE: &str = "debug.set-startup-choice";
 const SET_LAUNCH_ACTION: &str = "debug.set-launch-action";
 
 /// Two programs that start without the debugger, the second of the solution first.
-const BESIDE: &str = r#"[{"Name":"Both","Projects":[{"Path":"Alpha\\Alpha.csproj","Action":"StartWithoutDebugging"},{"Path":"Zeta\\Zeta.csproj","Action":"StartWithoutDebugging"}]}]"#;
+pub(crate) const BESIDE: &str = r#"[{"Name":"Both","Projects":[{"Path":"Alpha\\Alpha.csproj","Action":"StartWithoutDebugging"},{"Path":"Zeta\\Zeta.csproj","Action":"StartWithoutDebugging"}]}]"#;
 /// One program with the debugger, and another beside it.
 const ONE_DEBUGGED: &str =
     r#"[{"Name":"Both","Projects":[{"Path":"Alpha\\Alpha.csproj","Action":"Start"},{"Path":"Zeta\\Zeta.csproj","Action":"StartWithoutDebugging"}]}]"#;

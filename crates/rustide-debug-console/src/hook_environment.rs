@@ -17,7 +17,7 @@ pub const CONSOLE_PROCESS_VARIABLE: &str = "RUSTIDE_CONSOLE_PROCESS";
 pub const CONSOLE_SECRET_VARIABLE: &str = "RUSTIDE_CONSOLE_SECRET";
 
 /// What the .NET runtime takes as the end of a startup hook when there are several.
-const HOOK_SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
+pub const HOOK_SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
 
 /// Returns the variables that a debugged program gets so that the startup hook at `hook` moves it into the window of the host `host_process_id`
 /// (DEBUGRUN-144): it reaches Rustide at `pipe` and shows `secret`. `user_hooks` is what the user has in `DOTNET_STARTUP_HOOKS`, which stays.

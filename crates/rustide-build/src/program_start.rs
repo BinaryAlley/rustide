@@ -1,6 +1,7 @@
 //! The [`ProgramStart`] type: what is started for a project, and starting it as a process of its own (STARTBAR-023).
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -22,6 +23,8 @@ pub struct ProgramStart {
     pub arguments: Vec<String>,
     /// The folder that the program starts in.
     pub working_directory: PathBuf,
+    /// The environment variables that the program gets besides those of Rustide, or in place of them (DEBUGRUN-182).
+    pub environment: BTreeMap<String, String>,
     /// Whether the program wants a console window, and is not one with windows of its own.
     pub is_console_program: bool,
 }
@@ -54,6 +57,8 @@ pub(crate) fn start_command(start: &ProgramStart, console_host: Option<&Path>, c
         Command::new(&start.command)
     };
     command.args(&start.arguments).current_dir(&start.working_directory).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // The console host hands its environment on to the program.
+    command.envs(&start.environment);
     Ok(command)
 }
 
