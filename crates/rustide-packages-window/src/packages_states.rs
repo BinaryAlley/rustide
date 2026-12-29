@@ -18,6 +18,7 @@ use crate::{
     package_trouble::PackageTrouble,
     packages_permission::ASK_PACKAGE_SOURCES,
     packages_service::PackagesService,
+    packages_view_commands::register_view_settings,
     packages_window::PackagesWindow,
 };
 
@@ -41,6 +42,7 @@ type LongReader = fn(&PackagesWindow, StatePart, &App) -> Value;
 ///
 /// Returns that one of them is registered already.
 pub(crate) fn register_states(app: &mut App, service: &Entity<PackagesService>) -> Result<(), RegistrationError> {
+    register_view_settings(app)?;
     let shown = service.clone();
     StateRegistry::register(
         app,

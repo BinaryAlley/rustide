@@ -27,6 +27,7 @@ use crate::{
     package_selection::{Loaded, PackageSelection},
     package_trouble::PackageTrouble,
     package_version_number::PackageVersionNumber,
+    packages_view_commands::PackagesDrawing,
 };
 
 /// How long the search text has to stay as it is before the sources are asked (NUGET-070).
@@ -97,6 +98,8 @@ pub(crate) struct PackagesWindow {
     details_page: DetailsPage,
     /// Whether the options below the versions are unfolded.
     is_options_open: bool,
+    /// What the drawing keeps.
+    drawing: PackagesDrawing,
     /// The task that reads what was chosen before.
     _reading: Option<Task<()>>,
 }
@@ -154,6 +157,7 @@ impl PackagesWindow {
             selection: None,
             details_page: DetailsPage::Readme,
             is_options_open: false,
+            drawing: PackagesDrawing::new(),
             _reading: reading,
         };
         window.follow_host(context);
@@ -254,6 +258,27 @@ impl PackagesWindow {
     /// Returns whether the options are unfolded.
     pub(crate) const fn is_options_open(&self) -> bool {
         self.is_options_open
+    }
+
+    /// Returns what the drawing keeps.
+    pub(crate) const fn drawing(&self) -> &PackagesDrawing {
+        &self.drawing
+    }
+
+    /// Returns what the drawing keeps, to change it.
+    pub(crate) const fn drawing_mut(&mut self) -> &mut PackagesDrawing {
+        &mut self.drawing
+    }
+
+    /// Returns on whose behalf Rustide asks by itself.
+    pub(crate) const fn origin(&self) -> CommandOrigin {
+        self.origin
+    }
+
+    /// Returns whether packages are being changed, so that the window is dimmed and takes no input (NUGET-030).
+    #[expect(clippy::unused_self, reason = "nothing can change packages yet; whatever does will be known to the window")]
+    pub(crate) const fn is_changing(&self) -> bool {
+        false
     }
 
     /// Returns the source that was chosen, or `None` for all of them. One that is gone or switched off counts as none.

@@ -12,6 +12,7 @@ use crate::{
     package_rows::PackageGroup,
     packages_permission::{ASK_PACKAGE_SOURCES, NEEDS_CHANGES, NEEDS_SOURCES},
     packages_service::PackagesService,
+    packages_view_commands::register_view_commands,
     packages_window::PackagesWindow,
 };
 
@@ -19,33 +20,33 @@ use crate::{
 pub(crate) const PACKAGES_ICON: &str = "packages";
 
 /// Shows a page.
-const SHOW_PAGE: CommandId = CommandId::new("packages.show-page");
+pub(crate) const SHOW_PAGE: CommandId = CommandId::new("packages.show-page");
 /// The search box.
-const SEARCH: CommandId = CommandId::new("packages.search");
+pub(crate) const SEARCH: CommandId = CommandId::new("packages.search");
 /// The check box Include prerelease.
-const INCLUDE_PRERELEASE: CommandId = CommandId::new("packages.include-prerelease");
+pub(crate) const INCLUDE_PRERELEASE: CommandId = CommandId::new("packages.include-prerelease");
 /// The list of the sources.
-const CHOOSE_SOURCE: CommandId = CommandId::new("packages.choose-source");
+pub(crate) const CHOOSE_SOURCE: CommandId = CommandId::new("packages.choose-source");
 /// Asks for everything again.
-const REFRESH: CommandId = CommandId::new("packages.refresh");
+pub(crate) const REFRESH: CommandId = CommandId::new("packages.refresh");
 /// Loads more results.
-const LOAD_MORE: CommandId = CommandId::new("packages.load-more");
+pub(crate) const LOAD_MORE: CommandId = CommandId::new("packages.load-more");
 /// Says which rows are in view.
-const SHOW_ROWS: CommandId = CommandId::new("packages.show-rows");
+pub(crate) const SHOW_ROWS: CommandId = CommandId::new("packages.show-rows");
 /// Folds a group.
-const TOGGLE_GROUP: CommandId = CommandId::new("packages.toggle-group");
+pub(crate) const TOGGLE_GROUP: CommandId = CommandId::new("packages.toggle-group");
 /// Folds the options.
-const TOGGLE_OPTIONS: CommandId = CommandId::new("packages.toggle-options");
+pub(crate) const TOGGLE_OPTIONS: CommandId = CommandId::new("packages.toggle-options");
 /// Selects a package.
-const SELECT_PACKAGE: CommandId = CommandId::new("packages.select-package");
+pub(crate) const SELECT_PACKAGE: CommandId = CommandId::new("packages.select-package");
 /// Chooses a version of the selected package.
-const CHOOSE_VERSION: CommandId = CommandId::new("packages.choose-version");
+pub(crate) const CHOOSE_VERSION: CommandId = CommandId::new("packages.choose-version");
 /// Chooses what stands below the versions.
-const SHOW_DETAILS: CommandId = CommandId::new("packages.show-details");
+pub(crate) const SHOW_DETAILS: CommandId = CommandId::new("packages.show-details");
 /// The check box of an update.
-const CHECK_UPDATE: CommandId = CommandId::new("packages.check-update");
+pub(crate) const CHECK_UPDATE: CommandId = CommandId::new("packages.check-update");
 /// The check box above the updates.
-const CHECK_ALL_UPDATES: CommandId = CommandId::new("packages.check-all-updates");
+pub(crate) const CHECK_ALL_UPDATES: CommandId = CommandId::new("packages.check-all-updates");
 
 /// The commands that do nothing yet (NUGET-030): they change the packages of the project.
 const CHANGES: [(CommandId, &str); 4] = [
@@ -102,7 +103,7 @@ const VERSION_PARAMETERS: &[CommandParameter] = &[parameter("version", "One plai
 const DETAILS_PARAMETERS: &[CommandParameter] = &[parameter("page", "readme, details or license. It has to be given.")];
 
 /// The most rows that can be in view at once. Each can load a picture.
-const MOST_ROWS_IN_VIEW: usize = 200;
+pub(crate) const MOST_ROWS_IN_VIEW: usize = 200;
 
 /// Registers the commands, which act on `service`.
 ///
@@ -120,6 +121,7 @@ pub(crate) fn register_commands(app: &mut App, service: &Entity<PackagesService>
     register_list_commands(app, service)?;
     register_source_commands(app, service)?;
     register_details_commands(app, service)?;
+    register_view_commands(app, service)?;
     for (id, label) in CHANGES {
         CommandDispatcher::register(app, Command::new(id, label).with_agent_access(NEEDS_CHANGES), None)?;
     }
@@ -217,7 +219,7 @@ fn register_details_commands(app: &mut App, service: &Entity<PackagesService>) -
 }
 
 /// Registers `command`, whose controls are dimmed while no window is open.
-fn register(app: &mut App, command: Command, handler: CommandHandler) -> Result<(), CommandError> {
+pub(crate) fn register(app: &mut App, command: Command, handler: CommandHandler) -> Result<(), CommandError> {
     let id = command.id;
     CommandDispatcher::register(app, command, Some(handler))?;
     CommandDispatcher::set_enablement(app, id, Rc::new(|enabled_app| PackagesService::is_window_open(enabled_app)));
@@ -236,7 +238,7 @@ fn register_with_sources(app: &mut App, command: Command, handler: CommandHandle
 }
 
 /// Returns a handler that does `work` on the window that was in front last, with the arguments.
-fn acting(
+pub(crate) fn acting(
     service: &Entity<PackagesService>,
     work: impl Fn(&mut PackagesWindow, &CommandArguments, &mut Context<'_, PackagesWindow>) -> Result<(), String> + 'static,
 ) -> CommandHandler {
@@ -255,6 +257,6 @@ fn acting(
 /// # Errors
 ///
 /// Returns that it is missing.
-fn argument<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Result<&'arguments str, String> {
+pub(crate) fn argument<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Result<&'arguments str, String> {
     arguments.get(name).ok_or_else(|| format!("The argument {name} is missing."))
 }

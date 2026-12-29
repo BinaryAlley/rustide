@@ -2,6 +2,7 @@
 
 mod agent_access;
 mod browse_page;
+mod drawing;
 mod installed_page;
 mod opening;
 mod package_host_process;
