@@ -119,8 +119,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   with links, and the buttons I Accept and I Decline; declining changes nothing (inferred).
 - **NUGET-034** (stage 3) — **The preview**, if switched on, lists before every change what is installed, updated and
   removed in which project, with OK and Cancel (inferred).
-- **NUGET-035** (stage 1) — **Uninstall** fails with a message if another package needs this one; our own words name it
-  (inferred). Otherwise it does not ask (observed).
+- **NUGET-035** (stage 1) — **Uninstall** goes on when another package or project needs this one (decision): the package
+  then stays as a transitive one, and the output and the status bar say so in our own words and name who needs it.
+  It does not ask (observed).
 - **NUGET-036** (stage 1) — A package that the SDK itself brings is named as such and cannot be removed or updated
   (public documentation).
 - **NUGET-037** (stage 1) — Restoring follows BUILD-023. Changes to project files from outside are taken over
@@ -138,9 +139,12 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   details, install, update, uninstall, choose the source.
 - **NUGET-042** (stage 1) — **State**: page, search, source, busy or not, the packages with versions, marks and groups,
   long lists in parts ([../shell/reading-long-state.md](../shell/reading-long-state.md)).
-- **NUGET-043** (stage 1) — **Permissions for agents**: installing, updating and removing need **Run Programs**
-  (BUILDBASE-054), since a package can bring code that runs in the build. Searching and reading need none. An agent
-  cannot accept a license (decision).
+- **NUGET-043** (stage 1) — **Permissions for agents** (decision): installing, updating and removing need **Run Programs**
+  (BUILDBASE-054), since a package can bring code that runs in the build. Everything that asks a source (NUGET-063), so
+  searching and the versions, details, texts and pictures from it, needs **Ask Package Sources**, a permission of its own, off
+  by default: what an agent searches for leaves the computer, and nobody can take it back. A change needs both. Listing
+  the sources and the installed packages needs none. What a person has searched for, and what was found, is not told to an
+  agent without Ask Package Sources. An agent cannot accept a license.
 - **NUGET-044** (stage 1) — Account names, passwords and addresses with them in a source never appear in state, output
   or logs (AGENTS.md rule 56).
 
@@ -362,17 +366,5 @@ Sizes are screen pixels at 100%, measured on captures.
 1. How does the window look with central package versions?
 2. The dialogs for the license and for the preview: the look of both. Our package asked for neither.
 3. What does the Version column show for a project that names a range of versions?
-4. Does an agent need a permission to ask a source? NUGET-043 says that searching and reading need none.
-   - **For a permission**, off by default: asking sends something to a server, which ADR 0006 names as a harm. A search text can
-     be anything, so an agent can carry text of the solution out with it, and nobody can take it back. The sources stand in
-     `nuget.config` files, which an agent may be able to write, so it could choose the server too, and an account that
-     the file names for it. READMEs and descriptions are texts of strangers that an agent then reads.
-   - **Against it**: people let agents look for packages all the time, and mostly in their own way, beside Rustide. A
-     permission more is one more to understand, and without it the window is of little use to an agent. Only names and a short text
-     leave the computer.
-   - **Proposal**: a permission of its own, "Ask Package Sources", off by default, for everything that NUGET-063 marks
-     as asking a source. Listing the sources and the installed packages needs none. In doubt it is dangerous (ADR 0006), and
-     Run Programs would be far too much for a search. The messages are the same either way.
-5. NUGET-035 (inferred) lets uninstalling fail if another package needs the package. With package references nothing would break:
-   the package only becomes a transitive one. The answer to trying out names who needs it, so both are possible. Proposal: go on
-   and say in the output that it stays as a transitive package.
+4. Does an agent need a permission to ask a source? *Settled by NUGET-043.*
+5. Does uninstalling fail if another package needs the package? *Settled by NUGET-035.*
