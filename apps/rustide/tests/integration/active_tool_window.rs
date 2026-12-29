@@ -81,6 +81,7 @@ impl PanelShell {
             place: Some(EntryPlace { path: path.into(), start: Some(SourcePosition { line: 1, column: Some(1) }), end: None }),
             tool: None,
             help_address: None,
+            explanation: None,
         });
         source.publish();
         shell.run("find-in-files.find-all", &[("text", "cart"), ("lookIn", "current-document")]);

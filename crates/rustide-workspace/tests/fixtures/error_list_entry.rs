@@ -42,7 +42,8 @@ impl ErrorListEntryFixture {
         });
         let tool = overrides.tool.resolve(|| self.optional(|random| random.identifier(1..=8)));
         let help_address = overrides.help_address.resolve(|| self.optional(|random| format!("https://example.com/{}", random.identifier(1..=8))));
-        ErrorListEntry { severity, code, description, project, place, tool, help_address }
+        let explanation = overrides.explanation.resolve(|| self.optional(|random| random.text(1..=80)));
+        ErrorListEntry { severity, code, description, project, place, tool, help_address, explanation }
     }
 
     /// Creates `count` entries with random values.
@@ -75,4 +76,6 @@ pub struct ErrorListEntryOverrides {
     pub tool: Override<Option<String>>,
     /// The address of its documentation.
     pub help_address: Override<Option<String>>,
+    /// The explanation of the rule that found it.
+    pub explanation: Override<Option<String>>,
 }

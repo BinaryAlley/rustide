@@ -104,7 +104,7 @@ mod editor_font;
 mod environment_general_page;
 mod environment_settings;
 mod error;
-mod error_details;
+
 mod error_filters;
 mod error_grouping;
 mod error_list_arrangement;

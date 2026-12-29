@@ -282,6 +282,7 @@ impl BuildReporter {
             place: None,
             tool: None,
             help_address: None,
+            explanation: None,
         });
     }
 
@@ -341,6 +342,7 @@ fn error_list_entry(diagnostic: BuildDiagnostic, project: Option<EntryProject>) 
         place,
         tool: diagnostic.tool,
         help_address: diagnostic.help_address,
+        explanation: None,
     }
 }
 

@@ -48,6 +48,7 @@ fn built(path: &Path, line: u32) -> ErrorListEntry {
         place: Some(EntryPlace { path: path.to_path_buf(), start: Some(SourcePosition { line, column: Some(5) }), end: None }),
         tool: None,
         help_address: None,
+        explanation: None,
     }
 }
 

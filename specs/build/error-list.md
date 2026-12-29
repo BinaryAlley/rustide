@@ -284,7 +284,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   toolbar, the columns, the rows on the screen with the text of each cell, the text of an empty list, the line about
   entries that were left out, and the context menu. The scope, order, filters, grouping and search of ERRORLIST-060 join
   the entries' state with the stage that brings them (decision, 2026-12-19). The row of a group has its text as `group`
-  and a line of details has it as `details`, whichever columns are shown. An agent that is not told a description
+  and a line of details has it as `details`, whichever columns are shown. A further line of a message (ERRORLIST-004) has
+  its text as the description and says `isFurtherLine`. An agent that is not told a description
   (MCPOPTIONS-054) is not told its details either: a line that a person has open has the reason in their place, and
   `error-list.toggle-details` refuses such an entry (decision, 2026-12-29).
 - **ERRORLIST-062** (stage 1) — The toolbar's controls are listed with command, tooltip, whether each is enabled and

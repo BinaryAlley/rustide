@@ -28,6 +28,7 @@ fn shell_with_errors() -> Result<EditShell, String> {
             place: Some(EntryPlace { path: path.clone().into(), start: Some(SourcePosition { line, column: Some(4) }), end: None }),
             tool: None,
             help_address: None,
+            explanation: None,
         });
     }
     source.publish();

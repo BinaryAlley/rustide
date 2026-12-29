@@ -13,6 +13,7 @@ mod error_list_window;
 mod grouping;
 mod hostile_input;
 mod many_entries;
+mod message_lines;
 mod moving_on;
 mod opening_entries;
 mod sample_document;

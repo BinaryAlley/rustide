@@ -372,6 +372,7 @@ fn add_messages(shell: &ClosedFolderShell, name: &str) -> Result<String, &'stati
         place: Some(EntryPlace { path, start: Some(SourcePosition { line: 1, column: None }), end: None }),
         tool: None,
         help_address: None,
+        explanation: None,
     });
     source.publish();
     shell.settle();
@@ -1013,8 +1014,8 @@ fn answer_request_when_an_agent_promotes_a_peek_view_on_a_closed_file_should_ref
     }
 }
 
-/// Covers ERRORLIST-029 and ERRORLIST-064 with MCPOPTIONS-054: the details of an entry about a closed file are the words of its description. An agent cannot
-/// show them, is not told whether there are any, and does not read them while a person has them open.
+/// Covers ERRORLIST-004, ERRORLIST-029 and ERRORLIST-064 with MCPOPTIONS-054: the details of an entry about a closed file can hold words of it, as can every
+/// line of its description. An agent cannot show the details, is not told whether there are any, and reads neither while a person sees both.
 #[test]
 fn answer_request_when_an_entry_about_a_closed_file_has_details_should_not_tell_an_agent_what_they_say() {
     for (name, is_told) in [(HOOK, false), (SETTINGS, false), (ORDINARY, true)] {
@@ -1025,11 +1026,12 @@ fn answer_request_when_an_entry_about_a_closed_file_has_details_should_not_tell_
         source.add(ErrorListEntry {
             severity: Severity::Error,
             code: None,
-            description: "alpha\nbeta".to_owned(),
+            description: "alpha\ngamma".to_owned(),
             project: None,
             place: Some(EntryPlace { path: shell.path(name), start: Some(SourcePosition { line: 1, column: None }), end: None }),
             tool: None,
             help_address: None,
+            explanation: Some("beta".to_owned()),
         });
         source.publish();
         shell.settle();
@@ -1053,7 +1055,9 @@ fn answer_request_when_an_entry_about_a_closed_file_has_details_should_not_tell_
         assert_eq!(matches!(outcome, RunOutcome::Completed { .. }), is_told, "{name}: {outcome:?}");
         let shown = shell.shell.state("error-list.window").to_string();
         assert!(shown.contains(r#""details":"beta""#), "{name}: a person sees the details: {shown}");
+        assert!(shown.contains(r#""description":"gamma""#), "{name}: a person sees the further line: {shown}");
         assert_eq!((entries.contains("isShowingDetails"), window.contains("beta")), (is_told, is_told), "{name}: {entries}\n{window}");
+        assert_eq!((entries.contains("gamma"), window.contains("gamma")), (is_told, is_told), "{name}: {entries}\n{window}");
         assert!(is_told || !entries.contains("beta"), "{name}: {entries}");
     }
 }

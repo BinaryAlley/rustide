@@ -23,7 +23,6 @@ use crate::{
     SelectionChange, Setting, SettingsRegistry, SolutionService, SortDirection, StatePart, StateRegistry,
     clipboard_history::copy_to_clipboard,
     drop_in_background,
-    error_details::has_details,
     error_filters::{ErrorFilters, FilterChange},
     error_grouping::ERROR_GROUPING_SETTING,
     error_list_arrangement::ErrorListArrangement,
@@ -153,7 +152,7 @@ impl ErrorListService {
 
     /// Returns the entries that are shown, in the order shown: as they were published last, or as the last round had them.
     pub fn rows(&self, app: &App) -> ErrorListRows {
-        self.arranged.clone().unwrap_or_else(|| ErrorListRows::new(self.list.snapshot(), |severity| SettingsRegistry::get(app, shown_setting(severity))))
+        self.arranged.clone().unwrap_or_else(|| plain_rows(self.list.snapshot(), app))
     }
 
     /// Returns the scope (ERRORLIST-019).
@@ -350,7 +349,7 @@ impl ErrorListService {
     pub(crate) fn clear(app: &mut App) {
         Self::change(app, |this, context| {
             // Until it is worked out what is shown of the entries that stay, none are: those that the user has hidden must not show in between.
-            let nothing = ErrorListRows::new(ErrorListSnapshot::default(), |severity| SettingsRegistry::get(context, shown_setting(severity)));
+            let nothing = plain_rows(ErrorListSnapshot::default(), context);
             drop_in_background((this.list.clear(), this.selection.clear(), this.arranged.replace(nothing)), context);
             this.arrange_afresh(context);
             this.catch_up_at_once(context);
@@ -429,7 +428,7 @@ impl ErrorListService {
             if let Some(reason) = Self::withheld_description(listed, context) {
                 return Err(reason);
             }
-            if !has_details(&listed.entry.description) {
+            if !listed.entry.has_explanation() {
                 return Err("The entry has no more to show than its row does.".to_owned());
             }
             if !this.detailed.remove(&id) {
@@ -549,7 +548,7 @@ impl ErrorListService {
         StateRegistry::register_long(
             app,
             "error-list.entries",
-            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, isShowingDetails where the entry has more to show than its row does, whether that stands below the row, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the scope; the text of the search box; the columns of which some values are hidden (filters); the columns that the entries are sorted by with their directions (sorting), the one that decides first at the front; the column that they are grouped by (grouping) or null, whose collapsed groups keep their entries here; whether another choice of what is shown is still being worked out (isArranging), until which the entries are those from before; the number of the build the list is of; and whether there were more entries than it keeps.",
+            "The Error List: its entries from firstEntry on out of entryCount, in the order shown, each with its id, severity, code, description, project, file, lines and columns counted from 1, tool, source, the address of its documentation and whether it is selected, isShowingDetails where the entry came with an explanation, whether that stands below the row, and withheld, the reason, where the description is not told; the number of errors, warnings and messages; which of these three are shown; the sources whose entries are shown (shownSources); the scope; the text of the search box; the columns of which some values are hidden (filters); the columns that the entries are sorted by with their directions (sorting), the one that decides first at the front; the column that they are grouped by (grouping) or null, whose collapsed groups keep their entries here; whether another choice of what is shown is still being worked out (isArranging), until which the entries are those from before; the number of the build the list is of; and whether there were more entries than it keeps.",
             Rc::new(move |reader_app, part| service.read(reader_app).state(part, reader_app)),
         )
     }
@@ -823,12 +822,18 @@ impl ErrorListService {
         if let Some(fields) = state.as_object_mut() {
             if let Some(words) = withheld {
                 fields.insert("withheld".to_owned(), words.into());
-            } else if has_details(&entry.description) {
+            } else if entry.has_explanation() {
                 fields.insert("isShowingDetails".to_owned(), self.detailed.contains(&listed.id).into());
             }
         }
         state
     }
+}
+
+/// Returns the rows of `snapshot` while the severities alone decide which entries are shown.
+fn plain_rows(snapshot: ErrorListSnapshot, app: &App) -> ErrorListRows {
+    let has_further_lines = columns_now(app).contains(&ErrorColumn::Description);
+    ErrorListRows::new(snapshot, has_further_lines, |severity| SettingsRegistry::get(app, shown_setting(severity)))
 }
 
 /// Makes the entries of `list` follow an edit of their document, a moment later, or puts them back to where they were reported when it was closed without

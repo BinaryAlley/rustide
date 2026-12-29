@@ -76,6 +76,7 @@ impl ChangeReport {
                     place: None,
                     tool: None,
                     help_address: None,
+                    explanation: None,
                 });
             }
             entries.finish_project(&path, EarlierEntries::Remove);

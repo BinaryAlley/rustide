@@ -23,6 +23,7 @@ fn entry(severity: Severity, line: u32) -> ErrorListEntry {
         place: Some(EntryPlace { path: PathBuf::from(FILE), start: Some(SourcePosition { line, column: Some(1) }), end: None }),
         tool: None,
         help_address: None,
+        explanation: None,
     }
 }
 

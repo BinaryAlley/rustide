@@ -30,6 +30,7 @@ fn entry(severity: Severity, description: &str, path: &Path, line: u32) -> Error
         place: Some(EntryPlace { path: path.to_path_buf(), start: Some(SourcePosition { line, column: Some(1) }), end: None }),
         tool: None,
         help_address: None,
+        explanation: None,
     }
 }
 

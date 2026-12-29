@@ -51,6 +51,7 @@ fn answer_request_when_an_agent_goes_to_a_message_and_an_entry_should_put_the_ca
         place: Some(EntryPlace { path, start: Some(SourcePosition { line: 10, column: None }), end: None }),
         tool: None,
         help_address: None,
+        explanation: None,
     });
     source.publish();
     context.run_until_parked();
@@ -116,6 +117,7 @@ fn answer_request_when_a_line_with_letters_beyond_ascii_is_edited_should_still_l
             place: Some(EntryPlace { path: path.clone(), start: Some(reported), end: None }),
             tool: None,
             help_address: None,
+            explanation: None,
         });
         source.publish();
         let run = |command: &'static str, pairs: &[(&str, &str)]| {

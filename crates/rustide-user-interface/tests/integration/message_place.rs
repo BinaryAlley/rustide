@@ -47,6 +47,7 @@ fn open_entry_when_its_document_was_closed_should_go_where_the_code_is_in_the_fi
             place: Some(EntryPlace { path: path.clone(), start: Some(SourcePosition { line: 2, column: None }), end: None }),
             tool: None,
             help_address: None,
+            explanation: None,
         });
         source.publish();
         shell.settle();

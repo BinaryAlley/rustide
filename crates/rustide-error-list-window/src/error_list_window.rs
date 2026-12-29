@@ -454,14 +454,14 @@ impl ErrorListWindow {
         true
     }
 
-    /// Returns the rows on the screen as state. An agent is not told the descriptions of entries about files in closed folders, nor the details below them,
-    /// which are the same words (MCPOPTIONS-054).
+    /// Returns the rows on the screen as state. An agent is not told the descriptions of entries about files in closed folders, nor the details below them
+    /// (MCPOPTIONS-054).
     fn rows_state(&self, app: &App) -> Value {
         let list = self.list.read(app);
         let rows = list.rows();
-        let withheld = |told: &ErrorListRows, position: usize| ErrorListService::withheld_description(told.entry_at(position)?, app);
+        let withheld = |told: &ErrorListRows, position: usize| ErrorListService::withheld_description(told.entry_line_at(position)?.0, app);
         let mut state = list.rows_state_without(ErrorColumn::Description.id(), withheld, app);
-        // A text across all columns is in none of them.
+        // A text across all columns is in none of them, and a further line of a description looks like an entry without anything else.
         for (position, row) in list.rows_on_screen(app).zip(state.as_array_mut().into_iter().flatten()) {
             if let Some((listed, line)) = rows.detail_at(position) {
                 *row = match ErrorListService::withheld_description(listed, app) {
@@ -470,6 +470,8 @@ impl ErrorListWindow {
                 };
             } else if let Some((group, fields)) = rows.group_at(position).zip(row.as_object_mut()) {
                 fields.insert("group".to_owned(), group.text().into());
+            } else if let Some((_, fields)) = rows.entry_line_at(position).filter(|(_, line)| *line > 0).zip(row.as_object_mut()) {
+                fields.insert("isFurtherLine".to_owned(), true.into());
             }
         }
         state
@@ -561,8 +563,8 @@ fn run_on_row(command: CommandId, key: ErrorRowKey, change: SelectionChange, app
             let Some(group) = rows.position(key).and_then(|position| rows.group_at(position)) else { return };
             arguments = arguments.with("group", group.identity.clone());
         }
-        // Nothing is done with a line of details.
-        ErrorRowKey::Detail { .. } => return,
+        // The list tells of these as the entry that they are a part of.
+        ErrorRowKey::Line { .. } | ErrorRowKey::Detail { .. } => return,
     }
     if command == SELECT_ENTRY {
         arguments = arguments.with("selection", change.name());

@@ -163,6 +163,7 @@ impl ToolShell {
                 place: Some(EntryPlace { path: path.clone().into(), start: Some(SourcePosition { line, column: Some(1) }), end: None }),
                 tool: None,
                 help_address: None,
+                explanation: None,
             });
         }
         source.publish();

@@ -11,7 +11,7 @@ fn snapshot() -> ErrorListSnapshot {
     list.begin_run("Build", 1);
     for (index, severity) in [Severity::Message, Severity::Error, Severity::Warning, Severity::Error, Severity::Message].into_iter().enumerate() {
         let description = format!("text {index}");
-        list.add("Build", ErrorListEntry { severity, code: None, description, project: None, place: None, tool: None, help_address: None });
+        list.add("Build", ErrorListEntry { severity, code: None, description, project: None, place: None, tool: None, help_address: None, explanation: None });
     }
     list.snapshot()
 }
@@ -31,7 +31,7 @@ fn entry_at_when_severities_are_hidden_should_leave_out_their_entries() {
     ];
     for (shown, expected) in cases {
         // Act
-        let rows = ErrorListRows::new(snapshot(), |severity| shown.contains(&severity));
+        let rows = ErrorListRows::new(snapshot(), true, |severity| shown.contains(&severity));
 
         // Assert
         let severities: Vec<Severity> = (0..10).filter_map(|position| rows.entry_at(position)).map(|listed| listed.entry.severity).collect();
@@ -48,7 +48,7 @@ fn shown_count_when_a_severity_is_hidden_should_be_0_and_its_entries_have_no_row
     let error = all.entries().first().map(|listed| listed.id).expect("there are entries");
 
     // Act
-    let rows = ErrorListRows::new(all, |severity| severity != Severity::Error);
+    let rows = ErrorListRows::new(all, true, |severity| severity != Severity::Error);
 
     // Assert
     assert_eq!(
