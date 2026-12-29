@@ -604,6 +604,7 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         MessageFromHost::ReadPackageTextResponse(response) => Some(response.request_id),
         MessageFromHost::ReadPackageIconResponse(response) => Some(response.request_id),
         MessageFromHost::PreparePackageChangeResponse(response) => Some(response.request_id),
+        MessageFromHost::ReadDumpResponse(response) => Some(response.request_id),
         MessageFromHost::ProjectEvaluatedNotification(notification) => Some(notification.request_id),
         MessageFromHost::LanguageKnowledgeChangedNotification(_)
         | MessageFromHost::HostReadyNotification(_)
@@ -616,6 +617,7 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         | MessageFromHost::TestResultsNotification(_)
         | MessageFromHost::TestOutputNotification(_)
         | MessageFromHost::ProjectCreationPlannedNotification(_)
+        | MessageFromHost::DumpReadProgressNotification(_)
         | MessageFromHost::ReferencesFoundNotification(_)
         | MessageFromHost::DeclarationsFoundNotification(_) => None,
     }
@@ -708,6 +710,7 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
         | MessageToHost::ReadPackageTextRequest(_)
         | MessageToHost::ReadPackageIconRequest(_)
         | MessageToHost::PreparePackageChangeRequest(_)
+        | MessageToHost::ReadDumpRequest(_)
         | MessageToHost::CancelRequestNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)
         | MessageToHost::DocumentChangedNotification(_)
@@ -760,6 +763,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::ReadPackageTextRequest(request) => request.request_id,
         MessageToHost::ReadPackageIconRequest(request) => request.request_id,
         MessageToHost::PreparePackageChangeRequest(request) => request.request_id,
+        MessageToHost::ReadDumpRequest(request) => request.request_id,
         MessageToHost::CancelRequestNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)
         | MessageToHost::DocumentChangedNotification(_)

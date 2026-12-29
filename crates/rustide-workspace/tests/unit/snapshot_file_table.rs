@@ -68,7 +68,7 @@ fn read_when_the_beginning_is_hostile_should_refuse_the_file() {
     let addresses = SnapshotFileError::Damaged { part: PartKind::Addresses.name() };
     let cases: [(usize, Vec<u8>, SnapshotFileError); 9] = [
         (0, vec![b'r'], SnapshotFileError::NoSnapshot),
-        (16, 2_u32.to_le_bytes().to_vec(), SnapshotFileError::UnknownVersion { version: 2 }),
+        (16, 3_u32.to_le_bytes().to_vec(), SnapshotFileError::UnknownVersion { version: 3 }),
         (20, u32::MAX.to_le_bytes().to_vec(), SnapshotFileError::Damaged { part: "table" }),
         (20, 256_u32.to_le_bytes().to_vec(), SnapshotFileError::CutOff),
         // The kind of the second part.

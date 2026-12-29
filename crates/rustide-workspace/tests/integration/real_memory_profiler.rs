@@ -1,18 +1,20 @@
-//! An end-to-end test with the .NET SDK: two snapshots of a small program of our own that has grown between them. It needs no network. Run
-//! `build/install-tools.ps1` first, which installs the SDK, and dot-source `build/environment.ps1`.
+//! End-to-end tests with the .NET SDK: snapshots of small programs of our own. They need no network. Run `build/install-tools.ps1` first, which installs the
+//! SDK, dot-source `build/environment.ps1`, and build the language host with `dotnet build host`, which reads the dumps.
 
 use std::{
+    collections::BTreeSet,
     env, fs,
     io::{BufRead as _, BufReader, Write as _},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
-use rustide_heap_snapshot::{AnalysisProgress, RootKind, SortDirection};
+use rustide_heap_snapshot::{AnalysisProgress, ObjectNumber, RootKind, SortDirection, TypeNumber};
 use rustide_platform::ProcessTree;
 use rustide_process_diagnostics::SessionClock;
 use rustide_workspace::{
-    MemoryComparisonState, MemoryProfiler, MemorySnapshotState, ObjectListColumn, ProfiledProgram, ProgramListingEvent, fixtures::FakeMemoryProfiler,
+    HeapSet, HostLaunchOptions, KeptHeap, MemoryComparisonState, MemoryProfiler, MemorySnapshotState, ObjectListColumn, ProfiledProgram, ProgramListingEvent,
+    WantedSet, fixtures::FakeMemoryProfiler,
 };
 use tempfile::TempDir;
 
@@ -41,6 +43,112 @@ static class Program
     }
 }
 "#;
+
+/// A program with texts and values that are known: two equal texts that were made while it ran, a customer with one of them, and a text that nothing holds.
+const PROGRAM_WITH_TEXTS: &str = r#"
+using System;
+using System.Runtime.CompilerServices;
+
+namespace Shop;
+
+class Customer { public string Name = ""; public int Age; public bool IsKnown; public Customer? Friend; }
+
+class Forgotten { public string Text = ""; }
+
+static class Kept
+{
+    public static Customer? First;
+    public static string? Copy;
+}
+
+static class Program
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static string Made(char last) => new string('x', 40) + last;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Build()
+    {
+        Kept.First = new Customer { Name = Made('a'), Age = 42, IsKnown = true, Friend = new Customer { Age = 7 } };
+        Kept.Copy = Made('a');
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Forget() => GC.KeepAlive(new Forgotten { Text = Made('b') });
+
+    static void Main()
+    {
+        Build();
+        GC.Collect();
+        Forget();
+        Console.WriteLine("ready");
+        Console.ReadLine();
+    }
+}
+"#;
+
+/// Returns the number of the type called `name` in `heap`.
+fn type_called(heap: &KeptHeap, name: &str) -> Option<TypeNumber> {
+    let place = heap.types().iter().position(|kind| kind.name.as_deref() == Some(name))?;
+    Some(TypeNumber::new(u32::try_from(place).ok()?))
+}
+
+/// Returns the objects of the type called `name` that `set` of `heap` has.
+fn objects_called(heap: &KeptHeap, set: &HeapSet, name: &str) -> Vec<ObjectNumber> {
+    let progress = AnalysisProgress::default();
+    let number = type_called(heap, name).expect("the type is known");
+    let chosen = heap.choose(&WantedSet::OfType(set.clone(), number), &progress).expect("nobody cancels");
+    heap.objects_of_set(&chosen.set, ObjectListColumn::Size, SortDirection::Ascending, &progress).expect("nobody cancels")
+}
+
+/// Covers MEMPROF-084, MEMPROF-104, MEMPROF-105, MEMPROF-106, MEMPROF-113 and MEMPROF-114 with a real runtime, its dump and the real host: the texts and values
+/// that the program has made are there, equal texts are found, and what nothing holds is a set of its own.
+#[test]
+fn take_snapshot_with_contents_when_a_real_program_runs_should_read_its_texts_and_values() {
+    // Arrange
+    let (folder, temporary) = (TempDir::new().expect("a folder can be created"), TempDir::new().expect("a folder can be created"));
+    let (_, assembly) = build_program_of(PROGRAM_WITH_TEXTS, folder.path()).expect("the program can be built");
+    let dotnet = env::var_os("RUSTIDE_DOTNET").map_or_else(|| PathBuf::from("dotnet"), PathBuf::from);
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../host/Rustide.Host/bin/Debug/net11.0/Rustide.Host.dll");
+    let host = HostLaunchOptions::new(dotnet.clone(), env::var_os("RUSTIDE_HOST_PATH").map_or(built, PathBuf::from));
+    let mut child = Command::new(dotnet).arg(&assembly).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("the program can be started");
+    let input = child.stdin.take().expect("the input is a pipe");
+    let mut lines = BufReader::new(child.stdout.take().expect("the output is a pipe")).lines();
+    assert!(matches!(lines.next(), Some(Ok(line)) if line == "ready"));
+    let profiler = MemoryProfiler::start_with_host(temporary.path().to_owned(), host);
+    let program = ProfiledProgram { process_id: child.id(), name: "Shop.App".to_owned(), start: None };
+    let mut session = profiler.begin_session(program, &SessionClock::start());
+
+    // Act
+    let id = session.take_snapshot_with_contents().expect("a snapshot can be taken");
+    FakeMemoryProfiler::settle(&profiler, &mut session);
+    drop(input);
+    let end = child.wait().expect("the program ends");
+
+    // Assert
+    assert!(end.success());
+    let snapshot = session.snapshot(id).expect("the snapshot is there");
+    assert_eq!(snapshot.state(), &MemorySnapshotState::Complete);
+    let (heap, progress) = (snapshot.heap().expect("the snapshot can be opened"), AnalysisProgress::default());
+    let text = format!("{}a", "x".repeat(40));
+    let customers = objects_called(heap, &HeapSet::all(), "Shop.Customer");
+    assert_eq!(customers.len(), 2);
+    let ages: BTreeSet<_> = customers.iter().filter_map(|customer| value_of(heap, *customer, "Age")).collect();
+    assert_eq!(ages, BTreeSet::from(["Signed(42)".to_owned(), "Signed(7)".to_owned()]));
+    let strings = heap.equal_strings(&HeapSet::all(), &progress).expect("the contents are there");
+    let is_ours = |object: &ObjectNumber| heap.values_of(*object).and_then(|values| values.text(0..100)).as_deref() == Some(text.as_str());
+    let ours = strings.groups().iter().find(|group| is_ours(&group.first)).expect("the equal texts are found");
+    assert_eq!(ours.object_count, 2);
+    let not_held = heap.choose(&WantedSet::NotHeld, &progress).expect("nobody cancels").set;
+    assert!(objects_called(heap, &HeapSet::all(), "Shop.Forgotten").is_empty());
+    assert_eq!(objects_called(heap, &not_held, "Shop.Forgotten").len(), 1);
+}
+
+/// Returns the value of the field `name` of `object`, as it is written for a test.
+fn value_of(heap: &KeptHeap, object: ObjectNumber, name: &str) -> Option<String> {
+    let values = heap.values_of(object)?;
+    values.fields().find(|(field, _)| field.name == name).map(|(_, value)| format!("{value:?}"))
+}
 
 /// Covers MEMPROF-011, MEMPROF-032, MEMPROF-041, MEMPROF-050, MEMPROF-055, MEMPROF-056 and MEMPROF-100.
 #[test]

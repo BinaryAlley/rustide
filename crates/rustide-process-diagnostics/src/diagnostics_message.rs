@@ -18,6 +18,12 @@ const HEADER_LENGTH: usize = 20;
 /// The length of what the answer about a process begins with: its number, and a number of 16 bytes that no other process has.
 const PROCESS_IDENTITY_LENGTH: usize = 24;
 
+/// The set of commands for dumps.
+const DUMPS: u8 = 1;
+/// The command that writes a dump.
+const WRITE_DUMP: u8 = 1;
+/// The kind of dump that has the heap, and not the code and the data of the loaded files.
+const DUMP_WITH_HEAP: u32 = 2;
 /// The set of commands for streams of events.
 const EVENT_PIPE: u8 = 2;
 /// The set of commands for the process.
@@ -87,6 +93,33 @@ pub(crate) enum DiagnosticsAnswer {
         /// The runtime's code for the reason.
         code: u32,
     },
+}
+
+/// What the runtime answers to the request for a dump.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DumpAnswer {
+    /// The dump is written.
+    Written,
+    /// The runtime has not started far enough, so it can be asked again.
+    NotReady,
+    /// The runtime writes no dump, or could not.
+    Refused {
+        /// The runtime's code for the reason.
+        code: u32,
+    },
+}
+
+/// Returns the message that asks the runtime to write a dump with its heap to a file at `path`, or `None` when the path is too long for a message.
+pub(crate) fn dump_request(path: &str) -> Option<Vec<u8>> {
+    let units: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let mut payload = Vec::new();
+    payload.extend(u32::try_from(units.len()).ok()?.to_le_bytes());
+    payload.extend(units.into_iter().flat_map(u16::to_le_bytes));
+    payload.extend(DUMP_WITH_HEAP.to_le_bytes());
+    // Nothing is written about the work on it, which would go to the output of the program.
+    payload.extend(0_u32.to_le_bytes());
+    let is_short_enough = u16::try_from(HEADER_LENGTH + payload.len()).is_ok();
+    is_short_enough.then(|| message((DUMPS, WRITE_DUMP), &payload))
 }
 
 /// Returns the message that asks the runtime to send the events about garbage collections, and nothing else.
@@ -234,6 +267,24 @@ pub(crate) fn parse_answer(read: impl FnMut(usize) -> Result<Vec<u8>, TraceEnd>)
             Ok(if NOT_READY_CODES.contains(&code) { DiagnosticsAnswer::NotReady } else { DiagnosticsAnswer::Refused { code } })
         }
         _ => Err(TraceEnd::Unreadable("its answer is none")),
+    }
+}
+
+/// Reads the runtime's answer to [`dump_request`]. `read` is as for [`parse_answer`].
+///
+/// # Errors
+///
+/// Returns [`TraceEnd::Unreadable`] when the answer is not as the protocol describes it, and what `read` returns.
+pub(crate) fn parse_dump_answer(read: impl FnMut(usize) -> Result<Vec<u8>, TraceEnd>) -> Result<DumpAnswer, TraceEnd> {
+    let (command, payload) = read_message(read)?;
+    if command != (SERVER, DONE) && command != (SERVER, FAILED) {
+        return Err(TraceEnd::Unreadable("its answer is none"));
+    }
+    // Both kinds of answers have a code, and a command that was carried out can have failed to write the dump all the same.
+    match ByteCursor::new(&payload).number()? {
+        0 if command == (SERVER, DONE) => Ok(DumpAnswer::Written),
+        code if NOT_READY_CODES.contains(&code) => Ok(DumpAnswer::NotReady),
+        code => Ok(DumpAnswer::Refused { code }),
     }
 }
 

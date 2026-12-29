@@ -42,6 +42,7 @@ mod deployment_rules;
 mod document_edit;
 mod document_place;
 mod dominator_groups;
+mod dump_reader;
 mod earlier_entries;
 mod edit_log;
 mod entries_by_file;
@@ -50,6 +51,7 @@ mod entry_place;
 mod entry_project;
 mod entry_rename;
 mod entry_sources;
+mod equal_strings;
 mod error;
 mod error_list;
 mod error_list_entry;
@@ -86,6 +88,7 @@ mod host_launch_options;
 mod host_messages;
 mod host_session;
 mod kept_breakpoints;
+mod kept_contents;
 mod kept_heap;
 mod known_text;
 mod language_host_client;
@@ -207,6 +210,7 @@ mod slnx_edits;
 mod slnx_reader;
 mod snapshot_budget;
 mod snapshot_description;
+mod snapshot_dump_taker;
 mod snapshot_file;
 mod snapshot_file_table;
 mod snapshot_folder;
@@ -239,6 +243,7 @@ mod tab_words;
 mod text_file;
 mod text_insertions;
 mod text_lines;
+mod told_layouts;
 mod unfinished_output;
 mod unhandled_exception;
 mod window_layout_file;
@@ -284,13 +289,14 @@ pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
 pub use entry_rename::EntryRename;
 pub use entry_sources::EntrySources;
+pub use equal_strings::EqualStrings;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
     AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, EntryRenameError, FileEditsError, FileOperationError, HostMessageError,
     LaunchProfilesError, LaunchSettingsError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, NugetFilesError,
     PackageReferencesError, ProjectAdditionError, ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError,
-    RecoveryError, RememberedConfigurationsFileError, RenamePlanError, SettingsFileError, SharedBreakpointsFileError, SnapshotFileError, SolutionFileEditError,
-    SolutionStateError, TextFileError, UnfollowedError, WindowLayoutFileError, WorkspaceError,
+    RecoveryError, RememberedConfigurationsFileError, RenamePlanError, SettingsFileError, SharedBreakpointsFileError, SnapshotDumpError, SnapshotFileError,
+    SolutionFileEditError, SolutionStateError, TextFileError, UnfollowedError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;

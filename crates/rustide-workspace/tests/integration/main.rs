@@ -49,6 +49,7 @@ mod sample_solution_folder;
 mod settings_file;
 mod shared_breakpoints_file;
 mod snapshot_storage;
+mod snapshot_with_contents;
 mod solution_file;
 mod solution_file_fixture;
 mod solution_load;

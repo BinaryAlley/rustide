@@ -74,6 +74,12 @@ pub const READ_PROGRAM_OUTPUT: AgentPermission = AgentPermission {
     description: "Agents may read what a program writes while it is debugged, which programs run on this computer, and which types and objects are in the memory of a program. That can hold passwords and other private text, and tells what you work on.",
 };
 
+/// Reading the values of fields, the texts of strings and the elements of arrays in the memory of a program, and what is worked out from them (MEMPROF-144).
+pub const READ_PROGRAM_MEMORY: AgentPermission = AgentPermission {
+    name: "Read Program Memory",
+    description: "Agents may read the texts and values that a snapshot with contents holds of the memory of a program, and save them to a file. That can be anything the program works with, such as passwords, keys and the data of people.",
+};
+
 /// Closing the program the user works in.
 pub const EXIT_RUSTIDE: AgentPermission = AgentPermission {
     name: "Exit Rustide",
@@ -88,7 +94,7 @@ pub const READ_THE_CLIPBOARD: AgentPermission = AgentPermission {
 
 /// The permissions that Rustide has itself, with their places on the page. One whose description grows gets a setting with a new name, so that it is off for
 /// everyone until the user switches it on again. The old name must never be used again (MCPOPTIONS-037).
-const ENTRIES: [AgentPermissionEntry; 10] = [
+const ENTRIES: [AgentPermissionEntry; 11] = [
     entry(DISCARD_UNSAVED_WORK, "Your Files", 100, "mcp.allow-discard-unsaved-work", "throw away work you have not saved or committed"),
     entry(DELETE_FILES, "Your Files", 200, "mcp.allow-delete-files-and-snapshots", "delete and replace files and projects, and throw away memory snapshots"),
     entry(RENAME_AND_MOVE_FILES, "Your Files", 300, "mcp.allow-rename-and-move-files", "rename and move files and projects"),
@@ -102,6 +108,13 @@ const ENTRIES: [AgentPermissionEntry; 10] = [
         300,
         "mcp.allow-read-program-contents",
         "read what a debugged program writes, such as a password, which programs run, and what is in their memory",
+    ),
+    entry(
+        READ_PROGRAM_MEMORY,
+        "Programs",
+        400,
+        "mcp.allow-read-program-memory",
+        "read the texts and values in the memory of a program, such as passwords and the data of people",
     ),
     entry(EXIT_RUSTIDE, "Rustide", 100, "mcp.allow-exit-rustide", "close Rustide while you are working"),
     entry(READ_THE_CLIPBOARD, "Rustide", 200, "mcp.allow-read-the-clipboard", "read what you copied, also in other programs, such as a password"),

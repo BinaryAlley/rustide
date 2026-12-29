@@ -1,6 +1,7 @@
 using System.Text;
 using Rustide.Host;
 using Rustide.Host.Building;
+using Rustide.Host.Dumps;
 using Rustide.Host.Evaluation;
 using Rustide.Host.Packages;
 using Rustide.Host.Projects;
@@ -51,6 +52,12 @@ if (args is ["packages"])
     // NuGet waits for sources on threads of its own.
     await new PackagesSession(input, output, TextWriter.Synchronized(Console.Error)).RunAsync();
     // One that still waits for a source must not keep the process.
+    Environment.Exit(0);
+}
+if (args is ["dump"])
+{
+    await new DumpSession(input, output, TextWriter.Synchronized(Console.Error)).RunAsync();
+    // The part of the runtime that reads its memory is native code, whose threads must not keep the process.
     Environment.Exit(0);
 }
 await new HostSession(input, output, Console.Error).RunAsync();

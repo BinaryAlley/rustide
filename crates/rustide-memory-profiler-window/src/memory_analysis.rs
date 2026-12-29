@@ -42,6 +42,9 @@ pub(crate) const TITLE: &str = "Memory Profiler";
 /// What a document says while there is no session (MEMPROF-004).
 pub(crate) const NO_SESSION: &str = "No program is being profiled. Choose a running .NET program to attach to.";
 
+/// Begins to take a snapshot of one of the two kinds.
+pub(crate) type TakeSnapshot = fn(&mut MemoryAnalysis, &mut Context<'_, MemoryAnalysis>) -> Result<(), String>;
+
 /// Why a command for a session does nothing without one.
 const NOT_IN_SESSION: &str = "There is no session.";
 
@@ -375,6 +378,18 @@ impl MemoryAnalysis {
         apply_following(&self.profiler, context);
         self.session_to_change()?.take_snapshot().map_err(|error| sentence(&error))?;
         self.note_snapshot_for_condition();
+        context.notify();
+        Ok(())
+    }
+
+    /// Begins to take a snapshot with the texts and values of the program (MEMPROF-106).
+    ///
+    /// # Errors
+    ///
+    /// Returns why that is not possible now.
+    pub(crate) fn take_snapshot_with_contents(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        apply_storage(&self.profiler, context);
+        self.session_to_change()?.take_snapshot_with_contents().map_err(|error| sentence(&error))?;
         context.notify();
         Ok(())
     }

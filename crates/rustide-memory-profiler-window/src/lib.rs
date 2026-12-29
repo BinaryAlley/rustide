@@ -32,6 +32,7 @@ mod memory_profiler_service;
 mod memory_timeline;
 mod name_filter;
 mod numbers;
+mod object_state;
 mod ordered_keys;
 mod overview_view;
 mod profiled_session;

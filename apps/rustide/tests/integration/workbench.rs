@@ -118,6 +118,7 @@ const STATES: &[&str] = &[
     "mcp.permissions",
     "memory-profiler.graph",
     "memory-profiler.rows",
+    "memory-profiler.values",
     "new-project.additions",
     "new-project.creations",
     "new-project.dialog",

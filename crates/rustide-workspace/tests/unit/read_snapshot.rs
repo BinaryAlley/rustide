@@ -11,7 +11,8 @@ use tempfile::TempDir;
 
 use super::read_snapshot;
 use crate::{
-    HeapStaticField, HeapType, KeptHeap, MemorySnapshotError, SnapshotFileError,
+    HeapSet, HeapStaticField, HeapType, KeptHeap, MemorySnapshotError, SnapshotFileError,
+    fixtures::heap_with_contents,
     kept_heap::{KeptLinks, KeptObjects, KeptTree},
     snapshot_budget::SnapshotBudget,
     snapshot_description::{MAXIMUM_NAME_LENGTH, SnapshotDescription},
@@ -40,7 +41,7 @@ fn small_heap() -> KeptHeap {
     let total = TypeTotal::sum(&totals);
     let stretches = HeapStretches::new(vec![HeapStretch { start: 0x1000, length: 0x4000, generation: HeapGeneration::Large }]);
     let reservation = Arc::new(budget.reserve(3, 2).expect("there is room"));
-    let kept = KeptObjects { objects, types, totals, total, by_type, heap_bytes: 0x4000, stretches, reservation };
+    let kept = KeptObjects { objects, types, totals, total, by_type, heap_bytes: 0x4000, stretches, reservation, contents: None };
     let references = NumberGroupsBuffer { starts: vec![0, 1, 2, 2].into(), members: vec![1, 2].into() };
     let root = HeapRoot { object: ObjectNumber::new(0), kind: RootKind::StaticField, number: 0 };
     let roots = HeapRoots::new(3, vec![root], &progress).expect("the object is there");
@@ -263,4 +264,96 @@ fn read_snapshot_when_a_name_is_too_long_should_refuse_the_file() {
 
     // Assert
     assert_eq!(result.map(drop), Err(SnapshotFileError::NameTooLong { limit: MAXIMUM_NAME_LENGTH }.into()));
+}
+
+/// Returns the file of the heap with contents after `change` has changed its parts, with checksums that are right.
+fn file_with_contents(change: impl FnOnce(&mut Vec<(PartKind, Cow<'_, [u8]>)>)) -> Vec<u8> {
+    let heap = heap_with_contents();
+    let mut written = WrittenSnapshot::new(&heap, &description()).expect("the heap is linked");
+    change(&mut written.parts);
+    let append = |output: &mut Vec<u8>, bytes: &[u8]| {
+        output.extend_from_slice(bytes);
+        Ok(())
+    };
+    written.write(|_| Ok(Vec::new()), append, &AnalysisProgress::default()).expect("nobody cancels")
+}
+
+/// Covers MEMPROF-084, MEMPROF-105 and MEMPROF-123: a file with contents has its own version, and gives the same texts, values and numbers.
+#[test]
+fn read_snapshot_when_the_file_has_contents_should_give_the_same_values() {
+    // Arrange
+    let (folder, heap) = (TempDir::new().expect("there are temporary folders"), heap_with_contents());
+    let bytes = file_with_contents(|_| {});
+
+    // Act
+    let (read_heap, _) = read(folder.path(), &bytes).expect("the file is sound");
+
+    // Assert
+    assert_eq!((bytes[16], file_with(|_| {})[16]), (2, 1));
+    assert_eq!((read_heap.type_totals(), read_heap.total(), read_heap.missing_bytes()), (heap.type_totals(), heap.total(), Some(3)));
+    for object in (0..5).map(ObjectNumber::new) {
+        let values_in = |heap: &KeptHeap| {
+            let values = heap.values_of(object).expect("the object is there");
+            (values.text(0..100), values.fields().map(|(field, value)| (field.clone(), value)).collect::<Vec<_>>())
+        };
+        assert_eq!(values_in(&read_heap), values_in(&heap));
+    }
+}
+
+/// Covers MEMPROF-124: whatever number stands anywhere in the parts with the contents, the file is refused or its values can be looked at.
+#[test]
+fn read_snapshot_when_any_number_of_the_contents_is_another_should_not_panic() {
+    // Arrange
+    let folder = TempDir::new().expect("there are temporary folders");
+    let heap = heap_with_contents();
+    let parts = WrittenSnapshot::new(&heap, &description()).expect("the heap is linked").parts;
+    for (kind, bytes) in parts.iter().filter(|(kind, _)| PartKind::OF_CONTENTS.contains(kind)) {
+        for place in (0..bytes.len() / 4).map(|place| place * 4) {
+            for value in [0, 1, 0x7FFF_FFFF, u32::MAX] {
+                let file = file_with_contents(|parts| {
+                    let part = parts.iter_mut().find(|(other, _)| other == kind).expect("the part is there");
+                    part.1.to_mut()[place..place + 4].copy_from_slice(&u32::to_le_bytes(value));
+                });
+
+                // Act
+                let result = read(folder.path(), &file);
+
+                // Assert
+                let Ok((read_heap, _)) = result else { continue };
+                for object in (0..5).map(ObjectNumber::new) {
+                    let text = read_heap.values_of(object).and_then(|values| values.text(0..u64::MAX));
+                    assert!(text.is_none_or(|text| text.len() < 100), "{} at {place}", kind.name());
+                }
+                assert!(read_heap.equal_strings(&HeapSet::all(), &AnalysisProgress::default()).is_ok(), "{} at {place}", kind.name());
+            }
+        }
+    }
+}
+
+/// Covers MEMPROF-124.
+#[test]
+fn read_snapshot_when_a_part_of_the_contents_is_missing_or_cut_should_refuse_the_file() {
+    // Arrange
+    let folder = TempDir::new().expect("there are temporary folders");
+    for changed in PartKind::OF_CONTENTS {
+        for is_missing in [true, false] {
+            let file = file_with_contents(|parts| {
+                if is_missing {
+                    parts.retain(|(kind, _)| *kind != changed);
+                } else {
+                    let part = parts.iter_mut().find(|(kind, _)| *kind == changed).expect("the part is there");
+                    let entry = usize::try_from(changed.entry_length()).expect("entries are short");
+                    let length = part.1.len() - entry;
+                    part.1.to_mut().truncate(length);
+                }
+            });
+
+            // Act
+            let result = read(folder.path(), &file);
+
+            // Assert
+            // Without the bytes themselves it is a snapshot without contents.
+            assert_eq!(result.is_err(), !(is_missing && changed == PartKind::Contents), "{} {is_missing}", changed.name());
+        }
+    }
 }

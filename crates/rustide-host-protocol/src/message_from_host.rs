@@ -3,14 +3,14 @@
 use crate::{
     BuildOutputNotification, BuildSolutionResponse, BuildStartedNotification, CheckPackagesResponse, ClassifyResponse, CompletionCommitResponse,
     CompletionDescriptionResponse, CompletionResponse, CountReferencesResponse, CreateProjectResponse, DeclarationsFoundNotification, DescribePackageResponse,
-    DescribeSymbolResponse, DiagnosticsResponse, DiscoverTestsResponse, EvaluateProjectsResponse, FindReferencesResponse, FormatResponse,
-    HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse, LanguageKnowledgeChangedNotification, ListDeclarationsResponse,
+    DescribeSymbolResponse, DiagnosticsResponse, DiscoverTestsResponse, DumpReadProgressNotification, EvaluateProjectsResponse, FindReferencesResponse,
+    FormatResponse, HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse, LanguageKnowledgeChangedNotification, ListDeclarationsResponse,
     ListInstalledPackagesResponse, ListPackageFilesResponse, ListPackageSourcesResponse, ListPackageVersionsResponse, ListProjectKindsResponse,
     OpenWorkspaceResponse, ParameterInfoResponse, PreparePackageChangeResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification,
     ProjectCreationPlannedNotification, ProjectEvaluatedNotification, ProjectPropertiesResponse, QuickActionChangesResponse, QuickActionsResponse,
-    ReadExpressionResponse, ReadPackageIconResponse, ReadPackageTextResponse, ReferencesFoundNotification, RenamePlacesResponse, RenameResponse, RequestId,
-    RunTestsResponse, SearchPackagesResponse, SymbolLocationResponse, TestOutputNotification, TestResultsNotification, TestRunStartedNotification,
-    TestsDiscoveredNotification, UnnecessaryCodeResponse,
+    ReadDumpResponse, ReadExpressionResponse, ReadPackageIconResponse, ReadPackageTextResponse, ReferencesFoundNotification, RenamePlacesResponse,
+    RenameResponse, RequestId, RunTestsResponse, SearchPackagesResponse, SymbolLocationResponse, TestOutputNotification, TestResultsNotification,
+    TestRunStartedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
 };
 
 /// Any message the host sends to the frontend.
@@ -121,6 +121,10 @@ pub enum MessageFromHost {
     ReadPackageIconResponse(ReadPackageIconResponse),
     /// See [`PreparePackageChangeResponse`].
     PreparePackageChangeResponse(PreparePackageChangeResponse),
+    /// See [`DumpReadProgressNotification`].
+    DumpReadProgressNotification(DumpReadProgressNotification),
+    /// See [`ReadDumpResponse`].
+    ReadDumpResponse(ReadDumpResponse),
 }
 
 impl MessageFromHost {
@@ -177,6 +181,8 @@ impl MessageFromHost {
             Self::ReadPackageTextResponse(message) => Some(message.request_id),
             Self::ReadPackageIconResponse(message) => Some(message.request_id),
             Self::PreparePackageChangeResponse(message) => Some(message.request_id),
+            Self::DumpReadProgressNotification(message) => Some(message.request_id),
+            Self::ReadDumpResponse(message) => Some(message.request_id),
             Self::HostReadyNotification(_) | Self::LanguageKnowledgeChangedNotification(_) => None,
         }
     }

@@ -149,6 +149,16 @@ impl FakeHeapStep {
         steps
     }
 
+    /// Returns the file into which the reader of a dump writes `steps`, of a program of 64 bits: the number, the length and the fields of each.
+    pub fn file_of(steps: &[Self]) -> Vec<u8> {
+        let events = steps.iter().filter_map(|step| step.event(8));
+        let records = events.map(|(number, fields)| {
+            let (kind, length) = (u8::try_from(number).unwrap_or(u8::MAX), u32::try_from(fields.len()).unwrap_or(u32::MAX));
+            [&[kind][..], &length.to_le_bytes(), &fields].concat()
+        });
+        records.collect::<Vec<_>>().concat()
+    }
+
     /// Returns whether this is the end of a collection.
     pub const fn is_collection_end(&self) -> bool {
         matches!(self, Self::CollectionEnded(_))

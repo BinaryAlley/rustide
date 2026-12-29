@@ -24,6 +24,16 @@ impl TemporaryFile {
         Ok((file, Self { path }))
     }
 
+    /// Takes over the file at `path`, which another process has written.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when there is none.
+    pub(crate) fn existing(path: PathBuf) -> io::Result<(u64, Self)> {
+        let length = fs::metadata(&path)?.len();
+        Ok((length, Self { path }))
+    }
+
     /// Returns where it is.
     pub(crate) fn path(&self) -> &Path {
         &self.path

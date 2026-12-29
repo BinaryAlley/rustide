@@ -19,6 +19,7 @@ mod session_page;
 mod shop_language;
 mod similar_retention;
 mod snapshot_files;
+mod snapshot_with_contents;
 mod snapshots;
 mod source_limits_for_agents;
 mod tables;

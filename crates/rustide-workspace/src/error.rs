@@ -2,9 +2,8 @@
 //! [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`], [`RecentSolutionsFileError`], [`ProjectChoicesFileError`],
 //! [`BreakpointsFileError`], [`SharedBreakpointsFileError`],
 //! [`BreakpointSettingsError`], [`SolutionStateError`], [`NewItemNameError`], [`FileOperationError`], [`ProjectReferencesError`],
-//! [`PackageReferencesError`], [`LaunchSettingsError`], [`LimitedReadError`], [`DebugSessionError`], [`MemorySnapshotError`], [`MemorySessionError`],
-//! [`UnfollowedError`] and
-//! [`MemoryQueryError`] types.
+//! [`PackageReferencesError`], [`LaunchSettingsError`], [`LimitedReadError`], [`DebugSessionError`], [`MemorySnapshotError`], [`SnapshotDumpError`],
+//! [`MemorySessionError`], [`UnfollowedError`] and [`MemoryQueryError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -174,6 +173,13 @@ pub enum MemorySnapshotError {
         #[from]
         error: SnapshotFileError,
     },
+    /// The dump of the program cannot be made or read.
+    #[error("{error}")]
+    Dump {
+        /// What went wrong.
+        #[from]
+        error: SnapshotDumpError,
+    },
     /// The folder for the file with what the runtime tells could not be created.
     #[error("no folder for the snapshot can be created among the temporary files: {reason}")]
     NoFolder {
@@ -186,6 +192,63 @@ impl From<rustide_heap_snapshot::HeapSnapshotError> for MemorySnapshotError {
     fn from(error: rustide_heap_snapshot::HeapSnapshotError) -> Self {
         if let rustide_heap_snapshot::HeapSnapshotError::OutOfMemory { bytes } = error { Self::MemoryRefused { bytes } } else { Self::Unusable { error } }
     }
+}
+
+/// Why there is no snapshot from a dump (MEMPROF-104, MEMPROF-106, MEMPROF-114, MEMPROF-124). The messages can be shown to the user. None has anything of the
+/// memory of the program.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SnapshotDumpError {
+    /// The process that reads dumps cannot be started, or does not take the request.
+    #[error("the program that reads dumps cannot be started: {reason}")]
+    ReaderNotStarted {
+        /// What went wrong.
+        reason: String,
+    },
+    /// The process that reads dumps ended without an answer.
+    #[error("the program that reads dumps ended before it was finished; the dump may be damaged")]
+    ReaderEnded,
+    /// The process that reads dumps told nothing for too long and was ended.
+    #[error("the program that reads dumps did not go on for {seconds} seconds and was ended; the dump may be damaged")]
+    ReaderSilent {
+        /// How long it was waited for.
+        seconds: u64,
+    },
+    /// What was read from the dump contradicts itself.
+    #[error("what was read from the dump contradicts itself")]
+    Contradiction,
+    /// The file is no dump or is damaged.
+    #[error("the file is no dump of a process, or it is damaged")]
+    Unreadable,
+    /// The program has no .NET runtime that could be asked.
+    #[error("there is no .NET runtime in the dump, or the program was compiled ahead of time")]
+    NoRuntime,
+    /// The dump does not have the heap.
+    #[error("the dump does not have the heap of the program; it needs one that was made with the heap")]
+    NoHeap,
+    /// The part of the runtime that explains its memory is not on this computer.
+    #[error("the dump can only be read where the runtime of the program is installed, which is version {runtime_version}")]
+    MissingRuntimePart {
+        /// The version of the runtime.
+        runtime_version: String,
+    },
+    /// The dump is from another kind of computer.
+    #[error("the dump is from another kind of computer ({system}) and can only be read there")]
+    OtherComputer {
+        /// The operating system and the processor architecture.
+        system: String,
+    },
+    /// There is more in the dump than a snapshot may have.
+    #[error("the dump has more {what} than a snapshot can have")]
+    TooLarge {
+        /// What there is too much of.
+        what: &'static str,
+    },
+    /// The drive has too little space.
+    #[error("too little space is free on the drive of the temporary files for the dump and what is read from it")]
+    TooLittleSpace,
+    /// The files with what is in the dump cannot be written.
+    #[error("what is in the dump cannot be written among the temporary files")]
+    NotWritable,
 }
 
 /// Why a file with a snapshot cannot be read or written (MEMPROF-123, MEMPROF-124). The messages can be shown to the user.
@@ -327,6 +390,9 @@ pub enum MemoryQueryError {
     /// What the answer needs is still being worked out, or could not be (MEMPROF-034, MEMPROF-125).
     #[error("the snapshot does not know that yet")]
     NotReady,
+    /// The answer needs texts or values, which only a snapshot with contents has (MEMPROF-112).
+    #[error("the snapshot has no texts and values; one that is taken with contents does")]
+    WithoutContents,
     /// The question was canceled, or the snapshot contradicts itself.
     #[error("{error}")]
     Analysis {

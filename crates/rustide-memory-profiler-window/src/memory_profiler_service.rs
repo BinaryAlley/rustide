@@ -13,8 +13,8 @@ use rustide_commands::{CommandOrigin, Guarded};
 use rustide_process_diagnostics::SessionClock;
 use rustide_user_interface::{
     AgentConnections, AgentPermissions, CommandDispatcher, DebugService, DebuggedProgramEvent, DocumentEntry, DocumentWell, DocumentWellEvent, ExitWork,
-    FileAccess, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, open_at_name,
-    register_exit_work, tool_window_tabs_state,
+    FileAccess, READ_PROGRAM_MEMORY, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage,
+    open_at_name, register_exit_work, tool_window_tabs_state,
 };
 use rustide_workspace::{MemoryProfiler, MemorySessionError, ProfiledProgram, StoredSnapshot, shown_program_name};
 use serde_json::{Value, json};
@@ -23,7 +23,8 @@ use crate::{
     condition_commands::register_condition_commands,
     following_setting::register_following_setting,
     graph_commands::register_graph_commands,
-    memory_analysis::MemoryAnalysis,
+    memory_analysis::{MemoryAnalysis, TakeSnapshot},
+    object_state::values_state,
     profiled_session::{SessionOrigin, sentence},
     profiler_columns::register_profiler_columns,
     profiler_commands::{NOT_OPEN, register_commands},
@@ -38,6 +39,8 @@ use crate::{
 const PROFILER_STATE: &str = "debug.memory-profiler";
 /// The state with the rows of its table (MEMPROF-141).
 const ROWS_STATE: &str = "memory-profiler.rows";
+/// The state with the texts and values of the open object (MEMPROF-084, MEMPROF-144).
+const VALUES_STATE: &str = "memory-profiler.values";
 
 /// The state with the graph of the memory over the time (MEMPROF-141).
 const GRAPH_STATE: &str = "memory-profiler.graph";
@@ -110,6 +113,7 @@ pub fn register_memory_profiler(
     register_following_setting(app)?;
     register_snapshot_files(app, &service)?;
     AgentPermissions::need_for_reading(app, &READ_PROGRAM_OUTPUT);
+    AgentPermissions::need_for_reading(app, &READ_PROGRAM_MEMORY);
     let read = service.clone();
     StateRegistry::register(
         app,
@@ -134,6 +138,7 @@ pub fn register_memory_profiler(
         Rc::new(move |reader_app, part| drawn.read(reader_app).graph_state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
+    register_values_state(app, &service)?;
     let ending = service.clone();
     let finish = Rc::new(move |exiting_app: &mut App| ending.update(exiting_app, MemoryProfilerService::finish_work));
     register_exit_work(app, ExitWork { name: "Memory Profiler", limit: EXIT_PATIENCE, finish })?;
@@ -211,15 +216,16 @@ impl MemoryProfilerService {
         Some(analysis)
     }
 
-    /// Takes a snapshot of the program that is debugged and puts its document in front, which is opened if it is not yet (DIAGTOOLS-081, MEMPROF-004).
+    /// Takes a snapshot of the program that is debugged by `work` and puts its document in front, which is opened if it is not yet (DIAGTOOLS-081,
+    /// MEMPROF-004).
     ///
     /// # Errors
     ///
     /// Returns why that is not possible now. No document opens then.
-    pub(crate) fn take_snapshot_of_debugged(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn take_snapshot_of_debugged(&mut self, work: TakeSnapshot, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_can_take_of_debugged(context)?;
         let analysis = self.debugged_analysis(context).ok_or(NOT_DEBUGGED)?;
-        analysis.update(context, MemoryAnalysis::take_snapshot)?;
+        analysis.update(context, work)?;
         self.bring_to_front(&analysis, context)
     }
 
@@ -493,6 +499,33 @@ impl MemoryProfilerService {
         }
         self.current().map_or(Value::Null, |analysis| analysis.read(app).graph_state(part))
     }
+
+    /// Returns `part` of the texts and values of the open object. An agent needs both permissions, because they tell the types too (MEMPROF-143, MEMPROF-144),
+    /// and without them gets the same whatever is open.
+    fn values_state(&self, part: StatePart, app: &App) -> Value {
+        let checked = [&READ_PROGRAM_OUTPUT, &READ_PROGRAM_MEMORY].into_iter().try_for_each(|permission| AgentPermissions::check_reading(app, permission));
+        if let Err(withheld) = checked {
+            return json!({ "withheld": withheld });
+        }
+        let object = self.current().and_then(|analysis| analysis.read(app).object());
+        object.map_or(Value::Null, |shown| values_state(shown.heap(), shown.object(), part))
+    }
+}
+
+/// Registers the state with the texts and values of the open object, which acts on `service`.
+///
+/// # Errors
+///
+/// Returns [`RegistrationError::DuplicateState`] when it is registered already.
+fn register_values_state(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), RegistrationError> {
+    let read = service.clone();
+    StateRegistry::register_long(
+        app,
+        VALUES_STATE,
+        "The texts and values of the object that the Memory Profiler has open, as they were at the moment of the snapshot, or null when no object is open: its address; whether the snapshot has values, which only one with contents has; whether they are the fields of an object, the elements of an array or the text of a string; how many fields, elements or characters there are, and from which on they are told. A field has its name, what its value is, and the value; a reference has the address and the type of its object, with the first 1,000 characters when that is a string. A start and a count choose the fields, the elements or the characters.",
+        Rc::new(move |reader_app, part| read.read(reader_app).values_state(part, reader_app)),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })
 }
 
 /// Returns the kept snapshot `stored` as state (MEMPROF-101).

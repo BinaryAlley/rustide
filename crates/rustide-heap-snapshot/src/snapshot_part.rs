@@ -27,6 +27,10 @@ pub enum SnapshotPart {
     RootDistances,
     /// What has survived the collections between two snapshots.
     Survivors,
+    /// The bytes of the objects with their values.
+    Contents,
+    /// The places of the fields in the objects of each type.
+    Layouts,
 }
 
 impl fmt::Display for SnapshotPart {
@@ -43,6 +47,8 @@ impl fmt::Display for SnapshotPart {
             Self::RetainedSizes => "retained sizes",
             Self::RootDistances => "distances from the roots",
             Self::Survivors => "survivors of the collections",
+            Self::Contents => "bytes of the contents",
+            Self::Layouts => "layouts of the types",
         })
     }
 }

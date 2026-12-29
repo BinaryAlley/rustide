@@ -12,9 +12,10 @@ use gpui::{App, AppContext as _, Context, Entity, Task};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter};
 use rustide_heap_snapshot::AnalysisProgress;
 use rustide_user_interface::{
-    AgentPermissions, CommandHandler, DELETE_FILES, DocumentEditorFactory, FileAccess, PathDialog, StatusMessage, permission_refusal, register_document_editor,
+    AgentPermissions, CommandHandler, DELETE_FILES, DocumentEditorFactory, FileAccess, PathDialog, READ_PROGRAM_MEMORY, StatusMessage, permission_refusal,
+    register_document_editor,
 };
-use rustide_workspace::{MemoryProfiler, MemorySession, MemorySessionError, MemorySnapshot, OpenedSnapshot, SnapshotCopy, StoredSnapshot};
+use rustide_workspace::{KeptHeap, MemoryProfiler, MemorySession, MemorySessionError, MemorySnapshot, OpenedSnapshot, SnapshotCopy, StoredSnapshot};
 
 use crate::{
     background_work::BackgroundWork,
@@ -39,6 +40,12 @@ const ENDING: &str = "rtsnapshot";
 
 /// What is said while a file is read.
 const READING: &str = "The snapshot is being read from its file...";
+
+/// What is said after a snapshot was saved: that the file tells of the program (MEMPROF-102).
+const SAVED: &str = "The snapshot was saved. Its file has the names of the types and static fields of the program.";
+
+/// What is said after one with contents was saved.
+const SAVED_WITH_CONTENTS: &str = "The snapshot was saved. Its file has the texts and values that were in the memory of the program, which can be secret.";
 
 /// How the commands name a file.
 const FILE: CommandParameter = parameter("path", "The absolute path of the .rtsnapshot file. Without it the user chooses one; an AI agent has to give it.");
@@ -128,21 +135,27 @@ fn snapshot_path_in(arguments: &CommandArguments, app: &App) -> Result<Option<Pa
     Ok(path)
 }
 
-/// Saves the snapshot that `arguments` name to the file that they name, or to the one that the user chooses.
+/// Saves the snapshot that `arguments` name to the file that they name, or to the one that the user chooses. An agent could read the texts and values of a
+/// snapshot with contents in the file, so it needs the permission for them (MEMPROF-144).
 fn save_snapshot(service: &Entity<MemoryProfilerService>, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
     let path = snapshot_path_in(arguments, app)?;
     let id = snapshot_argument(arguments)?;
     let analysis = service.read(app).current().ok_or(NOT_OPEN)?.read(app);
+    let has_contents = analysis.snapshot(id)?.heap().is_some_and(KeptHeap::has_contents);
+    if has_contents && AgentPermissions::check_reading(app, &READ_PROGRAM_MEMORY).is_err() {
+        return Err(permission_refusal(&READ_PROGRAM_MEMORY));
+    }
+    let saved = if has_contents { SAVED_WITH_CONTENTS } else { SAVED };
     let copy = analysis.session().ok_or("There is no session.")?.memory.copy_for_file(id).map_err(|error| sentence(&error))?;
     let (profiler, name) = (analysis.profiler.clone(), file_name_for(analysis.snapshot(id)?.name()));
     if let Some(chosen) = path {
-        write_in_background(profiler, copy, chosen, app);
+        write_in_background(profiler, copy, chosen, saved, app);
         return Ok(());
     }
     let folder = env::home_dir().unwrap_or_else(env::temp_dir);
     PathDialog::ask_for_new_file(app, &folder, &name, move |chosen, chosen_app| {
         // The dialog has asked whether a file that exists is replaced.
-        write_in_background(profiler, copy, chosen, chosen_app);
+        write_in_background(profiler, copy, chosen, saved, chosen_app);
         Ok(())
     });
     Ok(())
@@ -155,8 +168,8 @@ fn file_name_for(name: &str) -> String {
 }
 
 /// Writes `copy` to the file at `path` on a background thread. An agent replaces a file only with the permission to delete files (MEMPROF-142). The status bar
-/// says what came of it, and that the file tells of the program.
-fn write_in_background(profiler: MemoryProfiler, copy: SnapshotCopy, path: PathBuf, app: &mut App) {
+/// says what came of it: `saved`, or what is wrong.
+fn write_in_background(profiler: MemoryProfiler, copy: SnapshotCopy, path: PathBuf, saved: &'static str, app: &mut App) {
     let access = FileAccess::now(app);
     let may_replace = access.is_unrestricted() || AgentPermissions::is_on(app, &DELETE_FILES);
     let writing = app.background_executor().spawn(async move {
@@ -166,7 +179,7 @@ fn write_in_background(profiler: MemoryProfiler, copy: SnapshotCopy, path: PathB
     });
     app.spawn(async move |task_app| {
         let message = match writing.await {
-            Ok(()) => "The snapshot was saved. Its file has the names of the types and static fields of the program.".to_owned(),
+            Ok(()) => saved.to_owned(),
             Err(message) => message,
         };
         task_app.update(|written_app| StatusMessage::set(written_app, message));

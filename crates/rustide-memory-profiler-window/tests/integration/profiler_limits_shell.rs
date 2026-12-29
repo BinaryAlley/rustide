@@ -99,7 +99,7 @@ pub(crate) const READING: [(&str, Arguments<'static>); 53] = [
 ];
 
 /// The commands that need Run Programs (MEMPROF-147), each with arguments that name something which there can be.
-pub(crate) const RUNNING: [(&str, Arguments<'static>); 11] = [
+pub(crate) const RUNNING: [(&str, Arguments<'static>); 12] = [
     ("memory-profiler.attach", &[("process", SECRET_PROCESS)]),
     ("memory-profiler.cancel-condition", &[]),
     ("memory-profiler.cancel-snapshot", &[("snapshot", "1")]),
@@ -111,6 +111,7 @@ pub(crate) const RUNNING: [(&str, Arguments<'static>); 11] = [
     ("memory-profiler.start-condition", &[("minutes", "5")]),
     ("memory-profiler.stop-condition", &[]),
     ("memory-profiler.take-snapshot", &[]),
+    ("memory-profiler.take-snapshot-with-contents", &[]),
 ];
 
 /// Returns the small heap with the types and the static field called `types` and `field`, and with one object more of the type of the array, which has `size`

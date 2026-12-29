@@ -7,8 +7,8 @@ use crate::{
     EvaluateProjectsRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest, InheritanceMarginRequest, ListDeclarationsRequest,
     ListInstalledPackagesRequest, ListPackageFilesRequest, ListPackageSourcesRequest, ListPackageVersionsRequest, ListProjectKindsRequest,
     OpenWorkspaceRequest, ParameterInfoRequest, PreparePackageChangeRequest, ProjectPropertiesRequest, QuickActionChangesRequest, QuickActionsRequest,
-    ReadExpressionRequest, ReadPackageIconRequest, ReadPackageTextRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest,
-    SearchPackagesRequest, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest,
+    ReadDumpRequest, ReadExpressionRequest, ReadPackageIconRequest, ReadPackageTextRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest,
+    RunTestsRequest, SearchPackagesRequest, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest,
     WorkspaceClosedNotification,
 };
 
@@ -112,6 +112,8 @@ pub enum MessageToHost {
     ReadPackageIconRequest(ReadPackageIconRequest),
     /// See [`PreparePackageChangeRequest`].
     PreparePackageChangeRequest(PreparePackageChangeRequest),
+    /// See [`ReadDumpRequest`].
+    ReadDumpRequest(ReadDumpRequest),
 }
 
 #[cfg(test)]

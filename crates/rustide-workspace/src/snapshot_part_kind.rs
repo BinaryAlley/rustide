@@ -55,10 +55,20 @@ pub(crate) enum PartKind {
     RetainedSizes,
     /// The retained size of each type.
     TypeRetainedSizes,
+    /// How many bytes an address has, and how many bytes of the objects are missing. This and what follows is only in a file with contents.
+    ContentFigures,
+    /// The bytes of the objects, one object after the other.
+    Contents,
+    /// Where the values of the objects of each type are.
+    Layouts,
+    /// The fields of the types, type by type, with the lengths of their names.
+    Fields,
+    /// The names of the fields one after the other, in UTF-8.
+    FieldNames,
 }
 
 impl PartKind {
-    /// Every kind, in the order in which they are written.
+    /// Every kind that a file has whether it has contents or not, in the order in which they are written.
     pub(crate) const ALL: [Self; 26] = [
         Self::Description,
         Self::Figures,
@@ -87,6 +97,8 @@ impl PartKind {
         Self::RetainedSizes,
         Self::TypeRetainedSizes,
     ];
+    /// The kinds that only a file with contents has.
+    pub(crate) const OF_CONTENTS: [Self; 5] = [Self::ContentFigures, Self::Contents, Self::Layouts, Self::Fields, Self::FieldNames];
 
     /// Returns its number in files, its name in messages, and how many bytes one entry has.
     const fn facts(self) -> (u32, &'static str, u64) {
@@ -117,6 +129,11 @@ impl PartKind {
             Self::TreeEnds => (24, "ends in the order of the dominators", 4),
             Self::RetainedSizes => (25, "retained sizes", 8),
             Self::TypeRetainedSizes => (26, "retained sizes of the types", 8),
+            Self::ContentFigures => (27, "figures of the contents", 8),
+            Self::Contents => (28, "contents", 1),
+            Self::Layouts => (29, "layouts of the types", 16),
+            Self::Fields => (30, "fields", 12),
+            Self::FieldNames => (31, "names of the fields", 1),
         }
     }
 
@@ -137,6 +154,6 @@ impl PartKind {
 
     /// Returns the kind with the number `number`, or `None` for one that a newer Rustide has written.
     pub(crate) fn from_number(number: u32) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.number() == number)
+        Self::ALL.into_iter().chain(Self::OF_CONTENTS).find(|kind| kind.number() == number)
     }
 }

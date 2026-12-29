@@ -103,6 +103,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Programs | Open Solutions | "Agents may open and close solutions, projects and folders, also ones you have never seen. A solution decides what runs on this computer when it is opened, built or started. Switch this on only if you trust the folders your agents may use." | `mcp.allow-open-solutions` |
   | Programs | Run Programs | "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. They may also attach to your running programs, take snapshots of their memory and make them collect garbage, which stops them for a while, and end them. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution." | `mcp.allow-run-and-profile-programs` |
   | Programs | Read Program Output | "Agents may read what a program writes while it is debugged, which programs run on this computer, and which types and objects are in the memory of a program. That can hold passwords and other private text, and tells what you work on." | `mcp.allow-read-program-contents` |
+  | Programs | Read Program Memory | "Agents may read the texts and values that a snapshot with contents holds of the memory of a program, and save them to a file. That can be anything the program works with, such as passwords, keys and the data of people." | `mcp.allow-read-program-memory` |
   | Rustide | Exit Rustide | "Agents may close Rustide while you are working in it. This also stops what is still running, such as a build." | `mcp.allow-exit-rustide` |
   | Rustide | Read the Clipboard | "Agents may read and paste what you copied, also in other programs. That can be private, such as a password." | `mcp.allow-read-the-clipboard` |
   | Containers | Run Containers | "Agents may start and stop containers, make new ones from images, and download images. A container runs programs on this computer with whatever its image and its settings give it, such as your files and your network." | `mcp.allow-run-containers` |
@@ -160,6 +161,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Open Solutions | "open and close solutions, which can run programs on this computer" |
   | Run Programs | "run any program on this computer, with everything you are allowed to do" |
   | Read Program Output | "read what a debugged program writes, such as a password, which programs run, and what is in their memory" |
+  | Read Program Memory | "read the texts and values in the memory of a program, such as passwords and the data of people" |
   | Exit Rustide | "close Rustide while you are working" |
   | Read the Clipboard | "read what you copied, also in other programs, such as a password" |
   | Run Containers | "start and stop containers, which run programs on this computer" |

@@ -33,6 +33,33 @@ fn create_in_when_dropped_should_leave_nothing_behind() {
     assert_eq!(fs::read_dir(parent.path()).map(Iterator::count).ok(), Some(0));
 }
 
+/// Covers MEMPROF-100 and MEMPROF-106: a dump and what was read from it go with the folder, and what a crash has left of them goes at the next start.
+#[test]
+fn dump_file_when_the_folder_is_dropped_or_left_should_be_deleted() {
+    // Arrange
+    let parent = parent();
+    let folder = SnapshotFolder::create_in(parent.path()).expect("a folder can be created");
+    let files = [folder.heap_file(), folder.dump_file(), folder.contents_file(), folder.layouts_file()];
+    let left = parent.path().join("rustide-heap-snapshot-1-0");
+    fs::create_dir_all(&left).expect("a folder can be created");
+    for file in &files {
+        fs::write(file, "secret").expect("a file can be written");
+        fs::write(left.join(file.file_name().expect("the file has a name")), "secret").expect("a file can be written");
+    }
+
+    // Act
+    delete_leftovers(parent.path());
+    let deletion = folder.delete_dump();
+    let after_the_deletion = files.each_ref().map(|file| file.exists());
+    drop(folder);
+
+    // Assert
+    assert!(!left.exists());
+    assert!(deletion.is_ok());
+    assert_eq!(after_the_deletion, [true, false, true, true]);
+    assert_eq!(fs::read_dir(parent.path()).map(Iterator::count).ok(), Some(0));
+}
+
 #[test]
 fn create_in_when_the_parent_is_missing_should_fail() {
     // Arrange
