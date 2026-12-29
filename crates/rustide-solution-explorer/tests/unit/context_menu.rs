@@ -162,19 +162,21 @@ fn context_menu_when_node_is_the_solution_should_start_with_build_and_end_with_p
     assert!(names.iter().any(|name| name == "new-view"));
 }
 
+/// Covers SECTX-013 and SECTX-014: the submenu View is for projects with the web SDK alone.
 #[test]
-fn context_menu_when_project_is_a_web_or_test_project_should_add_view_after_clean() {
+fn context_menu_when_node_is_a_project_should_have_view_after_clean_only_for_the_web() {
     // Arrange
-    let mut expected = row_names(&context_menu(MenuFacts::new(NodeKind::Project(ProjectKind::CSharp), true)));
-    let after_clean = expected.iter().position(|name| name == "clean").map_or(0, |index| index + 1);
-    expected.insert(after_clean, "View".to_owned());
+    let of_a_library = row_names(&context_menu(MenuFacts::new(NodeKind::Project(ProjectKind::CSharp), true)));
+    let after_clean = of_a_library.iter().position(|name| name == "clean").map_or(0, |index| index + 1);
+    let mut of_the_web = of_a_library.clone();
+    of_the_web.insert(after_clean, "View".to_owned());
 
-    for kind in [ProjectKind::Test, ProjectKind::Web] {
+    for (kind, expected) in [(ProjectKind::Test, &of_a_library), (ProjectKind::Other, &of_a_library), (ProjectKind::Web, &of_the_web)] {
         // Act
         let names = row_names(&context_menu(MenuFacts::new(NodeKind::Project(kind), true)));
 
         // Assert
-        assert_eq!(names, expected, "SECTX-013 and SECTX-014, case: {kind:?}");
+        assert_eq!(&names, expected, "case: {kind:?}");
     }
 }
 

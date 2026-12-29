@@ -208,8 +208,7 @@ fn project_menu(kind: ProjectKind, facts: MenuFacts) -> Vec<Row> {
     let is_newer = facts.owner != NodeOwner::OlderProject;
     let view: &[Row] = match kind {
         ProjectKind::Web => &[Submenu("View", &[Run("view-in-browser")])],
-        ProjectKind::Test => &[Submenu("View", &[])],
-        ProjectKind::CSharp | ProjectKind::Other => &[],
+        ProjectKind::CSharp | ProjectKind::Test | ProjectKind::Other => &[],
     };
     [
         &[Run("build"), Run("rebuild"), Run("clean")],
