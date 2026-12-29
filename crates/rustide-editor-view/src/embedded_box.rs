@@ -37,7 +37,7 @@ pub type EmbeddedBoxFinisher = Rc<dyn Fn(&mut App) -> Result<(), String>>;
 ///   gets it;
 /// - keys that are its own: the box is not inside the text, so no key that is bound for the text reaches the document while the box has the focus. A key that
 ///   is bound everywhere still runs its command; a feature that does not want that takes the action itself, in its view;
-/// - one pane of a split editor: the box shows in the pane that has the focus when it is embedded, and the other pane has the room empty.
+/// - one pane of a split editor: the box shows in the pane that has the focus when it is embedded, and the other pane has no room for it.
 ///
 /// Embedding a box again whose view is there already moves it to the line and gives it the height and the strip, and leaves the keyboard, the pane and what the
 /// text is scrolled to as they are.

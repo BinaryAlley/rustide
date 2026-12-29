@@ -357,10 +357,9 @@ fn height_when_the_document_is_zoomed_should_stay_the_same_length() {
     assert_eq!(rows(&shell), 24, "the length that it was dragged to");
 }
 
-/// Covers PEEK-027, PEEK-021 and PEEK-022: in a split editor the empty room of the other pane follows, its edge cannot be dragged, and the edge of the view
-/// works whichever pane has the focus.
+/// Covers PEEK-027, PEEK-021 and PEEK-022: in a split editor the edge of the view works whichever pane has the focus, and the other pane keeps its lines.
 #[test]
-fn bottom_edge_when_the_editor_is_split_should_change_both_panes_from_the_view_alone() {
+fn bottom_edge_when_the_editor_is_split_should_change_the_view_whichever_pane_has_the_focus() {
     for is_other_focused in [false, true] {
         // Arrange
         let (mut shell, _service) = peeked_shell().expect("the window can be set up");
@@ -369,24 +368,18 @@ fn bottom_edge_when_the_editor_is_split_should_change_both_panes_from_the_view_a
         if is_other_focused {
             shell.run("window.next-split-pane", &[]);
         }
-        let (edge, room) = (bounds(&mut shell, EDGE).center(), bounds(&mut shell, "editor-embedded-room"));
+        let edge = bounds(&mut shell, EDGE).center();
+        let upper = |window: &SurfaceShell| window.fixture.state().pointer("/split/panes/0/firstVisibleLine").cloned();
+        let before = upper(&shell);
 
         // Act
-        let edge_of_room = point(room.center().x, room.bottom() - px(1.0));
-        drag(&mut shell, edge_of_room, &[rows_below(edge_of_room, 2.0)], true);
-        let after_room = rows(&shell);
-        // The press in the room gave the other pane the focus.
-        if !is_other_focused {
-            shell.run("window.next-split-pane", &[]);
-        }
         drag(&mut shell, edge, &[rows_below(edge, -2.0)], true);
 
         // Assert
         let case = format!("the other pane has the focus: {is_other_focused}");
-        let (view, other) = (bounds(&mut shell, VIEW), bounds(&mut shell, "editor-embedded-room"));
-        assert!(room.size.height > px(0.0), "{case}: {room:?}");
-        assert_eq!((after_room, rows(&shell)), (12, 10), "{case}");
-        assert!(is_near(view.size.height, px(10.0 * row_height())) && is_near(other.size.height, view.size.height), "{case}: {view:?} and {other:?}");
+        let view = bounds(&mut shell, VIEW);
+        assert_eq!((rows(&shell), upper(&shell)), (10, before), "{case}");
+        assert!(is_near(view.size.height, px(10.0 * row_height())), "{case}: {view:?}");
         assert_eq!(peek(&shell.fixture)["pane"], json!("lower"), "{case}: the view stays in its pane");
     }
 }
@@ -563,8 +556,8 @@ fn top_edge_when_drawn_should_be_the_line_below_the_strip() {
     assert_eq!(peek(&shell.fixture), Value::Null, "the button Close works at its lowest pixel");
 }
 
-/// Covers PEEK-027, PEEK-021 and PEEK-022: in a split editor the top edge scrolls the pane of the view alone, gives it the focus, and the empty room of the
-/// other pane follows.
+/// Covers PEEK-027, PEEK-021 and PEEK-022: in a split editor the top edge scrolls the pane of the view alone, gives it the focus, and the
+/// other pane stays at its lines.
 #[test]
 fn top_edge_when_the_editor_is_split_should_scroll_the_pane_of_the_view_alone() {
     for is_other_focused in [false, true] {

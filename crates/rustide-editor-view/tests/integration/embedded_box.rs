@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::{
     peek_definition::{peek, peeking_shell_on},
     split_editor::bounds,
-    text_surface_shell::{BOX, StandInBox, SurfaceShell, numbered_lines},
+    text_surface_shell::{BOX, StandInBox, SurfaceShell, line_range, numbered_lines, place_of},
 };
 
 /// The box with its strip, as the editor draws it.
@@ -365,19 +365,24 @@ fn has_box(shell: &SurfaceShell) -> bool {
     shell.fixture.context.read(|app| view.read(app).embedded_box().is_some())
 }
 
-/// Covers PEEK-021: of a split document one pane shows the box, and the other one the room empty.
+/// Covers PEEK-021: of a split document one pane shows the box, and the other one has no room for it.
 #[test]
-fn embedded_box_when_the_document_is_split_should_show_in_one_pane_and_leave_room_in_the_other() {
+fn embedded_box_when_the_document_is_split_should_show_in_one_pane_and_take_no_room_in_the_other() {
     // Arrange
     let mut shell = SurfaceShell::new("Notes.txt", &numbered_lines(100)).expect("the window can be set up");
     embed(&mut shell, 1);
+    let text = numbered_lines(100);
 
     // Act
     shell.run("window.split-editor", &[]);
 
     // Assert
-    let (drawn, room) = (bounds(&mut shell, EMBEDDED_BOX), bounds(&mut shell, "editor-embedded-room"));
-    assert!(room.bottom() <= drawn.top(), "the box stays in the lower pane: {drawn:?}, {room:?}");
+    let (drawn, upper) = (bounds(&mut shell, EMBEDDED_BOX), bounds(&mut shell, "editor-pane-upper"));
+    assert!(upper.bottom() <= drawn.top(), "the box stays in the lower pane: {drawn:?}, {upper:?}");
+    // The box is below the first or the second line; the upper pane, whose lines are found first, shows the next one right below.
+    let mut line_top = |line: usize| place_of(&mut shell, line_range(&text, line).start..line_range(&text, line).start + 1).y;
+    let (second, third, fourth) = (line_top(2), line_top(3), line_top(4));
+    assert_eq!(third - second, fourth - third, "PEEK-021: no room between the lines of the upper pane");
 }
 
 /// Covers PEEK-018: a box that has the keyboard keeps it while it is scrolled out of view, and is drawn again when it comes back.

@@ -1,7 +1,7 @@
 //! The split of an editor in two panes, one above the other (specs/editor/split-editor.md): the [`EditorSplit`] that an [`EditorView`] has while it is
 //! split, the commands, and what automation shows of the panes.
 
-use std::{cell::Cell, mem, rc::Rc};
+use std::{borrow::Cow, cell::Cell, mem, rc::Rc};
 
 use gpui::{App, Bounds, Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, Subscription, Window, px};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
@@ -204,7 +204,8 @@ impl EditorView {
 
     /// Makes the editor's own fields those of the other pane and keeps the ones it had, so that everything that draws, scrolls, zooms and edits a pane does
     /// so for the other one. Each pane stays at its lines and its carets stay at their text, whatever the other one changed meanwhile (SPLIT-012), and each
-    /// has its own zoom, which is the model's while the editor's own fields are about that pane (SPLIT-022). An editor that is not split stays as it is.
+    /// has its own zoom, which is the model's while the editor's own fields are about that pane (SPLIT-022). So are the rows, of which only the pane of what is
+    /// embedded has the room (PEEK-021). An editor that is not split stays as it is.
     pub(crate) fn exchange_panes(&mut self) {
         let Some(mut split) = self.split.take() else { return };
         let top_line = self.top_line();
@@ -230,6 +231,7 @@ impl EditorView {
         let top_line = mem::replace(&mut kept.top_line, top_line);
         split.is_exchanged = !split.is_exchanged;
         self.split = Some(split);
+        self.follow_room_of_pane();
         self.keep_top_line(top_line);
     }
 
@@ -329,7 +331,13 @@ impl EditorView {
     /// pane or its text is not open.
     pub(crate) fn other_view(&self) -> Option<ScrolledView<'_>> {
         let (split, model) = (self.split.as_ref()?, self.model()?);
-        let (kept, display) = (&split.kept, model.outlining().display_map());
+        let kept = &split.kept;
+        let shown = model.outlining().display_map();
+        // Only one of the panes has the room of what is embedded, so their rows differ then (PEEK-021).
+        let display = match model.row_gap() {
+            Some((line, rows)) => Cow::Owned(shown.clone().with_gap(line, if split.embedded_in == split.held() { 0 } else { rows })),
+            None => Cow::Borrowed(shown),
+        };
         let scroll_top = kept.top_line.and_then(|(version, start, offset_from_top)| {
             let row = display.row_of_line(line_now(model, version, start)?);
             Some((display.offset_of_row(row, kept.hint_height) - offset_from_top).max(0.0))
@@ -352,6 +360,20 @@ impl EditorView {
     pub(crate) fn show_embedded_in_focused_pane(&mut self) {
         if let Some(split) = &mut self.split {
             split.embedded_in = split.focused;
+        }
+        self.follow_room_of_pane();
+    }
+
+    /// Lets the rows have the room of what is embedded while the editor's own fields are about the pane that shows it, or the editor is one pane, and leaves it
+    /// out while they are about the other one (PEEK-021).
+    fn follow_room_of_pane(&mut self) {
+        let is_shown = self.held_pane() == self.embedded_pane();
+        if let Ok(model) = self.model_mut() {
+            if is_shown {
+                model.show_row_gap();
+            } else {
+                model.hide_row_gap();
+            }
         }
     }
 
@@ -397,7 +419,7 @@ impl EditorView {
             zoom: model.zoom(),
         };
         let kept_view = self.other_view();
-        let kept_lines = kept_view.map_or_else(Vec::new, |view| self.sticky_lines_of(&view, model));
+        let kept_lines = kept_view.as_ref().map_or_else(Vec::new, |view| self.sticky_lines_of(view, model));
         let below_lines = kept_view.filter(|_| !kept_lines.is_empty()).map(|view| view.first_row_below(&kept_lines));
         let kept_top = split.kept.top_line.and_then(|(version, start, _)| line_now(model, version, start)).unwrap_or_default();
         let kept = PaneState {
@@ -510,8 +532,15 @@ impl EditorView {
             None => focused,
         };
         self.focus_pane(keep, context);
+        let gets_room = self.embedded_part().is_some() && self.embedded_pane() != Some(keep);
+        let top_line = self.top_line();
         self.split = None;
         self.split_drag = None;
+        if gets_room {
+            // What is embedded comes to this pane, whose first line stays where it is (PEEK-024).
+            self.follow_room_of_pane();
+            self.keep_top_line(top_line);
+        }
         self.fit_embedded(&ActiveTheme::of(context).metrics);
         context.notify();
         Ok(())

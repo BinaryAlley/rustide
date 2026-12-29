@@ -1,7 +1,7 @@
 //! Which rows of an editor are in view, and how the view stays at its text while the hints and the row gap between the rows come and go (REFHINT-011,
 //! PEEK-004).
 
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use rustide_editor::{DisplayMap, DisplayRow, EditorModel, RowArrangement, ZoomLevel, to_count, to_float};
 use rustide_text::{ByteOffset, TextSnapshot};
@@ -22,10 +22,10 @@ pub(crate) struct TopRow {
 }
 
 /// Which rows a view of a text shows: the pane of a split editor that has the focus or the other one, or the editor while it is one pane.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct ScrolledView<'model> {
     /// Which lines are shown as which rows.
-    pub(crate) display: &'model DisplayMap,
+    pub(crate) display: Cow<'model, DisplayMap>,
     /// How far the view is scrolled down, in heights of a row.
     pub(crate) scroll_top: f32,
     /// How high a hint is in the view, in heights of a row.
@@ -80,7 +80,7 @@ impl ScrolledView<'_> {
 impl EditorView {
     /// Returns what the view shows that the editor's own fields are about, with `model`, which is the editor's.
     pub(crate) fn own_view<'model>(&self, model: &'model EditorModel) -> ScrolledView<'model> {
-        let display = model.outlining().display_map();
+        let display = Cow::Borrowed(model.outlining().display_map());
         ScrolledView { display, scroll_top: self.scroll_top, hint_height: self.hint_height, page_rows: self.page_rows(), whole_rows: self.whole_rows() }
     }
 

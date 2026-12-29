@@ -1409,6 +1409,17 @@ impl EditorModel {
         self.rows_changed();
     }
 
+    /// Shows the rows without the gap, which keeps its line and its height until [`Self::show_row_gap`] brings it back. This is for the pane of a split editor
+    /// that does not have what is in the gap, and costs the same for a text of any length (PEEK-021).
+    pub fn hide_row_gap(&mut self) {
+        self.followers.outlining.set_gap_hidden(true, &self.buffer.snapshot());
+    }
+
+    /// Shows the rows with the gap again that [`Self::hide_row_gap`] has hidden.
+    pub fn show_row_gap(&mut self) {
+        self.followers.outlining.set_gap_hidden(false, &self.buffer.snapshot());
+    }
+
     /// Returns the room above lines that a feature has put there.
     pub fn row_rooms(&self) -> &RowRooms {
         self.followers.outlining.display_map().rooms()
@@ -1982,6 +1993,8 @@ impl EditorModel {
         }
         let ranges: Vec<_> = edited.new_ranges().collect();
         self.followers.outlining.take_rooms(&left_followers.outlining, &ranges, &text);
+        // The change may have been worked out while the other pane was shown.
+        self.followers.outlining.set_gap_hidden(left_followers.outlining.is_gap_hidden(), &text);
         self.move_inserted_pairs(&edits, version);
         let before = self.selections.without_goals();
         let place = |selection: Selection, offset: ByteOffset| match place_of(&edits, selection, offset) {

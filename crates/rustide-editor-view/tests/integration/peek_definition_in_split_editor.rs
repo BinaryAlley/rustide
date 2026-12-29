@@ -3,7 +3,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use gpui::{Bounds, Modifiers, Pixels, ScrollDelta, ScrollEvent, point, px};
+use gpui::{Bounds, Modifiers, Pixels, point, px};
 use rustide_commands::{CommandId, CommandOutcome};
 use rustide_language::{SymbolRelation, fixtures::FakeLanguageService};
 use rustide_user_interface::CommandDispatcher;
@@ -355,7 +355,7 @@ fn remove_split_when_the_pane_that_stays_has_another_zoom_should_fit_the_room_of
 
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
-    assert_eq!(while_split, at_first, "zooming the pane that shows the room empty leaves the rows");
+    assert_eq!(while_split, at_first, "zooming the pane without the view leaves the rows");
     let fitted = rows();
     assert!(fitted.is_some() && fitted < at_first, "the view takes fewer rows of the pane that stays, which is zoomed in: {fitted:?} of {at_first:?}");
     assert_eq!(state_at(&fixture, "/zoomPercent"), json!(200), "the pane that stays keeps its level");
@@ -408,9 +408,9 @@ fn peek_view_when_it_opens_and_closes_above_the_lines_of_the_other_pane_should_l
     assert_eq!(upper_caret_and_top(&fixture), before, "and after it closed");
 }
 
-/// Covers the edge case of PEEK-021: a pane without the focus that is scrolled into the room shows lines that follow the view's line once the view closed.
+/// Covers PEEK-021: the other pane scrolls through its lines as if there were no view, and stays there when the view closes.
 #[test]
-fn peek_close_when_the_other_pane_is_scrolled_into_the_room_should_show_lines_that_follow_the_line_of_the_view() {
+fn scroll_when_the_other_pane_has_the_peek_view_should_go_by_the_lines_without_room() {
     // Arrange
     let (fixture, _service, _target) = split_fixture().expect("the fixture can be set up");
     run_peek(&fixture);
@@ -419,65 +419,86 @@ fn peek_close_when_the_other_pane_is_scrolled_into_the_room_should_show_lines_th
         fixture.run("editor.scroll-line-down", &[]);
     }
     fixture.run(NEXT_PANE, &[]);
-    let in_room = upper_caret_and_top(&fixture);
+    let scrolled = upper_caret_and_top(&fixture);
 
     // Act
     fixture.run("editor.peek-close", &[]);
 
     // Assert
-    assert_eq!(in_room.1, json!(1), "the room belongs to the line that it stands below");
-    let top = upper_caret_and_top(&fixture).1.as_u64().expect("the state names the first line in view");
-    assert!(top > 1 && top < 30, "the upper pane shows lines below the first one, not far from it: {top}");
+    assert_eq!(scrolled.1, json!(6), "five lines down, with no room below the first line");
+    assert_eq!(upper_caret_and_top(&fixture), scrolled, "closing the view moves nothing there");
 }
 
-/// Covers PEEK-020 and PEEK-021: the editor inside is drawn in its pane only, and the other pane has the room at the same lines, as wide and as high, in
-/// the background of the view and without its strip.
+/// Covers PEEK-020 and PEEK-021: the editor inside is drawn in its pane only, and the other pane shows the lines below that of the view right below it, in
+/// whichever pane the view is.
 #[test]
-fn peek_view_when_the_editor_is_split_should_be_drawn_in_its_pane_and_leave_the_room_empty_in_the_other() {
+fn peek_view_when_the_editor_is_split_should_be_drawn_in_its_pane_and_take_no_room_in_the_other() {
     // Arrange
     let mut shell = split_shell_with_view().expect("the window can be set up");
     let scale = shell.window.update(|window, _| window.scale_factor());
+    let second_line = line_range(&long_text(), 2).start;
 
     // Act
+    let in_upper_text = place_of(&mut shell, second_line..second_line + 1);
     let (upper, lower) = (bounds(&mut shell, "editor-pane-upper"), bounds(&mut shell, "editor-pane-lower"));
-    let (view, room) = (bounds(&mut shell, "editor-embedded"), bounds(&mut shell, "editor-embedded-room"));
+    let view = bounds(&mut shell, "editor-embedded");
     let tab = bounds(&mut shell, "peek-file-tab");
     let surfaces = shell.painted(|colors| colors.embedded_editor_surface);
 
     // Assert
-    assert!(view.size.height > px(0.0) && room.size.height > px(0.0), "the view and the empty room are drawn: {view:?}, {room:?}");
+    assert!(view.size.height > px(0.0), "the view is drawn: {view:?}");
     assert!(view.top() > lower.top() && view.top() < lower.bottom(), "PEEK-020: the view is in the lower pane: {view:?} in {lower:?}");
-    assert!(room.top() > upper.top() && room.top() < upper.bottom(), "PEEK-021: the room is in the upper pane: {room:?} in {upper:?}");
-    assert_eq!((room.left(), room.right(), room.size.height), (view.left(), view.right(), view.size.height), "as wide and as high as the view");
-    assert!((f32::from(room.top() - upper.top()) - f32::from(view.top() - lower.top())).abs() < 0.5, "below the same line");
+    // The view begins where the second line would be in its pane.
+    let (second_in_upper, view_in_lower) = (in_upper_text.y - upper.top(), view.top() - lower.top());
+    assert!(second_in_upper > view_in_lower && second_in_upper < view_in_lower + px(40.0), "PEEK-021: no room: {second_in_upper:?}, {view_in_lower:?}");
     assert!(tab.top() > lower.top(), "the strip is drawn once, with the view: {tab:?}");
     let in_upper_pane = |top: f32| top >= f32::from(upper.top()) * scale && top < f32::from(upper.bottom()) * scale;
-    assert!(surfaces.iter().any(|quad| in_upper_pane(quad.bounds.top().as_f32())), "the room has the background of the peek view");
+    assert!(!surfaces.iter().any(|quad| in_upper_pane(quad.bounds.top().as_f32())), "nothing of the view is in the upper pane");
 }
 
-/// Covers PEEK-021 and PEEK-022: the wheel over the empty room scrolls its pane alone, and a press there gives that pane the focus, moves no caret and
-/// takes the keyboard out of the view.
+/// Covers PEEK-021 and SPLIT-015: each pane keeps its own rows whichever has the focus: with the focus in the pane without the view a page of the caret goes
+/// by its lines, and back in the pane of the view its room is where it was.
 #[test]
-fn empty_room_when_the_wheel_turns_over_it_or_it_is_pressed_should_scroll_or_focus_its_pane_and_move_no_caret() {
+fn next_split_pane_when_a_peek_view_is_open_should_let_each_pane_keep_its_own_rows() {
     // Arrange
     let mut shell = split_shell_with_view().expect("the window can be set up");
-    let (room, view) = (bounds(&mut shell, "editor-embedded-room"), bounds(&mut shell, "editor-embedded"));
-    let in_room = point(room.center().x, room.top() + px(100.0));
+    let view = bounds(&mut shell, "editor-embedded");
+    let second_line = line_range(&long_text(), 2).start;
 
     // Act
-    shell.window.simulate_event(ScrollEvent { position: in_room, delta: ScrollDelta::Lines(point(0.0, -3.0)), ..ScrollEvent::default() });
+    shell.run(NEXT_PANE, &[]);
     shell.draw();
-    let after_wheel = (focused_pane(&shell.fixture), bounds(&mut shell, "editor-embedded-room"), bounds(&mut shell, "editor-embedded"));
-    click(&mut shell, in_room, Modifiers::none());
+    let while_other_focused = (bounds(&mut shell, "editor-embedded"), place_of(&mut shell, second_line..second_line + 1));
+    shell.run("editor.move-page-down", &[]);
+    let after_page = state_at(&shell.fixture, &format!("{UPPER}/caret/line"));
+    shell.run(NEXT_PANE, &[]);
+    shell.draw();
 
     // Assert
-    assert_eq!(after_wheel.0, json!("lower"), "the wheel leaves the focus where it is");
-    assert!(after_wheel.1.top() < room.top(), "the upper pane scrolled: {:?} after {room:?}", after_wheel.1);
-    assert_eq!(after_wheel.2.top(), view.top(), "the lower pane stays");
-    assert_eq!(focused_pane(&shell.fixture), json!("upper"), "SPLIT-013: the press gives the pane the focus");
-    assert_eq!(state_at(&shell.fixture, &format!("{UPPER}/caret")), json!({ "line": 1, "character": 1 }), "the press moves no caret");
-    let after_press = peek(&shell.fixture);
-    assert_eq!((&after_press["hasKeyboard"], after_press.get("pane")), (&json!(false), Some(&json!("lower"))), "the view stays, without the keyboard");
+    assert_eq!(while_other_focused.0, view, "the view stays where it is");
+    assert!(while_other_focused.1.y < view.top(), "the second line is in the upper pane: {:?}", while_other_focused.1);
+    assert!(after_page.as_u64().is_some_and(|line| line > 3), "a page of lines and not of what the room leaves: {after_page}");
+    assert_eq!(bounds(&mut shell, "editor-embedded"), view, "the room is back below its line");
+}
+
+/// Covers PEEK-024 and SPLIT-012: when the pane of the view goes, the room comes to the pane that stays, which keeps its first line.
+#[test]
+fn remove_split_when_the_room_comes_above_the_lines_of_the_pane_that_stays_should_leave_that_pane_at_its_lines() {
+    // Arrange
+    let (fixture, _service, _target) = split_fixture().expect("the fixture can be set up");
+    run_peek(&fixture);
+    fixture.run(NEXT_PANE, &[]);
+    for _ in 0..50 {
+        fixture.run("editor.scroll-line-down", &[]);
+    }
+
+    // Act
+    let outcome = fixture.run(REMOVE_SPLIT, &[("keep", "upper")]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(state_at(&fixture, "/firstVisibleLine"), json!(51));
+    assert_eq!(peek(&fixture)["line"], json!(1), "the view is at its line, above those in view");
 }
 
 /// Covers PEEK-022: a press in the text of the other pane takes the keyboard out of the view, so that typing goes to that text, and a press in the editor
@@ -537,13 +558,12 @@ fn strip_and_margins_of_the_peek_view_when_pressed_should_give_the_pane_of_the_v
     assert!(peek(&shell.fixture).is_object(), "the view stays open");
 }
 
-/// Covers SPLIT-022 and PEEK-021: the other pane shows the rows of the room empty at its own zoom, so twice as high at 200%, while the view stays as
-/// high as it was.
+/// Covers SPLIT-022 and PEEK-021: zooming the pane without the view changes nothing of the view.
 #[test]
-fn empty_room_when_its_pane_is_zoomed_in_should_be_as_high_as_its_rows_are_at_the_zoom_of_that_pane() {
+fn set_zoom_when_the_pane_without_the_peek_view_is_zoomed_should_leave_the_view_as_it_is() {
     // Arrange
     let mut shell = split_shell_with_view().expect("the window can be set up");
-    let (view_before, room_before) = (bounds(&mut shell, "editor-embedded"), bounds(&mut shell, "editor-embedded-room"));
+    let before = bounds(&mut shell, "editor-embedded");
 
     // Act
     shell.run(NEXT_PANE, &[]);
@@ -551,11 +571,8 @@ fn empty_room_when_its_pane_is_zoomed_in_should_be_as_high_as_its_rows_are_at_th
     shell.draw();
 
     // Assert
-    let (view, room) = (bounds(&mut shell, "editor-embedded"), bounds(&mut shell, "editor-embedded-room"));
-    assert!(view_before.size.height > px(0.0), "the view is drawn: {view_before:?}");
-    assert_eq!(room_before.size.height, view_before.size.height, "at the same zoom the room is as high as the view");
-    assert_eq!(room.size.height, room_before.size.height * 2.0, "the same rows are twice as high in the pane at 200%");
-    assert_eq!(view.size.height, view_before.size.height, "the view is in the other pane, which was not zoomed");
+    assert!(before.size.height > px(0.0), "the view is drawn: {before:?}");
+    assert_eq!(bounds(&mut shell, "editor-embedded"), before, "the view is in the other pane, which was not zoomed");
 }
 
 /// Covers PEEK-024: when the split is removed and the pane of the view is the one that goes, the view is drawn in the pane that stays and typing goes
@@ -575,6 +592,5 @@ fn remove_split_when_the_pane_of_the_peek_view_goes_should_draw_the_view_in_the_
     let view = peek(&shell.fixture);
     assert_eq!((view.get("pane"), &view["hasKeyboard"], &view["line"]), (Some(&Value::Null), &json!(false), &json!(1)), "{view}");
     assert!(shell.window.debug_bounds("editor-embedded").is_some(), "the view is drawn in the pane that stays");
-    assert!(shell.window.debug_bounds("editor-embedded-room").is_none(), "no pane is left that would show the room empty");
     assert!(shell.fixture.text().starts_with("typed class Use"), "typing goes to the text, at the caret of the pane that stayed");
 }

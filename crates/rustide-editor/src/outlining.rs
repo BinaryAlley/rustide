@@ -1,6 +1,6 @@
 //! The [`Outlining`] type.
 
-use std::ops::Range;
+use std::{mem, ops::Range};
 
 use rustide_language::ReferenceCount;
 use rustide_text::{Bias, ByteOffset, LineIndex, TextBuffer, TextSnapshot, TextVersion};
@@ -20,6 +20,8 @@ pub struct Outlining {
     are_hints_shown: bool,
     /// The gap below a line: where that line starts in the buffer's current version, and how many heights of a row the gap takes.
     gap: Option<(ByteOffset, usize)>,
+    /// Whether the rows are shown without the gap: those of the pane of a split editor that does not have what is in the gap.
+    is_gap_hidden: bool,
     /// How the rows are placed beside those of a compared text, for the buffer's current version.
     compared: Option<ComparedRows>,
     /// The room above lines that a feature has put there, for the buffer's current version.
@@ -136,6 +138,7 @@ impl Outlining {
         self.are_hints_shown = other.are_hints_shown;
         self.hints.map_forward(buffer, version);
         self.gap = other.gap;
+        self.is_gap_hidden = other.is_gap_hidden;
         self.map_gap_forward(buffer, version);
         self.compared = other.compared.as_ref().and_then(|compared| compared.mapped(buffer));
         self.rooms = other.rooms.clone();
@@ -171,6 +174,26 @@ impl Outlining {
     pub(crate) fn set_gap(&mut self, gap: Option<(LineIndex, usize)>, snapshot: &TextSnapshot) {
         self.gap = gap.map(|(line, rows)| (snapshot.line_start(line).unwrap_or_else(|| snapshot.length()), rows));
         self.rebuild(snapshot);
+    }
+
+    /// Shows the rows of `snapshot` without the gap, or with it again. It keeps its line and its height, and nothing else is worked out anew.
+    pub(crate) fn set_gap_hidden(&mut self, is_hidden: bool, snapshot: &TextSnapshot) {
+        if self.is_gap_hidden != is_hidden {
+            self.is_gap_hidden = is_hidden;
+            self.place_gap(snapshot);
+        }
+    }
+
+    /// Returns whether the rows are shown without the gap.
+    pub(crate) const fn is_gap_hidden(&self) -> bool {
+        self.is_gap_hidden
+    }
+
+    /// Gives the rows of `snapshot` the gap, unless there is none or it is hidden.
+    fn place_gap(&mut self, snapshot: &TextSnapshot) {
+        let gap = self.gap.filter(|_| !self.is_gap_hidden);
+        let (line, rows) = gap.map_or_default(|(line_start, rows)| (snapshot.line_of(line_start.min(snapshot.length())), rows));
+        self.display = mem::take(&mut self.display).with_gap(line, rows);
     }
 
     /// Places the rows of `snapshot` beside those of a text that it is compared with, or by themselves again.
@@ -337,11 +360,8 @@ impl Outlining {
         let display = DisplayMap::new(snapshot.line_count(), hidden.into_iter().flatten());
         let display = self.compared.iter().cloned().fold(display, DisplayMap::with_compared_rows);
         let hints = if self.are_hints_shown { self.hints.all() } else { &[] };
-        let display = display.with_hints(hints.iter().map(|hint: &ReferenceHint| hint.line)).with_rooms(self.rooms.clone());
-        self.display = match self.gap {
-            Some((line_start, rows)) => display.with_gap(snapshot.line_of(line_start.min(snapshot.length())), rows),
-            None => display,
-        };
+        self.display = display.with_hints(hints.iter().map(|hint: &ReferenceHint| hint.line)).with_rooms(self.rooms.clone());
+        self.place_gap(snapshot);
     }
 
     /// Collapses the region with `header` when it is expanded, and expands it otherwise.

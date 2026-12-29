@@ -57,11 +57,11 @@ pub(crate) const EMBEDDED_KEY_CONTEXT: &str = "EmbeddedEditor";
 /// - a text that cannot be changed (PEEK-007);
 /// - the keyboard (PEEK-013): the editor inside has it from the moment it is embedded, a click moves it, [`EditorView::set_keyboard_inside`] moves it for the
 ///   feature, and every editor command that names no document acts on the part that has it;
-/// - one pane of a split host (PEEK-020 to PEEK-022): the editor inside shows in the pane that has the focus when it is embedded, and the other pane has the
-///   room empty at those lines, because both panes show the same rows. The rows are those that the height takes at the zoom of the pane that shows the editor
-///   inside, and the other pane draws them at its own zoom (SPLIT-022). The editor inside has the keyboard only while its pane has the focus. A feature that
-///   embeds another editor in place of the one that is there gives that pane the focus first, with [`EditorView::focus_embedded_pane`], when the editor is to
-///   stay in its pane. Splitting the host leaves the editor inside in the lower pane, and removing the split in the pane that stays;
+/// - one pane of a split host (PEEK-020 to PEEK-022): the editor inside shows in the pane that has the focus when it is embedded, and the other pane has no
+///   room for it. The rows are those that the height takes at the zoom of the pane that shows the editor inside (SPLIT-022). The editor inside has the keyboard
+///   only while its pane has the focus. A feature that embeds another editor in place of the one that is there gives that pane the focus first, with
+///   [`EditorView::focus_embedded_pane`], when the editor is to stay in its pane. Splitting the host leaves the editor inside in the lower pane, and removing
+///   the split in the pane that stays;
 /// - another height when it asks for one with [`EditorView::set_embedded_rows`], within limits that leave the editor inside a few rows and keep it no higher
 ///   than the host shows (PEEK-027). A feature that lets the user drag the bottom and the top edge says so with [`EditorView::set_embedded_resize`] after each
 ///   [`EditorView::embed`], and gets each step of a drag there, to run its command. The host scrolls with the top edge, whose place is the line below the
@@ -912,7 +912,8 @@ impl EditorView {
         }
     }
 
-    /// Returns where the room of what is embedded is drawn in the pane that this editor's own fields are about, or `None` without room.
+    /// Returns where the room of what is embedded is drawn in the pane that this editor's own fields are about, or `None` without room, as in the pane of
+    /// a split editor that does not show what is embedded (PEEK-021).
     pub(crate) fn drawn_room(&self, geometry: &EditorGeometry) -> Option<RoomPlace> {
         let display = self.model()?.outlining().display_map();
         let gap = display.gap()?;
@@ -923,8 +924,7 @@ impl EditorView {
     }
 
     /// Returns the embedded editor with its strip, where its room is, and what keeps the pointer in the margins beside it from reaching the rows. Nothing
-    /// is drawn while the room is out of view (PEEK-017). The pane of a split editor that the embedded editor is not in gets the room empty (PEEK-021). An
-    /// embedded box is drawn by [`Self::render_embedded_box`], beside the text.
+    /// is drawn while the room is out of view (PEEK-017). An embedded box is drawn by [`Self::render_embedded_box`], beside the text.
     pub(crate) fn render_embedded(
         &self,
         geometry: &EditorGeometry,
@@ -936,25 +936,6 @@ impl EditorView {
         let (Some(part), Some(RoomPlace { top, height, is_in_view: true })) = (self.embedded_part(), self.drawn_room(geometry)) else { return Vec::new() };
         let pane = self.held_pane();
         let frame_line = || div().flex_none().h(px(theme.metrics.embedded_editor_frame.get())).bg(to_color(theme.colors.embedded_editor_frame));
-        if let Some(other) = pane.filter(|held| self.embedded_pane() != Some(*held)) {
-            let room = div()
-                .debug_selector(|| "editor-embedded-room".to_owned())
-                .ml(px(geometry.text_left))
-                .h_full()
-                .flex()
-                .flex_col()
-                .bg(to_color(theme.colors.embedded_editor_surface))
-                .child(frame_line())
-                .child(div().flex_1())
-                .child(frame_line());
-            // The room is no text of this pane either: a press there gives the pane the focus and no more, and the wheel passes to the pane.
-            let pressed = context.listener(move |view, _: &MouseDownEvent, pressed_window, press_context| {
-                view.focus_pane(other, press_context);
-                pressed_window.focus(&view.focus_handle, press_context);
-            });
-            let place = div().absolute().top(px(top)).left_0().right(px(scroll_bar_width)).h(px(height));
-            return vec![place.block_mouse_except_scroll().on_any_mouse_down(pressed).child(room).into_any_element()];
-        }
         let Some(embedded) = part.as_editor() else { return Vec::new() };
         let strip = part.strip().map(|strip| div().flex_none().h(px(strip.height)).child((strip.render)(window, context)));
         let view = div()
