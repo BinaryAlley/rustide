@@ -87,6 +87,7 @@ mod mcp_shell;
 mod mcp_unseen_permissions;
 mod memory_profiler_over_mcp;
 mod menus_in_context;
+mod merge_editor_keys;
 mod messages_and_entries;
 mod missing_files;
 mod new_projects_and_agents;

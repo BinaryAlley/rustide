@@ -36,7 +36,7 @@ pub(crate) enum ConflictSides {
 
 /// One version of a file in conflict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ConflictVersion {
+pub(crate) enum ConflictVersion {
     /// The one that both sides come from.
     Common,
     /// The one of the user's own commits (GITCONFLICT-023).
@@ -80,7 +80,7 @@ impl ConflictSides {
 
 impl ConflictVersion {
     /// Returns where Git has the version. In a rebase its "ours" is the side that the user's own commits are put on (GITCONFLICT-023).
-    fn stage(self, operation: Option<&OngoingOperation>) -> IndexStage {
+    pub(crate) fn stage(self, operation: Option<&OngoingOperation>) -> IndexStage {
         let is_rebase = operation.is_some_and(|ongoing| ongoing.kind == OngoingOperationKind::Rebase);
         match (self, is_rebase) {
             (Self::Common, _) => IndexStage::Common,

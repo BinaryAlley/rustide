@@ -4,6 +4,7 @@
 //! [`RepositoryReader`] and [`OperationRunner`] are where the rest of the crate meets Git. Everything that shows something about the repository takes it from
 //! one [`RepositorySnapshot`], so all parts show the same state (GITBASE-010).
 
+mod accepted_merge;
 mod agent_operations;
 mod agent_paths;
 mod agent_reach;
@@ -65,6 +66,7 @@ mod compared_commits_tab;
 mod compared_commits_view;
 mod compared_files_layout;
 mod compared_versions;
+mod conflict_bars;
 mod difference_commands;
 mod files_section;
 mod git_commands;
@@ -100,6 +102,18 @@ mod index_part;
 mod index_part_run;
 mod index_stage;
 mod known_repository;
+mod merge_block_colors;
+mod merge_commands;
+mod merge_editor_tab;
+mod merge_editor_view;
+mod merge_look;
+mod merge_part;
+mod merge_questions;
+mod merge_reading;
+mod merge_result;
+mod merge_rows;
+mod merge_run;
+mod merge_state;
 mod named_places;
 mod ongoing_operation;
 mod operation_command;
@@ -127,9 +141,11 @@ mod repository_reading;
 mod repository_snapshot;
 mod repository_state;
 mod repository_status;
+mod result_place;
 mod returning_tabs;
 mod running_program;
 mod saving_before_operation;
+mod segment_lengths;
 mod server_commit;
 mod server_questions;
 mod solution_explorer;
@@ -141,6 +157,7 @@ mod stash_questions;
 mod stored_text;
 mod tab_repository;
 mod taken_parts;
+mod taken_sides;
 mod untold_operations;
 mod work_tree_before;
 
@@ -148,6 +165,7 @@ mod work_tree_before;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
+pub use accepted_merge::AcceptedMerge;
 pub use annotated_lines::{AnnotatedCommit, AnnotatedLines, AnnotationRequest, PreviousVersion};
 pub use author_image_downloader::AuthorImageDownloader;
 pub use branch::{Branch, BranchCommit, UniqueCommits};
@@ -180,6 +198,7 @@ pub use history_types::{
 pub use history_window::{GitRepositoryWindow, register_git_repository_window};
 pub use index_part::IndexPart;
 pub use index_stage::IndexStage;
+pub use merge_result::{HeadingBox, MergeResult, PlannedClick, SegmentState, StepsToTake, side_name};
 pub use ongoing_operation::{OngoingOperation, OngoingOperationKind, OperationStep};
 pub use operation_progress::OperationProgress;
 pub use operation_runner::{OperationRunner, RunningOperation};
@@ -192,6 +211,8 @@ pub use repository_path::RepositoryPath;
 pub use repository_reader::{RepositoryReader, RunningAnnotationRead, RunningBranchRead, RunningComparedRead, RunningRead};
 pub use repository_reading::RepositoryReading;
 pub use repository_snapshot::{CommitCounts, FollowedBranch, LastCommit, RepositorySnapshot};
+pub use result_place::{BlockChoice, BlockDirection, ResultPlace};
 pub use server_commit::ServerCommit;
 pub use stash::Stash;
 pub use stored_text::StoredText;
+pub use taken_sides::TakenSides;

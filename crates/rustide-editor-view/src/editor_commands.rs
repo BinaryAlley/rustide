@@ -12,6 +12,7 @@ use rustide_user_interface::{
 
 use crate::{
     AGENT_OPERATION_NOTE, ComparisonDocument, EditorView,
+    compared_editor::ComparedRole,
     comparison_access::{ViewFinder, after_look},
     embedded_editor::editor_with_keyboard,
     focused_commands::FocusedAction,
@@ -527,9 +528,10 @@ pub(crate) fn active_text_with_notes(app: &App) -> Option<Entity<EditorView>> {
     text_with_notes(&active_document(app)?, app)
 }
 
-/// Returns the editor that `entry`, a tab of a feature, holds when it has notes beside its lines.
+/// Returns the editor that `entry`, a tab of a feature, holds: one with notes beside its lines, or the part of the tab that has the keyboard.
 pub(crate) fn text_with_notes(entry: &DocumentEntry, app: &App) -> Option<Entity<EditorView>> {
-    entry.main_view(app).downcast::<EditorView>().ok().filter(|editor| editor.read(app).margin_notes.is_some())
+    let is_held = |editor: &Entity<EditorView>| editor.read(app).embedding.compared_role().is_some_and(ComparedRole::is_held_by_feature);
+    entry.main_view(app).downcast::<EditorView>().ok().filter(is_held)
 }
 
 /// Returns the editor of the open document at `path`, or the part of the active document that has the keyboard when `path` is `None`, or why there is

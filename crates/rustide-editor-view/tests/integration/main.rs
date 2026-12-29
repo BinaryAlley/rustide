@@ -128,6 +128,7 @@ mod text_drag;
 mod text_drop;
 mod text_editor;
 mod text_from_disk;
+mod text_in_tab;
 mod text_surface;
 mod text_surface_drawing;
 mod text_surface_shell;

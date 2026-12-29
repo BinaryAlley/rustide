@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use crate::operation_kind::OperationKind;
 
 /// Every kind of operation, so that none is missed when its words are checked.
-const ALL: [OperationKind; 48] = [
+const ALL: [OperationKind; 49] = [
     OperationKind::Stage,
     OperationKind::Unstage,
     OperationKind::Commit,
@@ -39,6 +39,7 @@ const ALL: [OperationKind; 48] = [
     OperationKind::ContinueOperation,
     OperationKind::SkipCommit,
     OperationKind::ResolveConflict,
+    OperationKind::AcceptMerge,
     OperationKind::AddRemote,
     OperationKind::EditRemote,
     OperationKind::RemoveRemote,

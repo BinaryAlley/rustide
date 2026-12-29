@@ -18,7 +18,7 @@ use rustide_user_interface::{ActiveTheme, DocumentVisibility, FileAccess, Settin
 use rustide_workspace::SourcePosition;
 
 use crate::{
-    EditorView,
+    EditorView, TextInTabEditing,
     compared_editor::{ComparedRole, LoneText},
     editor_geometry::{EditorGeometry, RowSize, rows_to_hold, to_float},
     editor_view::{PlaceToShow, STRUCTURE_DELAY, TextSource},
@@ -315,12 +315,15 @@ impl Embedding {
     pub(crate) fn check_writable(&self, path: &Path) -> Result<(), String> {
         let Some(inside) = &self.inside else { return Ok(()) };
         let side = inside.compared.as_ref().map(|role| role.side);
-        if side == Some(ComparedSide::Right) {
+        let lone = inside.compared.as_ref().and_then(|role| role.lone);
+        if side == Some(ComparedSide::Right) || lone == Some(LoneText::PartOfTab(TextInTabEditing::Allowed)) {
             return Ok(());
         }
         let file = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
-        let lone = inside.compared.as_ref().and_then(|role| role.lone);
         Err(match side {
+            Some(_) if lone == Some(LoneText::PartOfTab(TextInTabEditing::ReadOnly)) => {
+                format!("This part of the tab only shows a version of {file}. It cannot be edited here.")
+            }
             Some(_) if lone == Some(LoneText::BesideNotes) => {
                 format!("This tab shows {file} read-only, with notes beside its lines. Open the file to edit it.")
             }

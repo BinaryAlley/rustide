@@ -93,6 +93,7 @@ fn started_undo(changes: &ChangesWindow) -> Option<(Vec<String>, Vec<String>)> {
         | GitOperation::ContinueOperation { .. }
         | GitOperation::SkipCommit { .. }
         | GitOperation::ResolveConflict { .. }
+        | GitOperation::AcceptMerge { .. }
         | GitOperation::AddRemote { .. }
         | GitOperation::EditRemote { .. }
         | GitOperation::RemoveRemote { .. }

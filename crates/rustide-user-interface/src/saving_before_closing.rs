@@ -191,11 +191,15 @@ pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandErro
 /// Returns why nothing happened: a question is open, or no document has this path.
 pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &mut App) -> Result<(), String> {
     QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
-    let Some(document) = documents.read(app).find(path).map(|entry| entry.view().entity_id()) else {
+    let Some(entry) = documents.read(app).find(path).cloned() else {
         return Err(DocumentError::NotOpen { path: path.display().to_string() }.to_string());
     };
+    // A tab whose changes are no edits of a file asks in its own words (MERGEEDITOR-064).
+    if let Some(asked) = entry.ask_before_closing(app) {
+        return asked;
+    }
     let origin = CommandDispatcher::origin(app);
-    Leaving { documents: documents.clone(), left: Left::Document(document), origin }.leave_or_ask(app)
+    Leaving { documents: documents.clone(), left: Left::Document(entry.view().entity_id()), origin }.leave_or_ask(app)
 }
 
 /// Returns the list items of a question about `files`: each file's name, with its folder when another file has the same name.

@@ -199,6 +199,7 @@ impl GitService {
         let arguments = CommandArguments::default().with("name", name).with("email", email).with("scope", scope.name());
         let setting = WantedOperation {
             part: None,
+            merge: None,
             command: OperationCommand::SetIdentity,
             arguments,
             folder: self.folder.clone(),
@@ -213,6 +214,7 @@ impl GitService {
         closed_form.close(context);
         let wanted = WantedOperation {
             part: None,
+            merge: None,
             command,
             arguments: CommandArguments::default(),
             folder: self.folder.clone(),

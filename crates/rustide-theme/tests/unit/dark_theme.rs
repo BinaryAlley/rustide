@@ -1414,6 +1414,42 @@ fn dark_theme_when_called_should_color_a_comparison_as_specified() {
     assert_eq!((colors.comparison_filler_line, colors.comparison_sign), (rgb(0x41, 0x3F, 0x41), rgb(0xDC, 0xDC, 0xDC)));
 }
 
+/// Covers MERGEEDITOR-023, MERGEEDITOR-026 and THEMEDARK-303: the colors of the merge editor.
+#[test]
+fn dark_theme_when_called_should_color_a_merge_as_specified() {
+    // Arrange
+    let rgb = ThemeColor::rgb;
+
+    // Act
+    let colors = dark_theme().colors;
+
+    // Assert
+    assert_eq!(
+        (colors.merge_open_line, colors.merge_open_word, colors.merge_open_result),
+        (rgb(0x5E, 0x2A, 0x23), rgb(0x92, 0x43, 0x39), rgb(0x85, 0x3D, 0x34))
+    );
+    assert_eq!((colors.merge_taken_line, colors.merge_taken_word), (rgb(0x21, 0x5D, 0x4A), rgb(0x25, 0x69, 0x54)));
+    assert_eq!((colors.merge_left_out_text, colors.merge_left_out_word), (rgb(0xA4, 0xA5, 0xA4), rgb(0x67, 0x37, 0x30)));
+    assert_eq!((colors.merge_equal_line, colors.merge_open_bracket), (rgb(0x16, 0x3F, 0x32), rgb(0x7F, 0x1F, 0x1F)));
+    let hatches = (colors.merge_open_hatch, colors.merge_decided_hatch, colors.merge_taken_hatch);
+    assert_eq!(hatches, (rgb(0x82, 0x22, 0x22), rgb(0x7B, 0x7B, 0x7B), rgb(0x6A, 0x79, 0x4C)));
+    assert_eq!((colors.merge_box_border, colors.merge_box_fill), (rgb(0xE1, 0xE1, 0xE1), rgb(0x2C, 0x2C, 0x2F)));
+    assert_eq!((colors.merge_counts_button, colors.merge_conflict_bar), (rgb(0x3F, 0x3F, 0x46), rgb(0x43, 0x35, 0x19)));
+}
+
+/// Covers MERGEEDITOR-015, MERGEEDITOR-021 and MERGEEDITOR-030: the sizes of the merge editor.
+#[test]
+fn dark_theme_when_called_should_size_a_merge_as_specified() {
+    // Act
+    let metrics = dark_theme().metrics;
+
+    // Assert
+    assert!(metrics.merge_block_box < metrics.merge_heading_box && metrics.merge_block_box < metrics.merge_box_strip_width, "MERGEEDITOR-030");
+    assert!(metrics.merge_heading_box < metrics.merge_heading_height && metrics.merge_heading_height < metrics.merge_toolbar_height);
+    assert!(metrics.merge_splitter_width < metrics.splitter_width, "MERGEEDITOR-015: thinner than other splitters");
+    assert!(metrics.merge_counts_button_width > metrics.toolbar_button_width, "MERGEEDITOR-021");
+}
+
 /// Covers COMPARE-010, COMPARE-031, COMPARE-032, COMPARE-033 and COMPARE-044: the sizes of a comparison.
 #[test]
 fn dark_theme_when_called_should_size_a_comparison_as_specified() {

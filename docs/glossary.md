@@ -465,6 +465,14 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Message bar**: the place that says how the last operation went (`BarMessage`).
 - **Unfinished commit message**: what the user has typed for the next commit of a repository (`CommitMessages`).
   Rustide keeps it in a file from one run to the next (`CommitMessageFiles`).
+- **Merge block**: neighboring lines in which at least one of the two versions of a merge differs from their common text.
+- **Open conflict**: a merge block that both versions changed differently and about which nobody has decided yet.
+- **Merge editor**: the tab in which the two versions of a file in conflict are merged into one text, its **result**
+  (MergeEditorTab). **Accepting** the merge writes the result into the file and stages it (AcceptedMerge).
+- **Row room**: empty rows between two lines of a text, which keep it level with the texts beside it (`RowRooms`).
+- **Marked block**: lines of a text that the tab of a feature draws with colors, a border or a check box
+  (`MarkedBlock`).
+- **Text bar**: a bar above the text of a document with which a feature says something of the file (`TextBar`).
 - **Prepared message**: the message that Git has ready for the commit that finishes a merge, cherry-pick or revert.
 - **Scope**: which changes a commit takes: what is staged, all of them, or all but new files (`CommitScope`).
 

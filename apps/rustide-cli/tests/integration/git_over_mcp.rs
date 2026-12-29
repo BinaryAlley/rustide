@@ -1,7 +1,13 @@
 //! The behavior tests of AGENTS.md rule 62 for Git: an agent reads the state of the solution's repository, stages, unstages and writes the commit message
 //! through MCP alone, against a real workbench and the installed Git. Committing needs a permission (GITBASE-087).
 
-use std::{fs, io, path::PathBuf, sync::Arc};
+use std::{
+    fs, io,
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use gpui::TestAppContext;
 use rustide::Workbench;
@@ -117,6 +123,51 @@ fn serve_mcp_when_an_agent_reads_the_repository_should_return_its_state_and_its_
     assert_eq!(files_state.pointer("/fileCount"), Some(&json!(3)), "state: {files_state}");
     assert_eq!(refreshing.first().map(|(_, is_error)| *is_error), Some(false), "response: {refreshing:?}");
     assert_eq!(second.first().and_then(|(state, _)| state.pointer("/branch")), Some(&json!("topic")));
+}
+
+/// Covers MERGEEDITOR-080, MERGEEDITOR-081, MERGEEDITOR-082 and AGENTS.md rule 62: an agent merges a file in conflict from opening it to accepting.
+#[test]
+fn serve_mcp_when_an_agent_merges_a_file_should_decide_and_accept() {
+    // Arrange
+    let session = AgentSession::new().expect("git works");
+    let repository = &session.repository;
+    repository.commit_file("app/clash.txt", "one\ntwo\nthree\n").expect("git works");
+    repository.git(["checkout", "--quiet", "-b", "topic"]).expect("git works");
+    repository.commit_file("app/clash.txt", "one\nTWO topic\nthree\n").expect("git works");
+    repository.git(["checkout", "--quiet", "main"]).expect("git works");
+    repository.commit_file("app/clash.txt", "one\nTWO main\nthree\n").expect("git works");
+    let merged = repository.git(["merge", "--quiet", "topic"]);
+    session.call(&[("command_git_refresh", json!({}))]);
+    session.wait_until(|state| state.pointer("/fileCounts/unmerged") == Some(&json!(1)));
+    let file = json!({ "path": repository.path("app/clash.txt").to_string_lossy() });
+    let read_merge = || session.call(&[("state_git_merge-editor", json!({}))]).into_iter().next().map(|(state, _)| state).unwrap_or_default();
+
+    // Act
+    let opening = session.call(&[("command_git_merge-file", file)]);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut opened = read_merge();
+    while opened["blockCount"] != json!(1) && Instant::now() < deadline {
+        thread::yield_now();
+        opened = read_merge();
+    }
+    let deciding = session.call(&[
+        ("command_git_merge-take-incoming", json!({ "block": "1" })),
+        ("command_git_merge-vertical-view", json!({})),
+        ("state_git_merge-editor", json!({})),
+        ("command_git_accept-merge", json!({})),
+    ]);
+    session.wait_until(|state| state.pointer("/fileCounts/unmerged") == Some(&json!(0)));
+
+    // Assert
+    assert!(merged.is_err(), "the merge stops at the conflict");
+    assert_eq!(opening.first().map(|(_, is_error)| *is_error), Some(false), "{opening:?}");
+    assert_eq!((&opened["openCount"], &opened["layout"]), (&json!(1), &json!("mixed")), "{opened}");
+    assert!(deciding.iter().all(|(_, is_error)| !is_error), "{deciding:?}");
+    let decided = &deciding[2].0;
+    assert_eq!((&decided["openCount"], &decided["layout"]), (&json!(0), &json!("vertical")), "{decided}");
+    assert_eq!(decided["blocks"][0]["taken"], json!(["incoming"]), "{decided}");
+    assert_eq!(fs::read_to_string(repository.path("app/clash.txt")).ok().as_deref(), Some("one\nTWO topic\nthree\n"));
+    assert_eq!(session.staged_files().ok().as_deref().map(str::trim), Some("app/clash.txt"));
 }
 
 /// Covers GITBAR-021 and AGENTS.md rule 62: an agent reads what a person sees at the right end of the status bar.

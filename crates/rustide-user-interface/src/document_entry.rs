@@ -35,6 +35,9 @@ type DocumentAsSaver = Rc<dyn Fn(SaveTarget, &mut App) -> Task<Result<DocumentSa
 /// Gives the document's view a value, such as a place to go to.
 type DocumentSetter<T> = Rc<dyn Fn(T, &mut App)>;
 
+/// Asks before the document closes, or returns `None` when the document has no question of its own.
+type DocumentClosingAsker = Rc<dyn Fn(&mut App) -> Option<Result<(), String>>>;
+
 /// Reads the text of one of the document's lines.
 type DocumentLineReader = Rc<dyn Fn(LineIndex, &App) -> Option<String>>;
 
@@ -91,6 +94,8 @@ pub struct DocumentEntry {
     shows_unsaved_text: DocumentReader<bool>,
     /// Reads what would be lost with the document.
     loss_on_closing: DocumentReader<Option<SharedString>>,
+    /// Lets the view ask in its own words before it closes.
+    ask_before_closing: DocumentClosingAsker,
     /// Reads the automation state.
     state: DocumentReader<Value>,
     /// Starts saving.
@@ -202,6 +207,7 @@ impl DocumentEntry {
     pub fn new<V: DocumentView>(view: &Entity<V>, app: &App) -> Self {
         let save_view = view.clone();
         let written_view = view.clone();
+        let closing_view = view.clone();
         let renewed_view = view.clone();
         let followed_view = view.clone();
         let [line_view, selection_view] = [(); 2].map(|()| view.clone());
@@ -220,6 +226,7 @@ impl DocumentEntry {
             shows_modified_marker: reader(view, V::shows_modified_marker),
             shows_unsaved_text: reader(view, V::shows_unsaved_text),
             loss_on_closing: reader_in_app(view, V::loss_on_closing),
+            ask_before_closing: Rc::new(move |asking_app| V::ask_before_closing(&closing_view, asking_app)),
             state: reader_in_app(view, V::state),
             save: Rc::new(move |decided, save_app| save_view.update(save_app, |saved, context| saved.save_over(decided, context))),
             save_as: Rc::new(move |target, save_app| written_view.update(save_app, |written, context| written.save_as(target, context))),
@@ -317,6 +324,11 @@ impl DocumentEntry {
     /// itself. Whether an agent may change it is asked of that document ([`Self::check_access`]).
     pub(crate) fn changed_by_commands(&self, app: &App) -> Self {
         self.document_shown(app).unwrap_or_else(|| self.clone())
+    }
+
+    /// Lets the view ask in its own words before it closes ([`DocumentView::ask_before_closing`]). Returns `None` when it has no question of its own.
+    pub(crate) fn ask_before_closing(&self, app: &mut App) -> Option<Result<(), String>> {
+        (self.ask_before_closing)(app)
     }
 
     /// Returns the document that the view shows a text of beside something else ([`DocumentView::shown_document`]).

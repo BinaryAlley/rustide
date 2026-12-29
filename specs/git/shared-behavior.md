@@ -26,6 +26,7 @@ and what agents can read and do. It ends with what the access to Git has to be a
 | [branches.md](branches.md) | GITBRANCH | the branch picker, checkout, new, renamed and deleted branches, merge and rebase |
 | [fetch-pull-push.md](fetch-pull-push.md) | GITREMOTE | fetch, pull, push, sync, and the "..." menu of the Git Changes window |
 | [conflicts.md](conflicts.md) | GITCONFLICT | merges and other operations in progress, and their conflicts |
+| [merge-editor.md](merge-editor.md) | MERGEEDITOR | the editor that resolves the conflicts of a file |
 | [stashes.md](stashes.md) | GITSTASH | setting changes aside and bringing them back |
 | [git-repository-window.md](git-repository-window.md) | GITHISTORY | the Git Repository window: branches, history, commits |
 | [git-menu.md](git-menu.md) | GITMENU | the Git menu of the menu strip |
@@ -261,6 +262,8 @@ commit details reuse it.
   | Reset a branch | the branch, the commit, the number of commits taken off it, and, for "Delete Changes", the number of changed files that will be lost (public documentation: the product asks) | GITHISTORY-061 |
   | Abort a merge or rebase | that the conflicts already resolved are lost | GITCONFLICT-030 |
   | Replace a conflicted file that was edited | the file | GITCONFLICT-022 |
+  | Accept a merge with open conflicts | their number, and that the common text is used there | MERGEEDITOR-061 |
+  | Close the merge editor without accepting | the number of open conflicts, or that all are decided | MERGEEDITOR-064 |
   | Delete a stash, or all | the stash, or their number | GITSTASH-024 |
   | Check out a commit instead of a branch | that new commits will be on no branch (public documentation) | GITBRANCH-033 |
 

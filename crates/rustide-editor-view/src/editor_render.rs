@@ -32,6 +32,7 @@ use crate::{
     embedded_editor::EMBEDDED_KEY_CONTEXT,
     followed_settings::EditorSwitch,
     invisible_characters::InvisibleCharacterMarks,
+    marked_blocks::{BoxStrip, HatchMetrics, TextInTabLook, blocks_in_frame, text_colors_of},
     quick_action_menu::WAITING_KEY_CONTEXT,
     rename_box_commands::{OPEN_RENAME_KEY_CONTEXT, RENAME_OF_AGENT_KEY_CONTEXT},
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
@@ -58,10 +59,15 @@ impl EditorView {
         let (change_marks, scroll_bar_change_marks, mark_tooltips) =
             self.change_mark_frame(theme, model, (&frame, &geometry), &context.weak_entity(), scroll_bar_rows);
         let (rests, is_pane_with_focus) = (self.rests_beside_other_text(), self.holds_focused_pane() && !self.rests_in_comparison());
+        let blocks = self.look_in_tab.as_ref().map_or_default(|look| blocks_in_frame(&look.blocks, model, &frame, (&geometry, viewport), context));
+        let mut text_colors = self.text_colors(model, &frame, (&geometry, viewport), &theme.colors);
+        text_colors.extend(text_colors_of(&blocks, &frame));
         let paint = EditorPaint {
+            blocks: (blocks, HatchMetrics::of(metrics)),
+            draws_scroll_bar: self.draws_scroll_bar(),
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
-            text_colors: self.text_colors(model, &frame, (&geometry, viewport), &theme.colors),
+            text_colors,
             faded: self.faded_columns(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
             invisible_characters: InvisibleCharacterMarks::in_frame(model, &frame, (&geometry, viewport), theme),
             diagnostic_lines: self.diagnostic_lines(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
@@ -122,6 +128,25 @@ impl EditorView {
         let over_text = mark_tooltips.into_iter().chain(self.render_over_text(model, &paint, theme, window, context)).collect();
         let embedded_box = self.render_embedded_box(&paint, scroll_bar_width, theme, window, context);
         self.render_text_container(paint, scroll_bar_width, over_text, embedded_box, context)
+    }
+
+    /// Returns whether the vertical scroll bar is drawn, which a feature can take away from a text of its tab (MERGEEDITOR-011).
+    fn draws_scroll_bar(&self) -> bool {
+        self.look_in_tab.as_ref().is_none_or(TextInTabLook::draws_scroll_bar)
+    }
+
+    /// Returns the check boxes of the blocks in view, over the text canvas (MERGEEDITOR-030).
+    fn render_block_boxes(&self, paint: &EditorPaint, theme: &Theme) -> Vec<AnyElement> {
+        let Some(look) = &self.look_in_tab else { return Vec::new() };
+        let left = match look.box_strip {
+            BoxStrip::None => return Vec::new(),
+            BoxStrip::BesideNumbers => paint.geometry.box_strip_left,
+            BoxStrip::AtRightEdge => match self.text_bounds.get() {
+                Some(bounds) => f32::from(bounds.size.width),
+                None => return Vec::new(),
+            },
+        };
+        paint.blocks.0.iter().flat_map(|block| block.render_box(left, look.box_strip, (&paint.geometry, theme))).collect()
     }
 
     /// Returns where everything is in this editor of `model`, or in the one that it draws over: its text is where that has its own (COMPARE-053).
@@ -221,7 +246,10 @@ impl EditorView {
         elements.extend(self.render_mark_note(model, paint, theme, window));
         elements.extend(self.render_statement_button(model, paint, theme, window, context));
         elements.extend(self.render_marked_block(&paint.geometry, theme));
-        elements.extend(self.render_vertical_arrows(scroll_bar_width, theme, context));
+        if paint.draws_scroll_bar {
+            elements.extend(self.render_vertical_arrows(scroll_bar_width, theme, context));
+        }
+        elements.extend(self.render_block_boxes(paint, theme));
         elements.extend(self.render_embedded(&paint.geometry, scroll_bar_width, theme, window, context));
         elements.extend(self.render_sticky_lines(paint, scroll_bar_width, context));
         elements.extend(self.render_drop_caret(&paint.geometry, theme));
@@ -540,7 +568,9 @@ impl EditorView {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
         // An editor between the lines of another one zooms with the wheel and the commands, and has no zoom box (PEEK-005, COMPARE-087).
-        let zoom_box = (!self.embedding.is_between_lines()).then(|| {
+        // Of the texts of a merge only the result has one (MERGEEDITOR-011).
+        let has_zoom_box = !self.embedding.is_between_lines() && self.look_in_tab.as_ref().is_none_or(|look| look.has_zoom_box);
+        let zoom_box = has_zoom_box.then(|| {
             div()
                 .id("editor-zoom-box")
                 .debug_selector(|| "editor-zoom-box".to_owned())
@@ -664,6 +694,9 @@ impl Render for EditorView {
             // An embedded editor is the same editor on another background (PEEK-005).
             theme.colors.editor_surface = theme.colors.embedded_editor_surface;
         }
+        if let Some((look, model)) = self.look_in_tab.as_ref().zip(self.model()) {
+            theme.metrics.editor_scroll_bar_width = look.right_edge_width(&theme.metrics, model.zoom());
+        }
         self.follow_embedded(&theme.metrics, window, context);
         let root = div().size_full().flex().flex_col().bg(to_color(theme.colors.editor_surface));
         let message = self.load_error().map(ToOwned::to_owned).or_else(|| self.model().is_none().then(|| format!("Opening {}...", self.file_path().display())));
@@ -685,6 +718,7 @@ impl Render for EditorView {
         if self.drawn_over().is_some() {
             return self.render_drawn_over(&theme, window, context);
         }
+        let text_bars = self.render_text_bars(&theme, window, context);
         let navigation_bar = self.render_navigation_bar(&theme, window, context);
         let panes = self.render_panes(&theme, window, context);
         let navigation_popup = self.render_navigation_popup(&theme, window, context);
@@ -695,6 +729,7 @@ impl Render for EditorView {
         let inheritance_menu = self.inheritance_menu.as_ref().map(|(popup, _)| popup.clone());
         let text_drag = self.render_text_drag(&theme, window, context);
         self.with_drag_keys(root, context)
+            .children(text_bars)
             .children(navigation_bar)
             .children(panes)
             .children(self.render_split_drag(context))

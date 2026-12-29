@@ -115,6 +115,16 @@ pub trait DocumentView: Render + Focusable {
         None
     }
 
+    /// Asks in its own words before `view` closes, for a view whose changes are no edits of a file, such as a merge that is not accepted (MERGEEDITOR-064).
+    /// Returns whether it could ask, and the view closes itself when it was told to. Returns `None` when it has no question of its own: then the document
+    /// closes as every other one does.
+    fn ask_before_closing(_view: &Entity<Self>, _app: &mut App) -> Option<Result<(), String>>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
     /// Starts saving the document, and returns the task that ends with the outcome, or why it failed.
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>>;
 

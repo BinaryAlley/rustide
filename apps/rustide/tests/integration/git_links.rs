@@ -26,7 +26,7 @@ const SOLUTION_ROW: &str = "Solution 'Sample' (0 of 0 projects)";
 const PENDING_CHANGES_FILTER: &str = "solution-explorer.pending-changes-filter";
 
 /// Returns a changed file at `path` in `section` with `kind`.
-fn changed(path: &str, section: ChangeSection, kind: ChangeKind) -> ChangedFile {
+pub(crate) fn changed(path: &str, section: ChangeSection, kind: ChangeKind) -> ChangedFile {
     ChangedFile { path: RepositoryPath::from_bytes(path.as_bytes().to_vec()), old_path: None, section, kind }
 }
 
@@ -49,11 +49,11 @@ fn repository() -> (Vec<ChangedFile>, Vec<RepositoryPath>) {
 }
 
 /// The workbench with a solution and a Git service whose reads the test answers, and whose operations the test watches.
-struct GitLinkShell {
+pub(crate) struct GitLinkShell {
     /// The workbench and its window.
-    shell: EditShell,
+    pub(crate) shell: EditShell,
     /// The reads that Git started.
-    reader: FakeRepositoryReader,
+    pub(crate) reader: FakeRepositoryReader,
     /// The operations that Git started.
     operations: FakeOperationRunner,
 }
@@ -64,7 +64,7 @@ impl GitLinkShell {
     /// # Errors
     ///
     /// Returns why something could not be set up.
-    fn with_repository(mut files: Vec<ChangedFile>, mut ignored_files: Vec<RepositoryPath>) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn with_repository(mut files: Vec<ChangedFile>, mut ignored_files: Vec<RepositoryPath>) -> Result<Self, Box<dyn Error>> {
         let reader = FakeRepositoryReader::default();
         let operations = FakeOperationRunner::default();
         let (watch, events, _) = FolderWatch::with_reporter();
@@ -88,7 +88,7 @@ impl GitLinkShell {
     }
 
     /// Lets everything that waits happen.
-    fn settle(&self) {
+    pub(crate) fn settle(&self) {
         self.shell.settle();
         self.shell.context.run_until_parked();
     }

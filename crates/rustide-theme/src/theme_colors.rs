@@ -298,6 +298,40 @@ pub struct ThemeColors {
     pub comparison_added_word_border: ThemeColor,
     /// The slanted lines where one text of a comparison has no line beside one of the other (COMPARE-033).
     pub comparison_filler_line: ThemeColor,
+    /// The fill of the lines of an open conflict in the upper texts of the merge editor.
+    pub merge_open_line: ThemeColor,
+    /// The fill of the changed words in them.
+    pub merge_open_word: ThemeColor,
+    /// The fill of the lines of an open conflict in the result.
+    pub merge_open_result: ThemeColor,
+    /// The fill of lines that are taken, and of those in the result that are decided.
+    pub merge_taken_line: ThemeColor,
+    /// The fill of the changed words in lines that are taken.
+    pub merge_taken_word: ThemeColor,
+    /// The text of lines that are not taken.
+    pub merge_left_out_text: ThemeColor,
+    /// The fill of the changed words in them.
+    pub merge_left_out_word: ThemeColor,
+    /// The fill of current lines that are equal on both sides.
+    pub merge_equal_line: ThemeColor,
+    /// The dashed line around the block that holds the caret.
+    pub merge_block_border: ThemeColor,
+    /// The thin lines where a side of an open conflict has no lines.
+    pub merge_open_hatch: ThemeColor,
+    /// The thin lines where a side has no lines, once that is decided, and the bracket beside a decided block.
+    pub merge_decided_hatch: ThemeColor,
+    /// The thin lines where the side that has no lines is taken.
+    pub merge_taken_hatch: ThemeColor,
+    /// The bracket beside an open conflict.
+    pub merge_open_bracket: ThemeColor,
+    /// The outline and the mark of the check boxes in the merge editor.
+    pub merge_box_border: ThemeColor,
+    /// What fills these check boxes, and the splitters.
+    pub merge_box_fill: ThemeColor,
+    /// What fills the two buttons in the line of counts.
+    pub merge_counts_button: ThemeColor,
+    /// What fills the bar above a text with conflicts.
+    pub merge_conflict_bar: ThemeColor,
     /// The signs beside the lines of a comparison that differ (COMPARE-031).
     pub comparison_sign: ThemeColor,
     /// The fill of the mark of removed lines in the scroll bar.

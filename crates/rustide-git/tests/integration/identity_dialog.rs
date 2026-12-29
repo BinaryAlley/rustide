@@ -328,6 +328,7 @@ fn confirm_identity_when_the_message_changed_meanwhile_should_commit_the_attempt
         | GitOperation::ContinueOperation { .. }
         | GitOperation::SkipCommit { .. }
         | GitOperation::ResolveConflict { .. }
+        | GitOperation::AcceptMerge { .. }
         | GitOperation::AddRemote { .. }
         | GitOperation::EditRemote { .. }
         | GitOperation::RemoveRemote { .. }

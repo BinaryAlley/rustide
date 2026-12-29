@@ -16,7 +16,7 @@ use rustide_workspace::FileKind;
 use serde_json::{Value, json};
 
 use crate::{
-    ChangeKind, ChangeSection, RepositoryPath, RepositorySnapshot,
+    ChangeKind, ChangeSection, ConflictKind, RepositoryPath, RepositorySnapshot,
     changes_commands::{
         COLLAPSE_ALL_CHANGES, COMPARE_WITH_UNMODIFIED, DELETE_CHANGED_FILE, EXPAND_ALL_CHANGES, IGNORE_AND_UNTRACK, IGNORE_EXTENSION, IGNORE_FILE,
         KEEP_CURRENT, OPEN_CHANGED_FILE, STAGE, TAKE_INCOMING, TOGGLE_ANNOTATE, UNDO_CHANGES, UNSTAGE, VIEW_FILE_HISTORY,
@@ -24,6 +24,7 @@ use crate::{
     changes_model::{ChangeNode, ChangeTrees, VisibleNode, section_at, section_index, section_name, shown_on_one_line},
     changes_view::{ChangesView, SelectedRow},
     compare_conflict::{COMPARE_CONFLICT, ConflictSides},
+    merge_commands::MERGE_FILE,
 };
 
 /// The rows that the trees of the Git Changes window show, and what is collapsed, held apart from the window so that a tree can build its rows while the
@@ -285,8 +286,8 @@ pub(crate) fn context_menu(section: ChangeSection, row: VisibleNode, trees: &Cha
         VisibleNode::Repository => None,
     };
     let file_kind = node.filter(|node| !node.is_folder).and_then(|node| node.file_kind);
-    if file_kind.is_some_and(|kind| matches!(kind, ChangeKind::InConflict(_))) {
-        return conflict_menu(&path, snapshot);
+    if let Some(ChangeKind::InConflict(conflict)) = file_kind {
+        return conflict_menu(&path, conflict, snapshot);
     }
     let Some(file_kind) = file_kind else {
         return folder_menu(section, &on_row, &path);
@@ -352,16 +353,33 @@ fn folder_menu(section: ChangeSection, on_row: &impl Fn(CommandId) -> MenuItem, 
     rows
 }
 
+/// Returns what the current and the incoming side are called in the rows of a menu (GITCONFLICT-020). Without an operation in progress, the conflict can only
+/// have come from applying stashed changes, which keeps the stash.
+fn names_of_sides(snapshot: Option<&RepositorySnapshot>) -> (&str, &str) {
+    let Some(known) = snapshot else { return ("Local", "Remote") };
+    match &known.ongoing_operation {
+        Some(operation) => (&operation.current, &operation.incoming),
+        None if known.stashes.is_empty() => ("Local", "Remote"),
+        None => ("Ours", "Theirs"),
+    }
+}
+
 /// Returns the context menu of a file in conflict (GITCONFLICT-020, GITCONFLICT-022, GITCONFLICT-023).
-fn conflict_menu(path: &str, snapshot: Option<&RepositorySnapshot>) -> Vec<MenuItem> {
-    let later = |id: &'static str, label: &'static str| MenuItem::CommandRow(MenuCommandRow::new(CommandId::new(id)).with_label(label));
-    let compare = |sides: ConflictSides, label: &'static str| {
+fn conflict_menu(path: &str, conflict: ConflictKind, snapshot: Option<&RepositorySnapshot>) -> Vec<MenuItem> {
+    let compare = |sides: ConflictSides, label: String| {
         let row = MenuCommandRow::new(COMPARE_CONFLICT).with_argument("path", path).with_argument("sides", sides.name());
-        MenuItem::CommandRow(row.with_label(label))
+        MenuItem::CommandRow(row.with_own_label(label))
     };
     let ongoing = snapshot.and_then(|snapshot| snapshot.ongoing_operation.as_ref());
-    let keep = MenuCommandRow::new(KEEP_CURRENT).with_argument("path", path).with_label("Keep Current (Local)");
-    let take = MenuCommandRow::new(TAKE_INCOMING).with_argument("path", path).with_label("Take Incoming (Remote)");
+    let (current, incoming) = names_of_sides(snapshot);
+    // A side without the file is taken by deleting the file.
+    let [keep_label, take_label] = match conflict {
+        ConflictKind::DeletedByIncoming | ConflictKind::AddedByCurrent => ["Keep File", "Delete File"],
+        ConflictKind::DeletedByCurrent | ConflictKind::AddedByIncoming => ["Delete File", "Keep File"],
+        ConflictKind::BothModified | ConflictKind::BothAdded | ConflictKind::BothDeleted => ["Keep Current", "Take Incoming"],
+    };
+    let keep = MenuCommandRow::new(KEEP_CURRENT).with_argument("path", path).with_own_label(format!("{keep_label} ({current})"));
+    let take = MenuCommandRow::new(TAKE_INCOMING).with_argument("path", path).with_own_label(format!("{take_label} ({incoming})"));
     let (keep, take) = match ongoing {
         Some(operation) => (
             keep.with_tooltip(format!("Replace the file with the current version, from {}.", operation.current)),
@@ -369,20 +387,27 @@ fn conflict_menu(path: &str, snapshot: Option<&RepositorySnapshot>) -> Vec<MenuI
         ),
         None => (keep, take),
     };
-    vec![
-        MenuItem::CommandRow(MenuCommandRow::new(OPEN_CHANGED_FILE).with_argument("path", path)),
-        MenuItem::Separator,
-        later("git.merge", "Merge..."),
-        MenuItem::Separator,
-        compare(ConflictSides::CurrentAndIncoming, "Compare Current and Incoming"),
-        compare(ConflictSides::Current, "Compare Current (Local)"),
-        compare(ConflictSides::Incoming, "Compare Incoming (Remote)"),
-        MenuItem::Separator,
-        MenuItem::CommandRow(keep),
-        MenuItem::CommandRow(take),
-        MenuItem::Separator,
-        MenuItem::CommandRow(MenuCommandRow::new(STAGE).with_argument("path", path)),
-    ]
+    let mut rows = vec![MenuItem::CommandRow(MenuCommandRow::new(OPEN_CHANGED_FILE).with_argument("path", path)), MenuItem::Separator];
+    match conflict {
+        ConflictKind::DeletedByIncoming | ConflictKind::AddedByCurrent => {
+            rows.push(compare(ConflictSides::Current, format!("Compare Current ({current})")));
+            rows.push(compare(ConflictSides::Incoming, format!("View Incoming ({incoming})")));
+        }
+        ConflictKind::DeletedByCurrent | ConflictKind::AddedByIncoming => {
+            rows.push(compare(ConflictSides::Current, format!("View Current ({current})")));
+            rows.push(compare(ConflictSides::Incoming, format!("Compare Incoming ({incoming})")));
+        }
+        ConflictKind::BothModified | ConflictKind::BothAdded | ConflictKind::BothDeleted => rows.extend([
+            MenuItem::CommandRow(MenuCommandRow::new(MERGE_FILE).with_argument("path", path).with_label("Merge...")),
+            MenuItem::Separator,
+            compare(ConflictSides::CurrentAndIncoming, "Compare Current and Incoming".to_owned()),
+            compare(ConflictSides::Current, format!("Compare Current ({current})")),
+            compare(ConflictSides::Incoming, format!("Compare Incoming ({incoming})")),
+        ]),
+    }
+    let stage = MenuItem::CommandRow(MenuCommandRow::new(STAGE).with_argument("path", path));
+    rows.extend([MenuItem::Separator, MenuItem::CommandRow(keep), MenuItem::CommandRow(take), MenuItem::Separator, stage]);
+    rows
 }
 
 #[cfg(test)]

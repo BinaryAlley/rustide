@@ -38,7 +38,7 @@ use rustide_workspace::{DocumentPlace, FileFingerprint, FileSave, RecoveredSave,
 use serde_json::{Value, json};
 
 use crate::{
-    ReadyText,
+    ReadyText, TextInTabLook,
     change_tracking::ChangeTracking,
     classified_ranges::ClassifiedRanges,
     code_formatting::EditorFormatting,
@@ -295,6 +295,8 @@ pub struct EditorView {
     pub(crate) peek: Option<PeekSession>,
     /// The notes in the margin left of everything else, for a text that has such a margin (GITLINK-040).
     pub(crate) margin_notes: Option<Arc<[MarginNote]>>,
+    /// What the feature adds in whose tab the text is (MERGEEDITOR-023).
+    pub(crate) look_in_tab: Option<TextInTabLook>,
     /// What the notes do for the pointer, if the feature that has written them says so (GITLINK-043).
     pub(crate) margin_note_actions: Option<MarginNoteActions>,
 }
@@ -587,6 +589,7 @@ impl EditorView {
                 embedding,
                 peek: None,
                 margin_notes: None,
+                look_in_tab: None,
                 margin_note_actions: None,
             };
             match source {
@@ -1989,6 +1992,7 @@ impl EditorView {
                     "completionMode": completion_mode_name(app),
                     "completionList": self.completion_state(),
                     "navigationBar": self.navigation_bar_state(app),
+                    "bars": self.text_bars_state(app),
                 })
             }
         };

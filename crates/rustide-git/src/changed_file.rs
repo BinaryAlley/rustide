@@ -70,8 +70,8 @@ pub(crate) const fn conflict_text(conflict: ConflictKind) -> &'static str {
         ConflictKind::BothModified => "both modified",
         ConflictKind::BothAdded => "both added",
         ConflictKind::BothDeleted => "both deleted",
-        ConflictKind::DeletedByIncoming => "deleted by incoming",
-        ConflictKind::DeletedByCurrent => "deleted by current",
+        ConflictKind::DeletedByIncoming => "deleted in incoming",
+        ConflictKind::DeletedByCurrent => "deleted in current",
         ConflictKind::AddedByCurrent => "added by current",
         ConflictKind::AddedByIncoming => "added by incoming",
     }

@@ -5,7 +5,7 @@ use std::ops::Range;
 use rustide_language::ReferenceCount;
 use rustide_text::{Bias, ByteOffset, LineIndex, TextBuffer, TextSnapshot, TextVersion};
 
-use crate::{ComparedRows, DisplayMap, ReferenceHint, ReferenceHints, RegionIndex, StructureKind, StructureRegion};
+use crate::{ComparedRows, DisplayMap, ReferenceHint, ReferenceHints, RegionIndex, RowRooms, StructureKind, StructureRegion};
 
 /// The collapsible regions of a document, which of them are collapsed, the rows that leaves, and the hints and the gap between them.
 #[derive(Debug, Clone, Default)]
@@ -22,6 +22,8 @@ pub struct Outlining {
     gap: Option<(ByteOffset, usize)>,
     /// How the rows are placed beside those of a compared text, for the buffer's current version.
     compared: Option<ComparedRows>,
+    /// The room above lines that a feature has put there, for the buffer's current version.
+    rooms: RowRooms,
 }
 
 impl Outlining {
@@ -136,7 +138,27 @@ impl Outlining {
         self.gap = other.gap;
         self.map_gap_forward(buffer, version);
         self.compared = other.compared.as_ref().and_then(|compared| compared.mapped(buffer));
+        self.rooms = other.rooms.clone();
         self.rebuild(&buffer.snapshot());
+    }
+
+    /// Puts `rooms` above the lines of `snapshot`, in place of those that were there.
+    pub(crate) fn set_rooms(&mut self, rooms: RowRooms, snapshot: &TextSnapshot) {
+        self.rooms = rooms;
+        self.rebuild(snapshot);
+    }
+
+    /// Takes the rooms over from `other`, whose text became `snapshot` by the edits that left the ranges `edited` there.
+    pub(crate) fn take_rooms(&mut self, other: &Self, edited: &[Range<ByteOffset>], snapshot: &TextSnapshot) {
+        if !other.rooms.is_empty() || !self.rooms.is_empty() {
+            self.set_rooms(other.rooms_after(edited, snapshot), snapshot);
+        }
+    }
+
+    /// Returns the rooms for `snapshot`, which this text became by the edits that left the ranges `edited` there.
+    fn rooms_after(&self, edited: &[Range<ByteOffset>], snapshot: &TextSnapshot) -> RowRooms {
+        let first = edited.first().map_or_else(LineIndex::default, |range| snapshot.line_of(range.start));
+        self.rooms.moved(first, self.display.line_count(), snapshot.line_count())
     }
 
     /// Returns the gap between the rows: the line it stands below and how many heights of a row it takes.
@@ -249,6 +271,7 @@ impl Outlining {
         self.hints.map_forward(buffer, from);
         self.map_gap_forward(buffer, from);
         self.compared = self.compared.take().and_then(|compared| compared.mapped(buffer));
+        self.rooms = self.rooms_after(edited, &buffer.snapshot());
         self.rebuild(&buffer.snapshot());
     }
 
@@ -261,6 +284,7 @@ impl Outlining {
         self.hints.map_forward(buffer, from);
         self.map_gap_forward(buffer, from);
         self.compared = self.compared.take().and_then(|compared| compared.mapped(buffer));
+        self.rooms = self.rooms_after(edited, &snapshot);
         if self.regions.has_collapsed() {
             let reached: Vec<ByteOffset> = edited
                 .iter()
@@ -313,7 +337,7 @@ impl Outlining {
         let display = DisplayMap::new(snapshot.line_count(), hidden.into_iter().flatten());
         let display = self.compared.iter().cloned().fold(display, DisplayMap::with_compared_rows);
         let hints = if self.are_hints_shown { self.hints.all() } else { &[] };
-        let display = display.with_hints(hints.iter().map(|hint: &ReferenceHint| hint.line));
+        let display = display.with_hints(hints.iter().map(|hint: &ReferenceHint| hint.line)).with_rooms(self.rooms.clone());
         self.display = match self.gap {
             Some((line_start, rows)) => display.with_gap(snapshot.line_of(line_start.min(snapshot.length())), rows),
             None => display,

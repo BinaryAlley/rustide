@@ -98,6 +98,7 @@ fn described(operation: &FakeOperation) -> (&'static str, Vec<String>) {
         GitOperation::ContinueOperation { .. } => ("continue-operation", Vec::new()),
         GitOperation::SkipCommit { .. } => ("skip-commit", Vec::new()),
         GitOperation::ResolveConflict { .. } => ("resolve-conflict", Vec::new()),
+        GitOperation::AcceptMerge { .. } => ("accept-merge", Vec::new()),
         GitOperation::AddRemote { .. } => ("add-remote", Vec::new()),
         GitOperation::EditRemote { .. } => ("edit-remote", Vec::new()),
         GitOperation::RemoveRemote { .. } => ("remove-remote", Vec::new()),

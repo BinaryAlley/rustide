@@ -4,13 +4,17 @@
 use std::time::Duration;
 
 use gpui::px;
-use rustide_git::{ChangeKind, ChangeSection, GitOperation, RepositoryPath};
+use rustide_git::{
+    ChangeKind, ChangeSection, ConflictKind, GitOperation, OngoingOperation, OngoingOperationKind, RepositoryPath, Stash, fixtures::RepositorySnapshotOverrides,
+};
+use rustide_testkit::Override;
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
 use crate::{
     changes_window::{
-        ChangesWindow, MESSAGE_BOX, entries, header, in_conflict, joined, modified, row_part, row_selector, sample_files, sample_rows, staged, tree,
+        ChangesWindow, MESSAGE_BOX, entries, header, in_conflict, joined, modified, row_part, row_selector, sample_files, sample_rows, snapshot_of, staged,
+        tree,
     },
     git_shell::{changed, work_folder, work_path},
 };
@@ -58,6 +62,7 @@ fn started(changes: &ChangesWindow) -> Option<(&'static str, Vec<String>)> {
         | GitOperation::ContinueOperation { .. }
         | GitOperation::SkipCommit { .. }
         | GitOperation::ResolveConflict { .. }
+        | GitOperation::AcceptMerge { .. }
         | GitOperation::AddRemote { .. }
         | GitOperation::EditRemote { .. }
         | GitOperation::RemoveRemote { .. }
@@ -498,11 +503,12 @@ fn tooltip_when_the_pointer_rests_on_a_row_should_open_below_it() {
     assert!(tooltip.top() >= row_bounds.bottom(), "below the row: {tooltip:?}, {row_bounds:?}");
 }
 
-/// Covers GITCONFLICT-012: a double click on a file in conflict opens it in the editor.
+/// Covers GITCONFLICT-012: a double click on a file in conflict that a side has deleted opens what is left of it in the editor.
 #[test]
-fn double_click_when_a_file_is_in_conflict_should_open_it() {
+fn double_click_when_a_side_deleted_the_file_in_conflict_should_open_it() {
     // Arrange
-    let mut changes = ChangesWindow::with_files(vec![in_conflict("clash.txt")]).expect("the window opens");
+    let deleted = changed("clash.txt", ChangeSection::Unmerged, ChangeKind::InConflict(ConflictKind::DeletedByIncoming));
+    let mut changes = ChangesWindow::with_files(vec![deleted]).expect("the window opens");
     let row = changes.index_of("unmerged", "clash.txt").expect("the row is there");
 
     // Act
@@ -512,7 +518,7 @@ fn double_click_when_a_file_is_in_conflict_should_open_it() {
     assert_eq!(changes.git.shell.open_paths(), [work_path("clash.txt")]);
 }
 
-/// Covers GITCONFLICT-020, GITCONFLICT-021, GITBASE-070 and COMPARE-076: a file in conflict has its own context menu, whose row of a later stage is marked, and
+/// Covers GITCONFLICT-020, GITCONFLICT-021, GITBASE-070 and COMPARE-076: a file in conflict has its own context menu, and
 /// Stage stages the file as resolved.
 #[test]
 fn context_menu_when_a_file_in_conflict_is_right_clicked_should_offer_open_and_stage() {
@@ -528,7 +534,7 @@ fn context_menu_when_a_file_in_conflict_is_right_clicked_should_offer_open_and_s
     // Assert
     let expected = [
         "Open".to_owned(),
-        "Merge... (not implemented)".to_owned(),
+        "Merge...".to_owned(),
         "Compare Current and Incoming".to_owned(),
         "Compare Current (Local)".to_owned(),
         "Compare Incoming (Remote)".to_owned(),
@@ -539,6 +545,64 @@ fn context_menu_when_a_file_in_conflict_is_right_clicked_should_offer_open_and_s
     assert_eq!(rows, expected);
     assert!(chosen, "the menu holds Stage");
     assert_eq!(started(&changes), Some(("stage", vec!["clash.txt".to_owned()])));
+}
+
+/// Covers GITCONFLICT-020: a file that one side deleted has no merge editor in its menu, and its rows say what becomes of the file.
+#[test]
+fn context_menu_when_a_side_deleted_the_file_should_offer_to_keep_or_delete_it() {
+    let cases = [
+        (ConflictKind::DeletedByIncoming, ["Open", "Compare Current (main)", "View Incoming (harvest)", "Keep File (main)", "Delete File (harvest)", "Stage"]),
+        (ConflictKind::DeletedByCurrent, ["Open", "View Current (main)", "Compare Incoming (harvest)", "Delete File (main)", "Keep File (harvest)", "Stage"]),
+    ];
+    for (conflict, expected) in cases {
+        // Arrange
+        let operation = OngoingOperation { kind: OngoingOperationKind::Merge, step: None, current: "main".to_owned(), incoming: "harvest".to_owned() };
+        let snapshot = snapshot_of(RepositorySnapshotOverrides {
+            ongoing_operation: Override::Fixed(Some(operation)),
+            files: Override::Fixed(vec![changed("clash.txt", ChangeSection::Unmerged, ChangeKind::InConflict(conflict))]),
+            ..RepositorySnapshotOverrides::default()
+        });
+        let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+        let row = changes.index_of("unmerged", "clash.txt").expect("the row is there");
+
+        // Act
+        changes.right_click(row_selector("unmerged", row));
+
+        // Assert
+        assert_eq!(context_rows(&changes), expected, "{conflict:?}");
+    }
+}
+
+/// Covers GITCONFLICT-020: in a conflict from applying stashed changes the sides are "Ours" and "Theirs".
+#[test]
+fn context_menu_when_the_conflict_is_from_a_stash_should_name_ours_and_theirs() {
+    // Arrange
+    let stash = Stash {
+        id: "3f1c2a".to_owned(),
+        subject: "On main: mine".to_owned(),
+        message: "mine".to_owned(),
+        branch: "main".to_owned(),
+        date: "2026-12-21 09:29:03 +0200".to_owned(),
+        timestamp: 1_800_000_000,
+        place: "stash@{0}".to_owned(),
+        base_commit: "16908a".to_owned(),
+        file_count: 1,
+    };
+    let snapshot = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(None),
+        stashes: Override::Fixed(vec![stash]),
+        files: Override::Fixed(vec![in_conflict("clash.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+    let row = changes.index_of("unmerged", "clash.txt").expect("the row is there");
+
+    // Act
+    changes.right_click(row_selector("unmerged", row));
+
+    // Assert
+    let rows = context_rows(&changes);
+    assert!(rows.contains(&"Keep Current (Ours)".to_owned()) && rows.contains(&"Take Incoming (Theirs)".to_owned()), "{rows:?}");
 }
 
 /// Covers GITCHANGES-052 and THEMEDARK-167: the row under the pointer has the fill of the Git changes tree across the row, and no other row has it.
