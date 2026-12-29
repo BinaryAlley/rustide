@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::{
     value_shell::{CART, ValueShell},
-    variables_shell::{VariablesShell, frame, plain, text_in},
+    variables_shell::{AUTOS, VariablesShell, frame, plain, text_in},
     watch_shell::{SECOND_WATCH, WATCH, WatchShell, count_of, evaluated},
 };
 
@@ -183,5 +183,30 @@ fn choose_frame_when_what_was_asked_for_has_not_run_should_run_nothing_with_effe
     assert_eq!((evaluated(&program), watched.value_of("weight")), (vec!["weight".to_owned()], ("7".to_owned(), false)));
     for call in ["basket.Take()", "basket.Count()"] {
         assert!(watched.value_of(call).0.contains("can change the program"), "{call}: {:?}", watched.value_of(call));
+    }
+}
+
+/// Covers VARIABLES-064: Autos finds the statement of a call after a line was typed above it in the pause, and names nothing of another statement when it was
+/// deleted.
+#[test]
+fn autos_when_the_text_was_changed_in_the_pause_should_follow_the_statement() {
+    let below = CART.find("        basket").expect("the line is there").to_string();
+    let start = CART.find("        count").expect("the line is there").to_string();
+    let cases = [("a line above", "0".to_owned(), "0".to_owned(), "// new\n", vec!["count"]), ("deleted", start, below, "", Vec::new())];
+    for (change, anchor, head, typed, expected) in cases {
+        // Arrange
+        let variables = vec![plain("count", "4", "int"), plain("basket", "5", "int")];
+        let paused = ValueShell::paused_with(variables).expect("the program is paused");
+        let has_names = paused.shell.wait_until(|waiting| waiting.names(AUTOS) == ["count"]);
+
+        // Act
+        paused.shell.run("editor.set-selection", &[("anchor", &anchor), ("head", &head)]);
+        paused.shell.run("editor.insert-text", &[("text", typed)]);
+        let chosen = [1, 0].map(|index| paused.shell.choose_frame(index));
+        let is_settled = paused.shell.wait_until(VariablesShell::is_settled);
+
+        // Assert
+        assert_eq!((has_names, chosen, is_settled), (true, [Ok(()), Ok(())], true), "{change}");
+        assert_eq!(paused.shell.names(AUTOS), expected, "{change}");
     }
 }
