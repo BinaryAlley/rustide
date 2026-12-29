@@ -1043,3 +1043,13 @@ The wavy lines of DIAG-024. The lines under errors and warnings have colors of t
    too, THEMEDARK-041 and THEMEDARK-048.)
 6. Display scaling: the main window capture is 1920 × 1040, a maximized window on a 1920 × 1080 screen with a 40 px
    taskbar, which points to 100% (inferred, not confirmed).
+7. Which color has the square where the vertical and the horizontal scroll bar meet, in the editor and in the Solution
+   Explorer?
+   **Observed 2026-12-29** (100% display scale; captures in `plan/inspiration/observer-2026-12-29/`):
+   - **Solution Explorer: #666666,** plain, 17 × 17 px, so as wide as the vertical bar and as high as the horizontal
+     one, and lighter than the tracks (#2E2E2E) and the thumbs (#4D4D4D). Both bars end with their arrows before it
+     (2026-12-29-23-10-49.png). With only one bar there is no square and that bar goes to the end
+     (2026-12-29-23-10-35.png). No requirement names the color.
+   - **Editor: there is no such square.** The horizontal bar is a part of the bottom bar and ends before the items at
+     its right end; below the vertical bar the bottom bar goes on, in #2E2E2E, with the line ending in it
+     (2026-12-29-23-10-08.png, a file with word wrap, whose horizontal bar has no thumb).
