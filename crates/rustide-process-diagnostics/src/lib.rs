@@ -1,5 +1,6 @@
 //! The numbers of a running .NET program over time: its memory, its use of the processors, its garbage collections and the exceptions
-//! that it throws. A heap snapshot of such a program ([`HeapSnapshotCapture`]) is told by the same runtime.
+//! that it throws. A heap snapshot of such a program ([`HeapSnapshotCapture`]) is told by the same runtime, and so is which of its
+//! objects survive each collection ([`SurvivalWatch`]).
 
 mod address_length;
 mod byte_cursor;
@@ -50,6 +51,15 @@ mod runtime_topic;
 mod runtime_type_id;
 mod runtime_watch;
 mod session_clock;
+mod survival_end;
+mod survival_event;
+mod survival_limits;
+mod survival_record;
+mod survival_telling;
+mod survival_tracker;
+mod survival_watch;
+mod survived_collection;
+mod survived_stretch;
 mod temporary_file;
 mod thrown_exception;
 mod told_generation;
@@ -72,7 +82,7 @@ mod usage_watch;
 pub use collected_generation::CollectedGeneration;
 pub use diagnostic_source::DiagnosticSource;
 pub use entry_assembly::entry_assembly_file;
-pub use error::{HeapSnapshotError, ProcessDiagnosticsError};
+pub use error::{HeapSnapshotError, ProcessDiagnosticsError, SurvivalError};
 pub use garbage_collection::GarbageCollection;
 pub use heap_block::HeapBlock;
 pub use heap_blocks::HeapBlocks;
@@ -93,6 +103,10 @@ pub use runtime_method_id::RuntimeMethodId;
 pub use runtime_module_id::RuntimeModuleId;
 pub use runtime_type_id::RuntimeTypeId;
 pub use session_clock::SessionClock;
+pub use survival_event::SurvivalEvent;
+pub use survival_watch::SurvivalWatch;
+pub use survived_collection::SurvivedCollection;
+pub use survived_stretch::SurvivedStretch;
 pub use thrown_exception::ThrownException;
 pub use told_generation::ToldGeneration;
 pub use told_heap::ToldHeap;

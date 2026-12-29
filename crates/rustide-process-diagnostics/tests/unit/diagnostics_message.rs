@@ -1,7 +1,9 @@
 //! Unit tests for the messages of the runtime's diagnostics protocol.
 
 use crate::{
-    diagnostics_message::{DiagnosticsAnswer, collect_request, exceptions_request, older_snapshot_request, parse_answer, snapshot_request, stop_request},
+    diagnostics_message::{
+        DiagnosticsAnswer, collect_request, exceptions_request, older_snapshot_request, parse_answer, snapshot_request, stop_request, survival_request,
+    },
     trace_end::TraceEnd,
 };
 
@@ -56,6 +58,19 @@ fn older_snapshot_request_when_called_should_have_more_room_and_the_keywords_of_
     let mut expected = collect_request();
     expected[20..24].copy_from_slice(&1_024_u32.to_le_bytes());
     expected[33..41].copy_from_slice(&0x1D8_0001_u64.to_le_bytes());
+    assert_eq!(request, expected);
+}
+
+/// Covers MEMPROF-044: the stream of survivors asks for no more than collections, survivors and generations, and never makes the program wait.
+#[test]
+fn survival_request_when_called_should_have_the_older_form_and_the_keywords_of_survivors() {
+    // Act
+    let request = survival_request();
+
+    // Assert
+    let mut expected = collect_request();
+    expected[20..24].copy_from_slice(&64_u32.to_le_bytes());
+    expected[33..41].copy_from_slice(&0x40_0001_u64.to_le_bytes());
     assert_eq!(request, expected);
 }
 

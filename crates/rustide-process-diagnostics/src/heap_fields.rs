@@ -3,12 +3,16 @@
 use std::slice::ChunksExact;
 
 use crate::{
-    HeapBlock, HeapPart, ObjectAddress, RuntimeMethodId, RuntimeModuleId, RuntimeTypeId, ToldGeneration, ToldObject, ToldRoot, ToldRootKind, ToldStaticField,
-    ToldType, ToldWeakPair, address_length::AddressLength, byte_cursor::ByteCursor, heap_event::HeapBlockKind, told_type::cut_name, trace_end::TraceEnd,
+    HeapBlock, HeapPart, ObjectAddress, RuntimeMethodId, RuntimeModuleId, RuntimeTypeId, SurvivedStretch, ToldGeneration, ToldObject, ToldRoot, ToldRootKind,
+    ToldStaticField, ToldType, ToldWeakPair, address_length::AddressLength, byte_cursor::ByteCursor, heap_event::HeapBlockKind, told_type::cut_name,
+    trace_end::TraceEnd,
 };
 
 /// How many bytes stand between the count and the entries of an event about static fields.
 const STATIC_FIELDS_GAP: usize = 10;
+
+/// How many bytes of stretches a runtime puts into one event at most: 63 kB less 256 bytes.
+const LONGEST_SURVIVORS: usize = 63 * 1024 - 0x100;
 
 /// Set in the flags of a type of delegates.
 const IS_DELEGATE: u32 = 1;
@@ -127,6 +131,26 @@ impl<'event> HeapFields<'event> {
     pub(crate) fn generation(self) -> Result<ToldGeneration, TraceEnd> {
         let mut fields = ByteCursor::new(self.payload);
         Ok(ToldGeneration { part: HeapPart::from_number(fields.byte()?), start: self.address(&mut fields)?, length: fields.long()? })
+    }
+
+    /// Reads an event about stretches that have survived a collection, in the form for those that were moved if `is_moved` holds. Returns its number, whether
+    /// the runtime had no room for more in it, and the stretches.
+    pub(crate) fn survivors(self, is_moved: bool) -> Result<(u32, bool, Vec<SurvivedStretch>), TraceEnd> {
+        let entry_length = self.address_length.bytes() * if is_moved { 2 } else { 1 } + 8;
+        let mut fields = ByteCursor::new(self.payload);
+        let (number, count) = (fields.number()?, fields.number()?);
+        // The instance of the runtime.
+        fields.short()?;
+        let stretch = |entry| {
+            let mut fields = ByteCursor::new(entry);
+            let from = self.address(&mut fields)?;
+            let to = if is_moved { self.address(&mut fields)? } else { from };
+            Ok(SurvivedStretch { from, to, length: fields.long()? })
+        };
+        let stretches = fields.entries(count, entry_length)?.map(stretch).collect::<Result<Vec<_>, _>>()?;
+        // One entry less than there is room for counts as full too: a wrong yes only costs a comparison, a wrong no would show wrong numbers.
+        let is_full = stretches.len().saturating_add(1) >= LONGEST_SURVIVORS / entry_length;
+        Ok((number, is_full, stretches))
     }
 
     /// Reads an event about roots, without the local variables that hold nothing (MEMPROF-058).

@@ -15,8 +15,23 @@ const OTHER_PROVIDER: &str = "Microsoft-DotNETCore-EventPipe";
 /// What is added to the number of an event for the number of its kind when it is of [`OTHER_PROVIDER`].
 const OTHER_KINDS: u32 = 1_000;
 /// The events that a stream describes, each with its version.
-const DESCRIBED_EVENTS: [(u32, u32); 12] =
-    [(1, 2), (2, 1), (3, 1), (9, 1), (15, 0), (16, 0), (17, 0), (18, 0), (19, 0), (23, 0), (38, 0), (FakeHeapStep::UNKNOWN_EVENT, 0)];
+const DESCRIBED_EVENTS: [(u32, u32); 15] = [
+    (1, 2),
+    (2, 1),
+    (3, 1),
+    (9, 1),
+    (15, 0),
+    (16, 0),
+    (17, 0),
+    (18, 0),
+    (19, 0),
+    (21, 0),
+    (22, 0),
+    (23, 0),
+    (38, 0),
+    (205, 4),
+    (FakeHeapStep::UNKNOWN_EVENT, 0),
+];
 /// How many bytes of events a block has before the next one begins, as a runtime makes them.
 const FULL_BLOCK: usize = 60_000;
 /// The instance of the runtime, which most events name.
@@ -72,6 +87,8 @@ pub enum FakeHeapStep {
     SequencePoint,
     /// A sequence point with these threads and numbers.
     SequencePointWith(Vec<(u64, u32)>),
+    /// A sequence point that is right for all threads and says that nothing follows that has happened before now.
+    Settled,
     /// An object of the stream with this name that says that it has this many bytes, and has none.
     EmptyPart(&'static str, i32),
 }
@@ -161,6 +178,41 @@ impl FakeHeapStep {
     /// Returns the start of the collection `number` that is like the one of a snapshot: of all generations, asked for and not in the background.
     pub const fn full_collection(number: u32) -> Self {
         Self::CollectionStarted { number, generation: 2, reason: 1, manner: 0 }
+    }
+
+    /// Returns the start of the collection `number` of the generations up to `generation`, for which the program stands still.
+    pub const fn blocking_collection(number: u32, generation: u32) -> Self {
+        Self::CollectionStarted { number, generation, reason: 0, manner: 0 }
+    }
+
+    /// Returns the start of the collection `number` in the background.
+    pub const fn background_collection(number: u32) -> Self {
+        Self::CollectionStarted { number, generation: 2, reason: 0, manner: 1 }
+    }
+
+    /// Returns the end of the collection `number` of the generations up to `generation`.
+    pub fn end_of_collection(number: u32, generation: u32) -> Self {
+        Self::Event(2, [&number.to_le_bytes()[..], &generation.to_le_bytes(), &INSTANCE].concat())
+    }
+
+    /// Returns the block `index` of stretches that stayed where they were, each with its start and length, in a program of 64 bits.
+    pub fn staying(index: u32, stretches: &[(u64, u64)]) -> Self {
+        Self::Event(21, numbered(index, stretches, |(start, length)| [*start, *length].into_iter().flat_map(u64::to_le_bytes).collect()))
+    }
+
+    /// Returns the block `index` of stretches that were moved, each with its old start, new start and length, in a program of 64 bits.
+    pub fn moved(index: u32, stretches: &[(u64, u64, u64)]) -> Self {
+        Self::Event(22, numbered(index, stretches, |(from, to, length)| [*from, *to, *length].into_iter().flat_map(u64::to_le_bytes).collect()))
+    }
+
+    /// Returns the summary of a collection that has moved objects or not.
+    pub fn summary(has_moved: bool) -> Self {
+        Self::Event(205, [vec![0; 24], (u32::from(has_moved) << 1).to_le_bytes().to_vec(), INSTANCE.to_vec()].concat())
+    }
+
+    /// Returns the `length` bytes from `start` on as a stretch of `part`.
+    pub const fn stretch(part: HeapPart, start: u64, length: u64) -> Self {
+        Self::Generation(ToldGeneration { part, start: ObjectAddress::new(start), length })
     }
 
     /// Returns the types of [`Self::small_heap`].
@@ -260,7 +312,14 @@ impl FakeHeapStep {
             }
             Self::Event(number, fields) => (*number, fields.clone()),
             Self::EventOfAnotherProvider(number, fields) => (OTHER_KINDS + number, fields.clone()),
-            Self::Lost(_) | Self::OnThread(_) | Self::NumberFrom(_) | Self::At(_) | Self::SequencePoint | Self::SequencePointWith(_) | Self::EmptyPart(..) => {
+            Self::Lost(_)
+            | Self::OnThread(_)
+            | Self::NumberFrom(_)
+            | Self::At(_)
+            | Self::SequencePoint
+            | Self::SequencePointWith(_)
+            | Self::Settled
+            | Self::EmptyPart(..) => {
                 return None;
             }
         };
@@ -350,6 +409,11 @@ impl FakeHeapTrace {
             FakeHeapStep::SequencePoint => {
                 let last_numbers = self.last_numbers.iter().map(|(thread_id, number)| (*thread_id, *number)).collect::<Vec<_>>();
                 self.change(|trace| trace.with_sequence_point(&last_numbers));
+            }
+            FakeHeapStep::Settled => {
+                let last_numbers = self.last_numbers.iter().map(|(thread_id, number)| (*thread_id, *number)).collect::<Vec<_>>();
+                let now = self.now;
+                self.change(|trace| trace.with_sequence_point_at(now, &last_numbers));
             }
             FakeHeapStep::SequencePointWith(last_numbers) => self.change(|trace| trace.with_sequence_point(last_numbers)),
             FakeHeapStep::EmptyPart(name, size) => self.change(|trace| trace.with_object_of_size(name, *size, &[])),

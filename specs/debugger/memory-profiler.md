@@ -54,6 +54,7 @@ Sources: named by their letter and number below
 | N12 | https://learn.microsoft.com/dotnet/core/deploying/native-aot/diagnostics | programs compiled ahead of time |
 | N13 | https://github.com/microsoft/perfview/blob/main/src/TraceEvent/EventPipe/NetTraceFormat.md | format of the stream |
 | N14 | Georgiadis, Tarjan, Werneck: Finding Dominators in Practice, https://doi.org/10.7155/jgaa.00119 | dominators |
+| N15 | `R/src/coreclr/vm/eventtrace_gcheap.cpp`, `R/src/coreclr/vm/gcenv.ee.cpp`, `R/src/coreclr/gc/plan_phase.cpp`, `R/src/coreclr/gc/relocate_compact.cpp`, `R/src/coreclr/gc/gcrecord.h` | which survivors a collection tells, and in which order |
 
 ## Summary
 
@@ -262,11 +263,37 @@ Each stage is useful by itself.
   their difference, and the same four in bytes. New are those that came after the older snapshot, dead those that are gone in the
   newer one, surviving those in both. The difference is new less dead. A click on a number asks in which snapshot to open the set, when
   it is in both.
+  The columns are Type, Surviving objects, New objects, Dead objects, Objects difference, Surviving bytes, New bytes, Dead bytes and
+  Bytes difference, with a first row for all together, sorted as in MEMPROF-041. Double-click and Enter do what MEMPROF-042
+  says. A number that is 0 is no link. The command is `memory-profiler.open-compared` with the arguments `row`, `set`
+  (`surviving`, `new` or `dead`) and `side` (`before` or `after`). New objects open in the newer snapshot and dead ones in the
+  older one; for surviving ones the command without a side opens the question, and with it the set (decision).
 - **MEMPROF-044** (stage 3) — **How it knows an object again** (decision). A collection moves objects, so an address says nothing by itself.
   From the first snapshot on, the runtime tells of each collection which stretches of memory survived it and where they
   went (N3, N4), and Rustide follows the objects through all of them. That costs the program time at each collection, so
   the setting `memory-profiler.follow-objects` can switch it off. Without it, or when any of these events was lost, the table is
   that of MEMPROF-041 with a line that says why.
+  - **What is asked for** (decision): a second stream beside that of the snapshots, with the keywords 0x1 and 0x400000 and the
+    level 4 (N3). It is opened before the first snapshot that is taken with the setting on, and stays open until the session
+    ends. Its buffer is 64 MB, and a full one drops events: the program never waits for Rustide.
+  - **What is read** (N3): the start of a collection (event 1: number, oldest generation, reason, manner) and its end (2); the
+    stretches of the generations (23), told before and after it; the stretches that stayed where they were (21: start and length)
+    and those that moved (22: old start, new start and length), in blocks that are counted from 0; and the summary (205), of
+    whose field of mechanisms the bit 2 says that objects were moved (N15).
+  - **What follows from it** (N15): a collection looks only at the generations up to its oldest one, and at large and pinned
+    objects only together with generation 2. What lies there and is not told as surviving is dead. Everything else stays where
+    it is. A collection in the background looks at generation 2, large and pinned objects, moves none, and other collections
+    can run while it does.
+  - **When it gives up** (decision; never a wrong number): when an event is missing by its number or a collection by its; when
+    a stretch reaches into another one by more than 64 bytes or past the end of the memory; when an event contradicts those
+    before it; when a survivor is not where an object of the same type and size begins in the newer snapshot; when there is more
+    than the limits of MEMPROF-124 allow; and when the runtime itself has left out stretches. The last happens because a runtime
+    that has filled a block of one of the two kinds also empties the block of the other one (N15), and shows in no number.
+    Rustide takes it to have happened when a collection that moves objects has filled a block and told of both kinds, or
+    of survivors in place only, or when a stretch that a generation has afterwards was told by nobody.
+    After that the next snapshot begins to follow anew, so that pairs of later snapshots can be compared object by object again.
+  - **What it cannot see** (decision): when a collection in the background frees a large object, and before it ends another one of
+    the same type and size is made at the same address, the two are taken for one.
 - **MEMPROF-045** (stage 2) — **With a snapshot of another session**, such as one before a change to the code, from a file (documented P15):
   always by type, matched by the full name of the type and its assembly without its version (decision).
   The snapshot comes into the session with **Add from File** in the bar of the session, by `memory-profiler.add-file`, and is
@@ -639,6 +666,9 @@ Each stage is useful by itself.
   Memory is taken only for bytes that are there. All objects together have at most 2^62 bytes.
   A reference to an address where no object begins is left out and counted. It does not make the snapshot incomplete, but the
   snapshot says how many there were (decision). So is a root that leads to no object.
+  Following objects (MEMPROF-044) has limits of its own: 4 million stretches for one collection or waiting to be put in order,
+  16 million pieces of memory that are followed from one snapshot on, and 30 seconds after a snapshot for its collection to be
+  told. Beyond them the comparison is by type (decision).
   The limits for objects and references hold for all kept snapshots together. A snapshot that would pass them fails and
   says so; none that is kept is dropped for it (decision).
   Any program can listen in the place of a runtime. So Rustide connects only where the process itself listens: on Windows to a pipe that
@@ -678,6 +708,8 @@ Each stage is useful by itself.
 
 - **MEMPROF-132** (stage 3) — **What following costs the program** is measured before MEMPROF-044 or the samples are on at
   first (decision). Without them, and while no snapshot is taken, the program sends only the few events of its collections.
+  Until it is measured, `memory-profiler.follow-objects` is off at first, and its description says why. `perf/README.md` says
+  how to measure it.
 
 ### Automation
 

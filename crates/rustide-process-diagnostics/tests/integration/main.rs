@@ -4,3 +4,4 @@ mod heap_snapshot_capture;
 mod hostile_input;
 mod process_diagnostics;
 mod real_program;
+mod survival_watch;
