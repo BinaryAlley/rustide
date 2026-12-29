@@ -613,7 +613,7 @@ access key underlines inside a drop-down; the submenu of Find Results open.
       as raised dots, the breaks between lines left out, and after about 40 characters three dots
       (2026-12-29-18-12-19.png). The font is that of the user interface.
     - **The whole text** of the chosen row stands in a box beside the list, level with the row: 2 px right of it, or
-      left of it when there is no room or as it likes (2026-12-29-18-15-10.png), fill #424242, all lines below each
+      left of it, also where there was room at the right (2026-12-29-18-15-10.png), fill #424242, all lines below each
       other, up to 28 lines seen. A single long line is cut off there too, after about 90 characters.
     - **How many:** nine, the newest first; older ones drop out. The same text copied twice is there twice
       (2026-12-29-18-14-33.png).
