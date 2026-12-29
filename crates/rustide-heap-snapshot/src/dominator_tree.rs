@@ -1,7 +1,8 @@
 //! The [`DominatorTree`] type.
 
 use crate::{
-    AnalysisProgress, HeapObjects, HeapRoots, HeapSnapshotError, NumberGroups, ObjectNumber, ObjectSet, ObjectSizes, SnapshotPart,
+    AnalysisProgress, HeapObjects, HeapRoots, HeapSnapshotError, NumberGroups, ObjectNumber, ObjectSet, ObjectSizes, RootKind, SnapshotPart, TypeNumber,
+    TypeTotal,
     analysis_progress::WorkMeter,
     dominator_search::DominatorSearch,
     memory_room::{collected, filled, push_into},
@@ -98,23 +99,90 @@ impl<'snapshot> DominatorTree<'snapshot> {
     ///
     /// Returns a [`HeapSnapshotError`] when `objects` are those of another snapshot, there is too little memory, or `progress` is canceled.
     pub fn retained_by_type(&self, objects: &HeapObjects<'_>, progress: &AnalysisProgress) -> Result<Vec<u64>, HeapSnapshotError> {
+        self.retained_by_group(objects, |object| objects.type_of(object).map(TypeNumber::get), objects.type_count(), progress)
+    }
+
+    /// Returns the retained size of each of `group_count` groups: the sum over those of its objects that no other object of the group dominates (MEMPROF-061,
+    /// MEMPROF-064). `groups_of` gives the groups that an object is in.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HeapSnapshotError`] when `objects` are those of another snapshot, there is too little memory, or `progress` is canceled.
+    pub fn retained_by_group<Groups: IntoIterator<Item = u32>>(
+        &self,
+        objects: &HeapObjects<'_>,
+        groups_of: impl Fn(ObjectNumber) -> Groups,
+        group_count: usize,
+        progress: &AnalysisProgress,
+    ) -> Result<Vec<u64>, HeapSnapshotError> {
         check_length(SnapshotPart::Dominators, objects.object_count(), self.dominators.len())?;
         let mut meter = progress.begin(self.order.len())?;
-        // For each type its sum, and where that ends which was retained by the last object that counted.
-        let mut types = filled((0_u64, 0_u32), objects.type_count())?;
+        // For each group its sum, and where that ends which was retained by the last object that counted.
+        let mut groups = filled((0_u64, 0_u32), group_count)?;
         for ((place, object), end) in (0_u32..).zip(self.order).zip(self.ends) {
             let object = ObjectNumber::new(*object);
-            if let Some((sum, counted_end)) = objects.type_of(object).and_then(|number| types.get_mut(to_place(number.get())))
-                && place >= *counted_end
-            {
-                *sum = sum.saturating_add(self.retained_size(object));
-                *counted_end = *end;
+            for group in groups_of(object) {
+                if let Some((sum, counted_end)) = groups.get_mut(to_place(group))
+                    && place >= *counted_end
+                {
+                    *sum = sum.saturating_add(self.retained_size(object));
+                    *counted_end = *end;
+                }
             }
             meter.advance(1)?;
         }
         meter.finish();
-        let count = types.len();
-        collected(types.into_iter().map(|(sum, _)| sum), count)
+        let count = groups.len();
+        collected(groups.into_iter().map(|(sum, _)| sum), count)
+    }
+
+    /// Returns for each type how many of its objects no other object holds alone, and what these retain (MEMPROF-066). Together that is everything that is
+    /// held.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HeapSnapshotError`] when `objects` are those of another snapshot, there is too little memory, or `progress` is canceled.
+    pub fn outermost_by_type(&self, objects: &HeapObjects<'_>, progress: &AnalysisProgress) -> Result<Vec<TypeTotal>, HeapSnapshotError> {
+        check_length(SnapshotPart::Dominators, objects.object_count(), self.dominators.len())?;
+        let mut meter = progress.begin(self.order.len())?;
+        let mut totals = filled(TypeTotal::default(), objects.type_count())?;
+        let mut place = 0_usize;
+        while let Some((object, end)) = self.order.get(place).zip(self.ends.get(place)) {
+            let object = ObjectNumber::new(*object);
+            if let Some(total) = objects.type_of(object).and_then(|number| totals.get_mut(to_place(number.get()))) {
+                total.object_count = total.object_count.saturating_add(1);
+                total.bytes = total.bytes.saturating_add(self.retained_size(object));
+            }
+            let next = to_place(*end).max(place.saturating_add(1));
+            meter.advance(next.saturating_sub(place))?;
+            place = next;
+        }
+        meter.finish();
+        Ok(totals)
+    }
+
+    /// Returns the objects that only roots of the kind `kind` hold, directly or not (MEMPROF-067).
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HeapSnapshotError`] when `references` or `roots` are those of another snapshot, there is too little memory, or `progress` is canceled.
+    pub fn held_only_by(
+        &self,
+        kind: RootKind,
+        references: &NumberGroups<'_>,
+        roots: &HeapRoots,
+        progress: &AnalysisProgress,
+    ) -> Result<ObjectSet<'static>, HeapSnapshotError> {
+        let count = self.dominators.len();
+        check_length(SnapshotPart::References, count, references.group_count())?;
+        check_length(SnapshotPart::Roots, count, roots.object_count())?;
+        if !roots.has_kind(kind) {
+            return Ok(ObjectSet::default());
+        }
+        let mut meter = progress.begin(references.total_member_count().saturating_add(self.order.len()))?;
+        let held = self.not_reached(roots.held_by_others_than(kind), ObjectBits::new(count)?, references, &mut meter)?;
+        meter.finish();
+        ObjectSet::from_bits(held)
     }
 
     /// Returns everything that would be freed with all objects of `set` together, them included (MEMPROF-063). That can be more than what each retains, as
@@ -144,8 +212,28 @@ impl<'snapshot> DominatorTree<'snapshot> {
             }
             meter.advance(1)?;
         }
-        let held = roots.held_objects();
-        let mut waiting = collected(held.iter().copied().filter(|object| passed.insert(*object)), held.len())?;
+        let freed = self.not_reached(roots.held_objects().iter().copied(), passed, references, &mut meter)?;
+        for object in freed.numbers() {
+            retained.insert(object);
+        }
+        meter.finish();
+        ObjectSet::from_bits(retained)
+    }
+
+    /// Returns the held objects that `references` do not lead to from `starts`, when nobody goes through those that are `passed` already.
+    fn not_reached(
+        &self,
+        starts: impl Iterator<Item = u32>,
+        mut passed: ObjectBits,
+        references: &NumberGroups<'_>,
+        meter: &mut WorkMeter<'_>,
+    ) -> Result<ObjectBits, HeapSnapshotError> {
+        let mut waiting = Vec::new();
+        for object in starts {
+            if passed.insert(object) {
+                push_into(&mut waiting, object)?;
+            }
+        }
         while let Some(object) = waiting.pop() {
             for target in references.members_of(object) {
                 if passed.insert(*target) {
@@ -154,14 +242,14 @@ impl<'snapshot> DominatorTree<'snapshot> {
                 meter.advance(1)?;
             }
         }
+        let mut left = ObjectBits::new(self.dominators.len())?;
         for object in self.order {
             if !passed.contains(*object) {
-                retained.insert(*object);
+                left.insert(*object);
             }
             meter.advance(1)?;
         }
-        meter.finish();
-        ObjectSet::from_bits(retained)
+        Ok(left)
     }
 
     /// Checks that the order has each object at most once, and that the ranges of what they retain lie in each other as the dominators say.

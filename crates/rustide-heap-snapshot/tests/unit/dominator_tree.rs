@@ -4,7 +4,8 @@ use proptest::prelude::*;
 use rustide_testkit::Override;
 
 use crate::{
-    AnalysisProgress, DirectDominator, DominatorTree, DominatorTreeBuffer, HeapObjects, HeapSnapshotError, NumberGroups, ObjectNumber, ObjectSet, SnapshotPart,
+    AnalysisProgress, DirectDominator, DominatorTree, DominatorTreeBuffer, HeapObjects, HeapRoot, HeapRoots, HeapSnapshotError, NumberGroups, ObjectNumber,
+    ObjectSet, RootKind, SnapshotPart, TypeTotal,
     fixtures::{HeapGraph, HeapGraphFixture, HeapGraphOverrides, small_heap_graphs},
 };
 
@@ -237,4 +238,74 @@ proptest! {
         let expected: Vec<u32> = (0_u32..).zip(before.iter().zip(&after)).filter(|(_, (was_held, is_held))| **was_held && !**is_held).map(|(object, _)| object).collect();
         prop_assert_eq!(found, expected);
     }
+}
+
+/// Covers MEMPROF-067: what another root holds too does not wait for its finalizer.
+#[test]
+fn held_only_by_when_another_root_reaches_some_should_leave_those_out() {
+    // Arrange
+    let mut graph_fixture = HeapGraphFixture::default();
+    let graph = graph_fixture.create_with(HeapGraphOverrides {
+        references: Override::Fixed(vec![vec![1, 2], vec![], vec![], vec![2], vec![0]]),
+        roots: Override::Fixed(vec![0, 3]),
+        ..HeapGraphOverrides::default()
+    });
+    let heap = graph.analyzed();
+    let progress = AnalysisProgress::default();
+    let root = |object, kind| HeapRoot { object: ObjectNumber::new(object), kind, number: 0 };
+    let roots = HeapRoots::new(5, vec![root(0, RootKind::Finalizer), root(3, RootKind::Handle)], &progress).expect("they fit");
+
+    // Act
+    let waiting = heap.tree.as_tree().held_only_by(RootKind::Finalizer, &heap.references.as_groups(), &roots, &progress).expect("nobody cancels");
+    let none = heap.tree.as_tree().held_only_by(RootKind::CountedHandle, &heap.references.as_groups(), &roots, &progress).expect("nobody cancels");
+
+    // Assert
+    assert_eq!((waiting.objects().map(ObjectNumber::get).collect::<Vec<_>>(), none.object_count()), (vec![0, 1], 0));
+}
+
+/// Covers MEMPROF-066: an object below another one counts with that one alone.
+#[test]
+fn outermost_by_type_when_objects_hold_others_should_count_only_the_outermost() {
+    // Arrange
+    let mut graph_fixture = HeapGraphFixture::default();
+    let graph = graph_fixture.create_with(HeapGraphOverrides {
+        sizes: Override::Fixed(vec![1, 10, 100, 1_000]),
+        types: Override::Fixed(vec![0, 1, 0, 1]),
+        type_count: Override::Fixed(2),
+        references: Override::Fixed(vec![vec![1], vec![], vec![], vec![]]),
+        roots: Override::Fixed(vec![0, 2]),
+    });
+    let sizes = graph.size_arrays();
+    let addresses = graph.addresses();
+    let objects = HeapObjects::new(&addresses, &graph.types, sizes.as_sizes(), 2, &AnalysisProgress::default()).expect("they fit");
+
+    // Act
+    let totals = graph.analyzed().tree.as_tree().outermost_by_type(&objects, &AnalysisProgress::default()).expect("nobody cancels");
+
+    // Assert
+    assert_eq!(totals, [TypeTotal { object_count: 2, bytes: 111 }, TypeTotal::default()]);
+}
+
+/// Covers MEMPROF-061: a group counts what its members retain once, also when one of another type in the group holds it.
+#[test]
+fn retained_by_group_when_types_are_in_one_group_should_count_each_object_once() {
+    // Arrange
+    let mut graph_fixture = HeapGraphFixture::default();
+    let graph = graph_fixture.create_with(HeapGraphOverrides {
+        sizes: Override::Fixed(vec![1, 10, 100]),
+        types: Override::Fixed(vec![0, 1, 2]),
+        type_count: Override::Fixed(3),
+        references: Override::Fixed(vec![vec![1], vec![2], vec![]]),
+        roots: Override::Fixed(vec![0]),
+    });
+    let sizes = graph.size_arrays();
+    let addresses = graph.addresses();
+    let objects = HeapObjects::new(&addresses, &graph.types, sizes.as_sizes(), 3, &AnalysisProgress::default()).expect("they fit");
+    let groups_of = |object: ObjectNumber| if object.get() == 0 { vec![0] } else { vec![0, 1] };
+
+    // Act
+    let sizes = graph.analyzed().tree.as_tree().retained_by_group(&objects, groups_of, 3, &AnalysisProgress::default()).expect("nobody cancels");
+
+    // Assert
+    assert_eq!(sizes, [111, 110, 0]);
 }

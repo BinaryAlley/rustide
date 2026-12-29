@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_channel::Sender;
-use rustide_heap_snapshot::{DominatorTreeBuffer, HeapSnapshotError, NumberGroupsBuffer};
+use rustide_heap_snapshot::{DominatorTreeBuffer, HeapSnapshotError};
 use rustide_process_diagnostics::{HeapSnapshotEvent, SessionClock, ToldHeap};
 
 use crate::{
@@ -52,10 +52,7 @@ impl SnapshotTaker {
 
     /// Works out the retained sizes of a snapshot that has all the rest, whether enough memory is free or not (MEMPROF-125).
     pub(crate) fn work_out_retained_sizes(self, objects: &KeptObjects, links: &KeptLinks) {
-        let progress = self.work.analysis();
-        let object_count = objects.objects.types().len();
-        let references = links.holders.as_groups().reversed(object_count, progress);
-        let tree = references.and_then(|references| KeptTree::work_out(objects, links, references, progress));
+        let tree = KeptTree::work_out(objects, links, self.work.analysis());
         let end = tree.map(|tree| SnapshotEnd::Complete(Arc::new(tree))).map_err(MemorySnapshotError::from);
         self.end(end);
     }
@@ -71,11 +68,11 @@ impl SnapshotTaker {
         let mut watch = MemoryWatch::new(&self.core.tools);
         let counted = self.count_objects(&told.heap, &mut watch)?;
         let standstill = told.heap.standstill();
-        let (objects, references, links) = self.link_objects(told, counted, &mut watch, |objects| {
+        let (objects, links) = self.link_objects(told, counted, &mut watch, |objects| {
             self.tell(SnapshotNews::Opened { process_bytes, standstill, objects });
         })?;
         self.tell(SnapshotNews::Linked(Arc::clone(&links)));
-        self.find_holders(&objects, &links, references, &watch)
+        self.find_holders(&objects, &links, &watch)
     }
 
     /// Has the runtime of `program` tell its objects into a new file.
@@ -125,7 +122,7 @@ impl SnapshotTaker {
         counted: CountedObjects,
         watch: &mut MemoryWatch<'_>,
         open: impl FnOnce(Arc<KeptObjects>),
-    ) -> Result<(Arc<KeptObjects>, NumberGroupsBuffer, Arc<KeptLinks>), MemorySnapshotError> {
+    ) -> Result<(Arc<KeptObjects>, Arc<KeptLinks>), MemorySnapshotError> {
         self.work.begin_reading(MemorySnapshotStage::LinkingObjects, told.heap.reference_count());
         let CountedObjects { objects, numbering, reference_counts, type_numbers } = counted;
         let objects = Arc::new(objects);
@@ -134,25 +131,19 @@ impl SnapshotTaker {
         let arrived = ArrivedLinks::read(&told.heap, &objects, &numbering, &type_numbers, watch, &self.work)?;
         drop(told);
         self.work.end_reading();
-        let (references, links) = arrived.link(numbering, reference_counts, self.work.analysis())?;
-        Ok((objects, references, Arc::new(links)))
+        let links = arrived.link(numbering, reference_counts, self.work.analysis())?;
+        Ok((objects, Arc::new(links)))
     }
 
     /// Works out what holds the objects, if enough memory is free for that.
-    fn find_holders(
-        &self,
-        objects: &KeptObjects,
-        links: &KeptLinks,
-        references: NumberGroupsBuffer,
-        watch: &MemoryWatch<'_>,
-    ) -> Result<SnapshotEnd, MemorySnapshotError> {
+    fn find_holders(&self, objects: &KeptObjects, links: &KeptLinks, watch: &MemoryWatch<'_>) -> Result<SnapshotEnd, MemorySnapshotError> {
         self.work.begin_stage(MemorySnapshotStage::FindingHolders);
         match watch.check(DominatorTreeBuffer::required_memory(objects.objects.types().len())) {
             Ok(()) => {}
             Err(MemorySnapshotError::NotEnoughMemory { missing }) => return Ok(SnapshotEnd::WithoutRetainedSizes(missing)),
             Err(error) => return Err(error),
         }
-        end_with(KeptTree::work_out(objects, links, references, self.work.analysis()))
+        end_with(KeptTree::work_out(objects, links, self.work.analysis()))
     }
 
     /// Ends the work and then tells the session about `end`, so that it can take the next snapshot when it knows.

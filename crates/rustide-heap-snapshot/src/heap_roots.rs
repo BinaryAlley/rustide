@@ -44,6 +44,16 @@ impl HeapRoots {
         self.held_bits.contains(object.get())
     }
 
+    /// Returns the objects that a root of another kind than `kind` holds, in order. One that several hold can come several times.
+    pub(crate) fn held_by_others_than(&self, kind: RootKind) -> impl Iterator<Item = u32> {
+        self.roots.iter().filter(move |root| root.kind != kind).map(|root| root.object.get())
+    }
+
+    /// Returns whether there is a root of the kind `kind`.
+    pub(crate) fn has_kind(&self, kind: RootKind) -> bool {
+        self.roots.iter().any(|root| root.kind == kind)
+    }
+
     /// Returns how many objects the snapshot has.
     pub(crate) const fn object_count(&self) -> usize {
         self.held_bits.object_count()
