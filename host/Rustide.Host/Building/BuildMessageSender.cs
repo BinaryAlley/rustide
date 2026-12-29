@@ -3,7 +3,7 @@ using Rustide.Host.Protocol;
 namespace Rustide.Host.Building;
 
 /// <summary>
-/// Sends the messages of one build in the order they are given, with its output in batches, at the pace the frontend
+/// Sends the messages of one build, or of one change to packages that is tried out, in the order they are given, with its output in batches, at the pace the frontend
 /// sets: when too many batches are on their way, output waits here. The room for plain lines is limited. What comes when
 /// it is full is left out and counted. Errors, warnings, messages and everything else are never left out.
 /// </summary>
@@ -41,6 +41,7 @@ internal sealed class BuildMessageSender
     private bool _isHoldingBack = true;
     private bool _isCompleted;
     private bool _isAbandoned;
+    private bool _isCutShort;
     private bool _isDone;
 
     /// <summary>Creates the sender of one build and starts its thread.</summary>
@@ -155,6 +156,30 @@ internal sealed class BuildMessageSender
         }
     }
 
+    /// <summary>Drops everything that waits, sends <paramref name="last"/> without waiting for the frontend, and takes nothing more.</summary>
+    /// <param name="last">The last message.</param>
+    /// <returns>Whether it will be sent. It will not when everything was sent already or nobody reads it.</returns>
+    public bool CutShort(IMessageFromHost last)
+    {
+        lock (_gate)
+        {
+            if (_isDone || _isAbandoned)
+            {
+                return false;
+            }
+            _waiting.Clear();
+            _waitingOutputCount = 0;
+            _waitingLength = 0;
+            _omittedOutputCount = 0;
+            _waiting.Enqueue(new Waiting(last, null, 0));
+            _waitingMessageCount = 1;
+            _isCutShort = true;
+            _isCompleted = true;
+            Monitor.PulseAll(_gate);
+            return true;
+        }
+    }
+
     private bool IsBatchFull => _waitingOutputCount >= MaximumBatchOutputCount || _waitingLength >= MaximumBatchLength;
 
     private static long LengthOf(BuildOutput output) => output.Text.Length + (output.Diagnostic?.Text.Length ?? 0);
@@ -209,12 +234,11 @@ internal sealed class BuildMessageSender
             }
             if (_isAbandoned || _waiting.Count == 0)
             {
+                _isDone = true;
                 return null;
             }
-            if (_waiting.Peek().Message is { } message)
+            if (TakeMessage() is { } message)
             {
-                _waiting.Dequeue();
-                _waitingMessageCount--;
                 return message;
             }
             long deadline = Environment.TickCount64 + (long)BatchDelay.TotalMilliseconds;
@@ -222,14 +246,26 @@ internal sealed class BuildMessageSender
             {
                 Monitor.Wait(_gate, (int)remaining);
             }
-            return WaitUntilTaken() ? TakeBatch() : null;
+            // Meanwhile the output may have been dropped for a last message.
+            return WaitUntilTaken() ? TakeMessage() ?? TakeBatch() : null;
         }
+    }
+
+    private IMessageFromHost? TakeMessage()
+    {
+        if (_waiting.Peek().Message is not { } message)
+        {
+            return null;
+        }
+        _waiting.Dequeue();
+        _waitingMessageCount--;
+        return message;
     }
 
     // Waits until one more batch may be on its way; false when nobody reads it any more.
     private bool WaitUntilTaken()
     {
-        while (_pendingBatches.IsFull && !_isAbandoned)
+        while (_pendingBatches.IsFull && !_isAbandoned && !_isCutShort)
         {
             Monitor.Wait(_gate);
         }
