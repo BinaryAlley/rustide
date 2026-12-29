@@ -174,7 +174,8 @@ drop-downs".
   An inactive one has the fill and label of DOCWELL-006 without the stripe (published screenshot), and its label starts
   where it would with one (decision). In the tab list its row has no stripe, and highlighted it has the fill and label
   of THEMEDARK-182 (decision). Documents that are no files, such as the Git Repository window, always look so, whatever
-  the setting says (capture).
+  the setting says (capture). The one exception is a document about one project, such as a NuGet window: while the tabs
+  are colored by project, its tab has the color of that project (NUGET-002, capture).
 - **DOCWELL-041** — The state of each document names its tab color, for example `teal`, or null, so that agents can read
   what the user sees (AGENTS.md rule 61; decision).
 - **DOCWELL-014** — Dragging a document by its tab moves it with the dock guides for documents, which allow docking

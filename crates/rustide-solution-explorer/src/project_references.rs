@@ -68,6 +68,11 @@ struct FoundProject {
 }
 
 impl SolutionExplorer {
+    /// Returns the file of the project that the node with the key `key`, or the selected one, is or is in, loaded or not.
+    pub(crate) fn project_file_of(&self, key: Option<&str>, app: &App) -> Result<PathBuf, String> {
+        self.project_of(key, app).map(|found| found.project.path)
+    }
+
     /// Returns the project that the node with the key `key`, or the selected one, is or is in (REFS-051). The project of a document that has the focus does
     /// not count: what is changed is what the tree shows as selected.
     fn project_of(&self, key: Option<&str>, app: &App) -> Result<FoundProject, String> {

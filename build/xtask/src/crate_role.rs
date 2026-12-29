@@ -37,6 +37,7 @@ const CRATE_ROLES: [(&str, CrateRole); 41] = [
     ("rustide-memory-profiler-window", CrateRole::Layered(Layer::Features)),
     ("rustide-new-project", CrateRole::Layered(Layer::Features)),
     ("rustide-output-window", CrateRole::Layered(Layer::Features)),
+    ("rustide-packages-window", CrateRole::Layered(Layer::Features)),
     ("rustide-project-properties", CrateRole::Layered(Layer::Features)),
     ("rustide-quick-find", CrateRole::Layered(Layer::Features)),
     ("rustide-test-explorer", CrateRole::Layered(Layer::Features)),

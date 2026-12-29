@@ -48,6 +48,7 @@ mod new_projects_in_a_strange_folder;
 mod new_projects_over_mcp;
 mod output_over_mcp;
 mod packages_over_mcp;
+mod packages_window_over_mcp;
 mod parameter_info_over_mcp;
 mod peek_definition_limits_over_mcp;
 mod peek_definition_over_mcp;

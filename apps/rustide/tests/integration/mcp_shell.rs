@@ -56,7 +56,7 @@ pub(crate) struct Permission {
 }
 
 /// The permissions in the order of the page: Rustide's own groups, and below them the group of the Containers window (MCPOPTIONS-022, CONTAINERS-100).
-pub(crate) const PERMISSIONS: [Permission; 14] = [
+pub(crate) const PERMISSIONS: [Permission; 15] = [
     Permission {
         group: "Your Files",
         name: "Discard Unsaved Work",
@@ -154,6 +154,13 @@ pub(crate) const PERMISSIONS: [Permission; 14] = [
         setting: "mcp.allow-read-container-contents",
         risk: "read the environment, labels, mounts, volumes, layers, logs and files of containers and images, such as a password",
         description: "Agents may read the values of a container's environment variables and labels, the paths of its mounts and volumes, how the layers of an image were made, and descriptions, logs and files. These can hold passwords and other private text, and they lie outside the solution's folder.",
+    },
+    Permission {
+        group: "Packages",
+        name: "Ask Package Sources",
+        setting: "mcp.allow-ask-package-sources",
+        risk: "ask package sources such as nuget.org, which sends them what an agent looks for",
+        description: "Agents may search the package sources, such as nuget.org, and load versions, details, texts and pictures of packages from them. What an agent searches for leaves this computer, and nobody can take it back. Agents also read what you have searched for in the NuGet windows and what was found.",
     },
 ];
 

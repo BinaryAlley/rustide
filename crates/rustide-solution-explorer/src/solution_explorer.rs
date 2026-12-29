@@ -16,9 +16,7 @@ use gpui::{
 use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 use rustide_platform::is_same_path;
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MenuGroup, MenuPopup, MenuPopupEvent,
-    NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast, QuestionService, REOPEN_DOCUMENTS,
-    RegistrationError, RenamedFiles, SelectedItems, SelectedKind, SelectedProject, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders,
+    CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MANAGE_PACKAGES, MenuGroup, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast, QuestionService, REOPEN_DOCUMENTS, RegistrationError, RenamedFiles, SelectedItems, SelectedKind, SelectedProject, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders,
     SolutionService, StartupMark, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
     ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line,
     register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window, show_in_preview, tool_window,
@@ -33,11 +31,7 @@ use crate::{
     explorer_commands::{
         ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
         CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES, COMPARE_WITH,
-        CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE,
-        EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES,
-        REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM,
-        SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE,
-        build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands, properties_placeholder, restore_packages_placeholder,
+    CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands, properties_placeholder, restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::ExplorerTree,
@@ -259,7 +253,7 @@ impl SolutionExplorer {
         if let Err(error) = QuestionService::register(app, SAVE_PROJECT_FILE) {
             tracing::warn!(%error, "nobody can be asked about unsaved edits of a project file");
         }
-        let items = vec![MenuItem::Command(ADD_PROJECT_REFERENCE), MenuItem::Command(SET_AS_STARTUP_PROJECT), MenuItem::Command(CONFIGURE_STARTUP_PROJECTS)];
+        let items = [ADD_PROJECT_REFERENCE, SET_AS_STARTUP_PROJECT, CONFIGURE_STARTUP_PROJECTS, MANAGE_PROJECT_PACKAGES].map(MenuItem::Command).to_vec();
         let group = MenuGroup { id: "solution-explorer.references", menu: &["Project"], place: GroupPlace::new(100), items };
         if let Err(error) = register_menu_group(app, group) {
             tracing::warn!(%error, "the menu Project has no rows for references");
@@ -333,9 +327,13 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 12] = [
+        let enablements: [(CommandId, ExplorerEnablement); 13] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
+            // The same holds for the feature with the NuGet windows.
+            (MANAGE_PROJECT_PACKAGES, |this, enabled_app| {
+                CommandDispatcher::is_implemented(enabled_app, MANAGE_PACKAGES) && this.project_file_of(None, enabled_app).is_ok()
+            }),
             // The same holds for the feature that shows comparisons.
             (COMPARE_WITH, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, COMPARE_FILES)),
             (ADD_NEW_PROJECT, |this, enabled_app| this.can_add_project_here(CREATE_PROJECT_IN_SOLUTION, enabled_app)),
@@ -1032,6 +1030,17 @@ fn set_as_startup_project(explorer: &Entity<SolutionExplorer>, arguments: &Comma
     }
 }
 
+/// Opens the NuGet window of the project that the node of `arguments`, or the selected one, in `explorer` is or is in (NUGET-001). The feature with these
+/// windows does it: this runs its command with the project's file.
+fn manage_packages(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
+    let path = explorer.read(app).project_file_of(arguments.get("node"), app)?;
+    match CommandDispatcher::run(MANAGE_PACKAGES, &CommandArguments::default().with("project", path.to_string_lossy()), app) {
+        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
+        CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
+        CommandOutcome::Unknown => Err("nothing is installed that manages packages".to_owned()),
+    }
+}
+
 /// Adds a project to the solution or the solution folder of the node that `arguments` name, or of the selected one, in `explorer` (NEWPROJ-002,
 /// NEWPROJ-050). The feature that adds projects does it: this runs its command `adding` with the solution folder, and returns the number of the operation that
 /// the command started, if any.
@@ -1126,6 +1135,7 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         COPY_FULL_PATH => Rc::new(move |_, app| explorer.update(app, |this, context| this.copy_selected_path(context))),
         OPEN => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::File, app)),
         EDIT_PROJECT_FILE => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::Project, app)),
+        MANAGE_PROJECT_PACKAGES => Rc::new(move |arguments, app| manage_packages(&explorer, arguments, app)),
         SET_AS_STARTUP_PROJECT => Rc::new(move |arguments, app| set_as_startup_project(&explorer, arguments, app)),
         COMPARE_WITH => Rc::new(move |arguments, app| compare_with(&explorer, arguments, app)),
         EXPAND_NODE => Rc::new(move |arguments, app| {

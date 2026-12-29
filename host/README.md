@@ -69,16 +69,30 @@ The engine sees the disk through `KindFileSystem`, which lets it write to its ca
 
 The host relies on four things that the kinds of the .NET SDK define: the option `Framework`, the option `skipRestore`, the short name `sln` of the kind that makes a solution, and the identifiers of the steps for restoring, adding to a solution and opening a file.
 
+## Asking for packages
+
+Started with the argument `packages`, the host answers the questions of the NuGet windows (NUGET-045 in `specs/packages/nuget-window.md`). It takes many requests, works on up to eight at the same time (`PackagesSession`), and is ended by closing its input. It asks a source only when a request names it, or when a change is tried out.
+
+NuGet is not shipped with the host: it is the one of the .NET SDK, like MSBuild (`FolderSdk`). `PackageWork` is the last class that runs before the SDK is known, so it names no type of NuGet itself.
+
+- **What is configured** (`PackageConfiguration`): the configuration files are read for each request, because the user may have changed them. Sources get the names here that the frontend knows, and everything that NuGet says about a failure passes through here, so that it holds no address, account or password.
+- **Asking a source** (`AskedSource`): the host gives up when the time of a request is over, whatever NuGet still waits for. Of NuGet's own parts, those that start plug-ins are left out, and those that speak with a server are replaced: `FreshHttpSource` keeps no answer on the disk, `SourceConnections` signs in only with the account of the configuration files and only at the source itself, and `SourceHandler` decides about redirections, gives up a server that cannot be reached, and ends an answer that is too long.
+- **Texts and pictures** (`PackageContentReader`): they come from the unpacked package on this computer, else from the source. The address of a README is in the index of a server. That of a license or a picture is not: nuget.org has them beside the package, under `license` and `icon`, which its documentation does not promise. A server without them has none.
+- **What a project has** (`InstalledPackageReader`): what the last restore wrote is read with NuGet, and no project is evaluated.
+- **Trying out a change** (`PackageChanger`): the notes of the last restore (`ProjectNotes`) say whether the change is a simple case, and NuGet then restores the plan in `<project file>.nuget.dgspec.json` with the change in it, but its result is only compared (`ChangeSummary`), never written. Packages are downloaded into the package folder as by any restore. `RestoreSources` finds the sources that a restore would ask now, and gives NuGet the same connections as for a search, so that the rules for accounts, redirections and addresses hold here too. The credential providers of the user (`CredentialPrograms`) are looked for only once a source has refused, and are ended with the change. What NuGet says goes to the frontend like the output of a build (`BuildMessageSender`).
+
+An encrypted password in a configuration file can only be read on Windows, by the user who wrote it. Everywhere else, asking that source fails with a message that says so.
+
 ## The .NET SDK that the host uses
 
 The .NET runtime looks for SDKs in the places that a `global.json` names, and takes the file that counts for the current folder of the process. All modes therefore run in the folder of the host, and `EndOfSdkSearch.json` lies there under the name `global.json`: it is empty, and the search ends at the nearest file. When it is missing and another one above the host counts, `RequestedSdk` finds that out and no SDK is looked for.
 
 ## Layout
 
-- `Rustide.Host/` is the program. `Protocol/` holds the messages and their JSON framing, `Evaluation/` holds the evaluation of projects with MSBuild and finds their empty folders, `Building/` holds the build mode, `Testing/` holds the test mode, `Projects/` holds the mode for listing kinds of projects and creating a project, and `Languages/` holds the language services: the Roslyn workspace with the mirrored documents, the mapping of Roslyn's classification names to Rustide's, and the coloring of regular expressions and JSON in strings, which Roslyn's public classifier does not do.
+- `Rustide.Host/` is the program. `Protocol/` holds the messages and their JSON framing, `Evaluation/` holds the evaluation of projects with MSBuild and finds their empty folders, `Building/` holds the build mode, `Testing/` holds the test mode, `Projects/` holds the mode for listing kinds of projects and creating a project, `Packages/` holds the mode for packages, and `Languages/` holds the language services: the Roslyn workspace with the mirrored documents, the mapping of Roslyn's classification names to Rustide's, and the coloring of regular expressions and JSON in strings, which Roslyn's public classifier does not do.
 - `Rustide.ConsoleHook/` is no part of the host, but is built and published beside it. The .NET runtime of a debugged console program loads it before any code of the program, and it moves the program into the console window that Rustide has opened. It must never keep a program from running, so it needs only what every program needs, `System.Runtime` in the version of .NET Core 3.0, which is the first that runs startup hooks. That is why it calls Windows for what .NET could do as well.
 - `Rustide.Host.WorkerLogging/` is the only code of ours that MSBuild loads into its worker processes, so it targets the oldest .NET version and the oldest MSBuild whose SDKs we support. It includes `QuietTasks`, the list of tasks that do not count as work. A new task of the .NET SDK that runs in a build with nothing to do has to be added there, or every project counts as built.
-- `Rustide.Host.Tests/` holds the xUnit tests: the exact wire format, hostile input, end-to-end evaluation of projects written into a temporary folder, builds of such projects with the real program, finding and running the tests of a built sample solution with it, and listing kinds of projects and creating projects with it.
+- `Rustide.Host.Tests/` holds the xUnit tests: the exact wire format, hostile input, end-to-end evaluation of projects written into a temporary folder, builds of such projects with the real program, finding and running the tests of a built sample solution with it, listing kinds of projects and creating projects with it, and asking a small package source of its own on this computer.
 
 ## Building and testing
 

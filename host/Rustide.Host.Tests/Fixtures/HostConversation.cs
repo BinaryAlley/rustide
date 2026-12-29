@@ -66,8 +66,9 @@ internal sealed class HostConversation : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _toHost.DisposeAsync().ConfigureAwait(false);
-        await _session.ConfigureAwait(false);
+        // A test that gave up may have left a long answer half read, and the host waits until it is taken.
         _fromHost.Dispose();
+        await _session.ConfigureAwait(false);
     }
 
     /// <summary>Waits for the next message, whatever its type is. Waiting for one that never comes ends as a failure. No test asserts how long anything takes.</summary>

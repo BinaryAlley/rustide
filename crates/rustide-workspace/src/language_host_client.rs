@@ -169,6 +169,13 @@ impl LanguageHostClient {
         self.events.clone()
     }
 
+    /// Ends the running host at once, by force, because of `reason`: somebody has found that it hangs, or nobody needs it any more. Every pending request fails
+    /// with it, and the next message starts a new host, as after a stop of its own. Without a running host it does nothing.
+    pub fn stop_host(&self, reason: &str) {
+        let connection = self.state.lock().connection;
+        stopped(&self.state, connection, reason);
+    }
+
     /// Returns how many hosts were started until now, so the number differs each time a new one runs.
     pub fn start_count(&self) -> u64 {
         self.state.lock().connection
@@ -567,6 +574,15 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         MessageFromHost::RunTestsResponse(response) => Some(response.request_id),
         MessageFromHost::ListProjectKindsResponse(response) => Some(response.request_id),
         MessageFromHost::CreateProjectResponse(response) => Some(response.request_id),
+        MessageFromHost::ListPackageSourcesResponse(response) => Some(response.request_id),
+        MessageFromHost::SearchPackagesResponse(response) => Some(response.request_id),
+        MessageFromHost::ListInstalledPackagesResponse(response) => Some(response.request_id),
+        MessageFromHost::CheckPackagesResponse(response) => Some(response.request_id),
+        MessageFromHost::ListPackageVersionsResponse(response) => Some(response.request_id),
+        MessageFromHost::DescribePackageResponse(response) => Some(response.request_id),
+        MessageFromHost::ReadPackageTextResponse(response) => Some(response.request_id),
+        MessageFromHost::ReadPackageIconResponse(response) => Some(response.request_id),
+        MessageFromHost::PreparePackageChangeResponse(response) => Some(response.request_id),
         MessageFromHost::ProjectEvaluatedNotification(notification) => Some(notification.request_id),
         MessageFromHost::LanguageKnowledgeChangedNotification(_)
         | MessageFromHost::HostReadyNotification(_)
@@ -661,6 +677,15 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
         | MessageToHost::FormatRequest(_)
         | MessageToHost::ListProjectKindsRequest(_)
         | MessageToHost::CreateProjectRequest(_)
+        | MessageToHost::ListPackageSourcesRequest(_)
+        | MessageToHost::SearchPackagesRequest(_)
+        | MessageToHost::ListInstalledPackagesRequest(_)
+        | MessageToHost::CheckPackagesRequest(_)
+        | MessageToHost::ListPackageVersionsRequest(_)
+        | MessageToHost::DescribePackageRequest(_)
+        | MessageToHost::ReadPackageTextRequest(_)
+        | MessageToHost::ReadPackageIconRequest(_)
+        | MessageToHost::PreparePackageChangeRequest(_)
         | MessageToHost::CancelRequestNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)
         | MessageToHost::DocumentChangedNotification(_)
@@ -703,6 +728,15 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::RunTestsRequest(request) => request.request_id,
         MessageToHost::ListProjectKindsRequest(request) => request.request_id,
         MessageToHost::CreateProjectRequest(request) => request.request_id,
+        MessageToHost::ListPackageSourcesRequest(request) => request.request_id,
+        MessageToHost::SearchPackagesRequest(request) => request.request_id,
+        MessageToHost::ListInstalledPackagesRequest(request) => request.request_id,
+        MessageToHost::CheckPackagesRequest(request) => request.request_id,
+        MessageToHost::ListPackageVersionsRequest(request) => request.request_id,
+        MessageToHost::DescribePackageRequest(request) => request.request_id,
+        MessageToHost::ReadPackageTextRequest(request) => request.request_id,
+        MessageToHost::ReadPackageIconRequest(request) => request.request_id,
+        MessageToHost::PreparePackageChangeRequest(request) => request.request_id,
         MessageToHost::CancelRequestNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)
         | MessageToHost::DocumentChangedNotification(_)

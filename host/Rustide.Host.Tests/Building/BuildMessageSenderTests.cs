@@ -122,6 +122,47 @@ public sealed class BuildMessageSenderTests
         Assert.Empty(output.Lines);
     }
 
+    /// <summary>Covers NUGET-063: whoever cancels a change does not wait for a frontend that takes nothing, and nothing follows the answer.</summary>
+    [Fact]
+    public void CutShort_WhenOutputWaits_ShouldSendTheLastMessageInItsPlace()
+    {
+        // Arrange
+        HostOutput output = new();
+        BuildMessageSender sender = new(output.Writer, RequestId, 1);
+        for (int line = 0; line < 3 * BuildMessageSender.MaximumBatchOutputCount; line++)
+        {
+            sender.Send(Line("line"));
+        }
+
+        // Act
+        bool isSent = sender.CutShort(new ProjectBuildStartedNotification(RequestId, Project));
+        sender.Send(Line("late"));
+        sender.Complete();
+
+        // Assert
+        Assert.True(isSent);
+        Assert.InRange(BatchesOf(output).Count, 0, 1);
+        Assert.Equal("projectBuildStartedNotification", HostOutput.ParseEnvelope(output.Lines[^1]).Type);
+        Assert.DoesNotContain(OutputsOf(output), each => each.Text == "late");
+    }
+
+    /// <summary>Covers NUGET-063: then the answer is on its way already.</summary>
+    [Fact]
+    public void CutShort_WhenEverythingWasSent_ShouldSendNothing()
+    {
+        // Arrange
+        HostOutput output = new();
+        BuildMessageSender sender = new(output.Writer, RequestId, 1);
+        sender.Complete();
+
+        // Act
+        bool isSent = sender.CutShort(new ProjectBuildStartedNotification(RequestId, Project));
+
+        // Assert
+        Assert.False(isSent);
+        Assert.Empty(output.Lines);
+    }
+
     private static BuildOutput Line(string text) => new(1, text, null);
 
     // Takes batches as fast as they come, until everything was sent.

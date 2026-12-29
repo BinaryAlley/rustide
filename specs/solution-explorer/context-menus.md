@@ -353,8 +353,9 @@ them. From the menus above, those are:
   Clean, Pack, Build Dependencies ▸, Project Dependencies..., Project Build Order..., Build Docker Image.
 - Code analysis and language services: Analyze and Code Cleanup ▸, Code Cleanup ▸, Sync Namespaces, Remove Unused
   References....
-- Package management: Manage NuGet Packages for Solution..., Manage NuGet Packages..., Update..., Manage Client-Side
-  Libraries.... Restore NuGet Packages works (`specs/packages/restore-on-open.md`, RESTORE-022).
+- Package management: Manage NuGet Packages for Solution..., Update..., Manage Client-Side Libraries.... Restore NuGet
+  Packages works (`specs/packages/restore-on-open.md`, RESTORE-022), and so does Manage NuGet Packages... of a project
+  (`specs/packages/nuget-window.md`, NUGET-001), which is disabled while no feature is installed that has the window.
 - Testing: Run Tests, Debug Tests, Show in Test Explorer.
 - Debugging: Debug ▸. Set as Startup Project works: it chooses the startup item
   (`specs/build/start-toolbar.md`, STARTBAR-013), and is disabled while no feature is installed that keeps one.

@@ -82,6 +82,12 @@ pub trait DocumentView: Render + Focusable {
         true
     }
 
+    /// Returns the file of the project that this document is about, if it shows no file but one project, as a NuGet window does. While the tabs are colored by
+    /// project, its tab has the color of that project (DOCWELL-040). It is asked once, when the document opens.
+    fn colored_project(&self) -> Option<&Path> {
+        None
+    }
+
     /// Returns the name of the icon that stands at the document in the list of open documents (DOCWELL-030). By default it is that of its kind of file.
     fn icon_name(&self) -> &'static str {
         file_icon(FileKind::of_path(self.path()))

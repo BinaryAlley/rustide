@@ -299,6 +299,15 @@ impl FakeHostProcess {
                 | MessageToHost::DiscoverTestsRequest(_)
                 | MessageToHost::RunTestsRequest(_)
                 | MessageToHost::ListProjectKindsRequest(_)
+                | MessageToHost::ListPackageSourcesRequest(_)
+                | MessageToHost::SearchPackagesRequest(_)
+                | MessageToHost::ListInstalledPackagesRequest(_)
+                | MessageToHost::CheckPackagesRequest(_)
+                | MessageToHost::ListPackageVersionsRequest(_)
+                | MessageToHost::DescribePackageRequest(_)
+                | MessageToHost::ReadPackageTextRequest(_)
+                | MessageToHost::ReadPackageIconRequest(_)
+                | MessageToHost::PreparePackageChangeRequest(_)
                 | MessageToHost::CreateProjectRequest(_) => {}
             }
         }

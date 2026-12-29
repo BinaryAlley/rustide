@@ -20,29 +20,15 @@ internal sealed class BuildSession(TextReader input, MessageWriter output, TextW
     /// <returns>A task that ends with the session.</returns>
     public async Task RunAsync()
     {
-        output.Write(new HostReadyNotification(ProtocolVersion.Current));
-        while (await input.ReadLineAsync().ConfigureAwait(false) is { } line)
-        {
-            HandleLine(line);
-        }
+        await MessageLoop.RunAsync(input, output, diagnostics, Handle).ConfigureAwait(false);
         // Nobody reads the output any more, so nothing may wait for it to be taken.
         _sender?.Abandon();
         await _cancellation.CancelAsync().ConfigureAwait(false);
         await _build.ConfigureAwait(false);
     }
 
-    private void HandleLine(string line)
+    private void Handle(IMessageToHost message)
     {
-        IMessageToHost message;
-        try
-        {
-            message = MessageCodec.DecodeMessageToHost(line);
-        }
-        catch (InvalidMessageException exception)
-        {
-            diagnostics.WriteLine($"Ignored a line from the frontend: {exception.Message}");
-            return;
-        }
         switch (message)
         {
             case BuildSolutionRequest request when _sender is null:

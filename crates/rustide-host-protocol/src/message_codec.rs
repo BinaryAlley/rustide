@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-use crate::{MessageFromHost, ProtocolError, project_message_check::check_project_message};
+use crate::{MessageFromHost, ProtocolError, package_message_check::check_package_message, project_message_check::check_project_message};
 
 /// The most lists and objects that lie inside each other in a line that is read: three for each step of the deepest plan of an expression, and some for the
 /// message around it (EXPREAD-013).
@@ -24,7 +24,8 @@ pub fn encode_message_line<Message: serde::Serialize>(message: &Message) -> Resu
 /// # Errors
 ///
 /// Returns [`ProtocolError::InvalidMessage`] when the line is not a valid [`MessageFromHost`], or has more than 320 lists and objects inside each other, or
-/// is one about creating projects that is past a limit of [`crate::ProjectMessageLimits`].
+/// is one about creating projects that is past a limit of [`crate::ProjectMessageLimits`], or one about packages that is past a limit of
+/// [`crate::PackageMessageLimits`] or has an address with an account in it.
 pub fn decode_message_from_host(line: &str) -> Result<MessageFromHost, ProtocolError> {
     if is_nested_too_deeply(line) {
         return Err(ProtocolError::InvalidMessage { reason: format!("more than {MAXIMUM_NESTING} lists and objects inside each other") });
@@ -34,6 +35,7 @@ pub fn decode_message_from_host(line: &str) -> Result<MessageFromHost, ProtocolE
     parser.disable_recursion_limit();
     let message = MessageFromHost::deserialize(&mut parser).and_then(|message| parser.end().map(|()| message)).map_err(|error| invalid_message(&error))?;
     check_project_message(&message)?;
+    check_package_message(&message)?;
     Ok(message)
 }
 

@@ -21,28 +21,14 @@ internal sealed class ProjectSession(TextReader input, MessageWriter output, Tex
     /// <returns>A task that ends with the session.</returns>
     public async Task RunAsync()
     {
-        output.Write(new HostReadyNotification(ProtocolVersion.Current));
-        while (await input.ReadLineAsync().ConfigureAwait(false) is { } line)
-        {
-            HandleLine(line);
-        }
+        await MessageLoop.RunAsync(input, output, diagnostics, Handle).ConfigureAwait(false);
         _isAbandoned = true;
         await _cancellation.CancelAsync().ConfigureAwait(false);
         await _work.ConfigureAwait(false);
     }
 
-    private void HandleLine(string line)
+    private void Handle(IMessageToHost message)
     {
-        IMessageToHost message;
-        try
-        {
-            message = MessageCodec.DecodeMessageToHost(line);
-        }
-        catch (InvalidMessageException exception)
-        {
-            diagnostics.WriteLine($"Ignored a line from the frontend: {exception.Message}");
-            return;
-        }
         switch (message)
         {
             case ListProjectKindsRequest request when _requestId is null:

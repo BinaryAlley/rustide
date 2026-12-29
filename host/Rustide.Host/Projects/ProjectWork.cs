@@ -1,6 +1,4 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
-using Rustide.Host.Building;
 using Rustide.Host.Evaluation;
 using Rustide.Host.Protocol;
 
@@ -22,17 +20,17 @@ internal sealed class ProjectWork(MessageWriter output, TextWriter diagnostics)
     {
         try
         {
-            SpeakEnglish();
-            CheckAbsolute(request.Folder);
-            CheckAbsolute(request.CacheFolder);
-            CheckAbsolute(request.UserSettingsFolder);
-            if (FindFileInTheWay(request.Folder) is { } naming)
+            FolderSdk.SpeakEnglish();
+            FolderSdk.CheckAbsolute(request.Folder);
+            FolderSdk.CheckAbsolute(request.CacheFolder);
+            FolderSdk.CheckAbsolute(request.UserSettingsFolder);
+            if (FolderSdk.FindFileInTheWay(request.Folder) is { } naming)
             {
                 return new ListProjectKindsOutcome.SdkBroughtAlong(naming);
             }
-            if (await FindSdkAsync(request.Folder, cancellationToken).ConfigureAwait(false) is not { } sdkFolder)
+            if (await FolderSdk.FindAsync(request.Folder, diagnostics, cancellationToken).ConfigureAwait(false) is not { } sdkFolder)
             {
-                (string? globalJson, string? version) = RequestOf(request.Folder);
+                (string? globalJson, string? version) = FolderSdk.RequestOf(request.Folder);
                 return new ListProjectKindsOutcome.NoSdk(version, globalJson);
             }
             cancellationToken.ThrowIfCancellationRequested();
@@ -56,19 +54,19 @@ internal sealed class ProjectWork(MessageWriter output, TextWriter diagnostics)
     {
         try
         {
-            SpeakEnglish();
+            FolderSdk.SpeakEnglish();
             if (ProjectPlaceRule.Refuse(request) is { } refusal)
             {
                 return new CreateProjectOutcome.Refused(refusal);
             }
-            CheckAbsolute(request.CacheFolder);
-            CheckAbsolute(request.UserSettingsFolder);
-            if (FindFileInTheWay(request.ProjectFolder) is { } naming)
+            FolderSdk.CheckAbsolute(request.CacheFolder);
+            FolderSdk.CheckAbsolute(request.UserSettingsFolder);
+            if (FolderSdk.FindFileInTheWay(request.ProjectFolder) is { } naming)
             {
                 return new CreateProjectOutcome.Refused(new CreationRefusal.SdkBroughtAlong(naming));
             }
-            (string? globalJson, string? version) = RequestOf(request.ProjectFolder);
-            if (await FindSdkAsync(request.ProjectFolder, cancellationToken).ConfigureAwait(false) is not { } sdkFolder)
+            (string? globalJson, string? version) = FolderSdk.RequestOf(request.ProjectFolder);
+            if (await FolderSdk.FindAsync(request.ProjectFolder, diagnostics, cancellationToken).ConfigureAwait(false) is not { } sdkFolder)
             {
                 return new CreateProjectOutcome.Refused(new CreationRefusal.NoSdk(version, globalJson));
             }
@@ -89,38 +87,12 @@ internal sealed class ProjectWork(MessageWriter output, TextWriter diagnostics)
     public static string Describe(string? message) =>
         string.IsNullOrWhiteSpace(message) ? "The .NET SDK gave no reason." : ProjectText.Cut(message, ProjectMessageLimits.TextLength);
 
-    // The engine gives names in the language of the program, and reads numbers as its culture writes them. This holds for this request only.
-    private static void SpeakEnglish()
-    {
-        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en");
-        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-    }
-
-    private static void CheckAbsolute(string? folder)
-    {
-        if (folder is not null && !Path.IsPathFullyQualified(folder))
-        {
-            throw new ArgumentException($"The folder is not an absolute path: {folder}");
-        }
-    }
-
-    // Returns the `global.json` because of which no SDK may be looked for: one that counts for the folder, or one that counts for the host itself.
-    private static string? FindFileInTheWay(string folder) =>
-        RequestedSdk.FindFileThatNamesPlaces(folder) ?? RequestedSdk.FindFileAboveTheHost(AppContext.BaseDirectory);
-
-    // Returns the `global.json` that asks for an SDK and the version it asks for: both or none.
-    private static (string? GlobalJson, string? Version) RequestOf(string folder) =>
-        RequestedSdk.Find(folder) is (string file, string version) && ProjectText.Length(version) <= ProjectMessageLimits.NameLength ? (file, version) : (null, null);
-
     // The type of the exception matters only to people who look for a mistake of ours, so it goes to them.
     private string Describe(Exception exception)
     {
         diagnostics.WriteLine(exception);
         return Describe(exception.Message);
     }
-
-    private async Task<string?> FindSdkAsync(string folder, CancellationToken cancellationToken) =>
-        await MSBuildRegistration.TryRegisterAsync(folder, diagnostics, cancellationToken).ConfigureAwait(false) ? MSBuildRegistration.SdkFolder : null;
 
     // Reaches the types of the engine, so it must not be compiled before the SDK is registered.
     [MethodImpl(MethodImplOptions.NoInlining)]

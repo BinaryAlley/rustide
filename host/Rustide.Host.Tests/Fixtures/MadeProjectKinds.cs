@@ -90,7 +90,8 @@ public sealed class MadeProjectKinds : IAsyncLifetime
     internal CreateProjectRequest CreateRequest(string kind, string folder, params ChosenProjectOption[] options) => new(
         HostProgram.RequestId, CacheFolder, UserSettingsFolder, $"River.{kind}", "C#", Framework: null, "Gate", Path.Combine(folder, "Gate"), options, Solution: null);
 
-    private static Dictionary<string, string> UserVariables(string folder) => new()
+    /// <summary>Returns the environment variables that make <paramref name="folder"/> the user's folder for a program.</summary>
+    internal static Dictionary<string, string> UserVariables(string folder) => new()
     {
         ["DOTNET_CLI_HOME"] = folder,
         ["HOME"] = folder,

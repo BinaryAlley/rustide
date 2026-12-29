@@ -16,6 +16,8 @@ pub(crate) struct FakeDocumentView {
     pub(crate) path: PathBuf,
     /// Whether the document shows a file (DOCWELL-040).
     pub(crate) is_file: bool,
+    /// The file of the project that it is about, when it shows no file.
+    pub(crate) colored_project: Option<PathBuf>,
     /// The icon of its own that it names; without it, the icon is that of its kind of file.
     pub(crate) own_icon: Option<&'static str>,
     /// Whether it has unsaved changes.
@@ -50,6 +52,7 @@ impl FakeDocumentView {
         Self {
             path: path.to_path_buf(),
             is_file: true,
+            colored_project: None,
             own_icon: None,
             is_dirty: false,
             has_preview: false,
@@ -94,6 +97,10 @@ impl DocumentView for FakeDocumentView {
 
     fn is_file_document(&self) -> bool {
         self.is_file
+    }
+
+    fn colored_project(&self) -> Option<&Path> {
+        self.colored_project.as_deref()
     }
 
     fn icon_name(&self) -> &'static str {

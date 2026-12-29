@@ -560,7 +560,7 @@ pub use list_cell::ListCell;
 pub use list_column::{ColumnWidth, ListColumn};
 pub use list_rows::ListRows;
 pub use list_scope::{ListScope, ScopeDocument, ScopeFiles};
-pub use list_scroll_bar::ListScrollBar;
+pub use list_scroll_bar::{ListScrollBar, Scrolled};
 pub use list_selection::{ListSelection, SelectionChange};
 pub use list_used_last::ListUsedLast;
 pub use listed_breakpoint::ListedBreakpoint;
@@ -602,7 +602,7 @@ pub use options_entry::OptionsEntry;
 pub use options_item::{OptionsHeading, OptionsItem, OptionsItemSource};
 pub use options_page::OptionsPage;
 pub use options_page_view::scroll_into_view;
-pub use options_registry::{register_options_entry, register_options_page};
+pub use options_registry::{is_options_page_implemented, register_options_entry, register_options_page};
 pub use options_setting::OptionsSetting;
 pub use options_text::OptionsText;
 pub use output_commands::{COPY_OUTPUT, GO_TO_MESSAGE, OUTPUT_KEY_CONTEXT, SELECT_ALL_OUTPUT, SELECT_OUTPUT};
@@ -611,7 +611,9 @@ pub use output_reading::OutputReading;
 pub use output_scroll::OutputScroll;
 pub use output_service::OutputService;
 pub use output_viewport::OutputViewport;
-pub use package_restore::{RESTORE_PACKAGES, RestoreReminder, restore_packages, restore_packages_after_change, set_restore_reminder, with_restore_refusal};
+pub use package_restore::{
+    MANAGE_PACKAGES, RESTORE_PACKAGES, RestoreReminder, restore_packages, restore_packages_after_change, set_restore_reminder, with_restore_refusal,
+};
 pub use path_dialog::PathDialog;
 #[cfg(any(test, feature = "fixtures"))]
 pub use path_dialog::fail_path_dialogs;

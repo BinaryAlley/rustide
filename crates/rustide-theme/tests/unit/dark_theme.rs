@@ -1473,6 +1473,26 @@ fn dark_theme_when_called_should_keep_plain_text_readable_on_each_fill_of_a_comp
     }
 }
 
+/// Covers NUGET-006, NUGET-010, NUGET-012 and THEMEDARK-800 to THEMEDARK-802: the parts of a row stand beside each other, both versions fit into it, and what
+/// has to stand out does.
+#[test]
+fn dark_theme_when_called_should_give_the_packages_window_room_and_contrast() {
+    // Act
+    let theme = dark_theme();
+    let (metrics, colors) = (theme.metrics, theme.colors);
+
+    // Assert
+    assert!(metrics.packages_icon_left.get() + metrics.packages_icon_size.get() < metrics.packages_text_left.get());
+    assert!(metrics.packages_check_box_left.get() + metrics.check_box_width.get() < metrics.packages_icon_left.get());
+    assert!(metrics.packages_version_height.get() * 2.0 + metrics.packages_control_gap.get() < metrics.packages_row_height.get());
+    assert!(metrics.packages_list_fraction > 0.5 && metrics.packages_list_fraction < 1.0, "the list is wider than the details");
+    assert!(metrics.packages_large_text_heading > metrics.packages_middle_text_heading);
+    assert!(metrics.packages_middle_text_heading > metrics.packages_small_text_heading);
+    assert!(colors.packages_row_fill.brightness() > colors.tool_window_background.brightness());
+    assert!(colors.packages_code_fill.brightness() > colors.tool_window_background.brightness());
+    assert!(contrast(colors.packages_badge_text, colors.packages_badge_fill) >= 4.0);
+}
+
 /// Covers QUICKACT-002 and QUICKACT-004.
 #[test]
 fn dark_theme_when_called_should_give_the_quick_actions_their_glyph_beside_the_outlining() {

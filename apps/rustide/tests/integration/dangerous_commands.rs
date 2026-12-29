@@ -14,6 +14,7 @@ use rustide_commands::{
 };
 use rustide_containers_window::{READ_CONTAINER_CONTENTS, REMOVE_CONTAINERS_AND_IMAGES, RUN_CONTAINERS};
 use rustide_git::COMMIT;
+use rustide_packages_window::ASK_PACKAGE_SOURCES;
 use rustide_user_interface::{
     CHANGE_CLOSED_FILES, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService,
     READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RENAME_AND_MOVE_FILES, RUN_PROGRAMS,
@@ -656,6 +657,12 @@ const HARMLESS: &[&str] = &[
     "output.select-source",
     "output.toggle-word-wrap",
     "packages.cancel-restore",
+    "packages.manage",
+    "packages.show-details",
+    "packages.show-rows",
+    "packages.toggle-group",
+    "packages.toggle-options",
+    "packages.toggle-preview",
     "parameter-info.close",
     "parameter-info.next-overload",
     "parameter-info.previous-overload",
@@ -1073,7 +1080,20 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("memory-profiler.sort", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
     ("memory-profiler.take-snapshot", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("output.clear", &[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]),
+    ("packages.check-all-updates", &[PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
+    ("packages.check-update", &[PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
+    ("packages.choose-source", &[PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
+    ("packages.choose-version", &[PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
+    ("packages.include-prerelease", &[PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
+    ("packages.install", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
+    ("packages.load-more", &[PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
+    ("packages.refresh", &[PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
     ("packages.restore", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("packages.search", &[PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
+    ("packages.show-page", &[PermissionNeed::ForArgument { permission: &ASK_PACKAGE_SOURCES, parameter: "page", values: &["browse"] }]),
+    ("packages.uninstall", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
+    ("packages.update", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
+    ("packages.update-checked", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&ASK_PACKAGE_SOURCES)]),
     ("project-properties.show-documentation", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("quick-watch.add-watch", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("quick-watch.close", &[PermissionNeed::Always(&READ_PROGRAM_OUTPUT)]),
@@ -1186,6 +1206,8 @@ const DEPENDS_ON_STATE: &[&str] = &[
     "git.keep-current",
     "git.new-branch",
     "git.take-incoming",
+    // Only on the page Installed the package is known on this computer (NUGET-071).
+    "packages.select-package",
     // Adding evaluates the project, whose files an agent may have written (MCPOPTIONS-061).
     "solution-explorer.add-new-folder",
     "solution-explorer.add-new-item",
@@ -1662,7 +1684,8 @@ fn create_when_called_should_list_every_permission_a_command_names() {
 fn create_when_called_should_list_the_permissions_in_the_order_of_the_page() {
     // Arrange
     let shared = [DISCARD_UNSAVED_WORK, DELETE_FILES, PUSH, OPEN_SOLUTIONS, RUN_PROGRAMS, READ_PROGRAM_OUTPUT, EXIT_RUSTIDE, READ_THE_CLIPBOARD, COMMIT];
-    let of_the_containers_window = [RUN_CONTAINERS, REMOVE_CONTAINERS_AND_IMAGES, READ_CONTAINER_CONTENTS];
+    // The NuGet windows add theirs after it (NUGET-043).
+    let of_the_windows = [RUN_CONTAINERS, REMOVE_CONTAINERS_AND_IMAGES, READ_CONTAINER_CONTENTS, ASK_PACKAGE_SOURCES];
     let not_needed_yet = ["Rename and Move Files", "Change Closed Files"];
 
     // Act
@@ -1671,9 +1694,9 @@ fn create_when_called_should_list_the_permissions_in_the_order_of_the_page() {
     // Assert
     let (early, needed): (Vec<AgentPermission>, Vec<AgentPermission>) =
         permissions.iter().copied().partition(|permission| not_needed_yet.contains(&permission.name));
-    let (own, others): (Vec<AgentPermission>, Vec<AgentPermission>) = needed.into_iter().partition(|permission| of_the_containers_window.contains(permission));
+    let (own, others): (Vec<AgentPermission>, Vec<AgentPermission>) = needed.into_iter().partition(|permission| of_the_windows.contains(permission));
     assert_eq!(others, shared);
-    assert_eq!(own, of_the_containers_window);
+    assert_eq!(own, of_the_windows);
     let place = |name: &str| permissions.iter().position(|permission| permission.name == name);
     assert!(place(READ_THE_CLIPBOARD.name) < place(RUN_CONTAINERS.name), "the window's own come after the shared ones: {permissions:?}");
     for permission in early {

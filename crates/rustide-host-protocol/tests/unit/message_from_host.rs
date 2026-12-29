@@ -1,13 +1,17 @@
 //! Unit tests for [`MessageFromHost`].
 
 use crate::{
-    BuildOutcome, BuildOutputNotification, BuildProject, BuildSolutionResponse, BuildStartedNotification, ClassifiedRange, ClassifyOutcome, ClassifyResponse,
-    CompletionCommitOutcome, CompletionCommitResponse, CompletionDescriptionOutcome, CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind,
-    CompletionOutcome, CompletionResponse, CountReferencesOutcome, CountReferencesResponse, CreateProjectOutcome, CreateProjectResponse, DescribeSymbolOutcome,
+    BuildOutcome, BuildOutputNotification, BuildProject, BuildSolutionResponse, BuildStartedNotification, CheckPackagesOutcome, CheckPackagesResponse,
+    ClassifiedRange, ClassifyOutcome, ClassifyResponse, CompletionCommitOutcome, CompletionCommitResponse, CompletionDescriptionOutcome,
+    CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionResponse, CountReferencesOutcome,
+    CountReferencesResponse, CreateProjectOutcome, CreateProjectResponse, DescribePackageOutcome, DescribePackageResponse, DescribeSymbolOutcome,
     DescribeSymbolResponse, DescriptionPart, DocumentChange, EntryAccessibility, EvaluateProjectsResponse, EvaluationCompletion, HighlightKind,
-    HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, HostReadyNotification, LanguageKnowledgeChangedNotification, ListProjectKindsOutcome,
-    ListProjectKindsResponse, MessageFromHost, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildOutcome, ProjectBuildStartedNotification,
-    ProjectCreationPlannedNotification, ProjectNumber, RequestId, SymbolLocation, SymbolLocationOutcome, SymbolLocationResponse, Utf16Offset,
+    HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, HostReadyNotification, LanguageKnowledgeChangedNotification,
+    ListInstalledPackagesOutcome, ListInstalledPackagesResponse, ListPackageSourcesOutcome, ListPackageSourcesResponse, ListPackageVersionsOutcome,
+    ListPackageVersionsResponse, ListProjectKindsOutcome, ListProjectKindsResponse, MessageFromHost, OpenWorkspaceResponse, PreparePackageChangeOutcome,
+    PreparePackageChangeResponse, ProjectBuildFinishedNotification, ProjectBuildOutcome, ProjectBuildStartedNotification, ProjectCreationPlannedNotification,
+    ProjectNumber, ReadPackageIconOutcome, ReadPackageIconResponse, ReadPackageTextOutcome, ReadPackageTextResponse, RequestId, SearchPackagesOutcome,
+    SearchPackagesResponse, SymbolLocation, SymbolLocationOutcome, SymbolLocationResponse, Utf16Offset,
 };
 
 #[test]
@@ -506,5 +510,76 @@ fn deserialize_when_a_request_about_projects_comes_from_the_host_should_fail() {
         // Assert
         let error = result.expect_err("a request to the host must be rejected as a message from the host");
         assert!(error.to_string().contains(message_type), "unexpected error: {error}");
+    }
+}
+
+/// Covers NUGET-063: how the wire names the answers of a host for packages, each of which can end as cancelled.
+#[test]
+fn serialize_when_message_is_about_packages_should_name_its_type_and_carry_its_body() {
+    // Arrange
+    let request_id = RequestId::new(3);
+    let cases = [
+        (
+            MessageFromHost::ListPackageSourcesResponse(ListPackageSourcesResponse { request_id, outcome: ListPackageSourcesOutcome::Cancelled }),
+            "listPackageSourcesResponse",
+        ),
+        (MessageFromHost::SearchPackagesResponse(SearchPackagesResponse { request_id, outcome: SearchPackagesOutcome::Cancelled }), "searchPackagesResponse"),
+        (
+            MessageFromHost::ListInstalledPackagesResponse(ListInstalledPackagesResponse { request_id, outcome: ListInstalledPackagesOutcome::Cancelled }),
+            "listInstalledPackagesResponse",
+        ),
+        (MessageFromHost::CheckPackagesResponse(CheckPackagesResponse { request_id, outcome: CheckPackagesOutcome::Cancelled }), "checkPackagesResponse"),
+        (
+            MessageFromHost::ListPackageVersionsResponse(ListPackageVersionsResponse { request_id, outcome: ListPackageVersionsOutcome::Cancelled }),
+            "listPackageVersionsResponse",
+        ),
+        (
+            MessageFromHost::DescribePackageResponse(DescribePackageResponse { request_id, outcome: DescribePackageOutcome::Cancelled }),
+            "describePackageResponse",
+        ),
+        (
+            MessageFromHost::ReadPackageTextResponse(ReadPackageTextResponse { request_id, outcome: ReadPackageTextOutcome::Cancelled }),
+            "readPackageTextResponse",
+        ),
+        (
+            MessageFromHost::ReadPackageIconResponse(ReadPackageIconResponse { request_id, outcome: ReadPackageIconOutcome::Cancelled }),
+            "readPackageIconResponse",
+        ),
+        (
+            MessageFromHost::PreparePackageChangeResponse(PreparePackageChangeResponse { request_id, outcome: PreparePackageChangeOutcome::Cancelled }),
+            "preparePackageChangeResponse",
+        ),
+    ];
+
+    for (message, message_type) in cases {
+        // Act
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Assert
+        assert_eq!(json, format!(r#"{{"type":"{message_type}","body":{{"requestId":3,"outcome":{{"kind":"cancelled"}}}}}}"#));
+        assert_eq!(serde_json::from_str::<MessageFromHost>(&json).expect("serialized output always deserializes"), message);
+    }
+}
+
+/// Covers NUGET-046: several requests are answered at the same time, so each message says which one it is about.
+#[test]
+fn request_id_when_a_message_is_about_a_request_should_return_it() {
+    // Arrange
+    let request_id = RequestId::new(3);
+    let cases = [
+        (MessageFromHost::HostReadyNotification(HostReadyNotification { protocol_version: 1 }), None),
+        (MessageFromHost::SearchPackagesResponse(SearchPackagesResponse { request_id, outcome: SearchPackagesOutcome::Cancelled }), Some(request_id)),
+        (
+            MessageFromHost::ProjectCreationPlannedNotification(ProjectCreationPlannedNotification { request_id, files: Vec::new(), folders: Vec::new() }),
+            Some(request_id),
+        ),
+    ];
+
+    for (message, expected) in cases {
+        // Act
+        let returned = message.request_id();
+
+        // Assert
+        assert_eq!(returned, expected, "message: {message:?}");
     }
 }

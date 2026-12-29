@@ -29,6 +29,7 @@ members = [
     "crates/rustide-memory-profiler-window",
     "crates/rustide-new-project",
     "crates/rustide-output-window",
+    "crates/rustide-packages-window",
     "crates/rustide-platform",
     "crates/rustide-process-diagnostics",
     "crates/rustide-project-properties",
@@ -116,6 +117,7 @@ rustide-immediate-window = { path = "crates/rustide-immediate-window" }
 rustide-memory-profiler-window = { path = "crates/rustide-memory-profiler-window" }
 rustide-new-project = { path = "crates/rustide-new-project" }
 rustide-output-window = { path = "crates/rustide-output-window" }
+rustide-packages-window = { path = "crates/rustide-packages-window" }
 rustide-platform = { path = "crates/rustide-platform" }
 rustide-process-diagnostics = { path = "crates/rustide-process-diagnostics" }
 rustide-project-properties = { path = "crates/rustide-project-properties" }

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use gpui::{App, Global};
 
-use crate::{OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, RegistrationError, SettingsRegistry};
+use crate::{CommandDispatcher, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, RegistrationError, SettingsRegistry};
 
 /// Every entry and page of the options window that is registered.
 #[derive(Debug, Default)]
@@ -59,6 +59,14 @@ impl OptionsRegistry {
         }
         settings
     }
+}
+
+/// Returns whether the page `id` of the options window has something on it that works, so that a button of a window can lead there (OPTIONS-031). A button for
+/// another page is drawn in the not-implemented red.
+pub fn is_options_page_implemented(app: &App, id: &str) -> bool {
+    OptionsRegistry::contents(app, id).is_some_and(|items| {
+        OptionsItem::are_texts(&items) || OptionsItem::contains_working(&items, &|command| CommandDispatcher::is_implemented(app, command))
+    })
 }
 
 /// Announces `entry` in the tree of the options window, with its name and place only (OPTIONS-071). It is drawn in the not-implemented red until a page that

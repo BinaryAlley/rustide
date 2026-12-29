@@ -879,4 +879,16 @@ pub struct ThemeColors {
     pub project_properties_result_bar: ThemeColor,
     /// The background of the row under the pointer, and of the one with the focus.
     pub project_properties_row_hover_fill: ThemeColor,
+    /// The lines between the parts of a NuGet window (THEMEDARK-800).
+    pub packages_line: ThemeColor,
+    /// The selected row of its list and the one under the pointer (THEMEDARK-800).
+    pub packages_row_fill: ThemeColor,
+    /// The badge with the number of updates (THEMEDARK-800).
+    pub packages_badge_fill: ThemeColor,
+    /// The number in that badge (THEMEDARK-800).
+    pub packages_badge_text: ThemeColor,
+    /// The ground of code in the README of a package (THEMEDARK-801).
+    pub packages_code_fill: ThemeColor,
+    /// What lies over a NuGet window while packages are changed (THEMEDARK-802).
+    pub packages_cover: ThemeColor,
 }

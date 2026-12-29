@@ -1755,6 +1755,68 @@ pub struct ThemeMetrics {
     pub memory_profiler_box_gap: LogicalPixels,
     /// How large the head of an arrow between them is.
     pub memory_profiler_arrow_size: LogicalPixels,
+    /// The part of the width of a NuGet window that its list has at first (NUGET-006).
+    pub packages_list_fraction: f32,
+    /// The size of the text of the page names in a NuGet window (NUGET-003).
+    pub packages_page_name_size: LogicalPixels,
+    /// The size of the text of the heading of a NuGet window, and of the name in its details (NUGET-003, NUGET-020).
+    pub packages_heading_size: LogicalPixels,
+    /// The size of the text of a package's name in the list (NUGET-010).
+    pub packages_package_name_size: LogicalPixels,
+    /// The room at the left and right of the lines at the top of a NuGet window (NUGET-005).
+    pub packages_inset: LogicalPixels,
+    /// The room between two page names (NUGET-003).
+    pub packages_page_gap: LogicalPixels,
+    /// The height of each of the two lines at the top (NUGET-003, NUGET-005).
+    pub packages_line_height: LogicalPixels,
+    /// The room between two controls that belong together.
+    pub packages_control_gap: LogicalPixels,
+    /// The width of the search box (NUGET-005).
+    pub packages_search_box_width: LogicalPixels,
+    /// The width of the box with the package source (NUGET-005).
+    pub packages_source_box_width: LogicalPixels,
+    /// The height of a row of the list (NUGET-010).
+    pub packages_row_height: LogicalPixels,
+    /// The height of the heading of a group, and the room above the first row (NUGET-012).
+    pub packages_group_height: LogicalPixels,
+    /// The size of a package's icon (NUGET-010).
+    pub packages_icon_size: LogicalPixels,
+    /// The left edge of the icon in a row (NUGET-010).
+    pub packages_icon_left: LogicalPixels,
+    /// The left edge of the text in a row (NUGET-010).
+    pub packages_text_left: LogicalPixels,
+    /// The left edge of the check box in a row of Updates (NUGET-014).
+    pub packages_check_box_left: LogicalPixels,
+    /// The height of each version in a row, with the button beside it (NUGET-012, NUGET-015).
+    pub packages_version_height: LogicalPixels,
+    /// The room at the right of the versions, for the buttons of the row (NUGET-015).
+    pub packages_version_right: LogicalPixels,
+    /// The height of the badge with the number of updates (NUGET-004).
+    pub packages_badge_height: LogicalPixels,
+    /// The width of that badge with one digit (NUGET-004).
+    pub packages_badge_width: LogicalPixels,
+    /// The height of the line above the updates (NUGET-014).
+    pub packages_strip_height: LogicalPixels,
+    /// The width of the buttons Install, Update and Uninstall (NUGET-021).
+    pub packages_button_width: LogicalPixels,
+    /// The height of those buttons (NUGET-021).
+    pub packages_button_height: LogicalPixels,
+    /// The room around the details (NUGET-020).
+    pub packages_details_inset: LogicalPixels,
+    /// The width of the labels in the details (NUGET-021, NUGET-026).
+    pub packages_label_width: LogicalPixels,
+    /// The width of the border between the list and the details (NUGET-006).
+    pub packages_splitter_width: LogicalPixels,
+    /// The room below a paragraph of a README (NUGET-026).
+    pub packages_text_gap: LogicalPixels,
+    /// How far each level of a list in a README, and of the dependencies, begins further to the right (NUGET-026).
+    pub packages_text_indent: LogicalPixels,
+    /// The size of the text of the largest heading in a README (THEMEDARK-801).
+    pub packages_large_text_heading: LogicalPixels,
+    /// The size of the text of the second largest heading (THEMEDARK-801).
+    pub packages_middle_text_heading: LogicalPixels,
+    /// The size of the text of all smaller headings (THEMEDARK-801).
+    pub packages_small_text_heading: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

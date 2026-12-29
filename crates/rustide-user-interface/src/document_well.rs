@@ -225,7 +225,7 @@ impl DocumentWell {
             }
             return;
         }
-        let color = entry.is_file_document().then(|| self.coloring.color_of(&path, context)).flatten();
+        let color = self.coloring.color_of(&entry, context);
         let is_preview = opened_as == OpenedAs::Preview && SettingsRegistry::get(context, &OPEN_NEW_FILES_AS_PREVIEW) && !entry.shows_unsaved_text(context);
         let replaced = if is_preview { self.take_preview(context) } else { None };
         let index = if is_preview { self.documents.len() } else { self.index_of_new_tab(context) };
@@ -246,7 +246,7 @@ impl DocumentWell {
         let first_index = self.index_of_new_tab(context);
         for (index, entry) in (first_index..).zip(entries) {
             let path = entry.path().to_path_buf();
-            let color = entry.is_file_document().then(|| self.coloring.color_of(&path, context)).flatten();
+            let color = self.coloring.color_of(&entry, context);
             self.documents.insert(index, OpenDocument { color, ..Self::follow(entry, context) });
             self.recent.push(path);
         }
@@ -294,7 +294,7 @@ impl DocumentWell {
             self.close(&from, context)?;
             return if is_active { self.activate(&to, context) } else { Ok(()) };
         }
-        let color = entry.is_file_document().then(|| self.coloring.color_of(&to, context)).flatten();
+        let color = self.coloring.color_of(&entry, context);
         let followed = Self::follow(entry, context);
         let Some(document) = self.documents.get_mut(index) else { return Ok(()) };
         *document = OpenDocument { is_pinned: document.is_pinned, is_preview: document.is_preview, last_use: document.last_use, color, ..followed };
@@ -505,7 +505,7 @@ impl DocumentWell {
     /// used (FILECMD-049). The caller has checked that no other document has the path.
     pub(crate) fn replace(&mut self, renewed: DocumentEntry, context: &mut Context<'_, Self>) {
         let to = renewed.path().to_path_buf();
-        let color = renewed.is_file_document().then(|| self.coloring.color_of(&to, context)).flatten();
+        let color = self.coloring.color_of(&renewed, context);
         let view = renewed.view().entity_id();
         let followed = Self::follow(renewed, context);
         let Some(document) = self.documents.iter_mut().find(|document| document.entry.view().entity_id() == view) else { return };
@@ -756,7 +756,7 @@ impl DocumentWell {
 
     /// Finds the color of every tab again, because what decides it changed.
     pub(crate) fn color_again(&mut self, context: &mut Context<'_, Self>) {
-        let paths = self.documents.iter().filter(|document| document.entry.is_file_document()).map(|document| document.entry.path().to_path_buf()).collect();
+        let paths = self.documents.iter().filter_map(|document| self.coloring.colored_path(&document.entry)).map(Path::to_path_buf).collect();
         if let Some(colors) = self.coloring.find_colors(paths, context) {
             self.set_tab_colors(&colors, context);
         }
@@ -765,10 +765,13 @@ impl DocumentWell {
     /// Gives the tabs of the documents in `colors` the colors there; the others keep theirs.
     pub(crate) fn set_tab_colors(&mut self, colors: &ColorsByPath, context: &mut Context<'_, Self>) {
         for document in &mut self.documents {
-            if !document.entry.is_file_document() {
-                document.color = None;
-            } else if let Some(color) = colors.get(document.entry.path()) {
-                document.color = *color;
+            match self.coloring.colored_path(&document.entry) {
+                None => document.color = None,
+                Some(path) => {
+                    if let Some(color) = colors.get(path) {
+                        document.color = *color;
+                    }
+                }
             }
         }
         context.notify();

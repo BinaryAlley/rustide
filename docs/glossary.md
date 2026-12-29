@@ -683,3 +683,13 @@ this list (see `docs/technical/templates/RustConventions.md`).
   the answer of the last one started is taken (`ReadState`).
 - **Engine action**: something that changes the container engine, such as starting a container or removing an image
   (`EngineAction`). The **operation log** holds the last ones with how they ended (`OperationLog`).
+
+## Packages
+
+- **Package source**: the server or folder that packages come from (`PackageSource`), named by the NuGet configuration
+  files.
+- **Top-level package**: one that the project file names. A **transitive package** comes with another package or project
+  (`InstalledPackageLevel`).
+- **Trying out** a package change: working out with NuGet what a change would bring, without writing anything into the
+  project (`PreparePackageChangeRequest`).
+- **Obstacle**: why a top-level package is no simple case, so that not everything can be done with it (`PackageObstacle`).

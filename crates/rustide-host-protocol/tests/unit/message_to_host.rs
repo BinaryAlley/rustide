@@ -5,9 +5,9 @@ use std::num::NonZeroU32;
 use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
     CompletionRequest, CompletionTrigger, CountReferencesRequest, CreateProjectRequest, DescribeSymbolRequest, DocumentChange, DocumentChangedNotification,
-    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, HighlightSymbolRequest, ListProjectKindsRequest, MessageToHost,
-    OpenWorkspaceRequest, RequestId, RestoreChoice, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, SymbolRelation,
-    Utf16Offset, WorkspaceClosedNotification,
+    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, HighlightSymbolRequest, ListProjectKindsRequest, MessageFromHost,
+    MessageToHost, OpenWorkspaceRequest, RequestId, RestoreChoice, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest,
+    SymbolRelation, Utf16Offset, WorkspaceClosedNotification,
 };
 
 #[test]
@@ -549,5 +549,52 @@ fn serialize_when_message_is_a_request_about_projects_should_name_its_type_and_c
         // Assert
         assert_eq!(json, expected);
         assert_eq!(serde_json::from_str::<MessageToHost>(&json).expect("serialized output always deserializes"), message);
+    }
+}
+
+/// Covers NUGET-063: how the wire names the requests to a host for packages, and that none of them is a message from the host.
+#[test]
+fn deserialize_when_message_is_a_request_about_packages_should_know_its_type_and_write_it_the_same_way() {
+    // Arrange
+    let cases = [
+        ("listPackageSourcesRequest", r#"{"requestId":3,"folder":"C:/Water"}"#),
+        (
+            "searchPackagesRequest",
+            r#"{"requestId":3,"folder":"C:/Water","sourceName":"Own","text":"","shouldIncludePrerelease":false,"skippedCount":0,"maximumCount":1,"maximumWaitMilliseconds":1}"#,
+        ),
+        ("listInstalledPackagesRequest", r#"{"requestId":3,"folder":"C:/Water","projectPath":"C:/a.csproj","restoreFolder":"C:/obj"}"#),
+        ("checkPackagesRequest", r#"{"requestId":3,"folder":"C:/Water","sourceName":"Own","packages":[],"maximumWaitMilliseconds":1}"#),
+        (
+            "listPackageVersionsRequest",
+            r#"{"requestId":3,"folder":"C:/Water","sourceName":"Own","packageName":"River","shouldIncludePrerelease":false,"maximumWaitMilliseconds":1}"#,
+        ),
+        (
+            "describePackageRequest",
+            r#"{"requestId":3,"folder":"C:/Water","sourceName":null,"package":{"name":"River","version":"1.2.0"},"maximumWaitMilliseconds":1}"#,
+        ),
+        (
+            "readPackageTextRequest",
+            r#"{"requestId":3,"folder":"C:/Water","sourceName":null,"package":{"name":"River","version":"1.2.0"},"text":"readme","maximumWaitMilliseconds":1}"#,
+        ),
+        (
+            "readPackageIconRequest",
+            r#"{"requestId":3,"folder":"C:/Water","sourceName":null,"package":{"name":"River","version":"1.2.0"},"maximumWaitMilliseconds":1}"#,
+        ),
+        (
+            "preparePackageChangeRequest",
+            r#"{"requestId":3,"folder":"C:/Water","projectPath":"C:/a.csproj","restoreFolder":"C:/obj","changes":[],"maximumPendingBatchCount":1}"#,
+        ),
+    ];
+
+    for (message_type, body) in cases {
+        let json = format!(r#"{{"type":"{message_type}","body":{body}}}"#);
+
+        // Act
+        let message = serde_json::from_str::<MessageToHost>(&json).expect("the request is one to the host");
+
+        // Assert
+        assert_eq!(serde_json::to_string(&message).expect("a message always serializes"), json);
+        let error = serde_json::from_str::<MessageFromHost>(&json).expect_err("a request is no message from the host");
+        assert!(error.to_string().contains(message_type), "unexpected error: {error}");
     }
 }
