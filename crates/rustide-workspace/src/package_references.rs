@@ -139,11 +139,7 @@ impl PackageReferences {
     fn check_writable(&self, package: &PackageIdentity) -> Result<(), PackageReferencesError> {
         let is_name = |character: char| character.is_alphanumeric() || matches!(character, '.' | '-' | '_');
         let is_name = !package.name.is_empty() && package.name.chars().all(is_name);
-        if is_name && is_plain_version(&package.version) {
-            Ok(())
-        } else {
-            Err(PackageReferencesError::Unwritable { path: self.path.clone() })
-        }
+        if is_name && is_plain_version(&package.version) { Ok(()) } else { Err(PackageReferencesError::Unwritable { path: self.path.clone() }) }
     }
 
     /// Returns the one reference to the package `name`, if it is a simple case.
@@ -157,7 +153,8 @@ impl PackageReferences {
         };
         let Some(group) = group_that_always_counts(elements, index) else { return Err(PackageReferencesError::Conditional { path, package }) };
         let is_alone = elements.attribute(index, "Include").is_some_and(|include| is_same_name(&include, name));
-        let is_overridden = elements.attribute_place(index, VERSION_OVERRIDE).is_some() || elements.children(index).any(|(_, child)| child.name == VERSION_OVERRIDE);
+        let is_overridden =
+            elements.attribute_place(index, VERSION_OVERRIDE).is_some() || elements.children(index).any(|(_, child)| child.name == VERSION_OVERRIDE);
         match version_place(elements, index).filter(|version| is_alone && !is_overridden && !elements.source(version.clone()).contains(['$', '@', '%'])) {
             Some(version) => Ok(SimpleReference { index, group, version }),
             None => Err(PackageReferencesError::NotSimple { path, package }),
@@ -211,9 +208,10 @@ impl PackageReferences {
 /// Returns the elements that say something about the package `name`, wherever they are.
 fn naming_elements(elements: &XmlElements<'_>, name: &str) -> Vec<usize> {
     let names = |index: usize| {
-        NAMING_ATTRIBUTES.iter().filter_map(|attribute| elements.attribute_place(index, attribute)).any(|place| {
-            list_parts(elements.source(place)).into_iter().any(|part| is_same_name(&unescape_xml(part), name))
-        })
+        NAMING_ATTRIBUTES
+            .iter()
+            .filter_map(|attribute| elements.attribute_place(index, attribute))
+            .any(|place| list_parts(elements.source(place)).into_iter().any(|part| is_same_name(&unescape_xml(part), name)))
     };
     elements.all().filter(|(index, element)| element.name.eq_ignore_ascii_case(REFERENCE) && names(*index)).map(|(index, _)| index).collect()
 }

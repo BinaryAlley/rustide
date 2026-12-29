@@ -1,8 +1,8 @@
 //! Unit tests for [`PendingAnswers`].
 
 use rustide_host_protocol::{
-    BuildOutputNotification, BuildOutputTakenNotification, CancelRequestNotification, FindReferencesOutcome, FindReferencesRequest, FindReferencesResponse, MessageFromHost, MessageToHost,
-    ReferencesFoundNotification, ReferencesTakenNotification, RequestId, Utf16Offset,
+    BuildOutputNotification, BuildOutputTakenNotification, CancelRequestNotification, FindReferencesOutcome, FindReferencesRequest, FindReferencesResponse,
+    MessageFromHost, MessageToHost, ReferencesFoundNotification, ReferencesTakenNotification, RequestId, Utf16Offset,
 };
 
 use crate::{

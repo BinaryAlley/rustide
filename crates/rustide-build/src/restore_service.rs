@@ -14,9 +14,9 @@ use parking_lot::Mutex;
 use rustide_commands::{Command, CommandError, CommandId, CommandOrigin, Guarded, ReadingNeeds};
 use rustide_host_protocol::{BuildSolutionRequest, RestoreChoice};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, ExitProgress, ExitWork, GroupPlace, OPEN_SOLUTIONS, PackageRestoreEnd, PackageTurn, RESTORE_PACKAGES, RegistrationError,
-    SettingsRegistry, SolutionEvent, SolutionService, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, drop_in_background,
-    exit_progress, register_exit_work, register_status_bar_group, set_package_turns, set_restore_reminder,
+    AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, ExitProgress, ExitWork, GroupPlace, OPEN_SOLUTIONS, PackageRestoreEnd, PackageTurn,
+    RESTORE_PACKAGES, RegistrationError, SettingsRegistry, SolutionEvent, SolutionService, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide,
+    StatusMessage, drop_in_background, exit_progress, register_exit_work, register_status_bar_group, set_package_turns, set_restore_reminder,
 };
 use rustide_workspace::{EvaluationClearance, EvaluationRefusal, EvaluationWork, OutputText, ProjectState, SolutionSession};
 use serde_json::{Value, json};

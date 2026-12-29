@@ -3,7 +3,7 @@
 use async_channel::Receiver;
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::BuildOutcome;
-use rustide_user_interface::{PackageRestoreEnd, PackageTurn, PackageTurns as _, package_turns};
+use rustide_user_interface::{PackageRestoreEnd, PackageTurn, package_turns};
 use serde_json::json;
 
 use crate::{
@@ -117,10 +117,8 @@ fn restore_packages_when_packages_are_being_changed_should_restore_afterwards() 
 /// Covers NUGET-055: whoever changes packages hears how its restore ended.
 #[test]
 fn restore_when_it_ends_should_tell_how() {
-    let ends: [(BuildOutcome, fn(&PackageRestoreEnd) -> bool); 2] = [
-        (BuildOutcome::Succeeded, |end| *end == PackageRestoreEnd::Succeeded),
-        (BuildOutcome::Failed, |end| matches!(end, PackageRestoreEnd::Failed { .. })),
-    ];
+    let ends: [(BuildOutcome, fn(&PackageRestoreEnd) -> bool); 2] =
+        [(BuildOutcome::Succeeded, |end| *end == PackageRestoreEnd::Succeeded), (BuildOutcome::Failed, |end| matches!(end, PackageRestoreEnd::Failed { .. }))];
     for (outcome, is_expected) in ends {
         // Arrange
         let restoring = open_restored().expect("the solution opens");
