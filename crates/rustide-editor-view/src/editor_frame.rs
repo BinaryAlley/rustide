@@ -47,6 +47,8 @@ pub(crate) struct FrameHint {
     pub(crate) top: f32,
     /// What it says.
     pub(crate) text: String,
+    /// Whether a press on the text opens the list of references: not while their number is not known (REFHINT-006).
+    pub(crate) is_button: bool,
 }
 
 /// One visible row.
@@ -202,6 +204,7 @@ impl EditorFrame {
             left: geometry.x_of_column(to_float(column), viewport.scroll_left),
             top: geometry.y_of_shown_row(outlining.display_map(), row, viewport.scroll_top) - geometry.hint_height,
             text: hint.text(),
+            is_button: hint.count.is_some(),
         });
     }
 

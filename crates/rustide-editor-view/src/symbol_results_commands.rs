@@ -11,6 +11,7 @@ use rustide_user_interface::{
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
+    reference_list::{close_reference_list, list_references_of},
     symbol_result_grouping::{IMPLEMENTATIONS_GROUPING, REFERENCES_GROUPING, SymbolResultGrouping},
     symbol_result_scope::SymbolResultScope,
     symbol_results::{RowDestination, SearchedRelation, SymbolResults},
@@ -55,13 +56,18 @@ pub(crate) const TOGGLE_COLUMN: CommandId = CommandId::new("symbol-results.toggl
 /// Context menu: Lock column widths (FINDREF-020).
 pub(crate) const LOCK_COLUMN_WIDTHS: CommandId = CommandId::new("symbol-results.lock-column-widths");
 
+/// Collapses every group (REFHINT-050).
+pub(crate) const COLLAPSE_ALL: CommandId = CommandId::new("symbol-results.collapse-all");
+/// Searches the uses of a listed declaration again (REFHINT-060).
+pub(crate) const REFRESH: CommandId = CommandId::new("symbol-results.refresh");
+
 /// The key context of the list of results, where the shortcuts for its rows work.
 pub(crate) const RESULTS_KEY_CONTEXT: &str = "SymbolResults";
 
 /// The input of [`OPEN_RESULT`].
 const OPEN_RESULT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "row",
-    description: "The 0-based position of a place among the locations the state symbol-results.window lists; the row that was selected last when left out.",
+    description: "The 0-based position of a place among the locations the state symbol-results.window lists, or the state reference-list while the list of a reference hint is open; the row that was selected last when left out.",
     kind: ParameterKind::Text,
     is_required: false,
 }];
@@ -69,7 +75,7 @@ const OPEN_RESULT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 /// The input of [`TOGGLE_GROUP`].
 const TOGGLE_GROUP_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "project",
-    description: "The id of a group the state symbol-results.window lists: the name of a project, or for a definition such as Orchard.App > definition 3.",
+    description: "The id of a group the state symbol-results.window lists: the name of a project, or for a definition such as Orchard.App > definition 3, or the path of a file in a list by file.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -143,6 +149,7 @@ pub(crate) fn register_symbol_results_commands(app: &mut App) -> Result<(), Comm
     register_row_commands(app)?;
     register_filter_commands(app)?;
     register_look_commands(app)?;
+    register_list_commands(app)?;
     let keep: CommandHandler = Rc::new(|_, run_app| windows(run_app)?.update(run_app, |this, context| this.toggle_kept(context)));
     CommandDispatcher::register(app, Command::new(KEEP_RESULTS, "Keep Results").with_icon("status-padlock"), Some(keep))?;
     enable_while(app, KEEP_RESULTS, SymbolResultsWindows::can_toggle_kept);
@@ -155,6 +162,26 @@ pub(crate) fn register_symbol_results_commands(app: &mut App) -> Result<(), Comm
     let stop_command = Command::new(STOP_SEARCH, "Stop Finding References").with_shortcut("Esc").with_shortcut_context(RESULTS_KEY_CONTEXT);
     CommandDispatcher::register(app, stop_command, Some(stop))?;
     enable_while(app, STOP_SEARCH, |_, results, _| results.is_searching());
+    Ok(())
+}
+
+/// Registers the commands at the lower edge of a list by file (REFHINT-050, REFHINT-052).
+fn register_list_commands(app: &mut App) -> Result<(), CommandError> {
+    let collapse = changing(|results, _, context| {
+        results.collapse_all(context);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(COLLAPSE_ALL, "Collapse All"), Some(collapse))?;
+    enable_while(app, COLLAPSE_ALL, |_, results, _| results.has_groups());
+    let refresh: CommandHandler = Rc::new(|_, run_app| {
+        let set = acted_on(run_app)?;
+        let results = set.read(run_app);
+        let listed = results.listed_now().ok_or_else(|| "Only a list of the references of a declaration can be refreshed.".to_owned())?;
+        let folded = results.collapsed_ids();
+        list_references_of(&set, listed, folded, run_app)
+    });
+    CommandDispatcher::register(app, Command::new(REFRESH, "Refresh"), Some(refresh))?;
+    enable_while(app, REFRESH, |_, results, _| results.is_by_file());
     Ok(())
 }
 
@@ -182,7 +209,7 @@ fn register_row_commands(app: &mut App) -> Result<(), CommandError> {
         ListUsedLast::share_keys(app, RESULTS_LIST, [id]);
     }
     let copy: CommandHandler = Rc::new(|_, run_app| {
-        let text = used_last(run_app)?.read(run_app).text_to_copy(&FileAccess::now(run_app))?;
+        let text = acted_on(run_app)?.read(run_app).text_to_copy(&FileAccess::now(run_app))?;
         copy_to_clipboard(ClipboardItem::new_string(text), run_app);
         Ok(())
     });
@@ -195,12 +222,14 @@ fn register_row_commands(app: &mut App) -> Result<(), CommandError> {
 /// Registers the commands that decide which places are shown (FINDREF-017, FINDREF-019).
 fn register_filter_commands(app: &mut App) -> Result<(), CommandError> {
     let scope = changing(|results, arguments, context| {
+        check_has_toolbar(results)?;
         let name = required(arguments, "scope")?;
         results.set_scope(SymbolResultScope::from_name(name).ok_or_else(|| format!("There is no scope called \"{name}\"."))?, context);
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(SCOPE, "Scope of the Results").with_parameters(SCOPE_PARAMETERS), Some(scope))?;
     let search = changing(|results, arguments, context| {
+        check_has_toolbar(results)?;
         results.set_text(required(arguments, "text")?, context);
         Ok(())
     });
@@ -218,6 +247,7 @@ fn register_filter_commands(app: &mut App) -> Result<(), CommandError> {
 /// groups nor columns.
 fn register_look_commands(app: &mut App) -> Result<(), CommandError> {
     let list_view = changing(|results, _, context| {
+        check_has_toolbar(results)?;
         results.toggle_list_view(context);
         Ok(())
     });
@@ -243,12 +273,17 @@ fn register_look_commands(app: &mut App) -> Result<(), CommandError> {
     CommandDispatcher::register(app, Command::new(LOCK_COLUMN_WIDTHS, "Lock column widths"), Some(lock))?;
     register_column_commands(app, ARRANGED_COLUMNS, |_| {})?;
     for id in [GROUP_BY, TOGGLE_COLUMN, LOCK_COLUMN_WIDTHS] {
-        enable_while(app, id, |_, results, _| !results.is_list_view());
+        enable_while(app, id, |_, results, _| !results.is_list_view() && !results.is_by_file());
     }
     Ok(())
 }
 
-/// Enables the command `id` while `condition` holds for the results of the window that asks, or of the one that was used last.
+/// Checks that `results` have the toolbar whose boxes and buttons show what a command changes. A list by file has none (REFHINT-052).
+fn check_has_toolbar(results: &SymbolResults) -> Result<(), String> {
+    if results.is_by_file() { Err("A list of the references of a declaration has no toolbar.".to_owned()) } else { Ok(()) }
+}
+
+/// Enables the command `id` while `condition` holds for the results of the window that asks, or of those that the commands act on.
 fn enable_while(app: &mut App, id: CommandId, condition: fn(&SymbolResultsWindows, &SymbolResults, &App) -> bool) {
     let enablement: ToolWindowCommandEnablement = Rc::new(move |tool_window, enabled_app| {
         let Some(windows) = SymbolResultsWindows::global(enabled_app) else { return false };
@@ -258,9 +293,9 @@ fn enable_while(app: &mut App, id: CommandId, condition: fn(&SymbolResultsWindow
     CommandDispatcher::set_tool_window_enablement(app, id, enablement);
 }
 
-/// Returns a handler that does `change` with the results of the window that was used last.
+/// Returns a handler that does `change` with the results that the commands act on.
 fn changing(change: fn(&mut SymbolResults, &CommandArguments, &mut Context<'_, SymbolResults>) -> Result<(), String>) -> CommandHandler {
-    Rc::new(move |arguments, app| used_last(app)?.update(app, |results, context| change(results, arguments, context)))
+    Rc::new(move |arguments, app| acted_on(app)?.update(app, |results, context| change(results, arguments, context)))
 }
 
 /// Returns the windows with results.
@@ -268,9 +303,9 @@ fn windows(app: &App) -> Result<Entity<SymbolResultsWindows>, String> {
     SymbolResultsWindows::global(app).ok_or_else(not_available)
 }
 
-/// Returns the results of the window that was used last.
-fn used_last(app: &App) -> Result<Entity<SymbolResults>, String> {
-    windows(app)?.read(app).used_last().cloned().ok_or_else(not_available)
+/// Returns the results that the commands act on: those in the open box of a hint, or of the window that was used last.
+fn acted_on(app: &App) -> Result<Entity<SymbolResults>, String> {
+    windows(app)?.read(app).acted_on().ok_or_else(not_available)
 }
 
 /// Returns the argument `name`, which has to be there.
@@ -298,10 +333,19 @@ fn check_group(results: &SymbolResults, id: &str, app: &App) -> Result<(), Strin
 ///
 /// Returns why no place could be opened: no results, no such row, no selection or no document well.
 fn open_result(arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
-    let set = used_last(app)?;
+    let set = acted_on(app)?;
     let results = set.read(app);
     let key = results.key_to_open(row_argument(results, arguments, app)?)?;
-    go_to_row(&set, key, DocumentFocus::Moves, app)
+    go_to_row(&set, key, DocumentFocus::Moves, app)?;
+    if is_boxed(&set, app) {
+        close_reference_list(app);
+    }
+    Ok(())
+}
+
+/// Returns whether `set` is the list in the open box of a hint.
+fn is_boxed(set: &Entity<SymbolResults>, app: &App) -> bool {
+    SymbolResultsWindows::global(app).and_then(|windows| windows.read(app).boxed()).is_some_and(|(boxed, _)| boxed == *set)
 }
 
 /// Goes to where the row `key` of `set` leads, with the focus as `focus` says.
@@ -317,7 +361,7 @@ fn go_to_row(set: &Entity<SymbolResults>, key: SymbolResultKey, focus: DocumentF
 
 /// Runs [`NEXT_LOCATION`] and [`PREVIOUS_LOCATION`]: selects the next row in the direction `direction` and goes there (FINDREF-015).
 fn go_to_next(direction: SortDirection, app: &mut App) -> Result<(), String> {
-    let set = used_last(app)?;
+    let set = acted_on(app)?;
     let key = set.read(app).next_stop(direction).ok_or_else(|| "There are no results to go to.".to_owned())?;
     set.update(app, |results, context| results.select_key(key, SelectionChange::Only, context));
     if let Err(reason) = go_to_row(&set, key, DocumentFocus::Moves, app) {
@@ -333,7 +377,7 @@ fn go_to_next(direction: SortDirection, app: &mut App) -> Result<(), String> {
 ///
 /// Returns why the group could not be toggled: no results, no `project` argument or no such group.
 fn toggle_group(arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
-    let set = used_last(app)?;
+    let set = acted_on(app)?;
     let id = required(arguments, "project")?;
     check_group(set.read(app), id, app)?;
     set.update(app, |results, context| results.toggle_group(id, context))
@@ -345,7 +389,7 @@ fn toggle_group(arguments: &CommandArguments, app: &mut App) -> Result<(), Strin
 ///
 /// Returns why the row could not be selected: no results, bad arguments or no such place or group.
 fn select_result(arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
-    let set = used_last(app)?;
+    let set = acted_on(app)?;
     let change = match arguments.get("selection") {
         Some(name) => SelectionChange::from_name(name).ok_or_else(|| format!("{name} is not a selection change"))?,
         None => SelectionChange::Only,
@@ -357,7 +401,8 @@ fn select_result(arguments: &CommandArguments, app: &mut App) -> Result<(), Stri
         check_group(results, id, app)?;
     }
     set.update(app, |changed, context| changed.select(row, group, change, context))?;
-    let shows_place = change == SelectionChange::Only && set.read(app).searched() == SearchedRelation::References;
+    // The box of a hint stands over the text that would move.
+    let shows_place = change == SelectionChange::Only && set.read(app).searched() == SearchedRelation::References && !is_boxed(&set, app);
     if let Some(index) = row.filter(|_| shows_place) {
         show_open_place(&set, SymbolResultKey::Location(index), app);
     }
@@ -377,8 +422,9 @@ fn show_open_place(set: &Entity<SymbolResults>, key: SymbolResultKey, app: &mut 
 /// Runs [`GROUP_BY`]: remembers the grouping for what the window that was used last lists (FINDREF-021).
 fn group_by(arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
     let name = required(arguments, "grouping")?;
+    check_has_toolbar(acted_on(app)?.read(app))?;
     let grouping = SymbolResultGrouping::from_name(name).ok_or_else(|| format!("There is no grouping called \"{name}\"."))?;
-    match used_last(app)?.read(app).searched() {
+    match acted_on(app)?.read(app).searched() {
         SearchedRelation::References => SettingsRegistry::set(app, &REFERENCES_GROUPING, grouping),
         SearchedRelation::Implementations if grouping.is_without_definitions() => SettingsRegistry::set(app, &IMPLEMENTATIONS_GROUPING, grouping),
         SearchedRelation::Implementations => return Err("Implementations are grouped by project-only or no-grouping.".to_owned()),

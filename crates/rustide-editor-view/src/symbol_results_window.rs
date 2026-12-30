@@ -9,20 +9,23 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{
-    ActiveTheme, AgentPermissions, ColumnList, ColumnListContent, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, CommandDispatcher, DockingService,
-    FileAccess, MenuChoice, MenuPopup, MenuPopupEvent, SelectionChange, StatePart, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId,
-    ToolbarButtonBounds, follow_column_setting, menu_rows_state, progress_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
+    ActiveTheme, ColumnList, ColumnListContent, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, CommandDispatcher, DockingService, FileAccess,
+    MenuChoice, MenuPopup, MenuPopupEvent, SelectionChange, StatePart, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId, ToolbarButtonBounds,
+    follow_column_setting, menu_rows_state, progress_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
 use crate::{
-    code_around_box::CodeAroundBox,
+    code_around_box::{CodeAroundBox, ShowsCodeAround},
+    reference_list_box::list_link,
     symbol_result_arrangement::SymbolResultGroup,
     symbol_result_grouping::SymbolResultGrouping,
     symbol_result_scope::SymbolResultScope,
-    symbol_results::{SEARCH_FAILED, SearchedRelation, SymbolResults},
-    symbol_results_columns::{CODE, COLUMNS_SETTING, TEXT, reference_content, symbol_results_content, text_content},
-    symbol_results_commands::{GROUP_BY, GROUP_BY_OTHER_PARTS, OPEN_RESULT, RESULTS_KEY_CONTEXT, SCOPE, SEARCH, SELECT_RESULT, TOGGLE_GROUP},
+    symbol_results::{SearchedRelation, SymbolResults},
+    symbol_results_columns::{CODE, COLUMNS_SETTING, PLACE, TEXT, file_content, reference_content, symbol_results_content, text_content},
+    symbol_results_commands::{
+        COLLAPSE_ALL, GROUP_BY, GROUP_BY_OTHER_PARTS, OPEN_RESULT, REFRESH, RESULTS_KEY_CONTEXT, SCOPE, SEARCH, SELECT_RESULT, TOGGLE_GROUP,
+    },
     symbol_results_rows::{SymbolResultKey, SymbolResultsRows},
     symbol_results_state::ToldResults,
     symbol_results_toolbar::{offered_groupings, results_menu, toolbar_items},
@@ -39,12 +42,20 @@ enum ShownContent {
     Columns(SearchedRelation),
     /// The list view (FINDREF-017).
     Text,
+    /// The files with their places, as in the box of a reference hint (REFHINT-052).
+    Files,
 }
 
 impl ShownContent {
     /// Returns what the list shows of `results`.
     const fn of(results: &SymbolResults) -> Self {
-        if results.is_list_view() { Self::Text } else { Self::Columns(results.searched()) }
+        if results.is_by_file() {
+            Self::Files
+        } else if results.is_list_view() {
+            Self::Text
+        } else {
+            Self::Columns(results.searched())
+        }
     }
 
     /// Returns the columns with what is in them, and how the list looks.
@@ -53,6 +64,7 @@ impl ShownContent {
             Self::Columns(SearchedRelation::Implementations) => (symbol_results_content(metrics), ColumnListLook::Table),
             Self::Columns(SearchedRelation::References) => (reference_content(metrics), ColumnListLook::Table),
             Self::Text => (text_content(), ColumnListLook::Text),
+            Self::Files => (file_content(), ColumnListLook::Rows),
         }
     }
 }
@@ -113,7 +125,7 @@ impl SymbolResultsWindow {
         let (reading, list_focus) = (results.clone(), focus_handle.clone());
         let list = context.new(|_| {
             let list = ColumnList::new("symbol-results", columns, rows, move |app| reading.read(app).selection(), list_focus);
-            list.with_row_height(row_height).with_groups().with_hovered_rows()
+            list.with_row_height(row_height).with_groups().with_hovered_rows().with_fold_clicks()
         });
         let style = TextFieldStyle {
             caret: to_color(theme.colors.search_box_caret),
@@ -191,7 +203,8 @@ impl SymbolResultsWindow {
                 let (columns, look) = shown_content.columns(&theme.metrics);
                 list.set_content(columns, look, list_context);
             }
-            list.set_group_depth(rows.depth(), list_context);
+            // A tree has its arrows in its cells and no strip.
+            list.set_group_depth(if shown_content == ShownContent::Files { 0 } else { rows.depth() }, list_context);
             list.set_rows(rows, message.map(Into::into), list_context);
             if is_new {
                 list.scroll_to_top(list_context);
@@ -381,6 +394,17 @@ impl SymbolResultsWindow {
         div().flex_none().capture_key_down(context.listener(Self::toolbar_key_down)).child(tool_window_toolbar(items, context))
     }
 
+    /// Returns the line at the lower edge of a list by file, with what can be done with it (REFHINT-052).
+    fn render_links(context: &Context<'_, Self>) -> Div {
+        let theme = ActiveTheme::of(context);
+        let line = div().debug_selector(|| "symbol-results-links".to_owned()).flex_none().flex().items_center().h(to_pixels(theme.metrics.list_row_height));
+        line.gap(to_pixels(theme.metrics.list_cell_inset))
+            .px(to_pixels(theme.metrics.list_cell_inset))
+            .child(list_link("symbol-results-collapse-all", "Collapse All", COLLAPSE_ALL, context))
+            .child(div().text_color(to_color(theme.colors.text_secondary)).child("|"))
+            .child(list_link("symbol-results-refresh", "Refresh", REFRESH, context))
+    }
+
     /// Returns the line below the results that says why they are not all there, or `None` when they are.
     fn render_note(&self, context: &Context<'_, Self>) -> Option<Div> {
         let results = self.results.read(context);
@@ -397,16 +421,19 @@ impl SymbolResultsWindow {
         let told = ToldResults::new(results, FileAccess::now(app));
         let is_shown = docking.is_shown(self.tool_window);
         let withheld = |rows: &SymbolResultsRows, position: usize| told.withheld_code(rows.entry_at(position)?);
-        let kept = if results.is_list_view() { TEXT } else { CODE };
+        let kept = match ShownContent::of(results) {
+            ShownContent::Columns(_) => CODE,
+            ShownContent::Text => TEXT,
+            ShownContent::Files => PLACE,
+        };
         let rows = if is_shown { list.rows_state_of(&told.rows, kept, withheld, app) } else { json!([]) };
         // The titles are read where they are drawn from, so that the state says what the title bar and the tab show.
         let titled = docking.tool_window(self.tool_window).map(|registered| &registered.entry);
-        let toolbar = toolbar_items((results, self.tool_window), &ActiveTheme::of(app).metrics, |lists, search| (lists, search));
+        let toolbar_controls = toolbar_items((results, self.tool_window), &ActiveTheme::of(app).metrics, |lists, search| (lists, search));
         let code_box = self.code_box.as_ref().filter(|shown| is_shown && told.is_code_told(shown.index));
+        let toolbar = if results.is_by_file() { json!([]) } else { toolbar_state(&toolbar_controls, app) };
         // The name of a symbol from a closed file is withheld, and so is the message that names it (MCPOPTIONS-054).
-        let named = |text: String| AgentPermissions::check_needs(app, results.symbol_needs()).map_or_else(|refusal| refusal, |()| text);
-        // That the search failed is told, but not why.
-        let told_problem = |problem| AgentPermissions::read(app, problem).cloned().unwrap_or_else(|refusal| format!("{SEARCH_FAILED}. {refusal}"));
+        let named = |text: String| told.named(text, app);
         json!({
             "title": titled.map(|shown| shown.told_title().as_ref()),
             "tabTitle": titled.map(|shown| shown.told_tab_title().as_ref()),
@@ -416,7 +443,7 @@ impl SymbolResultsWindow {
             "status": if results.is_grouping() { "grouping" } else { "ready" },
             "isSearching": told.is_searching(),
             "hasMore": results.has_more(),
-            "problem": results.problem().map(told_problem),
+            "problem": told.problem(app),
             "message": results.message(told.count()).map(named),
             "scope": results.scope().name(),
             "grouping": results.grouping().name(),
@@ -432,12 +459,18 @@ impl SymbolResultsWindow {
             "columnWidths": list.column_widths_state(app),
             "rows": rows,
             "codeBox": code_box.map(CodeAroundBox::state),
-            "toolbar": toolbar_state(&toolbar, app),
+            "toolbar": toolbar,
             "openList": self.open_list.as_ref().map(|(command, ..)| if *command == GROUP_BY { "grouping" } else { "scope" }),
             "contextMenu": menu_rows_state(&results_menu(results, app), app),
             "isContextMenuOpen": self.context_menu.is_some(),
             "selectedRow": results.selected_location().and_then(|index| told.row_of_place(index)),
         })
+    }
+}
+
+impl ShowsCodeAround for SymbolResultsWindow {
+    fn code_box(&mut self) -> &mut Option<CodeAroundBox> {
+        &mut self.code_box
     }
 }
 
@@ -458,6 +491,7 @@ impl Render for SymbolResultsWindow {
             let line = progress_line(("symbol-results-progress", "symbol-results-progress-part"), context);
             div().relative().flex_none().h_0().child(line)
         });
+        let is_by_file = self.results.read(context).is_by_file();
         // In the search box the keys of the list belong to its text.
         let is_in_search_box = self.search_field.focus_handle(context).is_focused(window);
         let key_context = if is_in_search_box { "SymbolResultsSearch" } else { RESULTS_KEY_CONTEXT };
@@ -472,10 +506,11 @@ impl Render for SymbolResultsWindow {
             .on_key_down(context.listener(Self::key_down))
             // The rows move away under the pointer.
             .on_scroll(context.listener(|this, _, _, scroll_context| this.show_code_around(None, scroll_context)))
-            .child(self.render_toolbar(context))
+            .children((!is_by_file).then(|| self.render_toolbar(context)))
             .children(progress)
             .child(div().flex_1().min_h_0().child(self.list.clone()))
             .children(self.render_note(context))
+            .children(is_by_file.then(|| Self::render_links(context)))
             .children(self.open_list.as_ref().map(|(_, popup, _)| popup.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(code_box)
@@ -483,9 +518,9 @@ impl Render for SymbolResultsWindow {
 }
 
 /// Runs `command` with `arguments` after the current update, as a click or a key in the window does.
-fn run_later(command: CommandId, arguments: CommandArguments, context: &mut Context<'_, SymbolResultsWindow>) {
-    context.defer(move |app| {
-        let outcome = CommandDispatcher::run(command, &arguments, app);
-        tracing::debug!(%command, ?outcome, "Find Symbol Results window");
+pub(crate) fn run_later(command: CommandId, arguments: CommandArguments, app: &mut App) {
+    app.defer(move |later_app| {
+        let outcome = CommandDispatcher::run(command, &arguments, later_app);
+        tracing::debug!(%command, ?outcome, "a list of results");
     });
 }

@@ -1,6 +1,6 @@
 //! The [`SymbolResultsRows`] type: the rows of the Find Symbol Results window, with their groups and keys.
 
-use std::{collections::HashSet, ops::Range, sync::Arc};
+use std::{collections::HashSet, ops::Range, path::Path, sync::Arc};
 
 use rustide_language::{DescriptionPart, ReferenceDefinition, ReferenceKind, ReferencePlace, SymbolLocation};
 use rustide_user_interface::ListRows;
@@ -159,6 +159,8 @@ pub(crate) struct ArrangedPlaces {
     pub(crate) group_numbers: Arc<[usize]>,
     /// The definitions that headings name.
     pub(crate) definitions: SymbolReferenceDefinitions,
+    /// The folder of the solution, from which on the headings of files name their folders (REFHINT-054).
+    pub(crate) solution_folder: Option<Arc<Path>>,
 }
 
 /// The rows that the Find Symbol Results window shows at one moment: a heading for each group and, unless that is collapsed, what is in it. Only the rows of
@@ -256,6 +258,16 @@ impl SymbolResultsRows {
     /// Returns the definition with the number `number`.
     pub(crate) fn definition(&self, number: u32) -> Option<&ReferenceDefinition> {
         self.arranged.definitions.get(number)
+    }
+
+    /// Returns the folder of the file at `path` from the folder of the solution on, with the separator behind it, and the name of the file. Outside that folder
+    /// it is the whole one (REFHINT-054).
+    pub(crate) fn shown_path(&self, path: &str) -> (String, String) {
+        let whole = Path::new(path);
+        let shown = self.arranged.solution_folder.as_deref().and_then(|folder| whole.strip_prefix(folder).ok()).unwrap_or(whole);
+        let text = shown.to_string_lossy();
+        let name = shown.file_name().map_or_else(|| text.clone(), |name| name.to_string_lossy()).into_owned();
+        (text.strip_suffix(name.as_str()).unwrap_or_default().to_owned(), name)
     }
 
     /// Returns how many levels of headings the rows have.

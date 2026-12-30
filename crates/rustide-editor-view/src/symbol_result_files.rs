@@ -47,6 +47,11 @@ impl SymbolResultFiles {
         (file, true)
     }
 
+    /// Returns the files.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Arc<SymbolResultFile>> {
+        self.by_path.entries().map(|(_, file)| file)
+    }
+
     /// Returns how many files there are.
     pub(crate) const fn count(&self) -> usize {
         self.count

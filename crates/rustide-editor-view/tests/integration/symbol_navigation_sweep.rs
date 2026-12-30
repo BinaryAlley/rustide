@@ -5,7 +5,7 @@ use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point};
 use rustide_commands::{AgentAccess, CommandArguments, CommandId, CommandOutcome};
-use rustide_language::{DescriptionPart, LanguageServiceError, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
+use rustide_language::{DescriptionPart, LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation, fixtures::FakeLanguageService};
 use rustide_user_interface::{CommandDispatcher, StateRegistry, StatusMessage};
 use serde_json::{Value, json};
 
@@ -247,6 +247,58 @@ fn go_to_implementation_when_a_later_answer_holds_no_place_should_leave_the_resu
     assert_eq!(shown_before.get("selectedRow"), Some(&json!(1)));
     assert_eq!(results_state(&fixture), shown_before);
     assert_eq!(status_text(&fixture), "No implementation found in source.");
+}
+
+/// Covers GODEF-004 and GODEF-005: a symbol that nothing implements is gone to where it is declared, by a second question about the same text and position,
+/// and nothing is said.
+#[test]
+fn go_to_implementation_when_nothing_implements_the_symbol_should_go_to_its_declaration_and_say_nothing() {
+    // Arrange
+    let (fixture, service) = shell().expect("the shell can be set up");
+    let target = fixture.file("Target.cs", "class Target;\n").expect("the target file can be written");
+    fixture.open("Use.cs", USE).expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "12"), ("head", "12")]);
+    service.set_symbol_name("Target");
+    service.set_symbol_locations(SymbolRelation::Definition, vec![location(&target, 1, 7, 1, 13)]);
+    let said_before = status_text(&fixture);
+
+    // Act
+    let outcome = fixture.run("edit.go-to-implementation", &[]);
+    fixture.settle();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    let calls = service.symbol_location_calls();
+    let asked: Vec<SymbolRelation> = calls.iter().map(|call| call.3).collect();
+    assert_eq!(asked, [SymbolRelation::Implementation, SymbolRelation::Definition]);
+    assert_eq!((calls[0].1.version(), calls[0].2), (calls[1].1.version(), calls[1].2), "both questions are about the same place");
+    assert_eq!(fixture.active_path(), Some(target.to_string_lossy().into_owned()));
+    assert_eq!(fixture.selection(), (6, 6), "the caret is before the name");
+    assert_eq!(status_text(&fixture), said_before);
+    assert_eq!(results_state(&fixture).get("isShown"), Some(&json!(false)), "no window opens");
+}
+
+/// Covers GODEF-005: a change of the text while the declaration is asked for cancels that question too, and nothing moves.
+#[test]
+fn go_to_implementation_when_the_text_changes_while_the_declaration_is_asked_for_should_move_nothing() {
+    // Arrange
+    let (fixture, service) = shell().expect("the shell can be set up");
+    let target = fixture.file("Target.cs", "class Target;\n").expect("the target file can be written");
+    let source = fixture.open("Use.cs", USE).expect("the file opens");
+    service.hold_symbol_locations();
+    fixture.run("edit.go-to-implementation", &[]);
+    service.answer_symbol_locations_with(0, Ok(SymbolLocations { symbol: "Target".to_owned(), locations: Vec::new() }));
+    fixture.settle();
+    let question_count = service.symbol_location_calls().len();
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "/")]);
+    service.answer_symbol_locations_with(1, Ok(SymbolLocations { symbol: "Target".to_owned(), locations: vec![location(&target, 1, 7, 1, 13)] }));
+    fixture.settle();
+
+    // Assert
+    assert_eq!(question_count, 2, "the declaration was asked for");
+    assert_eq!(fixture.active_path(), Some(source.to_string_lossy().into_owned()));
 }
 
 /// Covers GODEF-005 and GODEF-006: an answer that says the request is outdated or was cancelled changes nothing and says nothing.

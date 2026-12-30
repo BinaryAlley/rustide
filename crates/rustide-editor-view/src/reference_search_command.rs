@@ -6,6 +6,7 @@ use gpui::{App, Context};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, ReadingNeeds};
 use rustide_editor::EditorModel;
 use rustide_language::ReferenceSearch;
+use rustide_text::ByteOffset;
 use rustide_user_interface::{CommandDispatcher, CommandHandler, FileAccess};
 
 use crate::{
@@ -54,8 +55,17 @@ impl EditorView {
     /// Asks the language service for the uses of the symbol at the caret. Dropping the search cancels it; a change of the text does not (FINDREF-005). What an
     /// agent needs to read the name of the symbol is returned with the search (MCPOPTIONS-054).
     fn search_references(&mut self, context: &mut Context<'_, Self>) -> Result<(Box<dyn ReferenceSearch>, ReadingNeeds), String> {
-        self.model_mut()?;
         let position = self.model().map_or_default(|model| model.selection().head);
+        self.search_references_at(position, context)
+    }
+
+    /// Asks for the uses of the symbol at `position`, as [`Self::search_references`] does for the one at the caret (REFHINT-055).
+    pub(crate) fn search_references_at(
+        &mut self,
+        position: ByteOffset,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(Box<dyn ReferenceSearch>, ReadingNeeds), String> {
+        self.model_mut()?;
         let snapshot = self.model().map(EditorModel::snapshot).ok_or_else(|| format!("{} is still loading.", self.file_path().display()))?;
         let needs = FileAccess::needs_of(context, self.file_path(), self.path_destination());
         match self.language_document() {

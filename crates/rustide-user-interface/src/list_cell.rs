@@ -65,8 +65,8 @@ pub struct ListCell {
     level: usize,
     /// Whether the text is bold, as that of a row that stands for the rows under it.
     is_bold: bool,
-    /// How many bytes at the beginning of the text are bold when the whole of it is not.
-    bold_beginning: usize,
+    /// Which bytes of the text are bold when the whole of it is not.
+    bold_part: Range<usize>,
     /// Where the faded ending of the text begins, in bytes, if it has one.
     faded_from: Option<usize>,
     /// How the row is folded, when the cell is that of a row of a tree.
@@ -106,7 +106,7 @@ impl ListCell {
             place: CellPlace::InColumn,
             level: 0,
             is_bold: false,
-            bold_beginning: 0,
+            bold_part: 0..0,
             faded_from: None,
             tree_expansion: None,
             check: None,
@@ -189,8 +189,15 @@ impl ListCell {
     /// Returns the cell with the first `length` bytes of its text bold, as the word that says what kind of thing the row is about (DIAGTOOLS-071). A length
     /// that ends behind the text or within a character makes nothing bold.
     #[must_use]
-    pub const fn with_bold_beginning(mut self, length: usize) -> Self {
-        self.bold_beginning = length;
+    pub const fn with_bold_beginning(self, length: usize) -> Self {
+        self.with_bold_part(0..length)
+    }
+
+    /// Returns the cell with the bytes `part` of its text bold, as the name of a file behind its folder (REFHINT-054). A part that ends behind the text or
+    /// begins or ends within a character makes nothing bold.
+    #[must_use]
+    pub const fn with_bold_part(mut self, part: Range<usize>) -> Self {
+        self.bold_part = part;
         self
     }
 
@@ -354,15 +361,15 @@ impl ListCell {
     }
 
     /// Returns how the parts of the text are drawn that do not look like the rest of it, in their order and without two of them for one piece: the bold
-    /// beginning (DIAGTOOLS-071), the fill of `theme` behind what a search found, and each classified part in the color of its classification in the editor,
-    /// which it has in a selected row too (GODEF-018).
+    /// part (DIAGTOOLS-071, REFHINT-054), the fill of `theme` behind what a search found, and each classified part in the color of its classification in the
+    /// editor, which it has in a selected row too (GODEF-018).
     pub(crate) fn highlights(&self, theme: &Theme) -> Vec<(Range<usize>, HighlightStyle)> {
         let colored = self.colored_parts(theme);
-        if self.bold_beginning == 0 || self.text.get(..self.bold_beginning).is_none() {
+        if self.bold_part.is_empty() || self.text.get(self.bold_part.clone()).is_none() {
             return colored;
         }
         let bold = HighlightStyle { font_weight: Some(FontWeight::BOLD), ..HighlightStyle::default() };
-        combine_highlights([(0..self.bold_beginning, bold)], colored).collect()
+        combine_highlights([(self.bold_part.clone(), bold)], colored).collect()
     }
 
     /// Returns what [`Self::highlights`] does, and for a row that is not selected the faded ending in the color of `theme`.
@@ -374,7 +381,7 @@ impl ListCell {
         combine_highlights([(ending, faded)], highlights).collect()
     }
 
-    /// Returns what [`Self::highlights`] does without the bold beginning.
+    /// Returns what [`Self::highlights`] does without the bold part.
     fn colored_parts(&self, theme: &Theme) -> Vec<(Range<usize>, HighlightStyle)> {
         let fill_color = if self.is_match_a_name { theme.colors.found_name_fill } else { theme.colors.search_match_fill };
         let fill = HighlightStyle { background_color: Some(to_color(fill_color)), ..HighlightStyle::default() };
@@ -389,15 +396,15 @@ impl ListCell {
         if self.matches.is_empty() { colored.collect() } else { combine_highlights(colored, filled).collect() }
     }
 
-    /// Returns the cell with only the bytes `part` of its text, and with what of the matches, of the classified parts, of the bold beginning and of the faded
+    /// Returns the cell with only the bytes `part` of its text, and with what of the matches, of the classified parts, of the bold part and of the faded
     /// ending is in them.
     pub(crate) fn part(&self, part: Range<usize>) -> Self {
         let in_part = |offset: usize| offset.clamp(part.start, part.end).saturating_sub(part.start);
         let matches = self.matches.iter().map(|found| in_part(found.start)..in_part(found.end));
         let classified = self.classifications.iter().map(|(range, classification)| (in_part(range.start)..in_part(range.end), *classification));
         let classifications = classified.filter(|(range, _)| !range.is_empty()).collect();
-        let (text, bold_beginning) = (self.text.get(part.clone()).unwrap_or_default().to_owned(), in_part(self.bold_beginning));
-        Self { text: text.into(), classifications, bold_beginning, faded_from: self.faded_from.map(in_part), ..self.clone() }.with_matches(matches)
+        let (text, bold_part) = (self.text.get(part.clone()).unwrap_or_default().to_owned(), in_part(self.bold_part.start)..in_part(self.bold_part.end));
+        Self { text: text.into(), classifications, bold_part, faded_from: self.faded_from.map(in_part), ..self.clone() }.with_matches(matches)
     }
 
     /// Returns whether the row stands for a group, and whether the rows under it are shown.

@@ -10,8 +10,8 @@ use crate::{
     symbol_results::{SearchedRelation, SymbolResults},
     symbol_results_columns::{COLUMN, COLUMNS, COLUMNS_SETTING, KIND},
     symbol_results_commands::{
-        CLEAR_ALL_FILTERS, COPY, GROUP_BY, GROUP_BY_OTHER_PARTS, KEEP_RESULTS, LIST_VIEW, LOCK_COLUMN_WIDTHS, NEXT_LOCATION, PREVIOUS_LOCATION, SCOPE, SEARCH,
-        TOGGLE_COLUMN,
+        CLEAR_ALL_FILTERS, COLLAPSE_ALL, COPY, GROUP_BY, GROUP_BY_OTHER_PARTS, KEEP_RESULTS, LIST_VIEW, LOCK_COLUMN_WIDTHS, NEXT_LOCATION, PREVIOUS_LOCATION,
+        REFRESH, SCOPE, SEARCH, TOGGLE_COLUMN,
     },
 };
 
@@ -68,9 +68,8 @@ pub(crate) fn offered_groupings(set: &SymbolResults) -> Vec<(&'static str, Optio
 /// Returns the context menu of the list as it is now for `set` (FINDREF-020). The list view has neither columns nor groups.
 pub(crate) fn results_menu(set: &SymbolResults, app: &App) -> Vec<MenuItem> {
     let arrangement = SettingsRegistry::get(app, &COLUMNS_SETTING);
-    let lock = MenuItem::CommandRow(MenuCommandRow::new(LOCK_COLUMN_WIDTHS).with_check_mark(arrangement.are_widths_locked()));
     let mut items = Vec::new();
-    if !set.is_list_view() {
+    if !set.is_list_view() && !set.is_by_file() {
         let has_column = |id: &str| id != KIND || set.searched() == SearchedRelation::References;
         let column = |(id, heading): (&'static str, &'static str)| {
             let label = if id == COLUMN { COLUMN_LABEL } else { heading };
@@ -89,9 +88,13 @@ pub(crate) fn results_menu(set: &SymbolResults, app: &App) -> Vec<MenuItem> {
         items.push(MenuItem::Submenu { label: "Show Columns", items: COLUMNS.into_iter().filter(|(id, _)| has_column(id)).map(column).collect() });
         items.push(MenuItem::Submenu { label: "Grouping", items: offered_groupings(set).into_iter().map(grouping).collect() });
     }
+    if set.is_by_file() {
+        items.extend([MenuItem::Command(COLLAPSE_ALL), MenuItem::Command(REFRESH), MenuItem::Separator]);
+    } else {
+        let lock = MenuCommandRow::new(LOCK_COLUMN_WIDTHS).with_check_mark(arrangement.are_widths_locked());
+        items.extend([MenuItem::CommandRow(lock), MenuItem::Separator]);
+    }
     items.extend([
-        lock,
-        MenuItem::Separator,
         MenuItem::Command(COPY),
         MenuItem::Separator,
         MenuItem::CommandRow(MenuCommandRow::new(PREVIOUS_LOCATION).with_label("Go To Previous Location")),

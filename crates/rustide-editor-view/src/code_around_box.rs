@@ -12,13 +12,16 @@ use rustide_user_interface::{ActiveTheme, SystemEncoding, editor_font, main_docu
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
-use crate::{
-    code_around::CodeAround, completion_popup::POPUP_PRIORITY, language_support::classifier_for, symbol_results::SymbolResults,
-    symbol_results_window::SymbolResultsWindow,
-};
+use crate::{code_around::CodeAround, completion_popup::POPUP_PRIORITY, language_support::classifier_for, symbol_results::SymbolResults};
 
 /// How long the pointer rests on a row before its file is looked at, so that passing over the rows reads nothing.
 const REST_TIME: Duration = Duration::from_millis(100);
+
+/// A view with rows of results that shows the lines around the one under the pointer.
+pub(crate) trait ShowsCodeAround: 'static {
+    /// Returns the place of its box.
+    fn code_box(&mut self) -> &mut Option<CodeAroundBox>;
+}
 
 /// The box of the row under the pointer, from the moment the pointer came there.
 #[derive(Debug)]
@@ -36,7 +39,7 @@ pub(crate) struct CodeAroundBox {
 impl CodeAroundBox {
     /// Begins to find the lines around the place with the position `index` among those of `results`: in the open document, or in the file. Returns `None`
     /// when there is no such place.
-    pub(crate) fn for_place(index: usize, results: &SymbolResults, context: &Context<'_, SymbolResultsWindow>) -> Option<Self> {
+    pub(crate) fn for_place<View: ShowsCodeAround>(index: usize, results: &SymbolResults, context: &Context<'_, View>) -> Option<Self> {
         let entry = results.places().get(index)?;
         let (path, parts, name) = (Arc::clone(&entry.file.path), entry.code_parts.clone(), results.places().span(entry));
         let open_text = main_document_well(context).and_then(|documents| documents.read(context).find(&path)?.text_snapshot(context));
@@ -49,7 +52,7 @@ impl CodeAroundBox {
             });
             let code = finding.await;
             let shown = window.update(task_context, |this, update_context| {
-                if let Some(shown_box) = this.code_box.as_mut().filter(|shown_box| shown_box.index == index) {
+                if let Some(shown_box) = this.code_box().as_mut().filter(|shown_box| shown_box.index == index) {
                     shown_box.code = code;
                     update_context.notify();
                 }

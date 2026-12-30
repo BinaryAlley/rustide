@@ -14,13 +14,14 @@ use rustide_commands::{Guarded, ReadingNeeds};
 use rustide_language::{FoundReferences, LanguageServiceError, ReferenceSearch, ReferenceSearchStep, SymbolLocation};
 use rustide_platform::PathDestination;
 use rustide_user_interface::{
-    FileAccess, ListRows as _, ListSelection, SelectionChange, SettingsRegistry, SortDirection, StatusMessage, WorkGuard, WorkInProgress, drop_in_background,
-    main_document_well,
+    FileAccess, ListRows as _, ListSelection, SelectionChange, SettingsRegistry, SolutionService, SortDirection, StatusMessage, WorkGuard, WorkInProgress,
+    drop_in_background, main_document_well,
 };
 use rustide_workspace::{EditLog, SourcePosition};
 
 use crate::{
     grouped_results::GroupedResults,
+    listed_declaration::ListedDeclaration,
     symbol_reference_definitions::SymbolReferenceDefinitions,
     symbol_result_arrangement::{ArrangementRequest, PlacesInScope, SymbolResultArrangement, SymbolResultGroup},
     symbol_result_files::{SymbolResultFile, SymbolResultFiles},
@@ -101,6 +102,10 @@ pub(crate) struct SymbolResults {
     symbol_needs: ReadingNeeds,
     /// What was looked for.
     searched: SearchedRelation,
+    /// The declaration whose uses are listed by file (REFHINT-050), or `None` for the results of a command, which stand in columns.
+    listed: Option<ListedDeclaration>,
+    /// The folder of the solution that was open when the search began.
+    solution_folder: Option<Arc<Path>>,
     /// All places in the order in which they were found; those of implementations in group order.
     places: SymbolResultPlaces,
     /// The definitions whose uses the places are.
@@ -163,7 +168,7 @@ impl SymbolResults {
 
     /// Replaces the results with `results`, with every group expanded and nothing selected.
     pub(crate) fn set_results(&mut self, results: GroupedResults, context: &mut Context<'_, Self>) {
-        self.begin(SearchedRelation::Implementations, context);
+        self.begin(SearchedRelation::Implementations, None, context);
         let GroupedResults { symbol, symbol_needs, entries, arrangement } = results;
         self.symbol = symbol;
         self.symbol_needs = symbol_needs;
@@ -175,8 +180,49 @@ impl SymbolResults {
     }
 
     /// Replaces the results with what `search` finds, while it goes on (FINDREF-004, FINDREF-005). Whoever reads the name of the symbol needs `symbol_needs`.
-    pub(crate) fn start_search(&mut self, mut search: Box<dyn ReferenceSearch>, symbol_needs: ReadingNeeds, context: &mut Context<'_, Self>) {
-        self.begin(SearchedRelation::References, context);
+    pub(crate) fn start_search(&mut self, search: Box<dyn ReferenceSearch>, symbol_needs: ReadingNeeds, context: &mut Context<'_, Self>) {
+        self.begin(SearchedRelation::References, None, context);
+        self.follow_search(search, symbol_needs, context);
+    }
+
+    /// Replaces the results with the uses of `listed`, by file, which `search` finds while it goes on (REFHINT-055). `listed` is where it is now. The files
+    /// with the paths `folded` are folded from the start (REFHINT-060).
+    pub(crate) fn start_list(
+        &mut self,
+        (search, symbol_needs): (Box<dyn ReferenceSearch>, ReadingNeeds),
+        listed: ListedDeclaration,
+        folded: Vec<String>,
+        context: &mut Context<'_, Self>,
+    ) {
+        let first_edit = self.places.next_edit();
+        self.begin(SearchedRelation::References, Some(ListedDeclaration { first_edit, ..listed }), context);
+        for path in folded {
+            let next = self.group_numbers.len();
+            let number = *self.group_numbers.entry(path).or_insert(next);
+            self.collapsed.insert(number);
+        }
+        self.follow_search(search, symbol_needs, context);
+    }
+
+    /// Shows what `source` has found, whose search has ended, in place of these results. `source` is empty afterwards (REFHINT-052).
+    pub(crate) fn take_over(&mut self, source: &mut Self, context: &mut Context<'_, Self>) {
+        self.begin(source.searched, source.listed.take(), context);
+        self.symbol = mem::take(&mut source.symbol);
+        self.symbol_needs = source.symbol_needs.clone();
+        self.places = source.places.clone();
+        self.definitions = mem::take(&mut source.definitions);
+        self.files = mem::take(&mut source.files);
+        self.destinations = mem::take(&mut source.destinations);
+        self.group_numbers = mem::take(&mut source.group_numbers);
+        self.collapsed = mem::take(&mut source.collapsed);
+        self.progress = mem::take(&mut source.progress);
+        let unknown = self.files.iter().filter(|file| !self.destinations.contains_key(&file.number)).cloned().collect();
+        self.find_destinations(unknown, context);
+        self.arrange(context);
+    }
+
+    /// Takes what `search` finds, for which the results are empty. Whoever reads the name of the symbol needs `symbol_needs`.
+    fn follow_search(&mut self, mut search: Box<dyn ReferenceSearch>, symbol_needs: ReadingNeeds, context: &mut Context<'_, Self>) {
         self.symbol_needs = symbol_needs;
         self.progress = SearchProgress::Running;
         self.search = Some(context.spawn(async move |results, task_context| {
@@ -191,12 +237,16 @@ impl SymbolResults {
         }));
     }
 
-    /// Empties the results for those of a new question about `searched`. The search under way is cancelled.
-    fn begin(&mut self, searched: SearchedRelation, context: &mut Context<'_, Self>) {
+    /// Empties the results for those of a new question about `searched`, which are listed by file when they are those of `listed`. The search under way is
+    /// cancelled.
+    fn begin(&mut self, searched: SearchedRelation, listed: Option<ListedDeclaration>, context: &mut Context<'_, Self>) {
         self.search = None;
         self.progress = SearchProgress::Complete;
         self.arranging = None;
         self.searched = searched;
+        self.listed = listed;
+        let folder_of = |service: gpui::Entity<SolutionService>| service.read(context).session().map(|session| Arc::from(session.solution().folder()));
+        self.solution_folder = SolutionService::main(context).and_then(folder_of);
         self.symbol.clear();
         self.scope = SymbolResultScope::default();
         self.scope_now = (String::new(), PlacesInScope::All);
@@ -210,6 +260,11 @@ impl SymbolResults {
         let earlier = (mem::replace(&mut self.places, places), mem::take(&mut self.definitions), mem::take(&mut self.files), mem::take(&mut self.rows));
         self.generation = self.generation.wrapping_add(1);
         drop_in_background((earlier, self.selection.clear()), context);
+        // So the edits of the file with the declaration are followed too, and an agent is told of it only when it may read it.
+        if let Some(path) = self.listed.as_ref().map(|declaration| Arc::clone(&declaration.path)) {
+            let (file, _) = self.files.add(&path);
+            self.find_destinations(vec![file], context);
+        }
         context.notify();
     }
 
@@ -296,6 +351,9 @@ impl SymbolResults {
 
     /// Returns the grouping that the settings have for what is listed (FINDREF-021). Implementations have no definitions to be grouped by.
     fn wanted_grouping(&self, context: &Context<'_, Self>) -> SymbolResultGrouping {
+        if self.is_by_file() {
+            return SymbolResultGrouping::ByFile;
+        }
         match self.searched {
             SearchedRelation::References => SettingsRegistry::get(context, &REFERENCES_GROUPING),
             SearchedRelation::Implementations => {
@@ -362,12 +420,18 @@ impl SymbolResults {
     /// Returns the rows that show the places as `arrangement` has them.
     pub(crate) fn rows_of(&self, arrangement: SymbolResultArrangement) -> SymbolResultsRows {
         let group_numbers = arrangement.groups().iter().filter_map(|group| self.number_of_group(&group.id())).collect();
-        self.make_rows(ArrangedPlaces { places: self.places.clone(), arrangement: Arc::new(arrangement), group_numbers, definitions: self.definitions.clone() })
+        self.make_rows(ArrangedPlaces {
+            places: self.places.clone(),
+            arrangement: Arc::new(arrangement),
+            group_numbers,
+            definitions: self.definitions.clone(),
+            solution_folder: self.solution_folder.clone(),
+        })
     }
 
     /// Returns the rows of `arranged`, as the list view or the collapsed groups want them.
     fn make_rows(&self, arranged: ArrangedPlaces) -> SymbolResultsRows {
-        if self.is_list_view { SymbolResultsRows::without_headings(arranged) } else { SymbolResultsRows::new(arranged, &self.collapsed) }
+        if self.is_list_view && !self.is_by_file() { SymbolResultsRows::without_headings(arranged) } else { SymbolResultsRows::new(arranged, &self.collapsed) }
     }
 
     /// Makes the rows again after a group was collapsed or expanded, the look was changed, or the places have moved.
@@ -395,6 +459,34 @@ impl SymbolResults {
         self.renew_rows();
         context.notify();
         Ok(())
+    }
+
+    /// Collapses every group (REFHINT-050).
+    pub(crate) fn collapse_all(&mut self, context: &mut Context<'_, Self>) {
+        self.collapsed.extend(self.rows.arranged().group_numbers.iter().copied());
+        self.renew_rows();
+        context.notify();
+    }
+
+    /// Returns whether the places shown stand in groups.
+    pub(crate) fn has_groups(&self) -> bool {
+        !self.rows.arranged().group_numbers.is_empty() && (self.is_by_file() || !self.is_list_view)
+    }
+
+    /// Returns the ids of the groups that are collapsed.
+    pub(crate) fn collapsed_ids(&self) -> Vec<String> {
+        self.group_numbers.iter().filter(|(_, number)| self.collapsed.contains(number)).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Returns the declaration whose uses are listed by file, where it is now, or `None` for the results of a command.
+    pub(crate) fn listed_now(&self) -> Option<ListedDeclaration> {
+        let listed = self.listed.as_ref()?;
+        Some(ListedDeclaration { place: listed.place_after(&self.places.edits()), first_edit: self.places.next_edit(), ..listed.clone() })
+    }
+
+    /// Returns whether the places are listed by file, without a toolbar and columns (REFHINT-054).
+    pub(crate) const fn is_by_file(&self) -> bool {
+        self.listed.is_some()
     }
 
     /// Returns the number of the group `id` when some of its places are shown.
@@ -619,6 +711,9 @@ impl SymbolResults {
         if self.generation == generation {
             self.places.take_moved(moved);
             self.definitions.move_to(end, path, edits);
+            if let Some(listed) = &mut self.listed {
+                listed.move_to(end, path, edits);
+            }
             self.renew_rows();
         }
     }
@@ -640,6 +735,9 @@ impl SymbolResults {
 
     /// Returns the text of the window's tab for the results: the symbol and what was looked for (GODEF-004, FINDREF-003).
     pub(crate) fn tab_title(&self) -> String {
+        if let Some(listed) = &self.listed {
+            return format!("References - {}", listed.name);
+        }
         if self.symbol.is_empty() && self.searched == SearchedRelation::References {
             return NO_SYMBOL_TITLE.to_owned();
         }
@@ -648,6 +746,9 @@ impl SymbolResults {
 
     /// Returns the title bar's text for the results: what the tab says, and the scope (GODEF-004, FINDREF-017).
     pub(crate) fn title(&self) -> String {
+        if self.is_by_file() {
+            return self.tab_title();
+        }
         if self.symbol.is_empty() && self.searched == SearchedRelation::References {
             return NO_SYMBOL_TITLE.to_owned();
         }
@@ -658,6 +759,9 @@ impl SymbolResults {
     /// Returns the sentence that stands in place of the list when nothing was found (FINDREF-012), for whoever is told of `count` places.
     pub(crate) fn message(&self, count: usize) -> Option<String> {
         let is_empty = self.searched == SearchedRelation::References && !self.is_searching() && self.problem().is_none() && count == 0;
+        if let Some(listed) = self.listed.as_ref().filter(|_| is_empty) {
+            return Some(format!("No references to '{}' were found.", listed.name));
+        }
         is_empty.then(|| match self.symbol.as_str() {
             "" => "There is no symbol at the caret.".to_owned(),
             symbol => format!("No references to '{symbol}' were found."),

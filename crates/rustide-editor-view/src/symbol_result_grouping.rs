@@ -9,6 +9,8 @@ pub(crate) enum GroupLevel {
     Project,
     /// The definition that the place uses.
     Definition,
+    /// The file that the place is in (REFHINT-054).
+    File,
 }
 
 /// The groups that the places of a results window stand in.
@@ -26,6 +28,9 @@ pub(crate) enum SymbolResultGrouping {
     NoGrouping,
     /// The projects.
     ProjectOnly,
+    /// The files, for the list of references of a declaration alone (REFHINT-054): no setting and no choice has it.
+    #[serde(skip)]
+    ByFile,
 }
 
 /// How the results of Find All References are grouped (FINDREF-021).
@@ -58,7 +63,7 @@ pub(crate) const GROUPING_CHOICES: [(&str, Option<SymbolResultGrouping>); 11] = 
 ];
 
 impl SymbolResultGrouping {
-    /// Every grouping.
+    /// Every grouping that can be chosen.
     pub(crate) const ALL: [Self; 5] = [Self::ProjectThenDefinition, Self::DefinitionOnly, Self::DefinitionThenProject, Self::NoGrouping, Self::ProjectOnly];
 
     /// Returns the grouping that commands and the state call `name`.
@@ -74,6 +79,7 @@ impl SymbolResultGrouping {
             Self::DefinitionThenProject => "definition-then-project",
             Self::NoGrouping => "no-grouping",
             Self::ProjectOnly => "project-only",
+            Self::ByFile => "by-file",
         }
     }
 
@@ -90,6 +96,7 @@ impl SymbolResultGrouping {
             Self::DefinitionThenProject => &[GroupLevel::Definition, GroupLevel::Project],
             Self::NoGrouping => &[],
             Self::ProjectOnly => &[GroupLevel::Project],
+            Self::ByFile => &[GroupLevel::File],
         }
     }
 

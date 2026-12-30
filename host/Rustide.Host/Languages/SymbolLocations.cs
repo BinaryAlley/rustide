@@ -127,7 +127,10 @@ internal static class SymbolLocations
         return implemented;
     }
 
-    /// <summary>Returns the symbols that implement, override or derive from <paramref name="symbol"/>.</summary>
+    /// <summary>
+    /// Returns the symbols that implement, override or derive from <paramref name="symbol"/>; for the declaration of a partial member that has none of them,
+    /// the part with its body (GODEF-004).
+    /// </summary>
     private static async Task<IReadOnlyList<ISymbol>> ImplementationsAsync(
         ISymbol symbol,
         Document document,
@@ -147,8 +150,17 @@ internal static class SymbolLocations
                 .ConfigureAwait(false),
             _ => await SymbolFinder.FindOverridesAsync(symbol, solution, projects, cancellationToken).ConfigureAwait(false),
         };
-        return [.. found];
+        ISymbol[] implementing = [.. found];
+        return implementing.Length == 0 && PartWithBody(symbol) is { } part ? [part] : implementing;
     }
+
+    /// <summary>Returns the part of the partial member <paramref name="symbol"/> that has its body, or <see langword="null"/> where it is no such member or that part itself.</summary>
+    private static ISymbol? PartWithBody(ISymbol symbol) => symbol switch
+    {
+        IMethodSymbol method => (method.ReducedFrom ?? method).OriginalDefinition.PartialImplementationPart,
+        IPropertySymbol property => property.OriginalDefinition.PartialImplementationPart,
+        _ => null,
+    };
 
     /// <summary>Returns the source places of <paramref name="targets"/>; the order of the symbols is kept when <paramref name="keepSymbolOrder"/>.</summary>
     private static IReadOnlyList<SymbolLocation> PlacesOf(IReadOnlyList<ISymbol> targets, bool keepSymbolOrder)

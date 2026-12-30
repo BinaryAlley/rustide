@@ -25,6 +25,12 @@ const SAMPLE: &str = "class Shelf\n{\n    void Fill();\n    void Clear();\n}\n";
 /// Returns why the shell could not be set up.
 fn editor_that_counts() -> Result<(EditorFixture, Arc<FakeLanguageService>), String> {
     let fixture = EditorFixture::new()?;
+    let service = count_in(&fixture);
+    Ok((fixture, service))
+}
+
+/// Gives `fixture` a language for C# files that knows declarations and how often `Shelf` and `Fill` are used.
+pub(crate) fn count_in(fixture: &EditorFixture) -> Arc<FakeLanguageService> {
     let service = Arc::new(FakeLanguageService::default());
     service.count_name("Shelf", ReferenceCount { count: 1, has_more: false });
     service.count_name("Fill", ReferenceCount { count: 65, has_more: false });
@@ -45,7 +51,7 @@ fn editor_that_counts() -> Result<(EditorFixture, Arc<FakeLanguageService>), Str
             },
         );
     });
-    Ok((fixture, service))
+    service
 }
 
 /// Returns the line and the text of each hint in view, as automation reads them.

@@ -268,6 +268,10 @@ pub struct ThemeColors {
     pub outlining_line: ThemeColor,
     /// The text of reference hints above declarations (REFHINT-003).
     pub reference_hint_text: ThemeColor,
+    /// The box with the list of references that a reference hint opens (REFHINT-053).
+    pub reference_list_fill: ThemeColor,
+    /// The border of that box and of its pointer (REFHINT-053).
+    pub reference_list_border: ThemeColor,
     /// The dashes of structure guide lines (THEMEDARK-054).
     pub structure_guide: ThemeColor,
     /// The border of the box around the caret's line (THEMEDARK-055).

@@ -73,6 +73,7 @@ use crate::{
     peek_definition::PeekSession,
     quick_action_menu::QuickActionPopup,
     quick_actions::QuickActions,
+    reference_list_box::ReferenceListBox,
     region_memory::RegionMemory,
     region_opening::OpeningRegions,
     rename::RunningRename,
@@ -88,6 +89,7 @@ use crate::{
     statement_button::StatementButtonState,
     sticky_scroll::DrawnCaret,
     symbol_information::InformationBox,
+    symbol_results::SymbolResults,
     text_drag::TextDrag,
     text_room::TextRoom,
     text_with_notes::{MarginNote, MarginNoteActions},
@@ -273,6 +275,10 @@ pub struct EditorView {
     pub(crate) rename_marks: RenameMarks,
     /// The popup that shows the list open from an inheritance icon, while it has one.
     pub(crate) inheritance_menu: Option<(Entity<InheritanceMenu>, Subscription)>,
+    /// The list of references that a hint of this editor has opened, while it is open (REFHINT-059).
+    pub(crate) reference_list: Option<Entity<SymbolResults>>,
+    /// The box that shows it, once it was drawn.
+    pub(crate) reference_list_box: Option<Entity<ReferenceListBox>>,
     /// The request for the unnecessary code, which is faded, and the settings of that.
     pub(crate) unnecessary_code: UnnecessaryCodeRequests,
     /// The request for the errors, warnings and messages.
@@ -599,6 +605,8 @@ impl EditorView {
                 left_rename_controls: Vec::new(),
                 rename_marks: RenameMarks::default(),
                 inheritance_menu: None,
+                reference_list: None,
+                reference_list_box: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),
                 diagnostics: DiagnosticsRequests::default(),
                 whole_text_answers: 0,
@@ -2522,6 +2530,7 @@ impl rustide_user_interface::DocumentView for EditorView {
             }
             DocumentVisibility::Hidden => {
                 self.pause_inheritance();
+                self.close_own_reference_list(context);
                 self.pause_symbol();
                 self.forget_quick_actions(context);
                 self.clipboard_list = None;

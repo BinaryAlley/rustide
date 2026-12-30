@@ -4913,6 +4913,7 @@ dependencies = [
  "rustide-containers-window",
  "rustide-debug-adapter",
  "rustide-debug-console",
+ "rustide-editor",
  "rustide-editor-view",
  "rustide-git",
  "rustide-host-protocol",

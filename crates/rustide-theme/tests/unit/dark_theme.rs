@@ -26,6 +26,20 @@ fn dark_theme_when_called_should_make_reference_hints_smaller_and_dimmer_than_co
     assert!(theme.colors.reference_hint_text.brightness() < PLAIN_CODE_TEXT.brightness());
 }
 
+/// Covers REFHINT-053: the box with the references stands out from the text below it, and its pointer is within its width.
+#[test]
+fn dark_theme_when_called_should_make_the_list_of_references_stand_out_from_the_text() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let (metrics, colors) = (&theme.metrics, &theme.colors);
+    assert!(colors.reference_list_fill.brightness() > colors.editor_surface.brightness());
+    assert!(colors.reference_list_border.brightness() > colors.reference_list_fill.brightness());
+    assert!(metrics.reference_list_offset > metrics.reference_list_pointer_height, "the pointer is within the box also below a short hint");
+    assert!(metrics.reference_list_pointer_height.get() * 2.0 < metrics.reference_list_width.get());
+}
+
 #[test]
 fn dark_theme_when_called_should_keep_text_lighter_than_the_surfaces_it_sits_on() {
     // Act

@@ -38,6 +38,7 @@ impl EditorView {
             return;
         }
         if self.is_on_hint(event.position) {
+            self.press_hint(event.position, window, context);
             return;
         }
         let Some(line) = self.line_at(event.position) else { return };
@@ -376,7 +377,7 @@ impl EditorView {
         self.scroll_to(self.scroll_top, columns_for_thumb(thumb_left, held.columns, shown, held.track));
     }
 
-    /// Returns whether a reference hint is at `position`, where a press does nothing (REFHINT-006).
+    /// Returns whether a reference hint is at `position`, where a press places no caret (REFHINT-006).
     pub(crate) fn is_on_hint(&self, position: Point<Pixels>) -> bool {
         let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) else { return false };
         geometry.place_at(model.outlining().display_map(), f32::from(position.y - bounds.origin.y), self.scroll_top).is_in_hint
