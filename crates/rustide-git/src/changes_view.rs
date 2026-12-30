@@ -119,6 +119,27 @@ impl Default for ChangesView {
     }
 }
 
+/// What the user expanded, collapsed and selected in the trees, for a repository that is shown again later (SOLSTATE-042).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChangesArrangement {
+    /// The folder rows that are collapsed in each section, by [`TREE_SECTIONS`].
+    pub(crate) collapsed: [Arc<BTreeSet<RepositoryPath>>; 3],
+    /// Whether the repository row is collapsed in each section.
+    pub(crate) are_roots_collapsed: [bool; 3],
+    /// Whether each section is expanded.
+    pub(crate) expanded_sections: [bool; 3],
+    /// The selected row of each section.
+    pub(crate) selected: [Option<SelectedRow>; 3],
+    /// Whether the Stashes section is expanded.
+    pub(crate) is_stashes_expanded: bool,
+}
+
+impl Default for ChangesArrangement {
+    fn default() -> Self {
+        ChangesView::default().arrangement()
+    }
+}
+
 /// The result of taking over the trees that the service now has.
 #[derive(Debug)]
 pub(crate) struct FollowedTrees {
@@ -271,6 +292,29 @@ impl ChangesView {
     pub(crate) fn reset_for_repository(&mut self, top_folder: Option<&Path>) {
         self.reset_controls();
         self.cached_top_folder = top_folder.map(Path::to_path_buf);
+    }
+
+    /// Returns what the user expanded, collapsed and selected.
+    pub(crate) fn arrangement(&self) -> ChangesArrangement {
+        ChangesArrangement {
+            collapsed: self.collapsed.clone(),
+            are_roots_collapsed: self.are_roots_collapsed,
+            expanded_sections: self.expanded_sections,
+            selected: self.selected.clone(),
+            is_stashes_expanded: self.is_stashes_expanded,
+        }
+    }
+
+    /// Expands, collapses and selects as `arrangement` says. The rows show it once this follows the trees of the repository, and then what they do not have is
+    /// not selected any more.
+    pub(crate) fn arrange(&mut self, arrangement: ChangesArrangement) {
+        let ChangesArrangement { collapsed, are_roots_collapsed, expanded_sections, selected, is_stashes_expanded } = arrangement;
+        self.collapsed = collapsed;
+        self.are_roots_collapsed = are_roots_collapsed;
+        self.expanded_sections = expanded_sections;
+        self.selected = selected;
+        self.is_stashes_expanded = is_stashes_expanded;
+        self.cached_trees = None;
     }
 
     /// Returns the shown rows of `section`, computed from `trees` and the current expansion when the cache is for other trees, for a state read that

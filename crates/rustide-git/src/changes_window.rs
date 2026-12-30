@@ -15,13 +15,14 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, point, px, transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, MenuItem};
+use rustide_platform::is_same_path;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, FileAccess, ListScrollBar, MenuPopup, MenuPopupEvent, OPEN_FILE,
-    OutputService, RegistrationError, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, ToolWindowEntry, ToolWindowId, ToolbarButton,
-    ToolbarButtonBounds, ToolbarItem, TooltipView, TreeRow, TreeView, TreeViewEvent, dialog_text_field_style, drop_in_background, icon, menu_rows_state,
-    move_focus, moving_line, outlined_check_box, register_tool_window, shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window,
-    toolbar_state,
+    OutputService, RegistrationError, RememberedWindow, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, ToolWindowEntry, ToolWindowId,
+    ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeRow, TreeView, TreeViewEvent, dialog_text_field_style, drop_in_background, icon,
+    menu_rows_state, move_focus, moving_line, outlined_check_box, register_remembered_window, register_tool_window, shorten_in_middle, show_tool_window,
+    text_width, to_color, to_pixels, tool_window, toolbar_state,
 };
 
 use crate::{
@@ -38,8 +39,9 @@ use crate::{
     changes_model::{
         ChangeTrees, SortColumn, TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name, shown_in_lines, shown_on_one_line,
     },
+    changes_place::{ChangesPlace, ChangesScrolling},
     changes_rows::{TreeRowSource, absolute_os_path, context_menu, row_command_path, row_state},
-    changes_view::{ChangesView, SelectedRow},
+    changes_view::{ChangesArrangement, ChangesView, SelectedRow},
     commit_messages::committed_text,
     files_section::{
         chevron_with_wash, filter_box, filter_row_label, list_columns, menu_width, new_filter_field, options_button, record_bounds, style_header_button,
@@ -374,6 +376,10 @@ struct GitChangesWindow {
     source_trees: Option<Arc<ChangeTrees>>,
     /// The top folder of the repository whose source trees are held.
     source_top_folder: Option<PathBuf>,
+    /// What comes back once the repository that it belongs to was read (SOLSTATE-042).
+    awaited_place: Option<ChangesPlace>,
+    /// How far the window is scrolled once the rows of the repository are there.
+    awaited_scrolling: Option<ChangesScrolling>,
     /// The number of the last tree that was built, so that a tree built after a newer one is dropped (GITCHANGES-082).
     derived_generation: u64,
     /// The text that the message box shows or that the user typed into it last.
@@ -455,6 +461,8 @@ impl GitChangesWindow {
             view,
             source_trees: None,
             source_top_folder: None,
+            awaited_place: None,
+            awaited_scrolling: None,
             derived_generation: 0,
             shown_message: String::new(),
             last_service_message: String::new(),
@@ -504,17 +512,18 @@ impl GitChangesWindow {
             self.source_trees = source_trees;
             self.rebuild_trees(context);
         }
-        let is_selected_there = {
-            let service = self.service.read(context);
-            self.selected_stash.is_none()
-                || service.state().snapshot().is_none_or(|snapshot| snapshot.stashes.iter().any(|stash| Some(&stash.id) == self.selected_stash.as_ref()))
-        };
-        if !is_selected_there {
-            self.selected_stash = None;
-        }
+        self.forget_gone_stash(context);
         self.sync_stashes_tree(context);
         self.push_view_to_service(context);
         context.notify();
+    }
+
+    /// Selects no stash any more when the repository does not have the selected one.
+    fn forget_gone_stash(&mut self, app: &App) {
+        let Some(selected) = &self.selected_stash else { return };
+        if self.service.read(app).state().snapshot().is_some_and(|snapshot| snapshot.stashes.iter().all(|stash| stash.id != *selected)) {
+            self.selected_stash = None;
+        }
     }
 
     /// Tells the service which rows are selected and what the filter box holds, for the commands that act on them (GITCHANGES-060, GITCHANGES-090).
@@ -598,6 +607,12 @@ impl GitChangesWindow {
         let top_folder = self.source_top_folder.clone();
         if !self.view.is_for_repository(top_folder.as_deref()) {
             self.view.reset_for_repository(top_folder.as_deref());
+            self.awaited_scrolling = None;
+            if let Some(top_folder) = &top_folder
+                && let Some(place) = self.awaited_place.take().filter(|place| place.top_folder.as_ref().is_some_and(|known| is_same_path(known, top_folder)))
+            {
+                self.arrange(place);
+            }
             self.write_filter_fields("", None, context);
         }
         let layout = self.view.layout().clone();
@@ -615,6 +630,7 @@ impl GitChangesWindow {
                 drop_in_background(replaced, context);
             }
             self.sync_tree_views(context);
+            self.scroll_to_awaited(context);
             return;
         }
         context
@@ -631,11 +647,66 @@ impl GitChangesWindow {
                     }
                     drop_in_background(built, update_context);
                     this.sync_tree_views(update_context);
+                    this.scroll_to_awaited(update_context);
                     this.push_view_to_service(update_context);
                     update_context.notify();
                 });
             })
             .detach();
+    }
+
+    /// Returns what the window shows for its repository, or what is still to come back while no repository was read (SOLSTATE-042).
+    fn place(&self, app: &App) -> ChangesPlace {
+        if let Some(awaited) = &self.awaited_place {
+            return awaited.clone();
+        }
+        let first_row = |index: usize| self.trees.get(index).map_or_default(|tree| tree.read(app).first_row_in_view(app));
+        let scrolled = usize::from((-self.scroll.offset().y).max(px(0.0)));
+        let shown = ChangesScrolling { first_rows: array::from_fn(first_row), window: count_64(scrolled) };
+        ChangesPlace {
+            top_folder: self.source_top_folder.clone(),
+            arrangement: self.view.arrangement(),
+            selected_stash: self.selected_stash.clone(),
+            scrolling: self.awaited_scrolling.unwrap_or(shown),
+        }
+    }
+
+    /// Brings back `place` once its repository was read, or at once when it is shown already and the user has not expanded, collapsed or selected anything in
+    /// it. For another repository it is forgotten (SOLSTATE-042).
+    fn put_back(&mut self, place: ChangesPlace, context: &mut Context<'_, Self>) {
+        self.awaited_place = None;
+        let Some(top_folder) = &place.top_folder else { return };
+        let Some(shown) = &self.source_top_folder else {
+            self.awaited_place = Some(place);
+            return;
+        };
+        let is_untouched = self.selected_stash.is_none() && self.view.arrangement() == ChangesArrangement::default();
+        if is_untouched && is_same_path(top_folder, shown) {
+            self.arrange(place);
+            self.rebuild_trees(context);
+            self.forget_gone_stash(context);
+            self.sync_stashes_tree(context);
+            self.push_view_to_service(context);
+            context.notify();
+        }
+    }
+
+    /// Expands, collapses and selects what `place` says, and scrolls to it once the rows are there.
+    fn arrange(&mut self, place: ChangesPlace) {
+        let ChangesPlace { arrangement, selected_stash, scrolling, .. } = place;
+        self.view.arrange(arrangement);
+        self.selected_stash = selected_stash;
+        self.awaited_scrolling = Some(scrolling);
+    }
+
+    /// Scrolls the lists and the window to where they are to be, now that the rows are there.
+    fn scroll_to_awaited(&mut self, app: &App) {
+        let Some(scrolling) = self.awaited_scrolling.take() else { return };
+        for (tree, first_row) in self.trees.iter().zip(scrolling.first_rows) {
+            tree.read(app).show_row_at_top(first_row, app);
+        }
+        let window = usize::try_from(scrolling.window).unwrap_or(usize::MAX);
+        self.scroll.set_offset(point(self.scroll.offset().x, -(px(1.0) * window)));
     }
 
     /// Carries out a change of the settings of the sections and buttons, whether the user made it elsewhere or the file was read (ADR 0004).
@@ -2033,7 +2104,14 @@ pub fn register_git_changes_window(app: &mut App, service: &Entity<GitService>, 
     CommandDispatcher::register(app, view_stash_changes_command(), Some(view_stash))?;
     register_stash_details_window(app, service, docking)?;
     window.update(app, GitChangesWindow::sync);
-    Ok(())
+    let (shown, returning) = (window.clone(), window.clone());
+    let remembered = RememberedWindow {
+        name: "git-changes",
+        setting: None,
+        place: Rc::new(move |place_app| shown.read(place_app).place(place_app)),
+        put_back: Rc::new(move |place, return_app| returning.update(return_app, |this, context| this.put_back(place, context))),
+    };
+    register_remembered_window(app, &window, remembered)
 }
 
 /// Gives the rows of the section menu their labels, which say what the row does now (GITCHANGES-080). They come from the settings, which the window keeps

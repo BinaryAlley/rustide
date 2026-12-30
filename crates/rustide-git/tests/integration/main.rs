@@ -97,6 +97,7 @@ mod repository_found_by_a_read;
 mod repository_picker;
 mod repository_states;
 mod repository_window;
+mod returning_changes;
 mod returning_tabs;
 mod server_operations;
 mod server_window;
