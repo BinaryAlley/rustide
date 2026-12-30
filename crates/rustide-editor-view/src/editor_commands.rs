@@ -501,7 +501,12 @@ fn handler_for(id: CommandId, action: EditorAction) -> MaybeStartingCommandHandl
             },
             None => target_editor(path, app)?,
         };
-        editor.update(app, |view, context| view.run_action(action, arguments, context))
+        editor.update(app, |view, context| {
+            if let EditorAction::Caret(CaretAction::SetSelection | CaretAction::AddSelection | CaretAction::SetPrimarySelection) = action {
+                view.open_regions_around(arguments);
+            }
+            view.run_action(action, arguments, context)
+        })
     })
 }
 

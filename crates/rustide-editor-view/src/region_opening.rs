@@ -10,7 +10,9 @@ use rustide_text::{ByteOffset, TextSnapshot};
 use rustide_user_interface::{Setting, SettingsRegistry};
 use rustide_workspace::RegionChoice;
 
-use crate::{EditorView, editor_commands::OutliningAction, editor_view::apply_outlining, region_memory::RegionMemory};
+use crate::{
+    EditorView, editor_commands::OutliningAction, editor_navigation::expand_regions_hiding, editor_view::apply_outlining, region_memory::RegionMemory,
+};
 
 /// Whether `#region` blocks start collapsed (EDITOR-150).
 pub(crate) const COLLAPSE_REGIONS_ON_FILE_OPEN: Setting<bool> = Setting {
@@ -82,6 +84,20 @@ impl EditorView {
     /// in the tab of a feature show everything (EDITOR-154), and a new document has no file to remember them for.
     pub(crate) fn remembers_regions(&self) -> bool {
         !self.embedding.is_inside() && self.look_in_tab.is_none() && self.new_name.is_none()
+    }
+
+    /// Expands the collapsed regions that hide an end of the selection that `arguments` give, because a command puts the caret there (EDITOR-153). What is no
+    /// place in the text is left to the command to refuse. The mouse does not come here: a press beside a collapsed region leaves it as it is.
+    pub(crate) fn open_regions_around(&mut self, arguments: &CommandArguments) {
+        let Ok(model) = self.model_mut() else { return };
+        let ends = ["anchor", "head"].map(|name| arguments.get(name).map(str::parse::<usize>));
+        if ends.iter().flatten().any(Result::is_err) {
+            return;
+        }
+        let snapshot = model.snapshot();
+        for end in ends.into_iter().flatten().flatten() {
+            expand_regions_hiding(model, snapshot.floor_to_character(ByteOffset::new(end)));
+        }
     }
 
     /// Collapses or expands regions as `action` says, and remembers what the user has made of `#region` blocks that way (EDITOR-151).

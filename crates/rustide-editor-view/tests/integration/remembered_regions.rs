@@ -3,12 +3,12 @@
 
 use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
-use rustide_commands::CommandOutcome;
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_editor::{BraceStructureProvider, EditorModel};
 use rustide_editor_view::EditorView;
 use rustide_language::SymbolRelation;
 use rustide_text::{ByteOffset, ComparedSide, LineIndex, TextPosition};
-use rustide_user_interface::{DocumentEntry, RenamedFiles, SolutionService, SolutionState};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, RenamedFiles, SolutionService, SolutionState};
 use rustide_workspace::{DocumentPlace, PlacedSelection, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
@@ -195,6 +195,33 @@ fn go_to_line_when_the_line_is_inside_a_collapsed_region_should_expand_it_for_no
     assert_eq!((after_jump, collapsed(&fixture)), (vec![9], ALL.to_vec()));
 }
 
+/// Covers EDITOR-153: a command that puts the main caret or an end of its selection into a block expands it like a jump, which is not remembered. The other
+/// blocks stay collapsed, and so do all when the command is refused.
+#[test]
+fn set_selection_when_an_end_is_inside_a_collapsed_region_should_expand_it_for_now() {
+    let (outer, inner, last) = (TEXT.find("int a").unwrap_or_default(), TEXT.find("int b").unwrap_or_default(), TEXT.find("int c").unwrap_or_default());
+    let cases = [
+        ("editor.set-selection", outer.to_string(), "0".to_owned(), vec![5, 9]),
+        ("editor.set-selection", "0".to_owned(), inner.to_string(), vec![9]),
+        ("edit.insert-caret", last.to_string(), last.to_string(), vec![3, 5]),
+        ("editor.set-primary-selection", last.to_string(), last.to_string(), vec![3, 5]),
+        ("editor.set-selection", inner.to_string(), "nowhere".to_owned(), ALL.to_vec()),
+    ];
+    for (command, anchor, head, expected) in cases {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let path = fixture.open("A.cs", TEXT).expect("the file can be opened");
+
+        // Act
+        fixture.run(command, &[("anchor", &anchor), ("head", &head)]);
+        let after_command = collapsed(&fixture);
+        reopen(&fixture, &path);
+
+        // Assert
+        assert_eq!((after_command, collapsed(&fixture)), (expected, ALL.to_vec()), "{command} from {anchor} to {head}");
+    }
+}
+
 /// Covers EDITOR-153: carets that come back with a document are never hidden.
 #[test]
 fn put_place_when_a_caret_was_inside_a_region_should_expand_it() {
@@ -285,6 +312,72 @@ fn reopen_when_a_region_was_expanded_in_the_other_pane_should_have_it_expanded()
 
     // Assert
     assert_eq!((after_splitting, collapsed(&fixture)), (ALL.to_vec(), vec![3, 5]));
+}
+
+/// Covers SOLSTATE-019: what the user does while the solution's file is still being read goes before what it says: a block that is collapsed again stays
+/// collapsed, one that is expanded is, and what the file says of the others counts.
+#[test]
+fn toggle_when_the_regions_are_still_being_read_should_go_before_what_was_remembered() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.add_project("Core", &["A.cs"]);
+    let path = files.write("A.cs", TEXT);
+    let first = EditorFixture::new().expect("the shell can be set up");
+    open_solution(&first, &files);
+    open_again(&first, &path);
+    click_glyph(&first, 3);
+    click_glyph(&first, 9);
+    first.settle();
+    first.quit();
+    let second = EditorFixture::new().expect("the shell can be set up");
+    open_again(&second, &path);
+
+    // Act
+    second.context.update(|app| {
+        SolutionState::start(app, Some(files.key_folder()));
+        let service = SolutionService::main(app).expect("the shell has a solution");
+        service.update(app, |solution, context| solution.open_load(files.load(), context));
+        // Nothing that was read is taken over before this update ends.
+        for line in ["9", "9", "5"] {
+            let named = CommandArguments::default().with("line", line.to_owned());
+            assert_eq!(CommandDispatcher::run(CommandId::new("editor.toggle-outlining-at-line"), &named, app), CommandOutcome::Completed, "line {line}");
+        }
+    });
+    second.settle();
+    reopen(&second, &path);
+
+    // Assert
+    assert_eq!(collapsed(&second), [9]);
+}
+
+/// Covers SOLSTATE-019: what the solution's file says about a file that is renamed while it is being read goes along to the new name.
+#[test]
+fn rename_when_the_regions_are_still_being_read_should_take_them_along() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.add_project("Core", &["A.cs"]);
+    let path = files.write("A.cs", TEXT);
+    let first = EditorFixture::new().expect("the shell can be set up");
+    open_solution(&first, &files);
+    open_again(&first, &path);
+    click_glyph(&first, 3);
+    first.settle();
+    first.quit();
+    let second = EditorFixture::new().expect("the shell can be set up");
+    let renamed = files.write("B.cs", TEXT);
+
+    // Act
+    second.context.update(|app| {
+        SolutionState::start(app, Some(files.key_folder()));
+        let service = SolutionService::main(app).expect("the shell has a solution");
+        service.update(app, |solution, context| solution.open_load(files.load(), context));
+        RenamedFiles::report(app, &path, &renamed);
+    });
+    second.settle();
+    open_again(&second, &renamed);
+
+    // Assert
+    assert_eq!(collapsed(&second), [5, 9]);
 }
 
 /// Covers EDITOR-151 and SOLSTATE-019: what was expanded in a solution is expanded again after a restart, also when it is opened with the solution at once, and

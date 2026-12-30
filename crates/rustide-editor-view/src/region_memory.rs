@@ -1,6 +1,7 @@
 //! The [`RegionMemory`] type.
 
 use std::{
+    mem,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -37,8 +38,47 @@ struct SolutionRegions {
     folder: SolutionStateFolder,
     /// The blocks. While they are being read, what the user has done meanwhile.
     regions: RememberedRegions,
+    /// What the user has done while they are being read, in that order. It is done to them again once they were read, because only then it is known what it
+    /// changes: a block that was collapsed again, or a file with another name.
+    meanwhile: Vec<RegionChange>,
     /// Closes once they were read; `None` from then on.
     reading: Option<Receiver<()>>,
+}
+
+/// Something that changes what is remembered.
+#[derive(Debug)]
+enum RegionChange {
+    /// The user has expanded or collapsed blocks.
+    Chosen {
+        /// The file.
+        path: PathBuf,
+        /// The blocks, and what the user has made of each.
+        chosen: Vec<(RegionPlace, RegionChoice)>,
+        /// The choice that is remembered, because it differs from how blocks start. The other one lets go of it.
+        remembered: RegionChoice,
+    },
+    /// A file or folder has another name.
+    Renamed {
+        /// The path before.
+        old: PathBuf,
+        /// The path now.
+        new: PathBuf,
+    },
+}
+
+impl RegionChange {
+    /// Changes `regions`, and returns whether that made a difference.
+    fn apply(&self, regions: &mut RememberedRegions) -> bool {
+        match self {
+            Self::Chosen { path, chosen, remembered } => regions.change(path, |of_file| {
+                chosen.iter().fold(false, |has_changed, (place, choice)| {
+                    let is_new = if choice == remembered { of_file.insert(place.clone(), *remembered) } else { of_file.remove(place, *remembered) };
+                    has_changed || is_new
+                })
+            }),
+            Self::Renamed { old, new } => regions.follow_rename(old, new),
+        }
+    }
 }
 
 impl Global for RegionMemory {}
@@ -61,7 +101,9 @@ impl RegionMemory {
         let keeper = RegionKeeper::new(app);
         app.set_global(Self { without_solution: RememberedRegions::default(), solution: None, keeper });
         app.observe_global::<SolutionState>(Self::follow_solution).detach();
-        RenamedFiles::follow(app, |old, new, follower_app| Self::change(follower_app, |regions| regions.follow_rename(old, new)));
+        RenamedFiles::follow(app, |old, new, follower_app| {
+            Self::change(follower_app, RegionChange::Renamed { old: old.to_path_buf(), new: new.to_path_buf() });
+        });
         Self::follow_solution(app);
         Ok(())
     }
@@ -93,29 +135,25 @@ impl RegionMemory {
     /// Takes over what the user has made of the blocks `chosen` of the file at `path`. Only `remembered` is remembered, the choice that differs from how blocks
     /// start; the other one lets go of it.
     pub(crate) fn choose(app: &mut App, path: &Path, chosen: Vec<(RegionPlace, RegionChoice)>, remembered: RegionChoice) {
-        Self::follow_solution(app);
-        Self::change(app, |regions| {
-            regions.change(path, |of_file| {
-                chosen.into_iter().fold(false, |has_changed, (place, choice)| {
-                    let is_new = if choice == remembered { of_file.insert(place, remembered) } else { of_file.remove(&place, remembered) };
-                    has_changed || is_new
-                })
-            })
-        });
+        Self::change(app, RegionChange::Chosen { path: path.to_path_buf(), chosen, remembered });
     }
 
-    /// Lets `change` change what is remembered right now, which returns whether it did. That is written when it belongs to a solution.
-    fn change(app: &mut App, change: impl FnOnce(&mut RememberedRegions) -> bool) {
+    /// Lets `change` change what is remembered right now. That is written when it belongs to a solution.
+    fn change(app: &mut App, change: RegionChange) {
         if !app.has_global::<Self>() {
             return;
         }
+        Self::follow_solution(app);
         let memory = app.global_mut::<Self>();
         let Some(solution) = memory.solution.as_mut() else {
-            change(&mut memory.without_solution);
+            change.apply(&mut memory.without_solution);
             return;
         };
-        // While the file is being read, what it has is not known yet, and is written afterwards.
-        if change(&mut solution.regions) && solution.reading.is_none() {
+        let has_changed = change.apply(&mut solution.regions);
+        if solution.reading.is_some() {
+            // What the file has is not known yet, so this is written afterwards.
+            solution.meanwhile.push(change);
+        } else if has_changed {
             memory.keeper.write(solution.folder.clone(), solution.regions.clone());
         }
     }
@@ -138,19 +176,19 @@ impl RegionMemory {
                 drop(done);
             })
             .detach();
-            SolutionRegions { folder, regions: RememberedRegions::default(), reading: Some(reading) }
+            SolutionRegions { folder, regions: RememberedRegions::default(), meanwhile: Vec::new(), reading: Some(reading) }
         });
         app.global_mut::<Self>().solution = solution;
     }
 
-    /// Takes `kept`, what the solution with the state folder `path` has, behind what the user has done meanwhile.
-    fn take_kept(path: &PathBuf, kept: RememberedRegions, app: &mut App) {
+    /// Takes `kept`, what the solution with the state folder `path` has, and does to it what the user has done meanwhile (SOLSTATE-019).
+    fn take_kept(path: &PathBuf, mut kept: RememberedRegions, app: &mut App) {
         let memory = app.global_mut::<Self>();
         let Some(solution) = memory.solution.as_mut().filter(|solution| solution.reading.is_some() && solution.folder.path() == path) else { return };
         solution.reading = None;
-        let has_new = !solution.regions.is_empty();
-        solution.regions.add_older(kept);
-        if has_new {
+        let has_changed = mem::take(&mut solution.meanwhile).iter().fold(false, |has_changed, change| change.apply(&mut kept) || has_changed);
+        solution.regions = kept;
+        if has_changed {
             memory.keeper.write(solution.folder.clone(), solution.regions.clone());
         }
     }

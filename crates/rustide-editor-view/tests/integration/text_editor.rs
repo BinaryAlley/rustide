@@ -340,8 +340,8 @@ fn outlining_commands_when_run_should_collapse_and_expand_regions() {
     let after_mixed = regions(&fixture);
     fixture.run("edit.toggle-all-outlining", &[]);
     let after_expanded = regions(&fixture);
-    fixture.run("editor.set-selection", &[("anchor", "70")]);
     fixture.run("edit.toggle-all-outlining", &[]);
+    fixture.run("editor.set-selection", &[("anchor", "70")]);
     fixture.run("edit.toggle-outlining-expansion", &[]);
     let at_caret = regions(&fixture);
     let caret_after_collapse = fixture.selection();

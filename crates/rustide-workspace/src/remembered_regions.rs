@@ -175,13 +175,6 @@ impl RememberedRegions {
         has_moved
     }
 
-    /// Adds the files of `older` behind these, except those that are here already, as far as there is room.
-    pub fn add_older(&mut self, older: Self) {
-        let new: Vec<_> = older.files.into_iter().filter(|(path, _)| self.of_file(path).is_none()).collect();
-        self.files.extend(new);
-        self.files.truncate(MOST_FILES_WITH_REGIONS);
-    }
-
     /// Returns whether nothing is remembered.
     pub const fn is_empty(&self) -> bool {
         self.files.is_empty()

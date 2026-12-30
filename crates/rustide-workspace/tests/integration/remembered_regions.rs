@@ -154,22 +154,3 @@ fn follow_rename_when_a_file_or_folder_is_renamed_should_take_the_blocks_along()
     assert_eq!((is_expanded(&regions, &new, "A"), is_expanded(&regions, &new, "B")), (true, false));
     assert!(regions.of_file(&solution.path("Old/Order.cs")).is_none());
 }
-
-/// Covers EDITOR-151: what the user has done while the file was read counts more than what was in it.
-#[test]
-fn add_older_when_a_file_is_in_both_should_keep_the_newer() {
-    // Arrange
-    let solution = SolutionOnDisk::new();
-    let (both, only_older) = (solution.path("Both.cs"), solution.path("Older.cs"));
-    let (mut newer, mut older) = (RememberedRegions::default(), RememberedRegions::default());
-    expand(&mut newer, &both, "New");
-    expand(&mut older, &both, "Old");
-    expand(&mut older, &only_older, "Old");
-
-    // Act
-    newer.add_older(older);
-
-    // Assert
-    let found = [(&both, "New"), (&both, "Old"), (&only_older, "Old")].map(|(path, name)| is_expanded(&newer, path, name));
-    assert_eq!(found, [true, false, true]);
-}
