@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 084b31a587cceee674866a16c8c8f2565ce3ed3184b8887b91fb5c6dcde41789 # shrinks to (text, edits) = ("", [(0..0, ""), (0..0, "𝄞")])
+cc 1c596f3f35aa3e4004b0380943d07f60e4b170495ba8f12eae39908511eaba59 # shrinks to (text, edits, statement) = ("aéaaé𝄞éa\r\n", [(0..0, "\r\n"), (1..1, "x"), (3..16, "")], SourcePosition { line: 2, column: None }..SourcePosition { line: 2, column: Some(2) })
