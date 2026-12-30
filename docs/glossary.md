@@ -651,6 +651,7 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`AllocationSample`). The **allocation watch** listens for them (`AllocationWatch`), and the **allocation record** keeps them (`AllocationRecord`).
 - **Allocation estimate**: how many bytes were allocated, worked out from samples, with the number of these (`AllocationEstimate`).
   It is **rough** when that is fewer than 10.
+- **Call bars**: a tree of calls drawn as bars below each other, each as wide as its share of the allocated bytes (`CallBars`).
 - **Rundown**: a .NET runtime telling everything that it has, such as all compiled methods, when a session with it is stopped.
 - **Call place**: a method, or an address in it, together with the calls that led there from the start of the thread.
 - **Allocation part**: a type, namespace or assembly, for all allocations made by its methods (`AllocationPart`).
