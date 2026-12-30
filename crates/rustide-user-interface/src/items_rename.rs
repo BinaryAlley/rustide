@@ -238,8 +238,10 @@ impl ItemsRename {
                 rename.follow_with_documents(origin_app);
             }
             if let Some(solution) = SolutionService::main(origin_app) {
-                solution
-                    .update(origin_app, |service, context| service.follow_renamed_files(Arc::clone(files), Arc::clone(folders), Arc::clone(moves), context));
+                let paths = (Arc::clone(files), Arc::clone(folders));
+                solution.update(origin_app, |service, context| {
+                    service.follow_renamed_files(paths, Arc::clone(moves), self.plan.project_files().into(), context);
+                });
             }
             if let Some(documents) = main_document_well(origin_app) {
                 // A tab with a project file shows what is in it now (FILEOP-094).

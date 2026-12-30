@@ -411,7 +411,7 @@ operations must look and work the same.
   | The project | Operation | What is written |
   |---|---|---|
   | includes files by pattern (SDK-style) | add, delete, rename, move or copy inside its folder, with no entry that names the file | nothing |
-  | the same | delete, rename or move a file that an entry names, for example to set its options | the entry goes, or gets the new path; an entry that covers it with a pattern stays as it is |
+  | the same | delete, rename or move a file that an entry names, for example to set its options | the entry goes, or gets the new path; an entry that covers it with a pattern stays as it is (FILEOP-223 for what is excluded) |
   | the same | rename or move a folder that entries name in their paths | those paths |
   | the same | add a file that the project leaves out | an entry for the file |
   | the same | add a link | an entry with the link's place in the tree |
@@ -489,6 +489,18 @@ operations must look and work the same.
 - **FILEOP-222** (stage 10) — **Afterwards.** With Show All Files on, the row stays, selected, and changes its icon. With it
   off, the row goes and the next sibling is selected. An open document of an excluded file stays open, as a file that belongs to no
   project (observed 2026-12-30).
+- **FILEOP-223** (stage 10) — **What is out stays out** (decision, 2026-12-30). A file or folder that no project includes, although it lies in the
+  folder of one, does not come into a build by getting another name or place, with Rename, Cut, Copy, Paste or dragging:
+  - An entry `Remove` of its own gets the new name or path. So does the pattern of an excluded folder, such as `Plants\**`, and of anything in it.
+  - When a pattern of a project would take it under the new path, an entry `Remove` for that path is written, as FILEOP-220 says: also for
+    another kind after a new extension, where the entry for the old kind goes, and for a copy, whose original keeps its own. A folder of which the project
+    includes nothing gets the three entries for a folder.
+  - In a project that lists its files it gets no entry.
+  - The same holds for the excluded files in a folder that is itself in the project.
+  - The project has it so at once, and not only when it has been read again.
+
+  A file that was chosen in another program, while its project does not show all files, has no row that says that it is out. It is pasted as any file from the
+  disk. Add Existing Item and Include In Project take things in, whatever they were.
 
 ### Cut, copy and paste
 

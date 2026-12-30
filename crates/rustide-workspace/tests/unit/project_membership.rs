@@ -6,6 +6,7 @@ use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectEvaluationOutc
 use rustide_text::EncodingDetection;
 use tempfile::TempDir;
 
+use super::patterns_after;
 use crate::{ItemPlanError, SolutionFile, SolutionSession, TransferPlan, fixtures::project_of};
 
 /// The text of the project file without any entry.
@@ -254,4 +255,27 @@ fn of_exclusion_when_the_project_file_is_no_valid_xml_should_be_refused() {
 
     // Assert
     assert!(matches!(plan, Err(ItemPlanError::Entry(_))), "plan: {plan:?}");
+}
+
+/// Covers FILEOP-012 and FILEOP-223: what a project file takes out from now on is an exclusion of the patterns of that kind alone, and what it takes out no
+/// more is none, but for what another file takes out too.
+#[test]
+fn patterns_after_when_exclusions_change_should_follow_them_in_their_kind() {
+    // Arrange
+    let pattern = |item_type: &str, excludes: &[&str]| ItemPattern {
+        item_type: item_type.to_owned(),
+        includes: vec!["**/*".to_owned()],
+        excludes: excludes.iter().map(|&exclude| exclude.to_owned()).collect(),
+    };
+    let patterns = [pattern("Compile", &["bin/**", "Old.cs", "old.cs"]), pattern("None", &["Old.cs"])];
+    let before = with_groups(&[&[r#"<Compile Remove="Old.cs" />"#]]);
+    let after = with_groups(&[&[r#"<Compile Remove="Sub\New.cs; $(Other)" />"#]]);
+
+    // Act
+    let changed = patterns_after(&patterns, &before, &after);
+    let same = patterns_after(&patterns, &before, &before.replace("Old.cs", "OLD.cs"));
+
+    // Assert
+    assert_eq!(changed, Some(vec![pattern("Compile", &["bin/**", "old.cs", "Sub\\New.cs"]), pattern("None", &["Old.cs"])]));
+    assert_eq!(same, None);
 }

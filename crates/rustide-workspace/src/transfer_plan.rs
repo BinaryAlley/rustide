@@ -11,6 +11,7 @@ use crate::{
     entry_rename::usual_kind,
     entry_transfer::{AddedEntry, EntryTransfer},
     file_nesting::file_name_of,
+    left_out::StayingOut,
     project_entries::read_text,
     project_patterns::ProjectPatterns,
 };
@@ -31,6 +32,11 @@ pub struct Transfer {
     pub copied: Vec<(PathBuf, PathBuf)>,
     /// The files that the project only links to from then on, or shows elsewhere.
     pub links: Vec<LinkTransfer>,
+    /// The files and folders that were chosen, by the paths that they had. One that is left out of the project whose folder it lies in, without a row in the
+    /// tree, becomes part of the project that it comes into; everything else that is left out stays so (FILEOP-223).
+    pub chosen: Vec<PathBuf>,
+    /// Whether everything becomes part of the project, also what was left out, as Add Existing Item wants it (FILEOP-035).
+    pub takes_in_left_out: bool,
 }
 
 /// A file that a project only links to.
@@ -78,6 +84,7 @@ impl TransferPlan {
         for change in transfer.link_changes(session, detection)? {
             before.insert(change.path(), change.before().to_owned());
         }
+        let staying = StayingOut::of_transfer(session, transfer);
         let mut plan = Self::default();
         for (project_path, project) in session.projects_in_order() {
             let is_target = is_same_path(project_path, &transfer.project);
@@ -85,9 +92,10 @@ impl TransferPlan {
             if known.is_none() && !is_target {
                 continue;
             }
-            let part = ProjectPart::of(transfer, project_path, project, is_target.then(|| ties_of(session, transfer)), session.shown_disk())?;
+            let part = ProjectPart::of((transfer, &staying), (project_path, project), is_target.then(|| ties_of(session, transfer)), session.shown_disk())?;
             plan.take(&part, project_path, known, detection)?;
         }
+        plan.project_files = staying.keep_out(session, plan.project_files, detection)?;
         Ok(plan)
     }
 
@@ -126,9 +134,12 @@ impl TransferPlan {
         let unreadable = || EntryChangeError::NotAProject { path: project_path.to_path_buf(), reason: "Rustide cannot read its text".to_owned() };
         let before = match known {
             Some(text) => text.clone(),
-            // Nothing but new entries can concern a file that names nothing that moves.
-            None if part.added.is_empty() => return Ok(()),
-            None => read_text(project_path, detection).ok().flatten().ok_or_else(unreadable)?.text,
+            None => match read_text(project_path, detection).ok().flatten() {
+                Some(file) => file.text,
+                // Nothing but new entries has to be written into a file that names nothing that moves.
+                None if part.added.is_empty() => return Ok(()),
+                None => return Err(unreadable().into()),
+            },
         };
         let without = part.leaving.as_ref().map(|leaving| leaving.change(project_path, &before)).transpose()?.flatten();
         let text = without.as_ref().unwrap_or(&before);
@@ -178,16 +189,15 @@ struct ProjectPart {
 }
 
 impl ProjectPart {
-    /// Works out what `transfer` means for `project`, whose file is at `project_path`. `ties` are the names that new files are tied to when the files come into
-    /// this project, and `disk` says which projects show what they do not include.
+    /// Works out what `transfer`, of which `outside` belongs to no project, means for `project`, whose file is at `project_path`. `ties` are the names that new
+    /// files are tied to when the files come into this project, and `disk` says which projects show what they do not include.
     ///
     /// # Errors
     ///
     /// Returns that the project leaves out a folder that files come into.
     fn of(
-        transfer: &Transfer,
-        project_path: &Path,
-        project: Option<&LoadedProject>,
+        (transfer, outside): (&Transfer, &StayingOut),
+        (project_path, project): (&Path, Option<&LoadedProject>),
         ties: Option<PathMap<String>>,
         disk: &ShownDisk,
     ) -> Result<Self, ItemPlanError> {
@@ -201,7 +211,7 @@ impl ProjectPart {
         let leaving_links = transfer.links.iter().filter(|link| !is_target && is_link_here(link)).map(|link| link.path.clone());
         let gone: Vec<PathBuf> = leaving.into_iter().map(|(old, _)| old.clone()).chain(leaving_links).collect();
         let mut entries = match &ties {
-            Some(known) => new_entries(transfer, project_path, project, known, disk.is_shown_for(project_path))?,
+            Some(known) => new_entries((transfer, outside), (project_path, project), known, disk.is_shown_for(project_path))?,
             None => Vec::new(),
         };
         let mut added: Vec<ProjectItem> = entries.iter().map(item_of).collect();
@@ -224,15 +234,14 @@ impl ProjectPart {
 
 /// Returns the entries that the files of `transfer` need in `project`, whose file is at `project_path` and which they come into: those that no pattern takes
 /// and that the project does not have, also not under the path that they had. `ties` has the names that they are tied to. When the project
-/// `shows_all_files`, what comes into a folder that it leaves out gets none.
+/// `shows_all_files`, what comes into a folder that it leaves out gets none. Neither does what is among `outside`.
 ///
 /// # Errors
 ///
 /// Returns that the project leaves out a folder that one of them comes into, which the tree does not show.
 fn new_entries(
-    transfer: &Transfer,
-    project_path: &Path,
-    project: Option<&LoadedProject>,
+    (transfer, outside): (&Transfer, &StayingOut),
+    (project_path, project): (&Path, Option<&LoadedProject>),
     ties: &PathMap<String>,
     shows_all_files: bool,
 ) -> Result<Vec<AddedEntry>, ItemPlanError> {
@@ -253,6 +262,9 @@ fn new_entries(
         }
         if is_left_out {
             return Err(ItemPlanError::FolderLeftOut { path: project_path.to_path_buf() });
+        }
+        if outside.has(new) {
+            continue;
         }
         entries.push(AddedEntry { path: new.clone(), kind: usual_kind(new).to_owned(), tied_to: ties.get(new).cloned(), link: None });
     }

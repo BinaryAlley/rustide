@@ -305,6 +305,16 @@ pub(crate) fn is_for_msbuild_alone(value: &str) -> bool {
     ["$(", "@(", "%(", "*", "?"].iter().any(|special| value.contains(special))
 }
 
+/// Returns the path of the folder in which `value`, a pattern in the attribute `attribute` of an entry, takes files out of the project, such as `Plants` for
+/// `Plants\**`, and the rest of the pattern with the separator before it. Returns `None` when it is no such pattern, or none for a folder that it names.
+pub(crate) fn exclusion_below<'value>(attribute: &str, value: &'value str) -> Option<(&'value str, &'value str)> {
+    if attribute != "Remove" || ["$(", "@(", "%("].iter().any(|special| value.contains(special)) {
+        return None;
+    }
+    let (before_pattern, _) = value.split_at_checked(value.find(['*', '?'])?)?;
+    value.split_at_checked(before_pattern.rfind(['/', '\\'])?).filter(|(folder, _)| !folder.is_empty())
+}
+
 /// Returns `value` with every character that is written by its number, such as `%20`, as that character.
 pub(crate) fn without_escapes(value: &str) -> String {
     let mut bytes = Vec::with_capacity(value.len());

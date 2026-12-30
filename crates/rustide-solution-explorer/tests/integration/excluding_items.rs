@@ -288,3 +288,54 @@ fn paste_when_the_folder_is_not_in_the_project_should_not_write_the_project_file
     assert!(files.path_exists("Sample.Library/bin/Order.cs") && files.path_exists(ORDER));
     assert_eq!(files.text(LIBRARY_FILE).as_deref(), Some(PLAIN));
 }
+
+/// Covers FILEOP-223: a file that is out stays so under another name and in another folder, by the entry of its own, and the row says it at once.
+#[test]
+fn rename_and_move_when_a_file_was_excluded_should_keep_it_out() {
+    // Arrange
+    let desk = Desk::new(shell_with_order(true));
+    let files = &desk.files;
+    run_on(files, EXCLUDE, &[CUSTOMER]);
+
+    // Act
+    files.shell.run("solution-explorer.rename", &[("node", &files.key(CUSTOMER)), ("name", "Client.cs")]);
+    desk.wait_a_moment();
+    let renamed = (files.text(LIBRARY_FILE).unwrap_or_default(), is_excluded(files, "Client.cs"));
+    let target = files.key("Sample.Library/Services");
+    files.shell.run("solution-explorer.move-to", &[("nodes", &files.key("Sample.Library/Models/Client.cs")), ("target", &target)]);
+    desk.wait_a_moment();
+    files.shell.run("solution-explorer.expand-node", &[("node", &target)]);
+
+    // Assert
+    let (text, was_excluded) = renamed;
+    assert!(text.contains("<Compile Remove=\"Models\\Client.cs\" />") && !text.contains("Customer.cs"), "{text}");
+    assert_eq!(was_excluded, json!(true));
+    let text = files.text(LIBRARY_FILE).unwrap_or_default();
+    assert!(text.contains("<Compile Remove=\"Services\\Client.cs\" />") && !text.contains("Models\\Client.cs"), "{text}");
+    assert_eq!((files.path_exists("Sample.Library/Services/Client.cs"), is_excluded(files, "Client.cs")), (true, json!(true)));
+}
+
+/// Covers FILEOP-223: a pasted copy of a file that is out is out too, and the folder of an excluded one keeps its files out under another name.
+#[test]
+fn paste_and_rename_when_items_were_excluded_should_keep_them_out() {
+    // Arrange
+    let desk = Desk::new(shell_with_order(true));
+    let files = &desk.files;
+    run_on(files, EXCLUDE, &[CUSTOMER, "Sample.Library/Services"]);
+
+    // Act
+    files.shell.run("solution-explorer.copy", &[("node", &files.key(CUSTOMER))]);
+    desk.wait_a_moment();
+    files.shell.run("solution-explorer.paste", &[("node", &files.key(LIBRARY))]);
+    desk.wait_a_moment();
+    files.shell.run("solution-explorer.rename", &[("node", &files.key("Sample.Library/Services")), ("name", "Work")]);
+    desk.wait_a_moment();
+
+    // Assert
+    let text = files.text(LIBRARY_FILE).unwrap_or_default();
+    for entry in ["<Compile Remove=\"Customer.cs\" />", "<Compile Remove=\"Models\\Customer.cs\" />", "<Compile Remove=\"Work\\**\" />"] {
+        assert_eq!(text.matches(entry).count(), 1, "{entry}: {text}");
+    }
+    assert!(files.path_exists("Sample.Library/Customer.cs") && !text.contains("Services"), "{text}");
+    assert_eq!([is_excluded(files, "Customer.cs"), is_excluded(files, "Work")], [json!(true), json!(true)]);
+}

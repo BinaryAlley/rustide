@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use rustide_host_protocol::ProjectItem;
 use rustide_platform::is_same_path;
 
-use crate::{EntryRemoval, FilePresence, named_file::NamedFile};
+use crate::{EntryRemoval, FilePresence, ProjectFileChange, named_file::NamedFile};
 
 /// Files that something other than a file operation of the Solution Explorer has made, changed or removed, such as a checkout of Git, and which of them are
 /// there now. [`SolutionSession::compare`](crate::SolutionSession::compare) finds out what that means for the projects (OUTSIDE-066).
@@ -25,6 +25,8 @@ pub struct ChangedFiles {
     without_entry: Vec<(PathBuf, EntryRemoval)>,
     /// What project files have a new entry for, each project file with the items.
     with_entry: Vec<(PathBuf, Vec<ProjectItem>)>,
+    /// The project files that Rustide has written, in the order in which it did.
+    project_files: Vec<ProjectFileChange>,
 }
 
 impl ChangedFiles {
@@ -77,6 +79,14 @@ impl ChangedFiles {
         self
     }
 
+    /// Adds that Rustide has made `changes` in project files. What an entry takes out from then on is in the project no more, although a pattern takes it
+    /// (FILEOP-012, FILEOP-223).
+    #[must_use]
+    pub fn with_project_files(mut self, changes: impl IntoIterator<Item = ProjectFileChange>) -> Self {
+        self.project_files.extend(changes);
+        self
+    }
+
     /// Creates the value for files of which it is known that those at `present` are there and those at `gone` are not.
     pub(crate) fn new(present: impl IntoIterator<Item = PathBuf>, gone: impl IntoIterator<Item = PathBuf>) -> Self {
         Self {
@@ -87,6 +97,7 @@ impl ChangedFiles {
             renames: Vec::new(),
             without_entry: Vec::new(),
             with_entry: Vec::new(),
+            project_files: Vec::new(),
         }
     }
 
@@ -123,6 +134,11 @@ impl ChangedFiles {
     /// Returns the items that the project file at `project_path` has a new entry for.
     pub(crate) fn added_entries(&self, project_path: &Path) -> impl Iterator<Item = &ProjectItem> {
         self.with_entry.iter().filter(move |(path, _)| is_same_path(path, project_path)).flat_map(|(_, items)| items)
+    }
+
+    /// Returns what Rustide has written into the project file at `project_path`, in the order in which it did.
+    pub(crate) fn project_files(&self, project_path: &Path) -> impl Iterator<Item = &ProjectFileChange> {
+        self.project_files.iter().filter(move |change| is_same_path(change.path(), project_path))
     }
 
     /// Returns what the project file at `project_path` has no entry for any more.

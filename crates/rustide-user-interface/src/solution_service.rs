@@ -15,8 +15,8 @@ use rustide_host_protocol::{ProjectEvaluationOutcome, ProjectItem};
 use rustide_platform::{SaveRecovery, is_same_path, normalize_lexically};
 use rustide_workspace::{
     ChangedFiles, EntryRemoval, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, FileNestingChoice, FolderListing, HostLaunchOptions,
-    LanguageHostClient, LoadedProject, OutsideChange, PendingEvaluation, ProjectRevision, ProjectState, RecoveredSave, SolutionFile, SolutionLoad,
-    SolutionLoadEvent, SolutionSession, SolutionStateFolder, SolutionTree, TransferPlan, WorkspaceError,
+    LanguageHostClient, LoadedProject, OutsideChange, PendingEvaluation, ProjectFileChange, ProjectRevision, ProjectState, RecoveredSave, SolutionFile,
+    SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionStateFolder, SolutionTree, TransferPlan, WorkspaceError,
 };
 
 use crate::{
@@ -171,8 +171,25 @@ struct UnfollowedFiles {
     without_entry: Arc<[(PathBuf, EntryRemoval)]>,
     /// What project files have a new entry for, each project file with the items.
     with_entry: Arc<[(PathBuf, Vec<ProjectItem>)]>,
+    /// The project files that Rustide has written with it.
+    project_files: Arc<[ProjectFileChange]>,
     /// Who found out about them.
     source: ChangeSource,
+}
+
+impl UnfollowedFiles {
+    /// Creates the value for `files` alone, which `source` has found out about.
+    fn of(files: Arc<[PathBuf]>, source: ChangeSource) -> Self {
+        Self {
+            files,
+            folders: Arc::default(),
+            renames: Arc::default(),
+            without_entry: Arc::default(),
+            with_entry: Arc::default(),
+            project_files: Arc::default(),
+            source,
+        }
+    }
 }
 
 /// Who found out that files have changed, which decides what they can mean.
@@ -909,20 +926,20 @@ impl SolutionService {
     /// (OUTSIDE-070). When the solution file is among them, its projects come and go with it, and what is known of the others stays (OUTSIDE-073). Tell the
     /// language host of changed files by [`LanguageHost::tell_of_changed_files`]; this does not.
     pub fn follow_files(&mut self, paths: Arc<[PathBuf]>, context: &mut Context<'_, Self>) {
-        self.follow_renamed_files(paths, Arc::default(), Arc::default(), context);
+        self.follow_renamed_files((paths, Arc::default()), Arc::default(), Arc::default(), context);
     }
 
     /// Does what [`Self::follow_files`] does, for the empty folders at `folders` too, which the projects show by themselves (FILEOP-012). Those of `renames`,
-    /// each given with the path that it had and the one that it has, stay in the projects that name them in entries, which have been changed (FILEOP-091).
+    /// each given with the path that it had and the one that it has, stay in the projects that name them in entries, which have been changed as `project_files`
+    /// says (FILEOP-091).
     pub(crate) fn follow_renamed_files(
         &mut self,
-        files: Arc<[PathBuf]>,
-        folders: Arc<[PathBuf]>,
+        (files, folders): (Arc<[PathBuf]>, Arc<[PathBuf]>),
         renames: Arc<[(PathBuf, PathBuf)]>,
+        project_files: Arc<[ProjectFileChange]>,
         context: &mut Context<'_, Self>,
     ) {
-        let (without_entry, with_entry) = (Arc::default(), Arc::default());
-        self.follow_unfollowed(UnfollowedFiles { files, folders, renames, without_entry, with_entry, source: ChangeSource::Operation }, context);
+        self.follow_unfollowed(UnfollowedFiles { folders, renames, project_files, ..UnfollowedFiles::of(files, ChangeSource::Operation) }, context);
     }
 
     /// Does what [`Self::follow_files`] does, for the empty folders at `folders` too. Each project file of `without_entry` does not name the files and folders
@@ -934,8 +951,7 @@ impl SolutionService {
         without_entry: Arc<[(PathBuf, EntryRemoval)]>,
         context: &mut Context<'_, Self>,
     ) {
-        let (renames, with_entry) = (Arc::default(), Arc::default());
-        self.follow_unfollowed(UnfollowedFiles { files, folders, renames, without_entry, with_entry, source: ChangeSource::Operation }, context);
+        self.follow_unfollowed(UnfollowedFiles { folders, without_entry, ..UnfollowedFiles::of(files, ChangeSource::Operation) }, context);
     }
 
     /// Does what [`Self::follow_renamed_files`] does for files that came into a project, were moved or are linked to, whose project files were changed as
@@ -947,8 +963,9 @@ impl SolutionService {
         plan: &TransferPlan,
         context: &mut Context<'_, Self>,
     ) {
-        let (without_entry, with_entry) = (plan.without_entry().into(), plan.with_entry().into());
-        self.follow_unfollowed(UnfollowedFiles { files, folders, renames, without_entry, with_entry, source: ChangeSource::Operation }, context);
+        let (without_entry, with_entry, project_files) = (plan.without_entry().into(), plan.with_entry().into(), plan.project_files().into());
+        let unfollowed = UnfollowedFiles { folders, renames, without_entry, with_entry, project_files, ..UnfollowedFiles::of(files, ChangeSource::Operation) };
+        self.follow_unfollowed(unfollowed, context);
     }
 
     /// Takes in that something has changed at `paths` in the folder of a project that shows all files, if there is one. The projects follow as far as their
@@ -957,15 +974,7 @@ impl SolutionService {
         if self.session.as_ref().is_none_or(|session| session.shown_disk().projects().next().is_none()) {
             return;
         }
-        let nothing = UnfollowedFiles {
-            files: paths.into(),
-            folders: Arc::default(),
-            renames: Arc::default(),
-            without_entry: Arc::default(),
-            with_entry: Arc::default(),
-            source: ChangeSource::Seen,
-        };
-        self.follow_unfollowed(nothing, context);
+        self.follow_unfollowed(UnfollowedFiles::of(paths.into(), ChangeSource::Seen), context);
     }
 
     /// Lets the projects follow `unfollowed`, unless there is nothing in it or no solution.
@@ -997,6 +1006,7 @@ impl SolutionService {
             let changed = without_entry.fold(changed, |known, (project, removal)| known.with_removed_entries(project, removal));
             let with_entry = files.iter().flat_map(|unfollowed| unfollowed.with_entry.iter().cloned());
             let changed = with_entry.fold(changed, |known, (project, items)| known.with_added_entries(project, items));
+            let changed = changed.with_project_files(files.iter().flat_map(|unfollowed| unfollowed.project_files.iter().cloned()));
             let change = match source {
                 ChangeSource::Operation => OutsideChange::find(&session, &changed),
                 ChangeSource::Seen => OutsideChange { revisions: session.compare(&changed), remade_projects: Vec::new(), solution: None },

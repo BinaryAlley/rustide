@@ -8,7 +8,7 @@ use std::{
 use rustide_platform::path_after_rename;
 use rustide_text::EncodingDetection;
 
-use crate::{ItemPlanError, ProjectFileChange, SolutionSession, loaded_project::FOLDER_ITEM, tied_files::TiedFiles};
+use crate::{ItemPlanError, ProjectFileChange, SolutionSession, left_out::StayingOut, loaded_project::FOLDER_ITEM, tied_files::TiedFiles};
 
 /// A path as it is, and as it will be.
 type Move = (PathBuf, PathBuf);
@@ -32,8 +32,8 @@ pub struct RenamePlan {
 impl RenamePlan {
     /// Creates the plan for the file at `old`, or the folder when `is_folder`, which gets the name `new_name`. Files that a project ties to it and whose names
     /// begin with its name without the extension go along (FILEOP-079). The entries of the project
-    /// files follow (FILEOP-091); how the encoding of these is found is up to `detection`. This reads them, so it belongs on a background thread, with a clone
-    /// of the session.
+    /// files follow (FILEOP-091), and what no project includes stays outside (FILEOP-223); how the encoding of these is found is up to `detection`. This reads
+    /// them, so it belongs on a background thread, with a clone of the session.
     ///
     /// # Errors
     ///
@@ -45,6 +45,7 @@ impl RenamePlan {
             return Err(ItemPlanError::WouldChange { path });
         }
         let project_files = ProjectFileChange::of_renames(session, &renames, is_folder, detection)?;
+        let project_files = StayingOut::of_renames(session, &renames, is_folder).keep_out(session, project_files, detection)?;
         if !is_folder {
             return Ok(Self { is_folder, files: renames.clone(), renames, folders: Vec::new(), project_files });
         }

@@ -240,7 +240,13 @@ impl TransferStep {
 
 /// Returns what `steps` mean for the projects, with the links of `wanted`.
 pub(crate) fn transfer_of<'steps>(wanted: &WantedTransfer, steps: impl Iterator<Item = &'steps TransferStep>) -> Transfer {
-    let mut transfer = Transfer { project: wanted.project.clone(), links: wanted.links.clone(), ..Transfer::default() };
+    let mut transfer = Transfer {
+        project: wanted.project.clone(),
+        links: wanted.links.clone(),
+        chosen: wanted.items.iter().map(|(path, _)| path.clone()).collect(),
+        takes_in_left_out: wanted.in_own_folder == InOwnFolder::BecomesPart,
+        ..Transfer::default()
+    };
     for step in steps {
         match step {
             TransferStep::MakeFolder(_) => {}

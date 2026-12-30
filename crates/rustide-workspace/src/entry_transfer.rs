@@ -10,7 +10,7 @@ use rustide_platform::{PathMap, path_after_rename};
 use crate::{
     EntryChangeError, TextInsertions,
     project_entries::{ITEM_GROUP, NAMING_ATTRIBUTES, SEPARATORS, TIE, entries_of, plain, tie_elements},
-    project_references::{in_attribute, is_for_msbuild_alone, path_between},
+    project_references::{exclusion_below, in_attribute, is_for_msbuild_alone, path_between},
     solution_file::resolve_path,
     xml_elements::{ChildPlace, XmlElements, list_parts, unescape_xml},
 };
@@ -28,7 +28,7 @@ const USUAL_SEPARATOR: &str = "\\";
 /// file (FILEOP-036, FILEOP-091).
 ///
 /// Like [`EntryRename`](crate::EntryRename) this is about text alone, and everything else stays to the byte (FILEOP-090). An entry that only MSBuild can
-/// understand stays as it is: whoever plans the change has to look for such ones before.
+/// understand stays as it is, but for what is taken out of a folder that moves: whoever plans the change has to look for such ones before.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct EntryTransfer {
     /// The new path of each file and folder that moves.
@@ -87,13 +87,14 @@ impl EntryTransfer {
         let mut edits = TextInsertions::new(text);
         let separator = usual_separator(&elements);
         for index in entries_of(&elements) {
-            for place in NAMING_ATTRIBUTES.iter().filter_map(|attribute| elements.attribute_place(index, attribute)) {
-                self.move_paths(&elements, (&place, separator), folder, &mut edits);
+            for attribute in NAMING_ATTRIBUTES {
+                let Some(place) = elements.attribute_place(index, attribute) else { continue };
+                self.move_paths(&elements, (&place, attribute, separator), folder, &mut edits);
             }
             // The name alone stays right, since the files that are tied together go to the same folder.
             let ties = tie_elements(&elements, index).map(|(_, place)| place).chain(elements.attribute_place(index, TIE));
             for place in ties.filter(|place| elements.source(place.clone()).contains(SEPARATORS)) {
-                self.move_paths(&elements, (&place, separator), folder, &mut edits);
+                self.move_paths(&elements, (&place, TIE, separator), folder, &mut edits);
             }
             if let Some(link) = self.link_of(&elements, index, folder) {
                 set_link(&elements, index, &link.replace('/', separator), &mut edits);
@@ -105,9 +106,15 @@ impl EntryTransfer {
         Ok((changed != text).then_some(changed))
     }
 
-    /// Writes the new paths into the list of paths at `place` of `elements`, which start from `folder`. `separator` separates the names of one that has no
-    /// example in itself.
-    fn move_paths(&self, elements: &XmlElements<'_>, (place, separator): (&Range<usize>, &str), folder: &Path, edits: &mut TextInsertions<'_>) {
+    /// Writes the new paths into the list of paths at `place` of `elements`, which stand in `attribute` and start from `folder`. `separator` separates the
+    /// names of one that has no example in itself. A pattern that takes something in a folder out of the project follows that folder (FILEOP-223).
+    fn move_paths(
+        &self,
+        elements: &XmlElements<'_>,
+        (place, attribute, separator): (&Range<usize>, &str, &str),
+        folder: &Path,
+        edits: &mut TextInsertions<'_>,
+    ) {
         if self.moves.is_empty() {
             return;
         }
@@ -116,6 +123,7 @@ impl EntryTransfer {
         for part in list_parts(elements.source(place.clone())) {
             let (start, written) = (part_start + part.len() - part.trim_start().len(), part.trim());
             part_start += part.len() + 1;
+            let written = exclusion_below(attribute, written).map_or(written, |(excluded_folder, _)| excluded_folder);
             if written.is_empty() || is_for_msbuild_alone(unescape_xml(written).trim()) {
                 continue;
             }

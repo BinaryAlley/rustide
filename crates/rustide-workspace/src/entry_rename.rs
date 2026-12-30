@@ -10,7 +10,7 @@ use rustide_platform::is_same_path;
 use crate::{
     EntryChangeError, LoadedProject, TextInsertions,
     project_entries::{EntriesProblem, NAMING_ATTRIBUTES, SEPARATORS, TIE, entries_of, has_name, names_after_properties, plain, starts_of_ties, tie_elements},
-    project_references::{in_attribute, is_for_msbuild_alone, without_escapes},
+    project_references::{exclusion_below, in_attribute, is_for_msbuild_alone, without_escapes},
     solution_file::resolve_path,
     xml_elements::{XmlElements, list_parts, unescape_xml},
 };
@@ -24,7 +24,8 @@ const OTHER_ITEM: &str = "None";
 /// A new name for a file or a folder, and what it changes in the entries of a project file that name the file or something in the folder (FILEOP-091).
 ///
 /// This is about text alone: neither the disk nor MSBuild is asked. Only the old name is replaced, where it stands, so the rest of each path keeps its
-/// separators and its spelling (FILEOP-090, FILEOP-093). A pattern stays as it is, also when it covers the file. Entries under a condition are changed as any
+/// separators and its spelling (FILEOP-090, FILEOP-093). A pattern stays as it is, also when it covers the file, but for one that takes something in the folder
+/// out of the project: that follows the name of the folder (FILEOP-223). Entries under a condition are changed as any
 /// other (FILEOP-092).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryRename {
@@ -94,8 +95,9 @@ impl EntryRename {
     /// Returns the changes of the entry at `index` of `elements` in a project whose folder is `folder`, or `None` when only MSBuild can tell them.
     fn changes_of_entry(&self, elements: &XmlElements<'_>, index: usize, folder: &Path) -> Option<Vec<Edit>> {
         let mut changes = Vec::new();
-        for place in NAMING_ATTRIBUTES.iter().filter_map(|attribute| elements.attribute_place(index, attribute)) {
-            changes.extend(self.changes_of_list(elements, &place, &[folder])?);
+        for attribute in NAMING_ATTRIBUTES {
+            let Some(place) = elements.attribute_place(index, attribute) else { continue };
+            changes.extend(self.changes_of_list(elements, (&place, attribute), &[folder])?);
         }
         if self.changes_kinds {
             changes.extend(self.changes_of_kind(elements, index, folder));
@@ -104,18 +106,19 @@ impl EntryRename {
         let starts: Vec<&Path> = starts.iter().map(PathBuf::as_path).collect();
         let tie_places = tie_elements(elements, index).map(|(_, place)| place);
         for place in tie_places.chain(elements.attribute_place(index, TIE)) {
-            changes.extend(self.changes_of_list(elements, &place, &starts)?);
+            changes.extend(self.changes_of_list(elements, (&place, TIE), &starts)?);
         }
         Some(changes)
     }
 
-    /// Returns the changes in the list of paths at `place`, which start from one of `starts`, or `None` when only MSBuild can tell them.
-    fn changes_of_list(&self, elements: &XmlElements<'_>, place: &Range<usize>, starts: &[&Path]) -> Option<Vec<Edit>> {
+    /// Returns the changes in the list of paths at `place`, which stand in `attribute` and start from one of `starts`, or `None` when only MSBuild can tell
+    /// them.
+    fn changes_of_list(&self, elements: &XmlElements<'_>, (place, attribute): (&Range<usize>, &str), starts: &[&Path]) -> Option<Vec<Edit>> {
         let is_in_single_quotes = elements.source(0..place.start).ends_with('\'');
         let mut changes = Vec::new();
         let mut part_start = place.start;
         for part in list_parts(elements.source(place.clone())) {
-            if let Some(name) = self.name_in(part, starts).ok()? {
+            if let Some(name) = self.name_in(part, attribute, starts).ok()? {
                 let written = in_attribute(&self.new_name);
                 let written = if is_in_single_quotes { written.replace('\'', "&apos;") } else { written };
                 changes.push((part_start + name.start..part_start + name.end, written));
@@ -125,14 +128,15 @@ impl EntryRename {
         Some(changes)
     }
 
-    /// Returns where the old name stands in `part`, a path as a project file has it that starts from one of `starts`, or `None` when the path leads elsewhere.
+    /// Returns where the old name stands in `part`, a path as a project file has it in `attribute` that starts from one of `starts`, or `None` when the path
+    /// leads elsewhere.
     ///
     /// # Errors
     ///
     /// Returns that only MSBuild can tell where it leads.
-    fn name_in(&self, part: &str, starts: &[&Path]) -> Result<Option<Range<usize>>, OnlyForMsbuild> {
+    fn name_in(&self, part: &str, attribute: &str, starts: &[&Path]) -> Result<Option<Range<usize>>, OnlyForMsbuild> {
         let value = unescape_xml(part);
-        if is_for_msbuild_alone(value.trim()) {
+        if is_for_msbuild_alone(value.trim()) && exclusion_below(attribute, value.trim()).is_none() {
             let may_be_named = names_after_properties(&value).any(|name| self.is_old_name(&name));
             return if may_be_named { Err(OnlyForMsbuild) } else { Ok(None) };
         }

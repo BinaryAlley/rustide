@@ -147,3 +147,23 @@ fn change_when_the_entries_cannot_be_told_should_say_so() {
     assert_eq!(unclear, Err(EntryChangeError::Unclear { path: project_file(), item: "Customer.cs".to_owned() }));
     assert!(matches!(broken, Err(EntryChangeError::NotAProject { .. })), "{broken:?}");
 }
+
+/// Covers FILEOP-223: a pattern that takes something in the renamed folder out follows the folder, and any other pattern stays.
+#[test]
+fn change_when_a_folder_with_exclusions_is_renamed_should_change_their_patterns() {
+    for (before, after) in [
+        (r#"<Compile Remove="Models\**" />"#, r#"<Compile Remove="Data\**" />"#),
+        (r#"<None Remove="a.txt;models/Old/*.txt" />"#, r#"<None Remove="a.txt;Data/Old/*.txt" />"#),
+        (r#"<Compile Remove="Models\Customer.cs" />"#, r#"<Compile Remove="Data\Customer.cs" />"#),
+        (r#"<Compile Include="Models\**" />"#, ""),
+        (r#"<Compile Remove="**\Models\*.cs" />"#, ""),
+        (r#"<Compile Remove="ModelsOfOld\**" />"#, ""),
+    ] {
+        // Act
+        let changed = EntryRename::new(path_of(&["Models"]), "Data".to_owned()).change(&project_file(), &project_with(before));
+
+        // Assert
+        let expected = (!after.is_empty()).then(|| project_with(after));
+        assert_eq!(changed, Ok(expected), "case: {before}");
+    }
+}

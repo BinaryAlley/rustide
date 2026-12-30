@@ -146,3 +146,21 @@ fn change_when_the_text_is_no_project_should_refuse_it() {
         assert!(matches!(changed, Err(EntryChangeError::NotAProject { .. })), "{text}: {changed:?}");
     }
 }
+
+/// Covers FILEOP-223: a pattern that takes something in the moved folder out follows the folder, and any other pattern stays.
+#[test]
+fn change_when_a_folder_with_exclusions_moves_should_change_their_patterns() {
+    let moves = [(path_of("Models"), path_of("Data/Models"))];
+    for (before, after) in [
+        ("    <Compile Remove=\"Models\\**\" />\r\n", Some("    <Compile Remove=\"Data\\Models\\**\" />\r\n")),
+        ("    <None Remove=\"a.txt; Models/Old/*.txt\" />\r\n", Some("    <None Remove=\"a.txt; Data/Models/Old/*.txt\" />\r\n")),
+        ("    <Compile Include=\"Models\\**\" />\r\n", None),
+        ("    <Compile Remove=\"**\\Models\\*.cs\" />\r\n", None),
+    ] {
+        // Act
+        let changed = EntryTransfer::new(&moves, [], Vec::new()).change(&project_file(), &project_with(before));
+
+        // Assert
+        assert_eq!(changed, Ok(after.map(project_with)), "case: {before}");
+    }
+}

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rustide_host_protocol::ProjectItem;
+use rustide_host_protocol::{ItemPattern, ProjectItem};
 use rustide_platform::{PathSet, is_same_path, path_after_rename};
 use rustide_text::EncodingDetection;
 
@@ -70,11 +70,7 @@ impl TransferPlan {
             if *is_folder {
                 of_folders.extend(change.exclusion_of_folder(&patterns, path)?);
             } else if let Some(kind) = patterns.item_type_of(path) {
-                let entry = (kind.to_owned(), change.value_of(path, "")?);
-                match by_kind.iter_mut().find(|group| group.first().is_some_and(|(known, _)| known == kind)) {
-                    Some(group) => group.push(entry),
-                    None => by_kind.push(vec![entry]),
-                }
+                add_to_group(&mut by_kind, (kind.to_owned(), change.value_of(path, "")?));
             }
         }
         by_kind.extend(of_folders);
@@ -113,11 +109,7 @@ impl TransferPlan {
             let kind = taken_kind.unwrap_or_else(|| if *is_folder { FOLDER_ITEM } else { usual_kind(path) });
             let item = item_at(path, kind);
             if taken_kind.is_none() && !change.project.items.iter().any(|known| *known == item) {
-                let entry = (kind.to_owned(), change.value_of(path, if *is_folder { "\\" } else { "" })?);
-                match groups.iter_mut().find(|group| group.first().is_some_and(|(known, _)| known == kind)) {
-                    Some(group) => group.push(entry),
-                    None => groups.push(vec![entry]),
-                }
+                add_to_group(&mut groups, (kind.to_owned(), change.value_of(path, if *is_folder { "\\" } else { "" })?));
             }
             included.push(item);
         }
@@ -243,6 +235,108 @@ impl<'session> MembershipChange<'session> {
         let path = self.path.to_path_buf();
         let change = (after != self.text).then(|| ProjectFileChange::new(path.clone(), self.text, after));
         TransferPlan::of_project(path, change, leaving, included)
+    }
+}
+
+/// Returns what is written into the file of the project at `project_path` so that it does not have those of `files` and nothing in those of `folders`, all
+/// given by the paths that they get, when a pattern of it would take them in; `so_far` is what is written anyway. An entry that takes one of the files out of
+/// another kind goes, as after a new extension. Returns `None` when nothing more is written (FILEOP-223). This reads the project file.
+///
+/// # Errors
+///
+/// Returns that the project file cannot be read, or that a name cannot be written into it (FILEOP-097).
+pub(crate) fn with_exclusions(
+    session: &SolutionSession,
+    (project_path, so_far): (&Path, Option<&ProjectFileChange>),
+    (files, folders): (&[PathBuf], &[PathBuf]),
+    detection: EncodingDetection,
+) -> Result<Option<ProjectFileChange>, ItemPlanError> {
+    let found = session.projects_in_order().into_iter().find(|(path, _)| is_same_path(path, project_path));
+    let Some(project) = found.and_then(|(_, project)| project).filter(|project| !project.item_patterns.is_empty()) else { return Ok(None) };
+    let patterns_after = |before: &str, after: &str| {
+        let changed = project.with_file_text(before, after);
+        ProjectPatterns::of(project_path, changed.as_ref().unwrap_or(project))
+    };
+    let patterns = so_far.map_or_else(|| ProjectPatterns::of(project_path, project), |change| patterns_after(change.before(), change.after()));
+    // What takes the place of a file of the project is that file.
+    let taken: Vec<&PathBuf> = files.iter().filter(|path| !project.items.contains(path) && patterns.item_type_of(path).is_some()).collect();
+    let taken_folders: Vec<&PathBuf> = folders.iter().filter(|path| patterns.take_files_in(path)).collect();
+    if taken.is_empty() && taken_folders.is_empty() {
+        return Ok(None);
+    }
+    let change = match so_far {
+        Some(known) => MembershipChange { path: project_path, project, text: known.before().to_owned() },
+        None => MembershipChange::read(session, project_path, detection)?,
+    };
+    let text = so_far.map_or(change.text.as_str(), ProjectFileChange::after);
+    let folder = change.folder();
+    let (left, _) = without_exclusions(text, |value| taken.iter().find(|path| is_exclusion_of(value, folder, path, false)).copied());
+    let patterns = patterns_after(&change.text, &left);
+    let mut groups: Vec<EntryGroup> = Vec::new();
+    for path in taken {
+        for kind in patterns.item_types_of(path) {
+            add_to_group(&mut groups, (kind.to_owned(), change.value_of(path, "")?));
+        }
+    }
+    for path in taken_folders {
+        groups.extend(change.exclusion_of_folder(&patterns, path)?);
+    }
+    let after = change.with_groups(&left, REMOVE, &groups)?;
+    Ok(Some(ProjectFileChange::new(project_path.to_path_buf(), change.text, after)))
+}
+
+/// Returns `item_patterns` as they are once a project file with the text `before` has the text `after`, whose entries can take out something else, or `None`
+/// when they stay (FILEOP-012).
+pub(crate) fn patterns_after(item_patterns: &[ItemPattern], before: &str, after: &str) -> Option<Vec<ItemPattern>> {
+    let (old, new) = (exclusions_in(before), exclusions_in(after));
+    let mut changed = item_patterns.to_vec();
+    for pattern in &mut changed {
+        let is_of_kind = |kind: &str| kind.eq_ignore_ascii_case(&pattern.item_type);
+        let missing_in = |list: &[(String, String)], other: &[(String, String)]| {
+            let own = list.iter().filter(|(kind, _)| is_of_kind(kind));
+            let missing = own.filter(|(_, value)| !other.iter().any(|(kind, known)| is_of_kind(kind) && is_same_value(known, value)));
+            missing.map(|(_, value)| value.clone()).collect::<Vec<String>>()
+        };
+        let (gone, added) = (missing_in(&old, &new), missing_in(&new, &old));
+        for value in gone {
+            // Another file can take the same out, and that still counts.
+            if let Some(index) = pattern.excludes.iter().position(|known| is_same_value(known, &value)) {
+                pattern.excludes.remove(index);
+            }
+        }
+        for value in added {
+            if !pattern.excludes.iter().any(|known| is_same_value(known, &value)) {
+                pattern.excludes.push(value);
+            }
+        }
+    }
+    (changed != item_patterns).then_some(changed)
+}
+
+/// Returns what the entries in `text`, that of a project file, take out, each with the type of the item, as far as anybody but MSBuild can tell.
+fn exclusions_in(text: &str) -> Vec<(String, String)> {
+    let elements = XmlElements::of(text);
+    let mut exclusions = Vec::new();
+    for index in entries_of(&elements) {
+        let Some((element, place)) = elements.get(index).zip(elements.attribute_place(index, REMOVE)) else { continue };
+        let values = list_parts(elements.source(place)).into_iter().map(plain);
+        let known = values.filter(|value| !value.is_empty() && !["$(", "@(", "%("].iter().any(|special| value.contains(special)));
+        exclusions.extend(known.map(|value| (element.name.clone(), value)));
+    }
+    exclusions
+}
+
+/// Returns whether `first` and `second`, paths or patterns as a project has them, are the same but for the letter case and the separators.
+fn is_same_value(first: &str, second: &str) -> bool {
+    let names = |value: &str| value.trim().replace('\\', "/").to_lowercase();
+    names(first) == names(second)
+}
+
+/// Adds `entry` to the one of `groups` that has entries of its type, or as a new one.
+fn add_to_group(groups: &mut Vec<EntryGroup>, entry: (String, String)) {
+    match groups.iter_mut().find(|group| group.first().is_some_and(|(known, _)| *known == entry.0)) {
+        Some(group) => group.push(entry),
+        None => groups.push(vec![entry]),
     }
 }
 

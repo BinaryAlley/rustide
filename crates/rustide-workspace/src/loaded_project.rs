@@ -14,6 +14,7 @@ use crate::{
     ChangedFiles, EntryRemoval, ProjectChange, ProjectContents, ProjectModel,
     entry_rename::usual_kind,
     file_nesting::file_name_of,
+    project_membership::patterns_after,
     project_patterns::ProjectPatterns,
     project_tree_builder::{ShownProject, project_files},
     solution_file::{file_stem_text, resolve_path},
@@ -86,6 +87,13 @@ impl LoadedProject {
         (references != self.project_references).then(|| Self::with_contents(self.path.clone(), self.contents.with_project_references(references)))
     }
 
+    /// Returns the project as its patterns are once its file, which has the text `before`, has the text `after`, or `None` when they stay. Its items are the
+    /// same.
+    pub(crate) fn with_file_text(&self, before: &str, after: &str) -> Option<Self> {
+        let item_patterns = patterns_after(&self.item_patterns, before, after)?;
+        Some(Self::with_contents(self.path.clone(), self.contents.with_item_patterns(item_patterns)))
+    }
+
     /// Returns the project as it is expected to be with those of `files` that are there and without those that are gone, as far as its patterns take them, and
     /// the new files that it compiles; or `None` when nothing changes (OUTSIDE-066). An item of another type than the pattern gives the file is one that the
     /// project names itself, so it stays, under its new name when it was renamed.
@@ -131,10 +139,17 @@ impl LoadedProject {
 
     /// Does what [`Self::following`] says for the files that are there or gone or have another name.
     fn following_names(&self, files: &ChangedFiles) -> Option<(Self, Vec<PathBuf>)> {
-        let Some((renamed, mut renamed_sources)) = self.with_renamed_entries(files.renames()) else { return self.following_patterns(files) };
-        let Some((followed, new_sources)) = renamed.following_patterns(files) else { return Some((renamed, renamed_sources)) };
-        renamed_sources.extend(new_sources);
-        Some((followed, renamed_sources))
+        let (mut changed, mut new_sources) =
+            self.with_renamed_entries(files.renames()).map_or((None, Vec::new()), |(renamed, sources)| (Some(renamed), sources));
+        for change in files.project_files(&self.path) {
+            // What an entry takes out from now on must not join by its pattern, and what none takes out any more can.
+            changed = changed.as_ref().unwrap_or(self).with_file_text(change.before(), change.after()).or(changed);
+        }
+        if let Some((followed, further_sources)) = changed.as_ref().unwrap_or(self).following_patterns(files) {
+            new_sources.extend(further_sources);
+            changed = Some(followed);
+        }
+        changed.map(|project| (project, new_sources))
     }
 
     /// Returns the project with the second path of each of `renames` for the items that it names itself and that had the first one, and those of them that it

@@ -58,6 +58,15 @@ impl ProjectPatterns {
         self.item_type_of_names(&path_names(path))
     }
 
+    /// Returns the types of the items that the file at `path` is by itself, each once. It can be more than one when patterns of several types take it.
+    pub(crate) fn item_types_of(&self, path: &Path) -> Vec<&str> {
+        let names = path_names(path);
+        let mut types: Vec<&str> = self.patterns.iter().filter(|patterns| patterns.take(&names)).map(|patterns| patterns.item_type.as_str()).collect();
+        types.sort_unstable();
+        types.dedup();
+        types
+    }
+
     /// Returns those of the sorted `files` that the patterns take, each once and with the type of its item. It looks only at files in the folders that the
     /// patterns are about, so asking every project of a large solution takes no longer than the files that they have.
     pub(crate) fn take_from<'files>(&self, files: &'files [NamedFile]) -> Vec<(&'files Path, &str)> {
