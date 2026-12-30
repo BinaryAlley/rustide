@@ -19,7 +19,9 @@ const CHANGES: [&str; 2] = ["Run Programs", ASK_PACKAGE_SOURCES];
 
 /// Returns a host for which uninstalling Alpha takes Beta along. The package Tea.Leaves wants its license accepted if `has_license`.
 fn host(has_license: bool) -> ShopHost {
-    let effect = |name: &str| PackageEffect { name: name.to_owned(), version_before: Some("1.0.0".to_owned()), version_after: None, frameworks: Vec::new() };
+    let frameworks = vec!["net11.0".to_owned()];
+    let effect =
+        |name: &str| PackageEffect { name: name.to_owned(), version_before: Some("1.0.0".to_owned()), version_after: None, frameworks: frameworks.clone() };
     let package = PackageIdentity { name: "Tea.Leaves".to_owned(), version: "4.0.0".to_owned() };
     let demand = PackageLicenseDemand { package, authors: None, license: None };
     let licenses = if has_license { vec![demand] } else { Vec::new() };

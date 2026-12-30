@@ -96,17 +96,17 @@ fn check_box_when_it_is_pressed_should_run_its_command_and_leave_the_question_op
     let before = is_ticked();
 
     // Act
-    dialog.simulate_click(place, Modifiers::none());
-    let after_click = is_ticked();
     // The focus is on the first of three buttons; the check box follows the last one.
     for _ in 0..3 {
         press(&mut dialog, "tab", false);
     }
     press(&mut dialog, "space", false);
     let after_space = is_ticked();
+    dialog.simulate_click(place, Modifiers::none());
+    let after_click = is_ticked();
 
     // Assert
-    assert_eq!([before, after_click, after_space], [false, true, false]);
+    assert_eq!([before, after_space, after_click], [false, true, false]);
     assert!(is_question_open(shell.context()), "the check box has answered the question");
 }
 

@@ -99,9 +99,12 @@ fn start_when_calls_have_no_name_should_ask_for_all_methods_again() {
 #[test]
 fn drop_when_the_runtime_listens_should_stop_everything() {
     // Arrange
-    let runtime = FakeHeapRuntime::telling(&[]).with_allocations(one_allocation());
+    let present = [method(FakeAllocationTrace::METHOD_KIND, "Compiled")];
+    let runtime = FakeHeapRuntime::telling(&[]).with_allocations(one_allocation()).with_methods(&present, &[]);
     let (watch, events) = runtime.watch_allocations(&SessionClock::start(), false);
     while next(&events) != AllocationEvent::MethodsComplete {}
+    // The next stream with methods is there once it has told one.
+    while !matches!(next(&events), AllocationEvent::MethodsTold(_)) {}
 
     // Act
     drop(watch);
