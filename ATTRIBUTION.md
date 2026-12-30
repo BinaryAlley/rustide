@@ -11,6 +11,12 @@ source, its license and how it was made. An asset is added to this file in the s
 | `project-kinds/class-library`, `project-kinds/console`, `project-kinds/control-library`, `project-kinds/desktop`, `project-kinds/empty-solution`, `project-kinds/other`, `project-kinds/service`, `project-kinds/test`, `project-kinds/web-api`, `project-kinds/web-site` (the pictures of the kinds of projects, NEWPROJ-070); `project-kinds/language-csharp`, `project-kinds/language-fsharp`, `project-kinds/language-visual-basic` (the marks of the languages that are laid over them) | Original work drawn for Rustide | `MIT OR Apache-2.0`, like the project | Drawn from the names of the kinds in `specs/shell/new-project.md` in PhotoCraft, with vector shape layers on a 28 × 28 grid. The sources are in `assets/icons/source/project-kinds/<name>.pcraft`; the PNG files in `assets/icons/exported/project-kinds/<size>/` are generated from them by `build/export-icons.ps1`. |
 | `application/rustide` (the program icon, MAINWIN-037) | Original work drawn for Rustide | `MIT OR Apache-2.0`, like the project | Drawn from the operator's description (a purple letter R made from a half gear) in PhotoCraft, with one vector shape layer on a 256 × 256 grid. The source is `assets/icons/source/application/rustide.pcraft`; `build/export-icons.ps1` exports it at 16 to 256 pixels into `assets/icons/exported/application/rustide.ico`, which the build scripts of the desktop app and the command-line app embed in their Windows executables. |
 
+## Pictures in the documentation
+
+| Assets | Source | License | How it was made |
+|---|---|---|---|
+| `docs/images/`: `overview.png`, `peek-definition.png`, `document-groups.png`, `references.png`, `debugging.png`, `memory-timeline.png`, `memory-overview.png`, `memory-dominators.png`, `memory-comparison.png`, `tests-and-coverage.png`, `comparison.png`, `history.png` | Original work: screenshots of Rustide itself, which shows the source code of Nemera, another project of Rustide's owner, with the owner's permission | `MIT OR Apache-2.0`, like the project; the code of Nemera that can be read in them stays under Nemera's own license | Taken from the running program on Windows and cut to its window |
+
 ## Programs that Rustide runs
 
 These are not in the repository and no part of them is linked into Rustide or copied into its source. Rustide starts
