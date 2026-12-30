@@ -2,16 +2,17 @@
 
 use std::collections::HashMap;
 
+use gpui::App;
 use rustide_language::{DescriptionPart, ReferenceDefinition, ReferenceKind};
 use rustide_syntax::Classification;
-use rustide_user_interface::{FileAccess, StatePart};
+use rustide_user_interface::{AgentPermissions, FileAccess, StatePart};
 use serde_json::{Map, Value, json};
 
 use crate::{
     symbol_result_arrangement::SymbolResultGroup,
     symbol_result_files::SymbolResultFile,
     symbol_result_grouping::GroupLevel,
-    symbol_results::{SearchedRelation, SymbolResults},
+    symbol_results::{SEARCH_FAILED, SearchedRelation, SymbolResults},
     symbol_results_rows::{SymbolResultEntry, SymbolResultKey, SymbolResultsRows},
 };
 
@@ -41,6 +42,17 @@ impl<'results> ToldResults<'results> {
         let kept = shown.arranged().arrangement.keeping(|index| indexes.binary_search(&index).is_ok());
         let rows = results.rows_of(kept);
         Self { results, access, indexes: Some(indexes), rows }
+    }
+
+    /// Returns `text`, which names the symbol, or why the reader is not told of it: the question was asked in a closed file (MCPOPTIONS-054).
+    pub(crate) fn named(&self, text: String, app: &App) -> String {
+        AgentPermissions::check_needs(app, self.results.symbol_needs()).map_or_else(|refusal| refusal, |()| text)
+    }
+
+    /// Returns why the search has not found everything. A reader who may not know the reason is told only that it failed.
+    pub(crate) fn problem(&self, app: &App) -> Option<String> {
+        let problem = self.results.problem()?;
+        Some(AgentPermissions::read(app, problem).cloned().unwrap_or_else(|refusal| format!("{SEARCH_FAILED}. {refusal}")))
     }
 
     /// Returns how many places are told.
@@ -88,7 +100,7 @@ impl<'results> ToldResults<'results> {
     pub(crate) fn groups(&self) -> Vec<Value> {
         let arranged = self.rows.arranged();
         let group_state = |(group, number): (&SymbolResultGroup, &usize)| {
-            json!({
+            let mut told = json!({
                 "id": group.id(),
                 "level": group.level,
                 "project": (group.level > 0 || group.named == GroupLevel::Project).then_some(&group.project),
@@ -96,7 +108,11 @@ impl<'results> ToldResults<'results> {
                 "count": group.count,
                 "isCollapsed": self.results.is_collapsed(*number),
                 "isSelected": self.results.is_selected(SymbolResultKey::Group(*number)),
-            })
+            });
+            if let Some(fields) = told.as_object_mut().filter(|_| group.named == GroupLevel::File) {
+                fields.insert("path".to_owned(), json!(group.project));
+            }
+            told
         };
         arranged.arrangement.groups().iter().zip(arranged.group_numbers.iter()).map(group_state).collect()
     }

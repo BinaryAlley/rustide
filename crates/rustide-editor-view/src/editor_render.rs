@@ -36,6 +36,7 @@ use crate::{
     invisible_characters::InvisibleCharacterMarks,
     marked_blocks::{BoxStrip, HatchMetrics, TextInTabLook, blocks_in_frame, text_colors_of},
     quick_action_menu::WAITING_KEY_CONTEXT,
+    reference_hint_button::{HintHitboxes, hint_font},
     rename_box_commands::{OPEN_RENAME_KEY_CONTEXT, RENAME_OF_AGENT_KEY_CONTEXT},
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
 };
@@ -93,7 +94,7 @@ impl EditorView {
             scroll_bar: (metrics.editor_scroll_bar_width.get(), metrics.editor_scroll_thumb_width.get()),
             scroll_arrows,
             scroll_caret_mark: metrics.editor_scroll_caret_mark.get(),
-            hint_font: (gpui::font(theme.fonts.user_interface_family), px(theme.fonts.reference_hint_size.get() * model.zoom().factor())),
+            hint_font: hint_font(theme, model.zoom()),
             scrolled_height: self.scrolled_height(),
             rows: (self.scroll_top, self.offset_of_row(model.outlining().display_map().row_of_line(model.snapshot().line_of(model.selection().head)))),
             is_pane_with_focus,
@@ -704,6 +705,7 @@ impl EditorView {
             .child(lines)
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(information)
+            .children(self.reference_list_box.clone())
             .children(self.clipboard_list.as_ref().and_then(ClipboardList::popup))
     }
 }
@@ -720,6 +722,7 @@ impl Render for EditorView {
         // Behind that, so that the list keeps the keyboard when it opens in the place of another menu.
         self.sync_clipboard_list(window, context);
         self.sync_inheritance_menu(window, context);
+        self.sync_reference_list(window, context);
         self.sync_quick_action_menu(window, context);
         self.follow_navigation_focus(self.focus_handle.is_focused(window));
         self.take_wanted_navigation_focus(window, context);
@@ -772,6 +775,7 @@ impl Render for EditorView {
             .children(information)
             .children(self.render_rename_box(&theme, window, context))
             .children(inheritance_menu)
+            .children(self.reference_list_box.clone())
             .children(self.quick_action_popup.as_ref().map(|open| open.popup.clone()))
             .children(self.clipboard_list.as_ref().and_then(ClipboardList::popup))
     }
@@ -794,7 +798,7 @@ fn comparison_in(
 fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
     let (text_left, place) = (paint.geometry.text_left, paint.place);
     let (view, watched_view) = (paint.view.clone(), paint.is_pane_with_focus.then(|| paint.view.clone()));
-    let (hint_tops, hint_height) = (paint.frame.hints.iter().map(|hint| hint.top).collect::<Vec<f32>>(), paint.geometry.hint_height);
+    let placed = Rc::clone(&paint);
     canvas(
         move |bounds, prepaint_window, app| {
             let area = text_area(bounds, scroll_bar_width);
@@ -813,12 +817,7 @@ fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>
             let text_height = if place == PaintedPlace::OverOtherText { px(0.0) } else { area.size.height };
             let text_part = Bounds::new(point(area.origin.x + margins, area.origin.y), size(area.size.width - margins, text_height));
             let text_hitbox = prepaint_window.insert_hitbox(text_part, HitboxBehavior::Normal);
-            // A hint is no text to place the caret in, and no button either (REFHINT-006).
-            let hint_hitboxes: Vec<_> = hint_tops
-                .iter()
-                .map(|top| Bounds::new(point(text_part.origin.x, text_part.origin.y + px(*top)), size(text_part.size.width, px(hint_height))))
-                .map(|hint| prepaint_window.insert_hitbox(hint.intersect(&text_part), HitboxBehavior::Normal))
-                .collect();
+            let hint_hitboxes = HintHitboxes::new(&placed, area.left(), text_part, prepaint_window);
             (text_hitbox, hint_hitboxes)
         },
         move |bounds, (text_hitbox, hint_hitboxes), paint_window, app| {
@@ -827,10 +826,8 @@ fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>
             if let Some(watched_view) = &watched_view {
                 watch_pointer(watched_view, &text_hitbox, paint_window);
             }
-            for hint in &hint_hitboxes {
-                paint_window.set_cursor_style(CursorStyle::Arrow, hint);
-            }
             paint_editor(bounds, &paint, paint_window, app);
+            hint_hitboxes.paint(&paint, paint_window);
         },
     )
     .absolute()

@@ -22,7 +22,7 @@ const MOST_LEVELS: usize = 2;
 /// A heading of the results and the places below it (GODEF-004, FINDREF-007).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SymbolResultGroup {
-    /// The name of the project that its places are in, or an empty text for a definition that stands in none.
+    /// The name of the project that its places are in, or an empty text for a definition that stands in none. For a file it is the whole path.
     pub(crate) project: String,
     /// The number of the definition that its places use, unless it stands for a project with all its places.
     pub(crate) definition: Option<u32>,
@@ -48,7 +48,7 @@ impl SymbolResultGroup {
             (GroupLevel::Project, Some(definition)) => format!("definition {definition} > {}", self.project),
             (GroupLevel::Definition, Some(definition)) if self.level > 0 => format!("{} > definition {definition}", self.project),
             (GroupLevel::Definition, Some(definition)) => format!("definition {definition}"),
-            (GroupLevel::Project | GroupLevel::Definition, None) => self.project.clone(),
+            (GroupLevel::Project | GroupLevel::Definition, None) | (GroupLevel::File, _) => self.project.clone(),
         }
     }
 }
@@ -100,16 +100,20 @@ impl SymbolResultArrangement {
     }
 
     /// Arranges `places` as `request` says: projects by name, definitions by number, and below them the places by file name, line and column (FINDREF-007).
-    /// Places that use no definition stay in the order they have (GODEF-004). It looks at every place, so it is work for the background when there are many.
+    /// Places that use no definition stay in the order they have (GODEF-004). Below files each place stands once, however many
+    /// projects the file is in (REFHINT-054). It looks at every place, so it is work for the background when there are many.
     pub(crate) fn new(places: &SymbolResultPlaces, request: &ArrangementRequest) -> Self {
         let filter = PlaceFilter::new(places, request);
         let shown: Vec<(usize, &SymbolResultEntry)> = places.iter_from(0).filter(|(_, entry)| filter.accepts(entry)).collect();
         let projects = project_ranks(&shown);
         let files = file_ranks(&shown);
+        let is_by_file = request.grouping == SymbolResultGrouping::ByFile;
+        let paths = if is_by_file { path_ranks(&shown) } else { HashMap::new() };
         let levels = request.grouping.levels();
         let key_at = |level: usize, entry: &SymbolResultEntry| match levels.get(level) {
             Some(GroupLevel::Project) => projects.get(entry.project.as_str()).copied().unwrap_or_default(),
             Some(GroupLevel::Definition) => entry.usage.as_ref().and_then(|usage| usize::try_from(usage.definition).ok()).unwrap_or_default(),
+            Some(GroupLevel::File) => paths.get(&entry.file.number).copied().unwrap_or_default(),
             None => 0,
         };
         let edits = places.edits();
@@ -127,9 +131,13 @@ impl SymbolResultArrangement {
         keys.sort_unstable();
         let mut arranged = Self { positions: vec![None; places.count()], ..Self::default() };
         let mut previous = None;
+        let mut previous_place = None;
         let mut longest = 0;
-        for (groups, _, _, _, index) in keys {
+        for (groups, _, line, column, index) in keys {
             let Some(entry) = places.get(index) else { continue };
+            if previous_place.replace((groups, line, column)) == Some((groups, line, column)) && is_by_file {
+                continue;
+            }
             arranged.add(index, entry, (levels, previous.map_or(Some(0), |before| first_difference(before, groups))));
             previous = Some(groups);
             let length = text_length(entry);
@@ -151,7 +159,13 @@ impl SymbolResultArrangement {
         for (level, named) in levels.iter().copied().enumerate().skip(opened.unwrap_or(levels.len())) {
             let around = levels.iter().take(level.saturating_add(1));
             let is_in = |wanted: GroupLevel| around.clone().any(|known| *known == wanted);
-            let project = if is_in(GroupLevel::Project) { entry.project.clone() } else { String::new() };
+            let project = if is_in(GroupLevel::File) {
+                entry.file.path_text.clone()
+            } else if is_in(GroupLevel::Project) {
+                entry.project.clone()
+            } else {
+                String::new()
+            };
             let definition = entry.usage.as_ref().map(|usage| usage.definition).filter(|_| is_in(GroupLevel::Definition));
             self.groups.push(SymbolResultGroup { project, definition, named, level, first, count: 0 });
         }
@@ -292,6 +306,14 @@ fn project_ranks<'places>(shown: &[(usize, &'places SymbolResultEntry)]) -> Hash
 fn file_ranks(shown: &[(usize, &SymbolResultEntry)]) -> HashMap<usize, usize> {
     let files: HashMap<usize, _> = shown.iter().map(|(_, entry)| (entry.file.number, &entry.file)).collect();
     let mut sorted: Vec<_> = files.into_values().map(|file| (file.name.to_lowercase(), &file.path_text, file.number)).collect();
+    sorted.sort_unstable();
+    sorted.into_iter().enumerate().map(|(rank, (_, _, number))| (number, rank)).collect()
+}
+
+/// Returns the place of each file of `shown`, by its number, in their order by path.
+fn path_ranks(shown: &[(usize, &SymbolResultEntry)]) -> HashMap<usize, usize> {
+    let files: HashMap<usize, &str> = shown.iter().map(|(_, entry)| (entry.file.number, entry.file.path_text.as_str())).collect();
+    let mut sorted: Vec<_> = files.into_iter().map(|(number, path)| (path.to_lowercase(), path, number)).collect();
     sorted.sort_unstable();
     sorted.into_iter().enumerate().map(|(rank, (_, _, number))| (number, rank)).collect()
 }

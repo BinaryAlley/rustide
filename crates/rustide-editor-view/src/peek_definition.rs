@@ -29,6 +29,7 @@ use crate::{
     editor_view::report,
     embedded_editor::{EmbeddedEditor, EmbeddedStrip},
     embedded_tab::{EmbeddedTabButton, embedded_strip_row, embedded_tab},
+    listed_declaration::place_of_offset,
     peek_difference::promote_comparison,
     selection_count::with_selection_count,
     split_editor::{EditorSplit, SplitPane},
@@ -633,11 +634,7 @@ impl EditorView {
     /// Returns where the caret is, as a line counted from 1 and a column in UTF-16 code units counted from 1.
     fn caret_place(&self) -> Option<SourcePosition> {
         let model = self.model()?;
-        let (snapshot, head) = (model.snapshot(), model.selection().head);
-        let line = snapshot.line_of(head);
-        let column = snapshot.utf16_of(head).saturating_sub(snapshot.utf16_of(snapshot.line_start(line)?));
-        let number = |index: usize| u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX);
-        Some(SourcePosition { line: number(line.get()), column: Some(number(column)) })
+        place_of_offset(&model.snapshot(), model.selection().head)
     }
 
     /// Returns whether the click that goes to a definition peeks at it instead, as the setting says (PEEK-014).

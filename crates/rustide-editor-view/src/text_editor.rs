@@ -50,6 +50,7 @@ use crate::{
     pointed_value::register_show_value,
     quick_action_menu::register_quick_actions,
     reference_hints::register_reference_hints,
+    reference_list::register_reference_list,
     reference_search_command::register_reference_search,
     register_language,
     rename::register_rename,
@@ -151,6 +152,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_navigation_bar(app)?;
     register_method_navigation(app)?;
     register_reference_hints(app)?;
+    register_reference_list(app)?;
     register_highlights(app)?;
     register_symbol_information(app)?;
     register_parameter_info(app)?;

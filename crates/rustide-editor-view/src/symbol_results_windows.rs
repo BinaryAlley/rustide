@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task, WeakEntity};
 use parking_lot::Mutex;
 use rustide_commands::{CommandId, CommandOrigin, Guarded, ReadingNeeds};
 use rustide_user_interface::{
@@ -21,8 +21,8 @@ use rustide_workspace::EditLog;
 use serde_json::{Value, json};
 
 use crate::{
-    grouped_results::GroupedResults, symbol_result_places::SymbolResultPlaces, symbol_results::SymbolResults, symbol_results_commands::COPY,
-    symbol_results_window::SymbolResultsWindow,
+    EditorView, grouped_results::GroupedResults, reference_list::register_reference_list_state, symbol_result_places::SymbolResultPlaces,
+    symbol_results::SymbolResults, symbol_results_commands::COPY, symbol_results_window::SymbolResultsWindow,
 };
 
 /// What the results are called among the lists whose places F8 goes through (FINDREF-015).
@@ -73,6 +73,9 @@ struct AddedWindow {
     _subscription: Subscription,
 }
 
+/// The list of references in the box of a hint, with the editor that shows it (REFHINT-059).
+type BoxedList = (WeakEntity<SymbolResults>, WeakEntity<EditorView>);
+
 /// The windows with results. The first tool window is there from the start, closed until something is found, and the others are added when a search needs them.
 #[derive(Debug)]
 pub(crate) struct SymbolResultsWindows {
@@ -82,6 +85,9 @@ pub(crate) struct SymbolResultsWindows {
     windows: Vec<AddedWindow>,
     /// The windows by their positions in [`Self::windows`], in the order in which they were used last.
     used: Vec<usize>,
+    /// The list in the box of a reference hint, while that is open. It is no window, but its places follow the edits as the others do, and the commands act on
+    /// it (REFHINT-061).
+    boxed: Option<BoxedList>,
     /// The tool window that the user worked in when that changed last.
     in_use: Option<ToolWindowId>,
     /// The edits of the open documents, which the places follow (FINDREF-016).
@@ -119,6 +125,7 @@ pub fn register_symbol_results_window(app: &mut App, docking: &Entity<DockingSer
         Rc::new(move |reader_app| listed.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
+    register_reference_list_state(app)?;
     let followed = windows.clone();
     DocumentEdits::follow(app, Rc::new(move |event, follower_app| followed.update(follower_app, |this, context| this.follow_edits(event, context))));
     app.set_global(MainSymbolResults(windows));
@@ -147,6 +154,7 @@ impl SymbolResultsWindows {
             docking: docking.clone(),
             windows: Vec::new(),
             used: Vec::new(),
+            boxed: None,
             in_use: ToolWindowInUse::current(context),
             edits: Arc::default(),
             files_to_settle: VecDeque::new(),
@@ -194,10 +202,66 @@ impl SymbolResultsWindows {
         self.used_last_window().map(|window| &window.set)
     }
 
-    /// Returns the results in `id`, or those in the window that was used last when that is `None` or shows something else.
-    pub(crate) fn results_in(&self, id: Option<ToolWindowId>) -> Option<&Entity<SymbolResults>> {
+    /// Returns the results in `id`, or those that the commands act on when that is `None` or shows something else.
+    pub(crate) fn results_in(&self, id: Option<ToolWindowId>) -> Option<Entity<SymbolResults>> {
         let window = self.windows.iter().find(|window| Some(window.tool_window) == id);
-        window.or_else(|| self.used_last_window()).map(|window| &window.set)
+        window.map(|found| found.set.clone()).or_else(|| self.acted_on())
+    }
+
+    /// Returns the results that the commands act on: the list in the box of a hint while that is open, or those in the window that was used last (REFHINT-061).
+    pub(crate) fn acted_on(&self) -> Option<Entity<SymbolResults>> {
+        self.boxed().map(|(set, _)| set).or_else(|| self.used_last().cloned())
+    }
+
+    /// Returns the list in the box of a hint with the editor that shows it, while the box is open.
+    pub(crate) fn boxed(&self) -> Option<(Entity<SymbolResults>, Entity<EditorView>)> {
+        let (set, editor) = self.boxed.as_ref()?;
+        Some((set.upgrade()?, editor.upgrade()?))
+    }
+
+    /// Creates the empty list for the box that `editor` opens, on which the commands act from now on. The editor keeps it.
+    pub(crate) fn open_box(&mut self, editor: &Entity<EditorView>, context: &mut Context<'_, Self>) -> Entity<SymbolResults> {
+        self.watch_solution(context);
+        let edits = Arc::clone(&self.edits);
+        let set = context.new(|_| {
+            let mut results = SymbolResults::following(edits);
+            results.is_open = true;
+            results
+        });
+        self.boxed = Some((set.downgrade(), editor.downgrade()));
+        context.notify();
+        set
+    }
+
+    /// Lets the commands act on the windows again, because the box has closed.
+    pub(crate) fn close_box(&mut self, context: &mut Context<'_, Self>) {
+        self.boxed = None;
+        context.notify();
+    }
+
+    /// Returns all results: those of the windows and the list in the box of a hint.
+    fn sets(&self) -> impl Iterator<Item = Entity<SymbolResults>> + '_ {
+        let boxed = self.boxed.as_ref().and_then(|(set, _)| set.upgrade());
+        self.windows.iter().map(|window| window.set.clone()).chain(boxed)
+    }
+
+    /// Returns the results of a window for a list that moves there and is kept (REFHINT-052): those of one that is closed, of a new one, or of an open one
+    /// whose results are not kept.
+    ///
+    /// # Errors
+    ///
+    /// Returns that too many results are kept already.
+    pub(crate) fn for_kept_list(&mut self, context: &mut Context<'_, Self>) -> Result<Entity<SymbolResults>, String> {
+        if self.kept_count(context) >= MOST_KEPT_WINDOWS {
+            return Err(too_many_kept());
+        }
+        let closed = self.windows.iter().map(|window| &window.set).find(|set| !set.read(context).is_open).cloned();
+        closed.or_else(|| self.add_window(context)).or_else(|| self.for_next_search(context)).ok_or_else(not_available)
+    }
+
+    /// Returns how many windows keep their results.
+    fn kept_count(&self, app: &App) -> usize {
+        self.windows.iter().filter(|window| window.set.read(app).is_kept).count()
     }
 
     /// Returns the results for the next search: those that were used last and are not kept, or those of a window that is added (FINDREF-018).
@@ -261,8 +325,7 @@ impl SymbolResultsWindows {
 
     /// Returns whether Keep Results can be switched for `set`: there is a window left for the next search.
     pub(crate) fn can_toggle_kept(&self, set: &SymbolResults, app: &App) -> bool {
-        let kept_count = self.windows.iter().filter(|window| window.set.read(app).is_kept).count();
-        set.is_open && (set.is_kept || kept_count < MOST_KEPT_WINDOWS)
+        set.is_open && (set.is_kept || self.kept_count(app) < MOST_KEPT_WINDOWS)
     }
 
     /// Keeps the results of the window that was used last, or does not keep them any more (FINDREF-018).
@@ -273,7 +336,7 @@ impl SymbolResultsWindows {
     pub(crate) fn toggle_kept(&self, context: &mut Context<'_, Self>) -> Result<(), String> {
         let set = self.used_last().filter(|set| set.read(context).is_open).ok_or_else(|| "There are no results to keep.".to_owned())?;
         if !self.can_toggle_kept(set.read(context), context) {
-            return Err(format!("The results of {MOST_KEPT_WINDOWS} windows are kept already. Close one of them, or give its results free."));
+            return Err(too_many_kept());
         }
         set.update(context, |shown, set_context| {
             shown.is_kept = !shown.is_kept;
@@ -313,8 +376,8 @@ impl SymbolResultsWindows {
             let subscription = context.observe(&service, move |this, solution, observer_context| {
                 let open = path_of(&solution, observer_context);
                 if mem::replace(&mut this.solution.0, open.clone()) != open {
-                    for window in &this.windows {
-                        window.set.update(observer_context, SymbolResults::stop_search);
+                    for set in this.sets() {
+                        set.update(observer_context, SymbolResults::stop_search);
                     }
                 }
             });
@@ -338,7 +401,7 @@ impl SymbolResultsWindows {
                 (path, false)
             }
         };
-        let with_places: Vec<_> = self.windows.iter().map(|window| &window.set).filter(|set| set.read(context).file(path).is_some()).cloned().collect();
+        let with_places: Vec<_> = self.sets().filter(|set| set.read(context).file(path).is_some()).collect();
         for set in &with_places {
             set.update(context, |_, set_context| set_context.notify());
         }
@@ -369,7 +432,7 @@ impl SymbolResultsWindows {
         let end = edits.first_unsaved(&path);
         let mut sets = Vec::new();
         let mut to_move = Vec::new();
-        for set in self.windows.iter().map(|window| &window.set) {
+        for set in self.sets() {
             let results = set.read(context);
             if let Some(file) = results.file(&path) {
                 sets.push((set.clone(), results.generation()));
@@ -480,6 +543,11 @@ pub(crate) fn show_results(app: &mut App, results: &Entity<SymbolResults>, found
     if let Err(message) = outcome {
         StatusMessage::set(app, message);
     }
+}
+
+/// Returns why no more results can be kept.
+fn too_many_kept() -> String {
+    format!("The results of {MOST_KEPT_WINDOWS} windows are kept already. Close one of them, or give its results free.")
 }
 
 /// Returns the message for an application without a window for results.

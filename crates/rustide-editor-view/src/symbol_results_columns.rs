@@ -49,6 +49,8 @@ const PROJECT: &str = "project";
 pub(crate) const KIND: &str = "kind";
 /// The only column of the list view, with the whole line of a result.
 pub(crate) const TEXT: &str = "text";
+/// The only column of the list by file, with the heading of a file or a place (REFHINT-054).
+pub(crate) const PLACE: &str = "place";
 /// The column with the file's whole path.
 const PATH: &str = "path";
 
@@ -77,6 +79,11 @@ pub(crate) fn reference_content(metrics: &ThemeMetrics) -> ColumnListContent<Sym
 /// Returns what the list view shows: one line for each result, as Copy writes it (FINDREF-017).
 pub(crate) fn text_content() -> ColumnListContent<SymbolResultsRows> {
     ColumnListContent { columns: vec![ListColumn { id: TEXT, heading: "", width: ColumnWidth::Rest, has_tooltip: false }], cells: text_cells, full_text }
+}
+
+/// Returns what the list by file shows: a tree of the files and the places in them (REFHINT-054).
+pub(crate) fn file_content() -> ColumnListContent<SymbolResultsRows> {
+    ColumnListContent { columns: vec![ListColumn { id: PLACE, heading: "", width: ColumnWidth::Rest, has_tooltip: true }], cells: file_cells, full_text }
 }
 
 /// Returns the line that stands for `entry` where there are no columns (FINDREF-017).
@@ -148,8 +155,41 @@ fn text_cells(rows: &SymbolResultsRows, position: usize) -> Vec<ListCell> {
     }]
 }
 
+/// Returns the cell of the list by file of the row at `position`: a folder with the name of the file in bold and the number of its places, or the icon of the
+/// symbol, the line number and the code with the found name marked (REFHINT-054).
+fn file_cells(rows: &SymbolResultsRows, position: usize) -> Vec<ListCell> {
+    match rows.row_at(position) {
+        Some(SymbolResultRowRef::Group(group)) => {
+            let expansion = if rows.is_collapsed_at(position) { RowExpansion::Collapsed } else { RowExpansion::Expanded };
+            let (folder, name) = rows.shown_path(&group.project);
+            let bold = folder.len()..folder.len().saturating_add(name.len());
+            vec![ListCell::text(&format!("{folder}{name} ({})", group.count)).with_bold_part(bold).in_tree(expansion)]
+        }
+        Some(SymbolResultRowRef::Location(entry)) => {
+            let before = format!("{} : ", rows.span(entry).start.line);
+            let parts = iter::once(before.as_str()).chain(entry.code_parts.iter().map(|part| part.text.as_str()));
+            let mut cell = ListCell::classified_text(parts.map(|text| (text, None))).in_tree(RowExpansion::None);
+            if let Some(usage) = &entry.usage {
+                cell = cell.with_found_name(usage.name.start.saturating_add(before.len())..usage.name.end.saturating_add(before.len()));
+                if let Some(icon) = rows.definition(usage.definition).and_then(|definition| icon_name(definition.kind)) {
+                    cell = cell.with_leading_icon(icon);
+                }
+            }
+            vec![cell]
+        }
+        None => Vec::new(),
+    }
+}
+
 /// Returns the whole text behind the cell in the column with an id, of the place at `position`, or `None` when there is none.
 fn full_text(rows: &SymbolResultsRows, position: usize, column: &'static str) -> Option<SharedString> {
+    if column == PLACE {
+        return match rows.row_at(position)? {
+            SymbolResultRowRef::Group(group) => Some(SharedString::from(group.project.clone())),
+            // Its lines show in a box of their own (FINDREF-011).
+            SymbolResultRowRef::Location(_) => None,
+        };
+    }
     let entry = rows.entry_at(position)?;
     match column {
         CODE => Some(SharedString::from(entry.code.clone())),
