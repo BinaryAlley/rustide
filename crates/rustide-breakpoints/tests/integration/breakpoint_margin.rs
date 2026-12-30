@@ -179,6 +179,8 @@ fn shortcuts_when_they_are_pressed_in_the_editor_should_insert_a_breakpoint_at_t
         // Arrange
         let mut shell = BreakpointsShell::new().expect("the shell can be set up");
         let mut window = shell.open_window();
+        // Gives the editor the keyboard, now that there is a window.
+        shell.open_cart();
         shell.put_caret("total");
         draw(&mut window);
 
@@ -201,9 +203,9 @@ fn editor_rows_when_the_file_is_in_a_comparison_should_be_there_on_the_side_of_t
     let mut window = shell.open_window();
     compare_cart(&shell, &mut window, "class Cart\n{\n}\n").expect("the comparison opens");
     let comparison = shell.context.read(active_comparison).expect("the comparison is active");
-    let press_side = |window: &mut VisualTestContext, name: &'static str| {
-        let position = window.debug_bounds(name).map_or_default(|bounds| bounds.center());
-        press(window, position, MouseButton::Left);
+    let press_side = |shown: &mut VisualTestContext, name: &'static str| {
+        let position = shown.debug_bounds(name).map_or_default(|bounds| bounds.center());
+        press(shown, position, MouseButton::Left);
     };
 
     // Act

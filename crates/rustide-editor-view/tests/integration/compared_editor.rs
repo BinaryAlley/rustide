@@ -366,6 +366,7 @@ fn tooltip_when_the_pointer_rests_on_the_tab_should_give_both_names_and_paths() 
     // Arrange
     let mut shell = ComparedFixture::open("class Older;\n", "class Plane;\n", |_| {}).expect("the comparison opens");
     shell.editor.run("editor.insert-text", &[("text", "\n")]);
+    shell.editor.run("file.open-file", &[("path", &shell.file.to_string_lossy())]);
     let mut window = shell.editor.open_window();
     let mut height_at = |selector: &'static str| {
         let tab = window.debug_bounds(selector)?;

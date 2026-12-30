@@ -5,7 +5,10 @@ use std::{io, path::Path};
 
 use rustide_commands::{CommandOrigin, CommandOutcome, MenuItem};
 use rustide_editor_view::{EDITOR_GIT_ROWS, register_text_editor};
-use rustide_git::fixtures::{RepositorySnapshotFixture, RepositorySnapshotOverrides, TestRepository};
+use rustide_git::{
+    RepositoryReading,
+    fixtures::{RepositorySnapshotFixture, RepositorySnapshotOverrides, TestRepository},
+};
 use rustide_testkit::Override;
 use rustide_user_interface::{CommandDispatcher, menu_group_rows};
 use serde_json::{Value, json};
@@ -212,11 +215,14 @@ fn editor_git_rows_when_the_comparison_is_between_the_lines_should_be_those_of_t
 #[test]
 fn editor_git_rows_when_the_file_is_closed_to_the_agent_should_be_none_for_it() {
     // Arrange
-    let top_folder = work_folder().parent().map(Path::to_path_buf).unwrap_or_default();
+    let top_folder = work_folder().parent().map_or_default(Path::to_path_buf);
     let outside = top_folder.join("Outside.cs");
     let snapshot = RepositorySnapshotFixture::default()
         .create_with(RepositorySnapshotOverrides { top_folder: Override::Fixed(top_folder), ..RepositorySnapshotOverrides::default() });
-    let mut shell = GitShell::with_snapshot(&snapshot).expect("the repository is read");
+    // The solution, whose folder is open to the agent, is in a folder of the repository.
+    let mut shell = GitShell::new().expect("the service can be created");
+    shell.open_solution(&work_folder());
+    shell.answer_next(RepositoryReading::Ready(Box::new(snapshot))).expect("the repository is read");
 
     for (file, expected) in [(work_path("Inside.cs"), true), (outside, false)] {
         shell.open_document(&file);

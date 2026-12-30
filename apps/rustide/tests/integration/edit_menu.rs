@@ -467,7 +467,9 @@ fn is_enabled_when_the_focus_is_in_different_places_should_follow_what_the_rows_
                 || matches!(command, "edit.go-to-recent-file" | "edit.go-to-symbol");
             // There is no bookmark yet, so only the first one can be set (BOOKMARK-004, BOOKMARK-023, BOOKMARK-030).
             let needs_a_bookmark = submenu == "Bookmarks" && command != "edit.toggle-bookmark";
-            let has_condition = needs_a_bookmark || ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
+            // The file is in no loaded project (USINGS-002).
+            let needs_a_project = matches!(command, "edit.sort-usings" | "edit.remove-and-sort-usings");
+            let has_condition = needs_a_bookmark || needs_a_project || ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
             let is_expected = opens_the_window || is_editor_enabled && !has_condition;
             assert_eq!(is_enabled(&shell, command), Some(is_expected), "case: {case}: {command}");
         }

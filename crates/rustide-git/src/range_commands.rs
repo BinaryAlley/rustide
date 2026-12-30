@@ -8,7 +8,7 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, Com
 use rustide_editor_view::{
     AGENT_OPERATION_NOTE, AgentOperations, ChosenDifference, EarlierText, ReadyText, TextInUse, WeakTextInUse, active_comparison, name_of_line_range,
 };
-use rustide_text::{ChosenLines, ComparedSide, LineIndex, TextComparison, TextDifference, WhiteSpaceAtEnds};
+use rustide_text::{ChosenLines, ComparedSide, LineIndex, TextComparison, TextDifference, TextSnapshot, WhiteSpaceAtEnds};
 use rustide_user_interface::{AgentPermissions, CommandDispatcher, DISCARD_UNSAVED_WORK, FileAccess, StatusMessage};
 
 use crate::{
@@ -76,8 +76,16 @@ impl ComparedRange {
 
     /// Returns the differences that have some of the lines, with their numbers, each cut down to these lines.
     fn parts(&self) -> Vec<(usize, TextDifference)> {
-        parts_in(&self.comparison, &self.lines)
+        parts_in(&self.comparison, &with_end_of_text(self.comparison.text(ComparedSide::Right), &self.lines))
     }
+}
+
+/// Returns `lines` of `text` with the empty line below them when that is the last one. Nobody can select it, and it is only there because the line above it has
+/// a line end, which belongs to that line.
+fn with_end_of_text(text: &TextSnapshot, lines: &Range<LineIndex>) -> Range<LineIndex> {
+    let last = text.last_line();
+    let is_right_above = lines.end == last && text.line_start(last) == Some(text.length());
+    if is_right_above { lines.start..LineIndex::new(last.get().saturating_add(1)) } else { lines.clone() }
 }
 
 /// Returns the differences of `comparison` that have some of `lines` of the right text, with their numbers, each cut down to these lines. Lines that are only
@@ -200,7 +208,8 @@ impl GitService {
         let lines = text.lines(app).ok_or_else(|| "There are several carets, so it is not known which lines are meant.".to_owned())?;
         // A comparison knows its differences also where the document has no marks.
         let is_compared = text.comparison().is_some_and(|view| self.compares_with_file(&view.downgrade()));
-        if !text.has_change_since_commit(&lines, app) && !(is_compared && text.has_difference_in(&lines, app)) {
+        let has_change = text.has_change_since_commit(&lines, app) || (is_compared && text.has_difference_in(&lines, app));
+        if !has_change {
             return Err(NOTHING_CHANGED.to_owned());
         }
         let (_, wanted) = self.wanted_comparison(Some(&path), app)?;
@@ -243,10 +252,10 @@ impl GitService {
         });
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                let (wanted, compared) = comparing.await;
+                let (read, compared) = comparing.await;
                 task_context.update(|app| {
                     let done = compared.and_then(|(committed, comparison)| {
-                        let range = ComparedRange { text, lines, path, wanted, committed, comparison };
+                        let range = ComparedRange { text, lines, path, wanted: read, committed, comparison };
                         let go_on = |origin_app: &mut App| service.update(origin_app, |git, update_context| act(git, range, update_context));
                         CommandDispatcher::run_for(app, origin, go_on).unwrap_or_else(|error| Err(error.to_string()))
                     });

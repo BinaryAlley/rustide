@@ -82,7 +82,7 @@ impl GitService {
         // An agent that may not use both files does not decide about them.
         let check = move |_: &'static str, check_app: &mut App| checked_change.check_open_to_asker(check_app);
         let answered = move |answer: &'static str, answer_app: &mut App| {
-            let followed = service.update(answer_app, |this, update_context| this.follow_undo_answer(asked_by, change, answer, update_context));
+            let followed = service.update(answer_app, |this, update_context| this.follow_undo_answer(change, answer, update_context));
             if followed.is_err() {
                 tracing::debug!("a question about a change was answered after the Git service was gone");
             }
@@ -91,9 +91,8 @@ impl GitService {
         Ok(())
     }
 
-    /// Undoes `change`, about which `asked_by` had the question asked, when `answer` says so. For an agent it is looked up anew where the paths lead, since
-    /// time has passed.
-    fn follow_undo_answer(&mut self, asked_by: CommandOrigin, change: UndoableChange, answer: &str, context: &mut Context<'_, Self>) {
+    /// Undoes `change`, about which somebody was asked, when `answer` says so. For an agent it is looked up anew where the paths lead, since time has passed.
+    fn follow_undo_answer(&mut self, change: UndoableChange, answer: &str, context: &mut Context<'_, Self>) {
         self.question = None;
         if answer != UNDO_ANSWER {
             return;
@@ -102,12 +101,10 @@ impl GitService {
         if !access.is_unrestricted()
             && let Some(paths) = change.paths(context)
         {
-            follow_after_answer(paths.to_vec(), access, context, move |this, checked, update_context| {
-                this.undo_or_ask_again(asked_by, change, checked, update_context)
-            });
+            follow_after_answer(paths.to_vec(), access, context, move |this, checked, update_context| this.undo_or_ask_again(change, checked, update_context));
             return;
         }
-        if let Err(problem) = self.undo_or_ask_again(asked_by, change, Ok(()), context) {
+        if let Err(problem) = self.undo_or_ask_again(change, Ok(()), context) {
             if matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
                 StatusMessage::set(context, problem);
             } else {
@@ -117,18 +114,13 @@ impl GitService {
     }
 
     /// Undoes `change` for whoever answered. `checked` says whether the paths lead where an agent may use them. When an agent is refused, the question opens
-    /// again for the person, whoever ran the command (GITBASE-085), unless what it is about has changed meanwhile.
-    fn undo_or_ask_again(
-        &mut self,
-        asked_by: CommandOrigin,
-        change: UndoableChange,
-        checked: Result<(), String>,
-        context: &mut Context<'_, Self>,
-    ) -> Result<(), String> {
+    /// again for the person, whoever ran the command (GITBASE-085), unless what it is about has changed meanwhile. It is the person's question then, whose
+    /// answer is not refused for what the agent may not do.
+    fn undo_or_ask_again(&mut self, change: UndoableChange, checked: Result<(), String>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let allowed = checked.and_then(|()| AgentPermissions::check_going_on(context, &[&DISCARD_UNSAVED_WORK]));
         let Err(refusal) = allowed.and_then(|()| change.check_open_to_asker(context)) else { return self.undo_now(&change, context) };
         if self.check_undoable_change(&change, context).is_ok()
-            && let Err(problem) = self.ask_to_undo_for(asked_by, change, context)
+            && let Err(problem) = self.ask_to_undo_for(CommandOrigin::User, change, context)
         {
             tracing::debug!(%problem, "a question could not be asked again after an agent's answer to it was refused");
         }

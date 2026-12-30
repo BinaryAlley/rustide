@@ -1,6 +1,6 @@
 //! Unit tests for the addresses of lines at hosting services (GITLINK-047).
 
-use std::sync::atomic::AtomicBool;
+use std::{ops::Range, sync::atomic::AtomicBool};
 
 use rustide_text::{LineIndex, TextComparison, TextSnapshot, TextVersion, WhiteSpaceAtEnds};
 
@@ -11,7 +11,7 @@ use crate::{Remote, RepositoryPath};
 const COMMIT: &str = "0123abcd";
 
 /// Returns the lines from the one with the number `first` up to the one before `end`, counted from 0.
-fn lines(first: usize, end: usize) -> std::ops::Range<LineIndex> {
+fn lines(first: usize, end: usize) -> Range<LineIndex> {
     LineIndex::new(first)..LineIndex::new(end)
 }
 

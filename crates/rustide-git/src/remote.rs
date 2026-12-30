@@ -72,8 +72,8 @@ pub(crate) fn browser_url(address: &str) -> Option<String> {
 
 /// Returns the authority and the path of `rest`, which follows `scheme://`, or `None` when there is no host.
 fn split_authority(rest: &str) -> Option<(&str, &str)> {
-    let (authority, path) = match rest.find('/') {
-        Some(slash) => rest.split_at(slash),
+    let (authority, path) = match rest.find(['/', '?', '#']) {
+        Some(end) => rest.split_at(end),
         None => (rest, ""),
     };
     (!authority.is_empty()).then_some((authority, path))

@@ -24,6 +24,7 @@ use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
 use crate::{
+    asked_questions::{AskedQuestions, DELETE, question_of},
     chosen_settings::{choose, start_with_file},
     fake_document_view::FakeDocumentView,
     file_command_shell::FileCommandShell,
@@ -692,6 +693,30 @@ fn close_document_and_exit_when_the_save_prompt_is_open_should_fail_and_keep_the
         assert_eq!(save_prompt(&context), prompt_before, "{case}: the prompt stays as it was");
         assert_eq!(tabs(&context, &documents).0, vec![file("a.txt"), file("b.txt")], "{case}: nothing closes");
     }
+}
+
+/// Covers QUESTION-036 and COMPARE-108: behind a question that is not about documents one without unsaved changes closes, and one that would have to ask does
+/// not.
+#[test]
+fn close_document_when_another_question_is_open_should_close_only_what_needs_no_question() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    change(&context, &created, "a.txt");
+    let asked = AskedQuestions::with_kinds(&context).expect("the kinds are new");
+    context.update(|app| asked.ask("it", question_of(&DELETE), app)).expect("no question is open");
+
+    // Act
+    let changed = run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
+    let unchanged = run(&context, CLOSE_DOCUMENT, Some(&file("b.txt")));
+    context.run_until_parked();
+
+    // Assert
+    assert!(matches!(changed, CommandOutcome::Failed { .. }), "{changed:?}");
+    assert_eq!(unchanged, CommandOutcome::Completed);
+    assert_eq!(tabs(&context, &documents).0, vec![file("a.txt")]);
+    assert_eq!(saves_and_dirty(&context, &created, "a.txt"), Some((0, true)), "its changes stay");
 }
 
 /// Covers EDITOR-121.

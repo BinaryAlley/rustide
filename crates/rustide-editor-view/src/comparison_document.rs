@@ -703,8 +703,8 @@ impl ComparisonDocument {
         self.changes = changes;
         context.notify();
         if changes == DocumentChanges::Unsaved {
-            let changed = self.document.clone();
-            context.defer(move |app| keep_changed(&changed, app));
+            let unsaved = self.document.clone();
+            context.defer(move |app| keep_changed(&unsaved, app));
         }
     }
 

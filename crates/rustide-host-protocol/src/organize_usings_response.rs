@@ -26,12 +26,28 @@ pub enum OrganizeUsingsOutcome {
         left_undone: Vec<UsingsLeftUndone>,
     },
     /// The request was cancelled, or the host does not have the document at the version it asked about.
+    #[serde(deserialize_with = "read_nothing_else")]
     Cancelled,
     /// The directives could not be organized.
     Failed {
         /// Why.
         message: String,
     },
+}
+
+/// The fields of an outcome that has none.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(clippy::empty_structs_with_brackets, reason = "a unit struct has no fields for serde to refuse others beside")]
+struct NoFields {}
+
+/// Reads the fields of an outcome that has none, since serde lets such a variant come with any.
+///
+/// # Errors
+///
+/// Returns that there is a field.
+fn read_nothing_else<'de, Source: serde::Deserializer<'de>>(source: Source) -> Result<(), Source::Error> {
+    <NoFields as serde::Deserialize>::deserialize(source).map(|NoFields {}| ())
 }
 
 /// What was not done with the using directives, and why (USINGS-042).

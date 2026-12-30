@@ -14,17 +14,17 @@ const CURRENT: &str = "class Cart\n{\n    void Add()\n    {\n        CountAll();
 /// Returns the rows of the submenu Breakpoint of the active document, as the agent reads them, without the lines between them.
 fn rows(session: &LineSession) -> Vec<Value> {
     let documents = session.agent_calls("state_shell_documents", &json!({})).0;
-    let open = documents["documents"].as_array().cloned().unwrap_or_default();
-    let active = open.into_iter().find(|document| document["isActive"] == json!(true)).unwrap_or_default();
-    let menu = active["state"]["contextMenu"].as_array().cloned().unwrap_or_default();
-    let submenu = menu.into_iter().find(|row| row["label"] == json!("Breakpoint")).unwrap_or_default();
-    let shown = submenu["rows"].as_array().cloned().unwrap_or_default();
-    shown.into_iter().filter(|row| row["kind"] == json!("command")).collect()
+    let list = |value: &Value, place: &str| value.pointer(place).and_then(Value::as_array).cloned().unwrap_or_default();
+    let open = list(&documents, "/documents");
+    let active = open.into_iter().find(|document| document.get("isActive") == Some(&json!(true))).unwrap_or_default();
+    let menu = list(&active, "/state/contextMenu");
+    let submenu = menu.into_iter().find(|row| row.get("label") == Some(&json!("Breakpoint"))).unwrap_or_default();
+    list(&submenu, "/rows").into_iter().filter(|row| row.get("kind") == Some(&json!("command"))).collect()
 }
 
 /// Returns the commands of `rows`.
 fn commands_of(rows: &[Value]) -> Vec<&str> {
-    rows.iter().filter_map(|row| row["command"].as_str()).collect()
+    rows.iter().filter_map(|row| row.get("command")?.as_str()).collect()
 }
 
 /// Covers BREAKPOINT-106: on a line without a breakpoint an agent reads the five rows that insert one. The command of the first, with its arguments, sets a
@@ -39,9 +39,9 @@ fn context_menu_when_an_agent_runs_a_breakpoint_row_should_set_the_breakpoint_an
     let breakpoint = || session.agent_calls("state_debug_breakpoints", &json!({})).0.pointer("/breakpoints/0/line").cloned();
 
     // Act
-    let set = session.agent_calls("command_debug_set-breakpoint", &before.first().map(arguments_of).unwrap_or_default());
+    let set = session.agent_calls("command_debug_set-breakpoint", &before.first().map_or_default(arguments_of));
     let (after_setting, line) = (rows(&session), breakpoint());
-    let removing = after_setting.iter().find(|row| row["command"] == json!("debug.remove-breakpoint")).map(arguments_of).unwrap_or_default();
+    let removing = after_setting.iter().find(|row| row["command"] == json!("debug.remove-breakpoint")).map_or_default(arguments_of);
     let removed = session.agent_calls("command_debug_remove-breakpoint", &removing);
 
     // Assert

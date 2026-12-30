@@ -84,12 +84,12 @@ impl Changed {
 
     /// Returns the titles of the tabs, in their order.
     pub(crate) fn tabs(&self) -> Vec<String> {
-        titles(&self.state()["documents"])
+        titles(&self.state().get("documents").cloned().unwrap_or_default())
     }
 
     /// Returns the titles of the documents without a tab.
     pub(crate) fn without_tab(&self) -> Vec<String> {
-        titles(&self.state()["withoutTab"])
+        titles(&self.state().get("withoutTab").cloned().unwrap_or_default())
     }
 
     /// Returns the text of the open document and whether it is unsaved, or `None` when it is not open.
@@ -135,10 +135,11 @@ impl Changed {
 /// Returns the titles of `documents` as the state lists them.
 fn titles(documents: &Value) -> Vec<String> {
     let listed = documents.as_array().into_iter().flatten();
-    listed.filter_map(|document| document["title"].as_str().map(str::to_owned)).collect()
+    listed.filter_map(|document| document.get("title")?.as_str().map(str::to_owned)).collect()
 }
 
 /// Returns what [`Changed::document`] returns while nothing of the typed text is lost.
+#[expect(clippy::unnecessary_wraps, reason = "it is compared with what the method returns")]
 pub(crate) fn typed() -> Option<(String, bool)> {
     Some((TYPED.to_owned(), true))
 }
