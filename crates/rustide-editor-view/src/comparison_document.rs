@@ -1317,6 +1317,10 @@ impl DocumentView for ComparisonDocument {
         false
     }
 
+    fn closes_with_solution(&self) -> bool {
+        true
+    }
+
     fn icon_name(&self) -> &'static str {
         "compare"
     }

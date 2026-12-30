@@ -82,6 +82,13 @@ pub trait DocumentView: Render + Focusable {
         true
     }
 
+    /// Returns whether the document closes with the solution, and with Close Document Tabs, whatever is unsaved in it (RECENTSLN-008). That is so for a
+    /// document that shows a file. A view that is no document itself but shows versions of files, such as a comparison, says so here. It is asked once, when
+    /// the document opens.
+    fn closes_with_solution(&self) -> bool {
+        self.is_file_document()
+    }
+
     /// Returns the file of the project that this document is about, if it shows no file but one project, as a NuGet window does. While the tabs are colored by
     /// project, its tab has the color of that project (DOCWELL-040). It is asked once, when the document opens.
     fn colored_project(&self) -> Option<&Path> {

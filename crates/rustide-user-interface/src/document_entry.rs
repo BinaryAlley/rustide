@@ -75,6 +75,8 @@ pub struct DocumentEntry {
     path: PathBuf,
     /// Whether the document shows a file (DOCWELL-040).
     is_file: bool,
+    /// Whether the document closes with the solution ([`DocumentView::closes_with_solution`]).
+    closes_with_solution: bool,
     /// The file of the project that a document without a file is about, whose color its tab takes (DOCWELL-040).
     colored_project: Option<PathBuf>,
     /// The view.
@@ -216,6 +218,7 @@ impl DocumentEntry {
         Self {
             path: view.read(app).path().to_path_buf(),
             is_file: view.read(app).is_file_document(),
+            closes_with_solution: view.read(app).closes_with_solution(),
             colored_project: view.read(app).colored_project().map(Path::to_path_buf),
             view: view.clone().into(),
             focus_handle: view.read(app).focus_handle(app),
@@ -296,10 +299,11 @@ impl DocumentEntry {
         self.colored_project.as_deref()
     }
 
-    /// Returns whether the document closes with the solution (RECENTSLN-008): one that shows a file, a new one that was never saved while it has a text to
-    /// lose, and a tab that came back with the solution and was not opened yet (SOLSTATE-035). Tabs that show something else never have unsaved changes.
+    /// Returns whether the document closes with the solution (RECENTSLN-008): one that shows a file or compares versions of files, a new one that was never
+    /// saved while it has a text to lose, and a tab that came back with the solution and was not opened yet (SOLSTATE-035). Tabs that show something else never
+    /// have unsaved changes.
     pub(crate) fn closes_with_solution(&self, app: &App) -> bool {
-        self.is_file || self.is_dirty(app) || self.waiting_tab().is_some()
+        self.closes_with_solution || self.is_dirty(app) || self.waiting_tab().is_some()
     }
 
     /// Returns the view when it only stands in the place of a tab that its feature has not opened yet.
