@@ -394,8 +394,8 @@ fn answer_question_when_an_agent_keeps_what_exists_should_bring_the_others_only_
     }
 }
 
-/// Covers FILEOP-210 and MCPOPTIONS-061: to link to a file that a build would read needs no permission, because a link does not make the build read it. To bring
-/// a copy of it does.
+/// Covers FILEOP-210 and MCPOPTIONS-061: to link to a file that a build would read needs no permission, because a link does not make the build read it. To
+/// bring a copy of it does.
 #[test]
 fn add_existing_item_as_link_when_an_agent_links_to_a_build_file_should_not_need_open_solutions() {
     // Arrange

@@ -754,7 +754,6 @@ impl TreeView {
         self.wide_rows == WideRows::ScrollToTheSide
     }
 
-
     /// Returns the list of the rows in view, which stand out as `marks` say.
     fn render_list(&self, marks: &RowMarks, theme: &Theme, entity: &Entity<Self>) -> UniformList {
         let (build_rows, row_count) = (Rc::clone(&self.rows.build_rows), self.rows.row_count);

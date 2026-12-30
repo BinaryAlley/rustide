@@ -108,7 +108,11 @@ impl SolutionExplorer {
             files.iter().any(|file| Evaluations::is_read_by(app, project, Path::new(file)))
                 || files.iter().filter_map(new_path).any(|path| Evaluations::is_read_by(app, project, &path))
         };
-        if how != ExistingItem::Linked && is_read() { vec![&OPEN_SOLUTIONS] } else { Evaluations::further_needs(app, EvaluationWork::Project(project.to_path_buf())) }
+        if how != ExistingItem::Linked && is_read() {
+            vec![&OPEN_SOLUTIONS]
+        } else {
+            Evaluations::further_needs(app, EvaluationWork::Project(project.to_path_buf()))
+        }
     }
 
     /// Returns the project or folder that files go to: that of the node whose key is `key`, or of the selected one, with the tree. For a file, it is the

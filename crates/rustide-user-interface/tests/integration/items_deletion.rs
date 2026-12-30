@@ -16,7 +16,10 @@ use std::{
 
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
-use rustide_platform::{RecycleBin, fixtures::{recycle_bin_in, recycle_bin_that_only_says_so}};
+use rustide_platform::{
+    RecycleBin,
+    fixtures::{recycle_bin_in, recycle_bin_that_only_says_so},
+};
 use rustide_testkit::link_folder;
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{
@@ -619,8 +622,8 @@ fn delete_items_when_the_file_is_no_longer_in_the_folders_of_the_agent_should_de
     assert_eq!((desk.are_there(["b.txt"]), desk.binned().len(), desk.shell.on_disk("Shop.csproj")), ([true], 0, PROJECT_TEXT.to_owned()));
 }
 
-/// Covers FILEOP-053 and FILEOP-057: a recycle bin that says that it has taken a file and leaves it has not taken it. The file, its entry in the project file and
-/// its document stay.
+/// Covers FILEOP-053 and FILEOP-057: a recycle bin that says that it has taken a file and leaves it has not taken it. The file, its entry in the project file
+/// and its document stay.
 #[test]
 fn delete_items_when_the_bin_only_says_that_it_took_the_file_should_keep_its_entry() {
     // Arrange

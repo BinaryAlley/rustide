@@ -82,7 +82,8 @@ impl ReplaceQuestion {
     fn list(&self) -> Vec<QuestionItem> {
         let unsaved: PathSet = self.unsaved.iter().cloned().collect();
         let (first, others): (Vec<_>, Vec<_>) = self.files.replacements().partition(|(_, item)| unsaved.contains(item.path()));
-        let of = |items: Vec<(&Path, &FoundItem)>, is_unsaved: bool| items.into_iter().map(|(from, item)| self.item(from, item, is_unsaved)).collect::<Vec<_>>();
+        let of =
+            |items: Vec<(&Path, &FoundItem)>, is_unsaved: bool| items.into_iter().map(|(from, item)| self.item(from, item, is_unsaved)).collect::<Vec<_>>();
         let mut list = of(first, true);
         list.extend(of(others, false));
         list

@@ -77,8 +77,6 @@ impl ItemsToDelete {
     ///
     /// Returns that something may not be used, which is asked before anything is told, what cannot be read, or that it was stopped.
     pub fn look(plan: DeletionPlan, access: &FileAccess, bin: &RecycleBin, stop: &AtomicBool) -> Result<Self, FileChangesError> {
-        
-
         let refused = |refusal| FileChangesError::Refused { refusal };
         plan.items().iter().flat_map(DeletedItem::paths).try_for_each(|path| access.check_itself_on_disk(path)).map_err(refused)?;
         plan.project_files().iter().try_for_each(|change| access.check_on_disk(change.path())).map_err(refused)?;

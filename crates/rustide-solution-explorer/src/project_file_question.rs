@@ -9,7 +9,8 @@ use futures_channel::oneshot;
 use gpui::{App, AsyncApp};
 use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, PreparedQuestion, QuestionService, SaveProblem, SavePurpose, TextByReader, open_document, save_documents,
+    AgentPermissions, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, PreparedQuestion, QuestionService, SaveProblem, SavePurpose,
+    TextByReader, open_document, save_documents,
 };
 use rustide_workspace::ProjectFileChange;
 

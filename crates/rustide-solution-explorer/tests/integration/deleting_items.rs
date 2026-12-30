@@ -439,7 +439,8 @@ fn delete_question_when_registered_should_name_what_its_answers_need() {
     assert_eq!(needs, [("delete", vec![DELETE_FILES.name]), ("delete-unsaved", vec![DELETE_FILES.name, DISCARD_UNSAVED_WORK.name]), ("cancel", vec![])]);
 }
 
-/// Covers FILEOP-056 and FILEOP-212: an agent may delete a link in its folders that leads out of them. What it leads to stays, and no state tells where that is.
+/// Covers FILEOP-056 and FILEOP-212: an agent may delete a link in its folders that leads out of them. What it leads to stays, and no state tells where that
+/// is.
 #[test]
 fn delete_when_an_agent_deletes_a_link_that_leads_outside_should_take_the_link_alone() {
     // Arrange
