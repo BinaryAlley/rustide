@@ -54,7 +54,7 @@ fn of_node_when_projects_are_loading_or_failed_should_tell_what_the_node_holds()
         // Act
         let contents = [&loading, &failed].map(|session| {
             let tree = ExplorerTree::full(Arc::new(session.build_tree()));
-            MenuFacts::of_node(&tree, session, node_called(&tree, text), Vec::new).map(|facts| facts.contents)
+            MenuFacts::of_node(&tree, session, node_called(&tree, text), |_| false).map(|facts| facts.contents)
         });
 
         // Assert
@@ -80,7 +80,7 @@ fn of_node_when_a_node_is_in_no_project_should_say_that_it_belongs_to_the_soluti
         let kind = tree.node(node_id).map(SolutionNode::kind).expect("the node is in the tree");
 
         // Act
-        let facts = MenuFacts::of_node(&tree, &session, node_id, Vec::new);
+        let facts = MenuFacts::of_node(&tree, &session, node_id, |_| false);
 
         // Assert
         assert_eq!(facts, Some(MenuFacts { owner, ..MenuFacts::new(kind, is_expanded) }), "case: {text}");
@@ -98,9 +98,9 @@ fn of_node_when_files_cannot_go_to_the_node_should_not_read_the_clipboard() {
         let is_read = Cell::new(false);
 
         // Act
-        let facts = MenuFacts::of_node(&tree, &session, node_called(&tree, text), || {
+        let facts = MenuFacts::of_node(&tree, &session, node_called(&tree, text), |is_wanted| {
             is_read.set(true);
-            vec![Path::new("/elsewhere/Lamp.cs").to_path_buf()]
+            is_wanted(Path::new("/elsewhere/Lamp.cs"))
         });
 
         // Assert
@@ -116,7 +116,7 @@ fn of_node_when_the_tree_has_no_such_node_should_return_none() {
     let tree = ExplorerTree::full(Arc::new(empty.build_tree()));
 
     // Act
-    let facts = MenuFacts::of_node(&tree, &empty, removed, Vec::new);
+    let facts = MenuFacts::of_node(&tree, &empty, removed, |_| false);
 
     // Assert
     assert_eq!(facts, None);

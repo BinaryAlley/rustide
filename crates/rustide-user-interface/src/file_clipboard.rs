@@ -99,11 +99,16 @@ impl FileClipboard for LocalFileClipboard {
 
 /// The clipboard that files are copied to in this application.
 #[derive(Debug)]
-pub struct FileClipboardInUse(Arc<dyn FileClipboard>);
+pub struct FileClipboardInUse {
+    /// The clipboard.
+    clipboard: Arc<dyn FileClipboard>,
+    /// Whether [`Self::set`] was called.
+    is_handed_in: bool,
+}
 
 impl Default for FileClipboardInUse {
     fn default() -> Self {
-        Self(Arc::new(LocalFileClipboard::default()))
+        Self { clipboard: Arc::new(LocalFileClipboard::default()), is_handed_in: false }
     }
 }
 
@@ -112,12 +117,22 @@ impl Global for FileClipboardInUse {}
 impl FileClipboardInUse {
     /// Lets files be copied to `clipboard` from now on.
     pub fn set(app: &mut App, clipboard: Arc<dyn FileClipboard>) {
-        app.set_global(Self(clipboard));
+        app.set_global(Self { clipboard, is_handed_in: true });
     }
 
     /// Returns the clipboard.
     pub fn of(app: &mut App) -> Arc<dyn FileClipboard> {
-        Arc::clone(&app.default_global::<Self>().0)
+        Arc::clone(&app.default_global::<Self>().clipboard)
+    }
+
+    /// Returns the clipboard, unless nobody has handed one in or copied a file yet.
+    pub fn known(app: &App) -> Option<Arc<dyn FileClipboard>> {
+        app.try_global::<Self>().map(|in_use| Arc::clone(&in_use.clipboard))
+    }
+
+    /// Returns whether a clipboard was handed in, so that this program has a desktop.
+    pub fn is_handed_in(app: &App) -> bool {
+        app.try_global::<Self>().is_some_and(|in_use| in_use.is_handed_in)
     }
 }
 

@@ -1,5 +1,6 @@
 //! The Solution Explorer tool window: the open solution as a tree, with its toolbar, search box and context menus.
 
+mod clipboard_view;
 mod context_menu;
 mod deletion_question;
 mod deletion_work;
@@ -16,6 +17,7 @@ mod item_adding;
 mod item_copying;
 mod item_creation;
 mod item_deletion;
+mod item_pasting;
 mod item_renaming;
 mod link_removal;
 mod link_removal_work;
@@ -39,6 +41,7 @@ mod reference_facts;
 mod reference_form;
 mod reference_rows;
 mod renaming_work;
+mod replace_question;
 mod search_box;
 mod search_history;
 mod selecting;
@@ -46,6 +49,7 @@ mod selection_saving;
 mod several_nodes;
 mod shown_tree;
 mod solution_explorer;
+mod transfer_work;
 mod tree_changes;
 mod tree_following;
 mod tree_keys;

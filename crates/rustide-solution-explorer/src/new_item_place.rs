@@ -7,6 +7,7 @@ use std::{
 
 use gpui::App;
 use rustide_language::NewFilePlace;
+use rustide_platform::is_same_path;
 use rustide_user_interface::{Evaluations, FileAccess};
 use rustide_workspace::{LoadedProject, NewItem, NodeId, NodeKey, NodeKind, ProjectChange, ProjectModel as _, ProjectState, SolutionSession, SolutionTree};
 
@@ -92,6 +93,21 @@ impl NewItemPlace {
     /// Returns the place as text: the project's name and the folders, with `/` after each, such as `Sample.Library/Models/` (FILEOP-021).
     pub(crate) fn text(&self) -> String {
         [&self.project_name].into_iter().chain(&self.folder_names).fold(String::new(), |text, name| text + name + "/")
+    }
+
+    /// Returns the name of the folder, or that of the project when it is the project's own one.
+    pub(crate) fn name(&self) -> &str {
+        self.folder_names.last().unwrap_or(&self.project_name)
+    }
+
+    /// Returns the place in the project of a file called `name` that the project links to here (FILEOP-036).
+    pub(crate) fn link_place(&self, name: &str) -> String {
+        self.folder_names.iter().fold(String::new(), |text, folder| text + folder + "/") + name
+    }
+
+    /// Returns whether the project has the file at `path`. This goes through all of its files, so it belongs on a background thread.
+    pub(crate) fn has_file(&self, path: &Path) -> bool {
+        self.project.items.iter().any(|item| is_same_path(Path::new(&item.path), path))
     }
 
     /// Returns the name with the number `number` that the project gives a new file at first (FILEOP-022).

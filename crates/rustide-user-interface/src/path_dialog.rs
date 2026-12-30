@@ -41,6 +41,19 @@ impl PathDialog {
         follow(app, receiver, |mut paths| paths.pop(), move |reason| self.failure(reason), give_to(take));
     }
 
+    /// Opens the dialog for one or more files that exist, whose button says `button`, and gives their paths to `take` as [`PathDialog::ask`] does
+    /// (FILEOP-035).
+    pub fn ask_for_files(app: &mut App, button: &'static str, take: impl FnOnce(Vec<PathBuf>, &mut App) -> Result<(), String> + 'static) {
+        let failure = |reason: &str| Self::File("").failure(reason);
+        #[cfg(any(test, feature = "fixtures"))]
+        if let Some(reason) = app.try_global::<FailingPathDialogs>().map(|failing| failing.0.clone()) {
+            StatusMessage::set(app, failure(&reason));
+            return;
+        }
+        let receiver = app.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(button.into()) });
+        follow(app, receiver, |paths| (!paths.is_empty()).then_some(paths), failure, give_to(take));
+    }
+
     /// Opens the dialog of the operating system for a file that is written then, which starts in `folder` with the name `name`, and gives the path to `take` as
     /// [`PathDialog::ask`] does. The dialog itself asks before an existing file is chosen (BREAKPOINT-071).
     pub fn ask_for_new_file(app: &mut App, folder: &Path, name: &str, take: impl FnOnce(PathBuf, &mut App) -> Result<(), String> + 'static) {
@@ -87,9 +100,9 @@ impl PathDialog {
 type DialogAnswer<T> = oneshot::Receiver<gpui::Result<Option<T>>>;
 
 /// Returns what gives a chosen path to `take`. The status bar says it when `take` fails, and when the dialog could not be opened.
-fn give_to(take: impl FnOnce(PathBuf, &mut App) -> Result<(), String> + 'static) -> impl FnOnce(Result<Option<PathBuf>, String>, &mut App) + 'static {
+fn give_to<Chosen>(take: impl FnOnce(Chosen, &mut App) -> Result<(), String> + 'static) -> impl FnOnce(Result<Option<Chosen>, String>, &mut App) + 'static {
     move |answer, app| {
-        let taken = answer.and_then(|chosen| chosen.map_or(Ok(()), |path| take(path, app)));
+        let taken = answer.and_then(|chosen| chosen.map_or(Ok(()), |paths| take(paths, app)));
         if let Err(message) = taken {
             CommandDispatcher::tell_reason(app, message);
         }
@@ -98,12 +111,12 @@ fn give_to(take: impl FnOnce(PathBuf, &mut App) -> Result<(), String> + 'static)
 
 /// Waits for the answer of the open dialog and gives the path that `path_of` finds in it to `finish`, on behalf of whoever is behind this now, or what
 /// `failure` makes of the reason when the dialog could not be opened.
-fn follow<T: 'static>(
+fn follow<T: 'static, Chosen: 'static>(
     app: &mut App,
     receiver: DialogAnswer<T>,
-    path_of: impl FnOnce(T) -> Option<PathBuf> + 'static,
+    path_of: impl FnOnce(T) -> Option<Chosen> + 'static,
     failure: impl FnOnce(&str) -> String + 'static,
-    finish: impl FnOnce(Result<Option<PathBuf>, String>, &mut App) + 'static,
+    finish: impl FnOnce(Result<Option<Chosen>, String>, &mut App) + 'static,
 ) {
     let origin = CommandDispatcher::origin(app);
     app.default_global::<OpenPathDialogs>().0 += 1;

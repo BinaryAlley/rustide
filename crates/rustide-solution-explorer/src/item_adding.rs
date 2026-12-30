@@ -13,6 +13,7 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use rustide_commands::{AgentPermission, CommandArguments, CommandId, CommandOrigin};
 use rustide_editor_view::new_file_contents_for;
+use rustide_platform::PathSet;
 use rustide_user_interface::{
     CommandDispatcher, DialogError, Evaluations, FileAccess, OPEN_FILE, OPEN_SOLUTIONS, SolutionEvent, StatusMessage, SystemEncoding, ToolWindowInUse,
     active_document,
@@ -28,7 +29,7 @@ use crate::{
     new_item_dialog::NewItemDialog,
     new_item_form::{NewItemForm, parse_items},
     new_item_place::NewItemPlace,
-    tree_paths::{file_in, file_of_a_project, folders_below, names_in, path_at_or_above},
+    tree_paths::{file_in, file_of_a_project, folders_below, items_in, names_in, path_at_or_above},
 };
 
 /// How long an operation runs before the progress line shows (FILEOP-004).
@@ -62,6 +63,21 @@ pub(crate) struct NewSelection {
     file: Option<PathBuf>,
     /// Whether its name is edited once it is selected (FILEOP-030).
     edits_name: bool,
+    /// Files and folders directly in the place that are selected together instead, once the tree has one of them (FILEOP-127).
+    items: PathSet,
+}
+
+impl NewSelection {
+    /// Returns the selection of `items`, which are files and folders directly in the node with the key `place`.
+    pub(crate) fn of_items(place: NodeKey, items: Vec<PathBuf>) -> Self {
+        let items = items.into_iter().collect();
+        Self { folders_to_expand: BTreeSet::new(), place, folders: Vec::new(), file: None, edits_name: false, items }
+    }
+
+    /// Returns the nodes of the files and folders that are selected together, as far as `tree` has them.
+    fn nodes_in(&self, tree: &SolutionTree) -> Vec<NodeId> {
+        tree.find(&self.place).map(|place| items_in(tree, place, &self.items)).unwrap_or_default()
+    }
 }
 
 impl SolutionExplorer {
@@ -439,7 +455,8 @@ impl SolutionExplorer {
     pub(crate) fn follow_added_project(&mut self, event: &SolutionEvent, context: &mut Context<'_, Self>) {
         let SolutionEvent::ProjectAdded { path } = event else { return };
         let place = NodeKey::of_project(path);
-        self.new_selection = Some(NewSelection { folders_to_expand: BTreeSet::new(), place, folders: Vec::new(), file: None, edits_name: false });
+        self.new_selection =
+            Some(NewSelection { folders_to_expand: BTreeSet::new(), place, folders: Vec::new(), file: None, edits_name: false, items: PathSet::default() });
         self.select_new_item(context);
     }
 
@@ -449,7 +466,8 @@ impl SolutionExplorer {
     pub(crate) fn select_new_item(&mut self, context: &mut Context<'_, Self>) {
         let Some(key) = self.key_of_new_item() else { return };
         let edits_name = self.new_selection.as_ref().is_some_and(|selection| selection.edits_name) && !self.is_editing_name();
-        if let Some((selection, tree)) = self.new_selection.take().zip(self.full_tree.as_mut()) {
+        let selection = self.new_selection.take();
+        if let Some((selection, tree)) = selection.as_ref().zip(self.full_tree.as_mut()) {
             let solution_tree = Arc::clone(tree.solution_tree());
             let place = solution_tree.find(&selection.place);
             if let Some(node_id) = place {
@@ -461,8 +479,21 @@ impl SolutionExplorer {
         self.clear_search_hiding(key.as_str(), context);
         if let Err(reason) = self.select_node(key.as_str(), context) {
             tracing::debug!(reason, "a new item could not be selected");
+        } else if let Some(several) = selection.filter(|known| !known.items.is_empty()) {
+            self.select_together(&several, context);
         } else if edits_name && let Err(reason) = self.begin_renaming(Some(key.as_str()), None, context) {
             tracing::debug!(reason, "the name of a new folder cannot be edited");
+        }
+    }
+
+    /// Selects the files and folders of `selection` together.
+    fn select_together(&mut self, selection: &NewSelection, context: &mut Context<'_, Self>) {
+        let nodes = self.shown_tree().map(|shown| selection.nodes_in(shown.solution_tree())).unwrap_or_default();
+        if let Ok(tree) = self.shown_tree_mut()
+            && nodes.len() > 1
+        {
+            tree.select_nodes(&nodes);
+            self.finish_selecting(context);
         }
     }
 
@@ -473,6 +504,9 @@ impl SolutionExplorer {
         let has_old_results = self.search.results().is_some_and(|results| !Arc::ptr_eq(results.solution_tree(), tree));
         if self.search.is_running() || has_old_results {
             return None;
+        }
+        if !selection.items.is_empty() {
+            return selection.nodes_in(tree).first().and_then(|node_id| tree.node(*node_id)).map(SolutionNode::key).cloned();
         }
         let place = tree.find(&selection.place)?;
         let folder = folders_below(tree, place, &selection.folders)?.last().copied().unwrap_or(place);
@@ -539,6 +573,7 @@ fn take_in(explorer: &Entity<SolutionExplorer>, creation: &ItemCreation, node: N
         folders: item.folders().to_vec(),
         file: item.file_name().map(|_| item.path_in(creation.root())),
         edits_name,
+        items: PathSet::default(),
     });
     explorer.update(app, |this, context| this.end_operation(end, selection, context));
     if is_complete && solution.read(app).session().is_some() {

@@ -160,8 +160,8 @@ fn explorer_commands_when_called_should_have_the_commands_that_add_items() {
         ("solution-explorer.confirm-new-item", true, None),
         ("solution-explorer.cancel-new-item", true, None),
         ("solution-explorer.add-new-folder", true, None),
-        ("solution-explorer.add-existing-item", false, Some("Shift+Alt+A")),
-        ("solution-explorer.add-existing-item-as-link", false, None),
+        ("solution-explorer.add-existing-item", true, Some("Shift+Alt+A")),
+        ("solution-explorer.add-existing-item-as-link", true, None),
         ("solution-explorer.add-solution-folder", false, None),
         ("solution-explorer.add-class", false, Some("Shift+Alt+C")),
     ];

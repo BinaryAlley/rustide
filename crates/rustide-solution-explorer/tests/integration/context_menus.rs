@@ -39,7 +39,7 @@ Add >
   Existing Web Site...
   ---
   New Item... (Ctrl+Shift+A) [works] [dimmed]
-  Existing Item... (Shift+Alt+A)
+  Existing Item... (Shift+Alt+A) [works] [dimmed]
   New Solution Folder
   ---
   New EditorConfig
@@ -49,7 +49,7 @@ Configure Startup Projects...
 ---
 Git >
 ---
-Paste (Ctrl+V) [dimmed]
+Paste (Ctrl+V) [works] [dimmed]
 Rename (F2)
 ---
 Copy Full Path [works]
@@ -71,7 +71,7 @@ Add >
   Existing Web Site...
   ---
   New Item... (Ctrl+Shift+A) [works] [dimmed]
-  Existing Item... (Shift+Alt+A)
+  Existing Item... (Shift+Alt+A) [works] [dimmed]
   New Solution Folder
   ---
   New EditorConfig
@@ -81,7 +81,7 @@ Scope to This
 New Solution Explorer View
 ---
 Cut (Ctrl+X) [works] [dimmed]
-Paste (Ctrl+V) [dimmed]
+Paste (Ctrl+V) [works] [dimmed]
 Remove (Del) [works] [dimmed]
 Rename (F2)
 ---
@@ -119,8 +119,8 @@ Build Dependencies >
 ---
 Add >
   New Item... (Ctrl+Shift+A) [works]
-  Existing Item... (Shift+Alt+A)
-  Existing Item as Link...
+  Existing Item... (Shift+Alt+A) [works]
+  Existing Item as Link... [works]
   New Folder [works]
   ---
   Project Reference... [works]
@@ -172,7 +172,7 @@ New Solution Explorer View
 Edit Project File [works]
 ---
 Cut (Ctrl+X) [works] [dimmed]
-Paste (Ctrl+V) [dimmed]
+Paste (Ctrl+V) [works] [dimmed]
 Remove (Del) [works] [dimmed]";
 
 /// The rows for the tests of a project, with the separator after them (SECTX-026).
@@ -197,7 +197,7 @@ Collapse All Descendants (Ctrl+Left Arrow) [works]
 Scope to This
 New Solution Explorer View
 ---
-Paste (Ctrl+V) [dimmed]";
+Paste (Ctrl+V) [works] [dimmed]";
 
 /// The menu of the Packages group (SECTX-016).
 const PACKAGES: &str = "\
@@ -229,7 +229,7 @@ Collapse All Descendants (Ctrl+Left Arrow) [works]
 Scope to This
 New Solution Explorer View
 ---
-Paste (Ctrl+V) [dimmed]";
+Paste (Ctrl+V) [works] [dimmed]";
 
 /// The menu of a project reference (SECTX-033).
 const PROJECT_REFERENCE: &str = "\
@@ -251,8 +251,8 @@ Properties (Alt+Enter)";
 const FOLDER: &str = "\
 Add >
   New Item... (Ctrl+Shift+A) [works]
-  Existing Item... (Shift+Alt+A)
-  Existing Item as Link...
+  Existing Item... (Shift+Alt+A) [works]
+  Existing Item as Link... [works]
   New Folder [works]
   ---
   Class... (Shift+Alt+C)
@@ -448,7 +448,7 @@ fn state_when_a_project_is_selected_should_have_the_rows_of_its_kind() {
             ("File Nesting >\n  Add Project Settings\n", ""),
             ("Edit Project File [works]\n---\n", ""),
             ("Manage User Secrets\nRemove Unused References...\nSync Namespaces\n", ""),
-            ("Cut (Ctrl+X) [works] [dimmed]\n", "Cut (Ctrl+X) [works] [dimmed]\nPaste (Ctrl+V) [dimmed]\n"),
+            ("Cut (Ctrl+X) [works] [dimmed]\n", "Cut (Ctrl+X) [works] [dimmed]\nPaste (Ctrl+V) [works] [dimmed]\n"),
         ],
     );
 
@@ -518,7 +518,7 @@ fn state_when_a_folder_of_a_project_is_selected_should_have_the_rows_of_its_kind
         ("Folder", "Models", FOLDER.to_owned()),
         ("PropertiesFolder", "Properties", format!("Open [works]\n---\n{FOLDER}")),
         ("WebRootFolder", "wwwroot", format!("View in Browser\nBrowse With...\n---\n{FOLDER}")),
-        ("Folder", "Services", changed(FOLDER, &[("Copy (Ctrl+C) [works]\n", "Copy (Ctrl+C) [works]\nPaste (Ctrl+V) [dimmed]\n")])),
+        ("Folder", "Services", changed(FOLDER, &[("Copy (Ctrl+C) [works]\n", "Copy (Ctrl+C) [works]\nPaste (Ctrl+V) [works] [dimmed]\n")])),
     ];
 
     // Act and Assert
@@ -568,7 +568,7 @@ fn state_when_files_are_put_on_the_clipboard_should_enable_paste_where_they_can_
         load.fail_project("Sample.Library.Tests");
     })
     .expect("the shell can be set up");
-    let (dimmed, enabled) = (Some("Paste (Ctrl+V) [dimmed]"), Some("Paste (Ctrl+V)"));
+    let (dimmed, enabled) = (Some("Paste (Ctrl+V) [works] [dimmed]"), Some("Paste (Ctrl+V) [works]"));
     let cases = [
         ("Solution", "Solution 'SampleSolution' (2 of 3 projects)", dimmed, dimmed),
         ("SolutionFolder", "docs", dimmed, dimmed),
@@ -721,6 +721,6 @@ fn state_when_a_file_of_a_solution_folder_is_on_the_clipboard_should_not_offer_t
     for (kind, text, has_dimmed_row) in cases {
         let menu = menu_of(&shell, kind, text);
         let paste: Vec<&str> = menu.lines().filter(|line| line.starts_with("Paste")).collect();
-        assert_eq!(paste, if has_dimmed_row { vec!["Paste (Ctrl+V) [dimmed]"] } else { Vec::new() }, "{kind} {text}");
+        assert_eq!(paste, if has_dimmed_row { vec!["Paste (Ctrl+V) [works] [dimmed]"] } else { Vec::new() }, "{kind} {text}");
     }
 }

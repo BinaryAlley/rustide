@@ -50,7 +50,7 @@ impl RenamingWork {
     /// Returns why it has its old name still.
     pub(crate) async fn run(&self, app: &mut AsyncApp) -> Result<(), ItemProblem> {
         let paths = vec![self.old_path.clone(), self.new_path.clone()];
-        let question = ProjectFileQuestion { title: "Rename", paths, needs: &RENAME_AND_MOVE_FILES, stop: &self.stop };
+        let question = ProjectFileQuestion { title: "Rename", paths, needs: &[&RENAME_AND_MOVE_FILES], stop: &self.stop };
         let mut origin = self.origin;
         let mut further_plan_count = 0;
         loop {

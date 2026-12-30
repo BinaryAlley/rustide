@@ -63,8 +63,8 @@ Properties (Alt+Enter)";
 const FOLDERS: &str = "\
 Add >
   New Item... (Ctrl+Shift+A) [works] [dimmed]
-  Existing Item... (Shift+Alt+A) [dimmed]
-  Existing Item as Link... [dimmed]
+  Existing Item... (Shift+Alt+A) [works] [dimmed]
+  Existing Item as Link... [works] [dimmed]
   New Folder [works] [dimmed]
   ---
   Class... (Shift+Alt+C) [dimmed]

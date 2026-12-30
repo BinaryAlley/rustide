@@ -1,6 +1,6 @@
 //! The [`MenuFacts`] type.
 
-use std::{iter, path::PathBuf, sync::Arc};
+use std::{iter, path::Path, sync::Arc};
 
 use rustide_workspace::{FileKind, LoadedProject, NodeId, NodeKind, SolutionNode, SolutionSession, SolutionTree};
 
@@ -57,9 +57,15 @@ impl MenuFacts {
 
     /// Works out the facts of the node `node_id` of `tree`, which shows the solution of `session`, or returns `None` when the tree has no such node.
     ///
-    /// `copied_files` reads the files on the clipboard. It is asked only for a node that files can go to. Apart from the clipboard this looks at the projects,
-    /// at the nodes above the node and at the solution folders below it, never at the files of a project.
-    pub(crate) fn of_node(tree: &ExplorerTree, session: &SolutionSession, node_id: NodeId, copied_files: impl FnOnce() -> Vec<PathBuf>) -> Option<Self> {
+    /// `is_any_copied` says whether there is a file or folder on the clipboard for which its argument says so. It is asked only for a node that files can go
+    /// to. Apart from the clipboard this looks at the projects, at the nodes above the node and at the solution folders below it, never at the files of a
+    /// project.
+    pub(crate) fn of_node(
+        tree: &ExplorerTree,
+        session: &SolutionSession,
+        node_id: NodeId,
+        is_any_copied: impl FnOnce(&dyn Fn(&Path) -> bool) -> bool,
+    ) -> Option<Self> {
         let solution_tree = tree.solution_tree();
         let node = tree.node(node_id)?;
         let kind = node.kind();
@@ -78,8 +84,9 @@ impl MenuFacts {
             kind == NodeKind::File(FileKind::CSharp) && project.is_some_and(|loaded| loaded.is_test_project)
         };
         let takes_files = matches!(kind, NodeKind::Project(_) | NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder);
-        // Between the solution's structure and its projects nothing can be pasted (FILEOP-129).
-        let can_paste = takes_files && project.is_some() && copied_files().iter().any(|path| !solution_tree.is_solution_item(path));
+        // Between the solution's structure and its projects nothing can be pasted (FILEOP-129), and no folder into itself or below (FILEOP-124).
+        let is_inside = |path: &Path| node.path().is_some_and(|own| own.starts_with(path));
+        let can_paste = takes_files && project.is_some() && is_any_copied(&|path| !solution_tree.is_solution_item(path) && !is_inside(path));
         let contents = contents_of(solution_tree, session, node_id, node);
         Some(Self { owner, contents, has_tests, can_paste, ..Self::new(kind, tree.shows_children(node_id)) })
     }

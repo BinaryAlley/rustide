@@ -95,6 +95,12 @@ pub(crate) enum FileOperationKind {
     Copy,
     /// It puts files and folders on the clipboard to be moved (FILEOP-120).
     Cut,
+    /// It brings the files and folders on the clipboard into a project (FILEOP-122).
+    Paste,
+    /// It copies existing files into a project (FILEOP-035).
+    AddExistingItem,
+    /// It has a project link to existing files (FILEOP-036).
+    AddLink,
     /// It takes files out of a project that only links to them (FILEOP-170).
     RemoveLinks,
     /// It adds references between projects to a project file, and removes some (REFS-013).
@@ -230,6 +236,13 @@ impl FileOperations {
             Some(FileOperation { kind: FileOperationKind::RemoveLinks, target, .. }) => format!("Removing {target}..."),
             Some(FileOperation { kind: FileOperationKind::Copy, target, .. }) => format!("Copying {target}..."),
             Some(FileOperation { kind: FileOperationKind::Cut, target, .. }) => format!("Cutting {target}..."),
+            Some(FileOperation { kind: FileOperationKind::Paste, has_begun: true, .. }) => format!("Pasting {}...", self.progress_text()),
+            Some(FileOperation { kind: FileOperationKind::AddExistingItem | FileOperationKind::AddLink, has_begun: true, .. }) => {
+                format!("Adding {}...", self.progress_text())
+            }
+            Some(FileOperation { kind: FileOperationKind::Paste | FileOperationKind::AddExistingItem | FileOperationKind::AddLink, .. }) => {
+                "Looking at the files...".to_owned()
+            }
             Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder, .. }) | None => {
                 format!("Adding {}...", self.progress_text())
             }
@@ -245,10 +258,31 @@ impl FileOperations {
             Some(FileOperation { kind: FileOperationKind::RemoveLinks, .. }) => format!("Removing {OUTSIDE_ITEM}..."),
             Some(FileOperation { kind: FileOperationKind::Copy, .. }) => format!("Copying {OUTSIDE_ITEM}..."),
             Some(FileOperation { kind: FileOperationKind::Cut, .. }) => format!("Cutting {OUTSIDE_ITEM}..."),
-            Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder | FileOperationKind::Delete, .. }) | None => {
-                self.long_text()
-            }
+            Some(FileOperation {
+                kind:
+                    FileOperationKind::AddNewItem
+                    | FileOperationKind::AddNewFolder
+                    | FileOperationKind::Delete
+                    | FileOperationKind::Paste
+                    | FileOperationKind::AddExistingItem
+                    | FileOperationKind::AddLink,
+                ..
+            })
+            | None => self.long_text(),
         }
+    }
+
+    /// Returns whether the running operation is Paste.
+    pub(crate) fn is_pasting(&self) -> bool {
+        self.is_running() && self.operations.back().is_some_and(|operation| operation.kind == FileOperationKind::Paste)
+    }
+
+    /// Records that the running operation has done everything.
+    pub(crate) fn complete(&mut self) {
+        if let Some(operation) = self.operations.back_mut() {
+            operation.done = operation.total;
+        }
+        self.finish(OperationResult::Succeeded, None);
     }
 
     /// Records that the running operation ended with `result`, because of `failure` when an item failed.
@@ -306,7 +340,11 @@ impl FileOperation {
     fn for_reader(&self, access: &FileAccess) -> Self {
         let is_hidden = |file: &&PathBuf| access.check(file, None).is_err();
         let (is_about_item, unnamed_target, reason) = match self.kind {
-            FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder => (true, OUTSIDE_FOLDER, NOT_ADDED),
+            FileOperationKind::AddNewItem
+            | FileOperationKind::AddNewFolder
+            | FileOperationKind::Paste
+            | FileOperationKind::AddExistingItem
+            | FileOperationKind::AddLink => (true, OUTSIDE_FOLDER, NOT_ADDED),
             FileOperationKind::Rename => (true, OUTSIDE_ITEM, NOT_RENAMED),
             FileOperationKind::Delete | FileOperationKind::RemoveLinks => (true, OUTSIDE_ITEM, NOT_DELETED),
             FileOperationKind::Copy | FileOperationKind::Cut => (true, OUTSIDE_ITEM, NOT_COPIED),
@@ -341,6 +379,9 @@ impl FileOperation {
                 FileOperationKind::Delete => "delete",
                 FileOperationKind::Copy => "copy",
                 FileOperationKind::Cut => "cut",
+                FileOperationKind::Paste => "paste",
+                FileOperationKind::AddExistingItem => "add-existing-item",
+                FileOperationKind::AddLink => "add-existing-item-as-link",
                 FileOperationKind::RemoveLinks => "remove-links",
                 FileOperationKind::ChangeProjectReferences => "change-project-references",
             },

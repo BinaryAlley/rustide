@@ -6,7 +6,7 @@ use std::{
     slice,
 };
 
-use rustide_platform::is_same_path;
+use rustide_platform::{PathSet, is_same_path};
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 
 /// Returns the folders that lead from the folder or project `start` of `tree` through `names`, from the outermost to the innermost one, or `None` when one of
@@ -122,6 +122,13 @@ fn file_below(tree: &SolutionTree, project: NodeId, project_folder: Option<&Path
 /// dependencies.
 pub(crate) fn path_at_or_above(tree: &SolutionTree, node_id: NodeId) -> Option<PathBuf> {
     iter::successors(tree.node(node_id), |node| tree.node(node.parent()?)).find_map(SolutionNode::path).cloned()
+}
+
+/// Returns the files and folders among `paths` that are directly in the folder or project `folder` of `tree`, or shown there under a file.
+pub(crate) fn items_in(tree: &SolutionTree, folder: NodeId, paths: &PathSet) -> Vec<NodeId> {
+    let folders = children_of(tree, folder).filter(|child| tree.node(*child).is_some_and(is_folder));
+    let nodes = files_in(tree, folder).into_iter().chain(folders);
+    nodes.filter(|node_id| tree.node(*node_id).and_then(SolutionNode::path).is_some_and(|path| paths.contains(path))).collect()
 }
 
 /// Returns the files directly in `folder` of `tree`, with those shown under others.

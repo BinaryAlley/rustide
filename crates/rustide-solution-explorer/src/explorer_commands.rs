@@ -115,6 +115,12 @@ pub(crate) const REMOVE: CommandId = CommandId::new("solution-explorer.remove");
 pub(crate) const CUT: CommandId = CommandId::new("solution-explorer.cut");
 /// Puts files and folders on the clipboard, to be copied (FILEOP-120).
 pub(crate) const COPY: CommandId = CommandId::new("solution-explorer.copy");
+/// Brings the files and folders on the clipboard into a project (FILEOP-122).
+pub(crate) const PASTE: CommandId = CommandId::new("solution-explorer.paste");
+/// Add > Existing Item...: copies files into a project (FILEOP-035).
+pub(crate) const ADD_EXISTING_ITEM: CommandId = CommandId::new("solution-explorer.add-existing-item");
+/// Add > Existing Item as Link...: has a project link to files (FILEOP-036).
+pub(crate) const ADD_EXISTING_ITEM_AS_LINK: CommandId = CommandId::new("solution-explorer.add-existing-item-as-link");
 /// Takes back Cut and empties the clipboard, as Esc in the tree does (FILEOP-121).
 pub(crate) const CANCEL_CUT: CommandId = CommandId::new("solution-explorer.cancel-cut");
 /// Context menus and F2: gives a file or folder another name (FILEOP-070, FILEOP-210).
@@ -225,6 +231,22 @@ const ADD_TO_PARAMETER: CommandParameter = CommandParameter {
     kind: ParameterKind::Text,
     is_required: false,
 };
+
+/// The input of the commands that add existing files.
+const ADD_EXISTING_ITEM_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "node",
+        description: "The key of the project or folder to add to, as the state solution-explorer.tree lists it; for a file, the folder it is in. The selected node when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "paths",
+        description: "The full paths of the files, with semicolons between them; one with a semicolon in it stands in double quotes. When left out, a dialog asks the user for them, which an agent cannot open.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
 
 /// The input of the command that adds files.
 const ADD_NEW_ITEM_PARAMETERS: &[CommandParameter] = &[
@@ -362,7 +384,7 @@ const FOCUSED_SHORTCUTS: [&str; 12] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 49] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 46] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -377,7 +399,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 49] = [
     ("solution-explorer.project-dependencies", "Project Dependencies...", None, None),
     ("solution-explorer.project-build-order", "Project Build Order...", None, None),
     ("solution-explorer.sync-namespaces", "Sync Namespaces", None, None),
-    ("solution-explorer.paste", "Paste", Some("Ctrl+V"), Some("paste")),
     ("solution-explorer.save-as-solution-filter", "Save As Solution Filter", None, None),
     ("solution-explorer.hide-unloaded-projects", "Hide Unloaded Projects", None, None),
     ("solution-explorer.scope-to-this", "Scope to This", None, None),
@@ -399,8 +420,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 49] = [
     ("solution-explorer.add-solution-file-nesting", "Add Solution Settings", None, Some("plus")),
     ("solution-explorer.add-shared-project-reference", "Shared Project Reference...", None, None),
     ("solution-explorer.add-com-reference", "COM Reference...", None, None),
-    ("solution-explorer.add-existing-item", "Existing Item...", Some("Shift+Alt+A"), Some("existing-item")),
-    ("solution-explorer.add-existing-item-as-link", "Existing Item as Link...", None, Some("existing-item-as-link")),
     ("solution-explorer.add-solution-folder", "New Solution Folder", None, Some("new-folder")),
     ("solution-explorer.add-class", "Class...", Some("Shift+Alt+C"), None),
     ("solution-explorer.add-editor-config", "New EditorConfig", None, None),
@@ -464,6 +483,9 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         DELETE,
         CUT,
         COPY,
+        PASTE,
+        ADD_EXISTING_ITEM,
+        ADD_EXISTING_ITEM_AS_LINK,
         CANCEL_CUT,
         RENAME,
         SET_RENAME_TEXT,
@@ -557,9 +579,23 @@ fn renaming_commands() -> [Command; 4] {
     ]
 }
 
-/// Returns the commands that put files and folders on the clipboard (FILEOP-120), and the one that takes Cut back (FILEOP-121).
-const fn copying_commands() -> [Command; 3] {
+/// Returns the commands that put files and folders on the clipboard (FILEOP-120), the one that takes Cut back (FILEOP-121), and those that bring files into a
+/// project (FILEOP-035, FILEOP-036, FILEOP-122).
+fn copying_commands() -> [Command; 6] {
+    let pastes = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES), PermissionNeed::Always(&READ_THE_CLIPBOARD)]);
     [
+        Command::new(PASTE, "Paste").with_shortcut("Ctrl+V").with_icon("paste").with_parameters(OPTIONAL_NODE_PARAMETERS).with_agent_access(pastes),
+        Command::new(ADD_EXISTING_ITEM, "Existing Item...")
+            .with_long_label("Add Existing Item...")
+            .with_shortcut("Shift+Alt+A")
+            .with_icon("existing-item")
+            .with_parameters(ADD_EXISTING_ITEM_PARAMETERS)
+            .with_agent_access(ADDS_ITEMS),
+        Command::new(ADD_EXISTING_ITEM_AS_LINK, "Existing Item as Link...")
+            .with_long_label("Add Existing Item as Link...")
+            .with_icon("existing-item-as-link")
+            .with_parameters(ADD_EXISTING_ITEM_PARAMETERS)
+            .with_agent_access(ADDS_ITEMS),
         Command::new(CUT, "Cut").with_shortcut("Ctrl+X").with_icon("cut").with_parameters(OPTIONAL_NODES_PARAMETERS),
         Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_icon("copy").with_parameters(OPTIONAL_NODES_PARAMETERS),
         Command::new(CANCEL_CUT, "Cancel Cut"),
@@ -654,7 +690,7 @@ fn agent_access(id: &str) -> AgentAccess {
         }
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
         "solution-explorer.rename-in-solution" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
-        "solution-explorer.paste" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
+
         "solution-explorer.reload-project"
         | "solution-explorer.reload-project-with-dependencies"
         | "solution-explorer.resolve-errors"

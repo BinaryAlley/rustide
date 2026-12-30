@@ -86,6 +86,22 @@ fn new_when_files_are_tied_to_the_file_should_delete_them_with_it() {
     assert_eq!((plan.items().len(), plan.project_files().len(), plan.file_paths().len(), plan.folder_paths().len()), (1, 0, 3, 0));
 }
 
+/// Covers FILEOP-125: the files that go along when a file is copied or moved are those that are tied to it, also through another one; others have none.
+#[test]
+fn with_tied_files_when_files_are_tied_to_one_should_return_them_after_it() {
+    // Arrange
+    let (folder, session) = desk(true, (PLAIN, PLAIN));
+    let chosen = ["Models/Order.cs", "Program.cs", "Models"].map(|name| path_in(&folder, name));
+
+    // Act
+    let groups = session.with_tied_files(&chosen);
+
+    // Assert
+    let expected = [&["Models/Order.cs", "Models/Order.Texts.cs", "Models/Other.de.cs"][..], &["Program.cs"], &["Models"]];
+    let expected: Vec<Vec<PathBuf>> = expected.iter().map(|names| names.iter().map(|name| path_in(&folder, name)).collect()).collect();
+    assert_eq!(groups, expected);
+}
+
 /// Covers FILEOP-142: what lies in a chosen folder counts with it, and what was chosen twice counts once.
 #[test]
 fn new_when_an_item_lies_in_another_should_delete_it_with_that() {

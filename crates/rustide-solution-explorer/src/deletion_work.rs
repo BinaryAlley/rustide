@@ -142,7 +142,7 @@ impl DeletionWork {
             };
             if let Some(document) = app.update(|find_app| unsaved_project_file(looked.items.plan().project_files(), find_app)) {
                 let paths = round.items.iter().map(|(path, _)| path.clone()).collect();
-                let question = ProjectFileQuestion { title: "Delete", paths, needs: &DELETE_FILES, stop: &self.stop };
+                let question = ProjectFileQuestion { title: "Delete", paths, needs: &[&DELETE_FILES], stop: &self.stop };
                 origin = question.save_first(document, origin, app).await?;
                 continue;
             }
@@ -269,7 +269,7 @@ fn ask_whether(question: Question, paths: Vec<PathBuf>, sender: oneshot::Sender<
             tracing::debug!("nobody waited for the answer about a deletion");
         }
     };
-    let check = move |_: &'static str, check_app: &mut App| check_may_go_on(&paths, &DELETE_FILES, check_app);
+    let check = move |_: &'static str, check_app: &mut App| check_may_go_on(&paths, &[&DELETE_FILES], check_app);
     QuestionService::ask_with_check(app, question, check, tell).map(drop).map_err(|error| error.to_string())
 }
 

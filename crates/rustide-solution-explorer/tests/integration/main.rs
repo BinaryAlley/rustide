@@ -17,6 +17,7 @@ mod managing_packages;
 mod menus_of_several;
 mod new_item_dialog;
 mod opening_folders;
+mod pasting_items;
 mod project_files;
 mod project_references;
 mod reference_dialog;

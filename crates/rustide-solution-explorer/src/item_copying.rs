@@ -45,12 +45,23 @@ const WATCH_PAUSE: Duration = Duration::from_millis(250);
 /// The items that were cut, until they are pasted or something else is on the clipboard (FILEOP-121).
 #[derive(Debug)]
 pub(crate) struct CutItems {
-    /// The keys of their nodes.
-    keys: HashSet<NodeKey>,
+    /// Their nodes.
+    nodes: CutNodes,
+    /// The files and folders.
+    files: Arc<CopiedFiles>,
     /// The mark that the clipboard has while it holds them.
     mark: ClipboardMark,
     /// Looks at the clipboard.
     _watch: Task<()>,
+}
+
+/// The nodes that were chosen to be cut.
+#[derive(Debug, Default)]
+struct CutNodes {
+    /// Their keys.
+    keys: HashSet<NodeKey>,
+    /// The files among them that a project only links to, each with the file of that project.
+    links: Vec<(PathBuf, PathBuf)>,
 }
 
 /// The files and folders that go onto the clipboard, and their nodes.
@@ -58,8 +69,8 @@ pub(crate) struct CutItems {
 struct ItemsToCopy {
     /// The files and folders.
     files: CopiedFiles,
-    /// The keys of all nodes that were chosen.
-    keys: HashSet<NodeKey>,
+    /// All nodes that were chosen.
+    nodes: CutNodes,
     /// Whether they were cut. The clipboard says that they were copied even so, when one of them is only linked to.
     is_cut: bool,
 }
@@ -78,7 +89,7 @@ impl SolutionExplorer {
 
     /// Returns whether the node with the key `key` was cut.
     pub(crate) fn is_cut(&self, key: &NodeKey) -> bool {
-        self.cut.as_ref().is_some_and(|cut| cut.keys.contains(key))
+        self.cut.as_ref().is_some_and(|cut| cut.nodes.keys.contains(key))
     }
 
     /// Returns whether anything was cut and not pasted yet.
@@ -116,7 +127,7 @@ impl SolutionExplorer {
         let tree = self.shown_tree().ok_or_else(no_solution)?.solution_tree();
         let mut paths = Vec::with_capacity(nodes.len());
         let mut folders: HashSet<&Path> = HashSet::new();
-        let mut keys = HashSet::with_capacity(nodes.len());
+        let mut chosen = CutNodes::default();
         let mut is_any_link = false;
         for node_id in nodes {
             let node = tree.node(*node_id).ok_or_else(no_selection)?;
@@ -129,20 +140,22 @@ impl SolutionExplorer {
             if is_folder {
                 folders.insert(path);
             }
-            is_any_link |= ProjectItem::of_node(tree, *node_id).map_or(true, |item| item.is_link);
+            let item = ProjectItem::of_node(tree, *node_id).ok();
+            is_any_link |= item.as_ref().is_none_or(|known| known.is_link);
+            chosen.links.extend(item.filter(|known| known.is_link).map(|known| (known.path, known.project_path)));
             paths.push(path);
-            keys.insert(node.key().clone());
+            chosen.keys.insert(node.key().clone());
         }
         let mut named: HashSet<&Path> = HashSet::with_capacity(paths.len());
         paths.retain(|path| named.insert(path) && !path.ancestors().skip(1).any(|above| folders.contains(above)));
         let files = CopiedFiles { paths: paths.into_iter().cloned().collect(), is_cut: is_cut && !is_any_link };
-        Ok(ItemsToCopy { files, keys, is_cut })
+        Ok(ItemsToCopy { files, nodes: chosen, is_cut })
     }
 
     /// Starts to put `items` on the clipboard, and returns the operation's number.
     fn start_copying(&mut self, items: ItemsToCopy, context: &mut Context<'_, Self>) -> u64 {
-        let ItemsToCopy { files, keys, is_cut } = items;
-        let cut_keys = is_cut.then_some(keys);
+        let ItemsToCopy { files, nodes, is_cut } = items;
+        let cut_nodes = is_cut.then_some(nodes);
         let done = if is_cut { "cut" } else { "copied" };
         let stop: Arc<AtomicBool> = Arc::default();
         let kind = if is_cut { FileOperationKind::Cut } else { FileOperationKind::Copy };
@@ -162,7 +175,7 @@ impl SolutionExplorer {
                 task_context.update(|app| {
                     let Some(shown) = explorer.upgrade() else { return };
                     CommandDispatcher::run_for(app, origin, |origin_app| {
-                        shown.update(origin_app, |this, end_context| this.end_copying(target, &files, cut_keys, outcome, end_context));
+                        shown.update(origin_app, |this, end_context| this.end_copying(target, &files, cut_nodes, outcome, end_context));
                     });
                 });
             })
@@ -170,13 +183,13 @@ impl SolutionExplorer {
         number
     }
 
-    /// Records how putting `files` on the clipboard ended, and says so in the status bar, where they are called `target`. The nodes with the keys `cut_keys`
+    /// Records how putting `files` on the clipboard ended, and says so in the status bar, where they are called `target`. The nodes `cut_nodes`
     /// are cut from now on, if there are any.
     fn end_copying(
         &mut self,
         target: String,
-        files: &CopiedFiles,
-        cut_keys: Option<HashSet<NodeKey>>,
+        files: &Arc<CopiedFiles>,
+        cut_nodes: Option<CutNodes>,
         outcome: Result<ClipboardMark, ItemProblem>,
         context: &mut Context<'_, Self>,
     ) {
@@ -186,7 +199,8 @@ impl SolutionExplorer {
                 self.operations.finish(OperationResult::Succeeded, None);
                 StatusMessage::set(context, StatusMessage::READY);
                 // What was cut before is not on the clipboard any more, whatever this is.
-                self.cut = cut_keys.map(|keys| CutItems { keys, mark, _watch: Self::watch_clipboard(context) });
+                self.cut = cut_nodes.map(|nodes| CutItems { nodes, files: Arc::clone(files), mark, _watch: Self::watch_clipboard(context) });
+                self.clipboard_view.see(mark, Some(Arc::clone(files)));
                 self.refresh_rows(context);
             }
             Err(ItemProblem::Stopped) => self.end_stopped(context),
@@ -237,6 +251,27 @@ impl SolutionExplorer {
     /// Returns that nothing was cut.
     pub(crate) fn cancel_cut(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         let mark = self.cut.as_ref().map(|cut| cut.mark).ok_or_else(|| "Nothing is cut.".to_owned())?;
+        self.forget_cut(mark, context);
+        Ok(())
+    }
+
+    /// Returns the links among what was cut here, each with the project that links to it, when the clipboard with the mark `mark` still holds that. `None`
+    /// says that what it holds was not cut here.
+    pub(crate) fn links_cut_with(&self, mark: ClipboardMark) -> Option<Vec<(PathBuf, PathBuf)>> {
+        self.cut.as_ref().filter(|cut| cut.mark == mark).map(|cut| cut.nodes.links.clone())
+    }
+
+    /// Takes back Cut when what was at `old`, which has another name now, or something in it was cut: the clipboard would lead to nothing (FILEOP-121). What
+    /// Paste moves itself ends the cut in its own way.
+    pub(crate) fn follow_renamed_cut(&mut self, old: &Path, context: &mut Context<'_, Self>) {
+        let Some(cut) = self.cut.as_ref().filter(|_| !self.operations.is_pasting()) else { return };
+        if cut.files.paths.iter().any(|path| path.starts_with(old)) {
+            self.forget_cut(cut.mark, context);
+        }
+    }
+
+    /// Ends the cut, and empties the clipboard if it still has the mark `mark`.
+    pub(crate) fn forget_cut(&mut self, mark: ClipboardMark, context: &mut Context<'_, Self>) {
         self.end_cut(context);
         let clipboard = FileClipboardInUse::of(context);
         let executor = context.background_executor().clone();
@@ -246,7 +281,6 @@ impl SolutionExplorer {
             }
         };
         context.background_executor().spawn(emptying).detach();
-        Ok(())
     }
 }
 
@@ -281,7 +315,7 @@ async fn put_files(
 /// # Errors
 ///
 /// Returns why the last attempt failed.
-async fn try_often<Done, Problem>(attempt: impl Fn() -> Result<Done, Problem>, executor: &BackgroundExecutor) -> Result<Done, Problem> {
+pub(crate) async fn try_often<Done, Problem>(attempt: impl Fn() -> Result<Done, Problem>, executor: &BackgroundExecutor) -> Result<Done, Problem> {
     for _ in 1..ATTEMPTS {
         if let Ok(done) = attempt() {
             return Ok(done);

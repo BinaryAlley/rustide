@@ -11,8 +11,8 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
+    Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuCommandRow, MenuItem};
 use rustide_platform::is_same_path;
@@ -29,6 +29,7 @@ use rustide_workspace::{LoadedProject, NodeId, NodeKey, NodeKind, ProjectState, 
 use serde_json::{Value, json};
 
 use crate::{
+    clipboard_view::ClipboardView,
     context_menu::context_menu,
     deletion_question::DELETE_ITEMS,
     expansion::Expansion,
@@ -51,6 +52,7 @@ use crate::{
     forwarded_commands::register_forwarded,
     item_adding::NewSelection,
     item_copying::CutItems,
+    item_pasting::{limit_bringing, register_bringing},
     menu_facts::MenuFacts,
     name_field::{NameField, name_field_handler},
     new_item_form::NewItemForm,
@@ -59,6 +61,7 @@ use crate::{
     reference_column::{COLUMNS_SETTING, arranged_columns},
     reference_form::ReferenceForm,
     reference_rows::ReferenceRows,
+    replace_question::REPLACE_FILES,
     search_history::SearchHistoryDirection,
     selecting::{compare_selected, open_files},
     selection_saving::SelectionSaving,
@@ -147,6 +150,8 @@ pub struct SolutionExplorer {
     pub(crate) operations: FileOperations,
     /// What was cut last, until it is pasted or something else is on the clipboard (FILEOP-121).
     pub(crate) cut: Option<CutItems>,
+    /// The files on the clipboard, as far as they were seen.
+    pub(crate) clipboard_view: ClipboardView,
     /// The item that was added last, until the tree has it and it is selected.
     pub(crate) new_selection: Option<NewSelection>,
     /// The field for the name of a file or folder, while one is edited (FILEOP-070).
@@ -209,6 +214,7 @@ impl SolutionExplorer {
                 selected_reference: None,
                 operations: FileOperations::default(),
                 cut: None,
+                clipboard_view: ClipboardView::new(context),
                 new_selection: None,
                 name_field: None,
                 closed_name_field: None,
@@ -259,7 +265,10 @@ impl SolutionExplorer {
         let renamed = explorer.downgrade();
         RenamedFiles::follow(app, move |old, new, follower_app| {
             if let Some(follower) = renamed.upgrade() {
-                follower.update(follower_app, |this, _| this.note_renamed(old, new));
+                follower.update(follower_app, |this, context| {
+                    this.note_renamed(old, new);
+                    this.follow_renamed_cut(old, context);
+                });
             }
         });
     }
@@ -292,7 +301,7 @@ impl SolutionExplorer {
         if let Err(name) = SettingsRegistry::register(app, &COLUMNS_SETTING) {
             tracing::warn!(name, "the setting for the columns of the dialog for references is already registered");
         }
-        for kind in [SAVE_PROJECT_FILE, DELETE_ITEMS] {
+        for kind in [SAVE_PROJECT_FILE, DELETE_ITEMS, REPLACE_FILES] {
             if let Err(error) = QuestionService::register(app, kind) {
                 tracing::warn!(%error, "nobody can be asked about unsaved edits of a project file or about a deletion");
             }
@@ -348,7 +357,7 @@ impl SolutionExplorer {
             StateRegistry::register(
                 app,
                 "solution-explorer.file-operations",
-                "The last operations that made, copied, cut, renamed or deleted files and folders, took links out of projects or changed references, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with each item that failed and the reason. When references were changed and the packages could not be restored after it, restoreRefusal says why.",
+                "The last operations that made, copied, cut, pasted, added, renamed or deleted files and folders, took links out of projects or changed references, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with each item that failed and the reason. When references were changed and the packages could not be restored after it, restoreRefusal says why.",
                 Rc::new(move |reader_app| operations_explorer.read(reader_app).operations.to_json_for(&FileAccess::now(reader_app))),
             ),
         ];
@@ -367,6 +376,7 @@ impl SolutionExplorer {
         }
         let checked = explorer.clone();
         CommandDispatcher::set_run_check(app, HOME, Rc::new(move |checked_app| checked.read(checked_app).check_can_go_home(checked_app)));
+        limit_bringing(explorer, app);
         for id in [RENAME, DELETE, CUT, COPY] {
             let changing = explorer.clone();
             CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| changing.read(asked_app).check_can_operate(asked_app)));
@@ -710,7 +720,7 @@ impl SolutionExplorer {
             return items;
         }
         let (Some(node), Some(session)) = (tree.node(node_id), self.solution.read(app).session()) else { return Vec::new() };
-        let Some(facts) = MenuFacts::of_node(tree, session, node_id, || copied_files(app)) else { return Vec::new() };
+        let Some(facts) = MenuFacts::of_node(tree, session, node_id, |is_wanted| self.is_any_copied(app, is_wanted)) else { return Vec::new() };
         let items = context_menu(facts);
         if !items.iter().any(|item| matches!(item, MenuItem::Submenu { label: "Git", .. })) {
             return items;
@@ -1157,16 +1167,6 @@ pub(crate) fn empty_filtered_rows(tree: Arc<SolutionTree>) -> VisibleRows {
     VisibleRows::new(ShownTree::Filtered(Arc::new(FilteredTree::new(tree, Arc::default()))), &Expansion::all())
 }
 
-/// Returns the files on the clipboard, as Copy in a file manager puts them there (FILEOP-120).
-fn copied_files(app: &App) -> Vec<PathBuf> {
-    let entries = app.read_from_clipboard().map(ClipboardItem::into_entries).into_iter().flatten();
-    let files = entries.filter_map(|entry| match entry {
-        ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
-        ClipboardEntry::String(_) | ClipboardEntry::Image(_) => None,
-    });
-    files.flatten().collect()
-}
-
 /// Returns the menu rows `items` with those whose commands take a node, at any depth, running on the node whose key is `key`.
 fn acting_on_node(items: Vec<MenuItem>, key: &NodeKey, app: &App) -> Vec<MenuItem> {
     let takes_node = |id| CommandDispatcher::command(app, id).is_some_and(|command| command.parameters.iter().any(|parameter| parameter.name == "node"));
@@ -1304,7 +1304,7 @@ type ExplorerCheck = fn(&SolutionExplorer, &App) -> Result<(), String>;
 
 /// Registers `command`, acting on `explorer`.
 fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: &mut App) -> Result<(), CommandError> {
-    if let Some(registered) = register_forwarded(&command, explorer, app) {
+    if let Some(registered) = register_forwarded(&command, explorer, app).or_else(|| register_bringing(&command, explorer, app)) {
         return registered;
     }
     let adding = explorer.clone();
@@ -1341,6 +1341,7 @@ fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: 
                 Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.copy_items(arguments, is_cut, context))),
             )
         }
+
         CONFIRM_RENAME => {
             CommandDispatcher::register_maybe_starting(app, command, Rc::new(move |_, run_app| adding.update(run_app, SolutionExplorer::confirm_rename)))
         }

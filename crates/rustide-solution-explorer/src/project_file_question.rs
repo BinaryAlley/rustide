@@ -26,7 +26,7 @@ pub(crate) struct ProjectFileQuestion<'work> {
     /// The files and folders that the operation is about. Whoever answers has to be allowed to use them too.
     pub(crate) paths: Vec<PathBuf>,
     /// What an agent needs for the operation.
-    pub(crate) needs: &'static AgentPermission,
+    pub(crate) needs: &'static [&'static AgentPermission],
     /// Whether nobody wants the operation any more.
     pub(crate) stop: &'work AtomicBool,
 }
@@ -99,13 +99,13 @@ pub(crate) fn unsaved_project_file(changes: &[ProjectFileChange], app: &App) -> 
     changes.iter().filter_map(|change| open_document(app, change.path())).find(|document| document.is_dirty(app))
 }
 
-/// Checks that whoever is responsible now has the permission `needs` and may use the files and folders at `paths`.
+/// Checks that whoever is responsible now has the permissions `needs` and may use the files and folders at `paths`.
 ///
 /// # Errors
 ///
 /// Returns why not.
-pub(crate) fn check_may_go_on(paths: &[PathBuf], needs: &'static AgentPermission, app: &App) -> Result<(), String> {
+pub(crate) fn check_may_go_on(paths: &[PathBuf], needs: &[&'static AgentPermission], app: &App) -> Result<(), String> {
     let access = FileAccess::now(app);
     paths.iter().try_for_each(|path| access.check(path, None))?;
-    AgentPermissions::check_going_on(app, &[needs])
+    AgentPermissions::check_going_on(app, needs)
 }

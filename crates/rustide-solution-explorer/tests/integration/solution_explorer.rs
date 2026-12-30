@@ -264,10 +264,10 @@ fn open_when_a_file_is_double_clicked_or_entered_should_open_it_and_refuse_other
     assert_eq!(*opened.borrow(), vec![expected.clone(), expected], "a double click and Enter each open the file");
 }
 
-/// Covers NOTDONE-006 until FILEOP-125 is built: moving says that it does nothing yet, so an open document cannot be left with a path that its file does not
-/// have any more. Whoever builds moving makes the open document go along.
+/// Covers FILEOP-122: with nothing on the clipboard Paste does nothing, and does not look as if it had. That an open document goes along when its file moves
+/// (FILEOP-125) is tested where files are moved.
 #[test]
-fn move_when_chosen_should_say_that_it_is_not_implemented_and_leave_the_file() {
+fn paste_when_nothing_is_on_the_clipboard_should_not_run_and_leave_the_file() {
     // Arrange
     let mut context = TestAppContext::single();
     let mut solution_fixture = SolutionFileFixture::default();
@@ -279,7 +279,7 @@ fn move_when_chosen_should_say_that_it_is_not_implemented_and_leave_the_file() {
     let outcome = context.update(|app| CommandDispatcher::run(CommandId::new("solution-explorer.paste"), &CommandArguments::default(), app));
 
     // Assert
-    assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{outcome:?}");
+    assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
     assert!(solution_file.path().is_file());
 }
 

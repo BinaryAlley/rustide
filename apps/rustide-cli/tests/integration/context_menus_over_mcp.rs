@@ -91,5 +91,5 @@ fn serve_mcp_when_an_agent_selects_a_project_should_read_the_rows_of_its_context
     let names: Vec<String> = rows.iter().map(name_of).collect();
     assert_eq!(names, OLDER_FORMAT);
     let is_implemented = |name: &str| rows.iter().find(|row| name_of(row) == name).and_then(|row| row.get("isImplemented").cloned());
-    assert_eq!([is_implemented("copy-full-path"), is_implemented("paste")], [Some(json!(true)), Some(json!(false))]);
+    assert_eq!([is_implemented("copy-full-path"), is_implemented("paste")], [Some(json!(true)), Some(json!(true))]);
 }

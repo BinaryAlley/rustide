@@ -59,7 +59,8 @@ registered as not implemented and red (NOTDONE-001).
 | 9 | Rename projects | rename a project and the solution | 4, 8 |
 | 10 | Later | the requirements marked so, each with what it waits for | |
 
-Of stage 4, renaming and deleting are built: the entries of the project files follow. Of stage 6, deleting several items is
+Of stage 4, renaming and deleting are built: the entries of the project files follow. Stage 5 is built, except
+`solution-explorer.copy-to`, the option of FILEOP-126 and the entries of empty folders in project files that name each file. Of stage 6, deleting several items is
 built, and of stage 8 Remove on links. Adding a file or a folder still does not write a project file. Such an operation (FILEOP-091) does not run, and the status bar says "This would change Sample.Library.csproj, which Rustide cannot do yet." (AGENTS.md rule 30).
 
 ## Requirements
@@ -233,12 +234,17 @@ operations must look and work the same.
   elsewhere are **copied** into the target folder (inferred; the documentation says "directly", as opposed to a link).
   Files that lie there already are not copied; if the project leaves them out, they become part of it. The rest is as
   for pasting (FILEOP-122). They are selected in the tree but not opened (inferred).
+  - **In detail** (decision, 2026-12-30). Only files can be added this way, no folders. The dialog starts where the operating
+    system has it start, since the toolkit cannot name a folder for it. An agent names the files in `paths`, with semicolons
+    between them as in `nodes`, each with its full path; without them it is refused, because the dialog is for a person.
 - **FILEOP-036** (stage 5) — **A link** adds the file to the project and leaves it where it is (public documentation).
   The product offers it in a list at the Add button of its dialog, which the operating system's dialog does not have, so
   Rustide has a row of its own below: "Existing Item as Link..." (decision). A file inside the project's folder cannot
   be linked, and a link shows a small arrow on its icon (public documentation for both). Removing it takes away the
   entry only. It is shown in the folder it was added to and can be moved to others, which changes only the entry. It
   has no Rename in this version (decision).
+  - **In detail** (decision, 2026-12-30). A project that has a file already gets no second link to it. When one of several
+    files cannot be linked, none is, and the status bar says why.
 - **FILEOP-037** (stage 8) — With a solution folder or the solution selected, existing files are never copied: they
   become solution items (FILEOP-165).
 
@@ -467,6 +473,9 @@ operations must look and work the same.
   is put on the clipboard, or Esc is pressed in the tree, which also empties the clipboard (inferred).
   - **Which rows** (decision, 2026-12-30). Those that were selected, and not what is below a cut folder. While an operation
     runs, Esc stops that one first (FILEOP-004). Esc never takes away what another program has put on the clipboard since.
+  - **Renamed or pasted** (decision, 2026-12-30). When a cut file, or a folder that it is in, gets another name in Rustide, the
+    cut ends as with Esc, since the clipboard would lead to nothing. Once Paste has moved something, the cut ends too and the
+    clipboard is emptied, also when another program had cut the files, and also when some of them stayed.
 - **FILEOP-122** (stage 5) — **Paste** (Ctrl+V) puts the files into the selected project or folder. The row is enabled
   while the clipboard holds files that can go there (SECTX-004). With a file selected, Ctrl+V pastes into the folder it
   is in, although a file's menu has no Paste (observed). The product asks for each file whether to replace it, with Yes,
@@ -481,15 +490,32 @@ operations must look and work the same.
   | Buttons | "Replace", "Keep Existing", which brings only the others, and "Cancel", the default |
 
   Replaced files go to the recycle bin first; where there is none, the last sentence is "Nothing will bring them back."
+  - **In detail** (decision, 2026-12-30). For one file the question says "This file already exists in Models. Replacing it
+    deletes the one that is there. You can bring it back from the recycle bin." Files come one after the other. A new file
+    lies complete beside the old one before that one goes to the recycle bin. After the answer everything is looked at again: a file that was not
+    in the question is never replaced, and one that has changed stays, with the reason. The document of a replaced file
+    closes. A copy is what the disk has, without unsaved edits.
+  - **Project files** (decision, 2026-12-30). They are written once, after the files, with the entries of what has really come. One
+    with unsaved edits is asked about first (FILEOP-094).
+  - **Progress** (decision, 2026-12-30). The operation counts each file and folder on the disk, and each link. Its kinds are `paste`,
+    `add-existing-item` and `add-existing-item-as-link`. Its target is the folder.
+  - **The clipboard** (decision, 2026-12-30). Rustide looks four times a second whether something else is on it, and reads the
+    files in the background. Paste reads them again.
 - **FILEOP-123** (stage 5) — **Copied into its own folder**, a file gets a new name: `Customer - Copy.cs`, then
   `Customer - Copy (2).cs` (observed); a folder the same (inferred). Cut and pasted into its own folder, nothing
   happens.
 - **FILEOP-124** (stage 5) — **Folders** go with everything in them, also files the project does not include, but not
   the build output of a project (decision). A folder with the same name at the target is merged with, and only files
   ask. A folder cannot be put into itself or below: Paste is then disabled.
+  - **In detail** (decision, 2026-12-30). The build output is `bin` and `obj` beside a project file; it stays only when the folder is
+    copied, and goes along when it moves. Links on the disk are not followed: they stay where they are, and are named as
+    failed. Two chosen items with the same name are refused, and so is a folder where a file has its name.
 - **FILEOP-125** (stage 5) — **Moving** keeps open documents open as renaming does (FILEOP-078). To another drive, a
   file is copied first, and the old one is only deleted when the copy is complete (decision). Files tied together move
   and are copied together.
+  - **In detail** (decision, 2026-12-30). The copy on the other drive is compared with the original before that is deleted. When
+    the original cannot be deleted, both are there, and the status bar says so. Tied files are those in the same folder; a copy
+    beside them gets a matching name, such as `Customer - Copy.Designer.cs`.
 - **FILEOP-126** (stage 5) — **No question before moving** (capture: "Prompt before moving files to a new location" is
   off; its default is not documented). The option comes with its page of the options window.
 - **FILEOP-127** (stage 5) — Pasted items are selected (decision; in the product the selection stays on the copied file,
@@ -501,7 +527,7 @@ operations must look and work the same.
   waits for the language services.
 - **FILEOP-129** (stage 5) — **Between the solution's structure and projects** nothing can be pasted in this version: no
   file of a solution folder into a project, and no file of a project into a solution folder. Paste is disabled
-  (decision).
+  (decision). When such a file is on the clipboard together with others, Paste can run and is refused with its name.
 
 ### Several items
 
@@ -675,10 +701,10 @@ operations must look and work the same.
   | `solution-explorer.set-rename-text`, `solution-explorer.confirm-rename`, `solution-explorer.cancel-rename` | `text` for the first | a name is being edited | the second Rename and Move Files, the others harmless | 3 |
   | `solution-explorer.cut`, `solution-explorer.copy` | `node`, `nodes` | FILEOP-007 | harmless: nothing changes on disk | 5 |
   | `solution-explorer.cancel-cut`, as Esc does (FILEOP-121) | | something is cut | harmless | 5 |
-  | `solution-explorer.paste` | `node` | FILEOP-122 | Rename and Move Files, whatever is on the clipboard | 5 |
+  | `solution-explorer.paste` | `node` | FILEOP-122 | Rename and Move Files, whatever is on the clipboard, and Read the Clipboard; Open Solutions too for a file that the build reads | 5 |
   | `solution-explorer.copy-to`: copies without the clipboard | `node`, `nodes`, `target` | the target takes files | harmless | 5 |
-  | `solution-explorer.add-existing-item` | `node`, `paths`; with `paths` no picker opens | the node takes files | harmless | 5 |
-  | `solution-explorer.add-existing-item-as-link` | `node`, `paths` | a project or folder | harmless | 5 |
+  | `solution-explorer.add-existing-item` | `node`, `paths`; with `paths` no picker opens | the node takes files | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 5 |
+  | `solution-explorer.add-existing-item-as-link` | `node`, `paths` | a project or folder | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 5 |
   | `solution-explorer.select-nodes` | `nodes`; an empty list selects nothing | always | harmless | 6 |
   | `solution-explorer.select-node` | `node`, `selection`: `only`, which is meant when it is left out, `toggle` as with Ctrl, `range` as with Shift, or `place`, which only moves the place of the keys (FILEOP-144) | always | harmless | 6 |
   | `solution-explorer.select-all` | | a solution is open | harmless | 6 |

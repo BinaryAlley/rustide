@@ -100,7 +100,7 @@ impl SolutionExplorer {
     }
 
     /// Shows the selection after a command changed it, with the row that the keys go on from in view.
-    fn finish_selecting(&mut self, context: &mut Context<'_, Self>) {
+    pub(crate) fn finish_selecting(&mut self, context: &mut Context<'_, Self>) {
         self.show_selection(context);
         self.scroll_to_keyboard_row(context);
     }
