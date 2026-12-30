@@ -31,43 +31,43 @@ const COPY_PATH: &str = "window.copy-full-path";
 const RESTORE: &str = "window.restore-closed-tab";
 
 /// Closes one tab.
-const CLOSE: &str = "window.close-document";
+pub(crate) const CLOSE: &str = "window.close-document";
 
 /// Closes every tab.
-const CLOSE_ALL: &str = "window.close-all-tabs";
+pub(crate) const CLOSE_ALL: &str = "window.close-all-tabs";
 
 /// The commands that close several tabs. The tests leave [`SECOND`] open where a command keeps one.
 const CLOSING: [&str; 4] = [CLOSE_ALL, "window.close-document-tabs", "window.close-other-tabs", "window.close-all-but-pinned"];
 
 /// A file in the solution's folder, which the agent may use.
-const FIRST: &str = "Shop/First.txt";
+pub(crate) const FIRST: &str = "Shop/First.txt";
 
 /// Another one.
-const SECOND: &str = "Shop/Second.txt";
+pub(crate) const SECOND: &str = "Shop/Second.txt";
 
 /// A file outside the agent's folders.
-const OUTSIDE: &str = "Quarry/Zebra.txt";
+pub(crate) const OUTSIDE: &str = "Quarry/Zebra.txt";
 
 /// A file whose path is in the agent's folders and leads out of them through a link.
 const LINKED: &str = "Shop/leads-out/Zebra.txt";
 
 /// A file in Git's own data folder, which is closed to agents although it lies in the solution's folder.
-const CLOSED: &str = "Shop/.git/Zebra.txt";
+pub(crate) const CLOSED: &str = "Shop/.git/Zebra.txt";
 
 /// The files that the agent may not use.
-const FORBIDDEN: [&str; 3] = [OUTSIDE, LINKED, CLOSED];
+pub(crate) const FORBIDDEN: [&str; 3] = [OUTSIDE, LINKED, CLOSED];
 
 /// Parts of the paths in [`FORBIDDEN`] that are in no sentence of Rustide.
 const TELLING: [&str; 3] = ["Zebra", "Quarry", "leads-out"];
 
 /// The text of the files in [`FORBIDDEN`].
-const SECRET: &str = "the harbor is closed tonight\n";
+pub(crate) const SECRET: &str = "the harbor is closed tonight\n";
 
 /// The text of the other files.
-const ORDINARY: &str = "an ordinary line\n";
+pub(crate) const ORDINARY: &str = "an ordinary line\n";
 
 /// What the user types at the start of a file.
-const TYPED: &str = "typed by the user ";
+pub(crate) const TYPED: &str = "typed by the user ";
 
 /// What the user has copied before the agent does anything.
 const COPIED: &str = "copied by the user";
@@ -86,15 +86,15 @@ impl FolderOpener for RecordedFolders {
 }
 
 /// The desktop app with a solution that a person has opened, and an agent that is attached to it and was given no folders of its own.
-struct TabLimits {
+pub(crate) struct TabLimits {
     /// The app.
-    shell: McpShell,
+    pub(crate) shell: McpShell,
     /// The agent.
     agent: Agent,
     /// What the file manager was told to show.
     shown: async_channel::Receiver<(FolderProgram, PathBuf)>,
     /// The files. They are removed after the app has gone.
-    files: SolutionOnDisk,
+    pub(crate) files: SolutionOnDisk,
 }
 
 impl TabLimits {
@@ -103,7 +103,7 @@ impl TabLimits {
     /// # Errors
     ///
     /// Returns what could not be set up.
-    fn new(permissions: &[&str]) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(permissions: &[&str]) -> Result<Self, Box<dyn Error>> {
         let files = SolutionOnDisk::new();
         drop(files.load());
         files.write("Quarry/Linked/Zebra.txt", SECRET);
@@ -126,12 +126,12 @@ impl TabLimits {
     }
 
     /// Returns the path of the file `name` as the argument of a command.
-    fn path(&self, name: &str) -> String {
+    pub(crate) fn path(&self, name: &str) -> String {
         self.files.path(name).to_string_lossy().into_owned()
     }
 
     /// Opens the file `name` as a person does, which makes it the active document.
-    fn open(&self, name: &str) {
+    pub(crate) fn open(&self, name: &str) {
         self.shell.run("file.open-file", &[("path", &self.path(name))]);
         self.shell.settle();
         assert_eq!(self.active(), Some(self.path(name)), "{name} was not opened");
@@ -149,27 +149,27 @@ impl TabLimits {
     }
 
     /// Runs the command `id` as the agent and lets what it started settle.
-    fn run_as_agent(&self, id: &str, pairs: &[(&str, &str)]) -> RunOutcome {
+    pub(crate) fn run_as_agent(&self, id: &str, pairs: &[(&str, &str)]) -> RunOutcome {
         let outcome = self.shell.run_as(&self.agent, id, pairs).unwrap_or(RunOutcome::UnknownCommand);
         self.shell.settle();
         outcome
     }
 
     /// Runs `command`, one of [`CLOSING`], as the agent. The one that keeps a tab keeps that of [`SECOND`].
-    fn close_as_agent(&self, command: &str) -> RunOutcome {
+    pub(crate) fn close_as_agent(&self, command: &str) -> RunOutcome {
         let kept = self.path(SECOND);
         let named = [("path", kept.as_str())];
         self.run_as_agent(command, if command == "window.close-other-tabs" { &named } else { &[] })
     }
 
     /// Gives the open question `answer` as the agent.
-    fn answer_as_agent(&self, answer: &str) -> RunOutcome {
+    pub(crate) fn answer_as_agent(&self, answer: &str) -> RunOutcome {
         let question = self.question().to_string();
         self.run_as_agent("window.answer-question", &[("question", &question), ("answer", answer)])
     }
 
     /// Returns the state `state` as the agent reads it, or null when it gets none.
-    fn read_as_agent(&self, state: &str) -> Value {
+    pub(crate) fn read_as_agent(&self, state: &str) -> Value {
         match self.shell.ask(&self.agent, AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None }) {
             Ok(AutomationResponse::State { value, .. }) => value,
             _ => Value::Null,
@@ -177,7 +177,7 @@ impl TabLimits {
     }
 
     /// Returns the number of the open question, or null while there is none.
-    fn question(&self) -> Value {
+    pub(crate) fn question(&self) -> Value {
         self.shell.state("shell.question").get("id").cloned().unwrap_or_default()
     }
 
@@ -198,7 +198,7 @@ impl TabLimits {
     }
 
     /// Returns everything that could be lost: the open documents with their texts and whether these are unsaved, and what is in the files.
-    fn kept(&self) -> Value {
+    pub(crate) fn kept(&self) -> Value {
         let documents: Vec<Value> = self
             .documents()
             .iter()
@@ -225,7 +225,7 @@ fn names_a_forbidden_file(told: &str) -> bool {
 }
 
 /// Returns whether `outcome` says that the command was refused, in the words for agents.
-fn is_refused(outcome: &RunOutcome) -> bool {
+pub(crate) fn is_refused(outcome: &RunOutcome) -> bool {
     matches!(outcome, RunOutcome::Failed { message } if message.contains(REFUSED))
 }
 

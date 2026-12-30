@@ -22,22 +22,22 @@ use crate::{
 };
 
 /// The text of the file on the disk.
-const NOW: &str = "one\ntwo new\n";
+pub(crate) const NOW: &str = "one\ntwo new\n";
 
 /// The text of the document once [`Changed::new`] has typed in the comparison.
-const TYPED: &str = "one\nabtwo new\n";
+pub(crate) const TYPED: &str = "one\nabtwo new\n";
 
 /// The question before unsaved text would be lost by closing.
 const SAVE_CHANGES: &str = "documents.save-changes";
 
 /// A file that is only compared and has unsaved text.
-struct Changed {
+pub(crate) struct Changed {
     /// The shell.
-    fixture: EditorFixture,
+    pub(crate) fixture: EditorFixture,
     /// The file.
-    file: PathBuf,
+    pub(crate) file: PathBuf,
     /// The comparison that shows it.
-    comparison: Entity<ComparisonDocument>,
+    pub(crate) comparison: Entity<ComparisonDocument>,
 }
 
 impl Changed {
@@ -46,7 +46,7 @@ impl Changed {
     /// # Errors
     ///
     /// Returns why the comparison did not open.
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let fixture = EditorFixture::new()?;
         let (file, comparison) = compare(&fixture, "one\ntwo old\n", NOW)?;
         fixture.type_text("ab");
@@ -59,7 +59,7 @@ impl Changed {
     /// # Errors
     ///
     /// Returns why it did not open.
-    fn compare_again(&self) -> Result<(), String> {
+    pub(crate) fn compare_again(&self) -> Result<(), String> {
         let again = ComparisonWithFile {
             earlier_path: self.file.clone(),
             file: self.file.clone(),
@@ -73,27 +73,27 @@ impl Changed {
     }
 
     /// Returns the state of the documents.
-    fn state(&self) -> Value {
+    pub(crate) fn state(&self) -> Value {
         self.fixture.context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default()
     }
 
     /// Returns the open question.
-    fn question(&self) -> Value {
+    pub(crate) fn question(&self) -> Value {
         self.fixture.context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default()
     }
 
     /// Returns the titles of the tabs, in their order.
-    fn tabs(&self) -> Vec<String> {
+    pub(crate) fn tabs(&self) -> Vec<String> {
         titles(&self.state()["documents"])
     }
 
     /// Returns the titles of the documents without a tab.
-    fn without_tab(&self) -> Vec<String> {
+    pub(crate) fn without_tab(&self) -> Vec<String> {
         titles(&self.state()["withoutTab"])
     }
 
     /// Returns the text of the open document and whether it is unsaved, or `None` when it is not open.
-    fn document(&self) -> Option<(String, bool)> {
+    pub(crate) fn document(&self) -> Option<(String, bool)> {
         self.fixture.context.read(|app| {
             let entry = self.fixture.documents.read(app).find(&self.file)?;
             Some((entry.text_snapshot(app)?.to_text(), entry.is_dirty(app)))
@@ -101,31 +101,31 @@ impl Changed {
     }
 
     /// Returns the text at the right of the comparison.
-    fn compared_text(&self) -> String {
+    pub(crate) fn compared_text(&self) -> String {
         side(&self.fixture, &self.comparison, ComparedSide::Right).map_or_default(|(text, ..)| text)
     }
 
     /// Returns the text of the file on the disk.
-    fn on_disk(&self) -> String {
+    pub(crate) fn on_disk(&self) -> String {
         fs::read_to_string(&self.file).unwrap_or_default()
     }
 
     /// Runs the command `id` for the document at `path`.
-    fn run_on(&self, id: &'static str, path: &Path) -> CommandOutcome {
+    pub(crate) fn run_on(&self, id: &'static str, path: &Path) -> CommandOutcome {
         let outcome = self.fixture.run(id, &[("path", &path.to_string_lossy())]);
         self.fixture.wait_for_structure();
         outcome
     }
 
     /// Runs the command `id` for the active document.
-    fn run(&self, id: &'static str) -> CommandOutcome {
+    pub(crate) fn run(&self, id: &'static str) -> CommandOutcome {
         let outcome = self.fixture.run(id, &[]);
         self.fixture.wait_for_structure();
         outcome
     }
 
     /// Gives `answer` to the question that `asked` opened, and returns whether there was one.
-    fn answer(&self, asked: &CommandOutcome, answer: &str) -> bool {
+    pub(crate) fn answer(&self, asked: &CommandOutcome, answer: &str) -> bool {
         let has_answered = self.fixture.answer_question(asked, answer).is_some();
         self.fixture.wait_for_structure();
         has_answered
@@ -139,7 +139,7 @@ fn titles(documents: &Value) -> Vec<String> {
 }
 
 /// Returns what [`Changed::document`] returns while nothing of the typed text is lost.
-fn typed() -> Option<(String, bool)> {
+pub(crate) fn typed() -> Option<(String, bool)> {
     Some((TYPED.to_owned(), true))
 }
 

@@ -162,6 +162,16 @@ struct Beside {
     focus_handle: FocusHandle,
 }
 
+/// Opens a tab that shows the open document at `path` beside something else, and returns whether there is such a document.
+pub(crate) fn show_beside(path: &str, app: &mut App) -> bool {
+    let Some(well) = main_document_well(app) else { return false };
+    let Some(shown) = well.read(app).find(Path::new(path)).cloned() else { return false };
+    let beside = app.new(|context| Beside { path: PathBuf::from("beside"), shown, focus_handle: context.focus_handle() });
+    let entry = DocumentEntry::new(&beside, app);
+    well.update(app, |open, context| open.open(entry, context));
+    true
+}
+
 impl Focusable for Beside {
     fn focus_handle(&self, _app: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -208,13 +218,7 @@ fn unload_project_when_an_unsaved_document_has_no_tab_should_ask_about_it() {
         // Arrange
         let shell = shell_with_documents().expect("the shell can be set up");
         let path = path_of(&shell, "Sample.Library", LIBRARY_FILE);
-        shell.context.update(|app| {
-            let well = main_document_well(app).expect("the documents are there");
-            let shown = well.read(app).find(Path::new(&path)).cloned().expect("the document is open");
-            let beside = app.new(|context| Beside { path: PathBuf::from("beside"), shown, focus_handle: context.focus_handle() });
-            let entry = DocumentEntry::new(&beside, app);
-            well.update(app, |open, context| open.open(entry, context));
-        });
+        assert!(shell.context.update(|app| show_beside(&path, app)), "the document is not open");
         shell.edit(&path, "changed");
         let closed = shell.run("window.close-document", &[("path", &path)]);
         let has_tab = shell.context.read(|app| main_document_well(app).is_some_and(|well| well.read(app).has_tab(Path::new(&path))));

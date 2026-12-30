@@ -13,7 +13,10 @@ use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, KEEP_
 use rustide_workspace::{RecoveryStore, fixtures::SolutionOnDisk};
 use serde_json::Value;
 
-use crate::crash_shell::{CrashShell, after_a_crash};
+use crate::{
+    crash_shell::{CrashShell, after_a_crash},
+    recovering_unsaved_work::{leave, settle},
+};
 
 /// Returns the names and texts that a crash would leave.
 ///
@@ -86,6 +89,40 @@ fn keeping_when_only_a_comparison_shows_the_document_should_copy_it() {
     let copied = after_a_crash(&files).expect("the copies can be read");
     assert_eq!(copied.first().and_then(|(document, _)| document.path.clone()), Some(right));
     assert_eq!(documents.pointer("/withoutTab").and_then(Value::as_array).map(Vec::len), Some(1), "{documents}");
+}
+
+/// Covers COMPARE-107 with RECOVER-042: after a crash with only a comparison open, the document comes back in a tab of its own with the unsaved text. A
+/// comparison that opens then shows the same document, and closing it asks nothing, because the tab still has the text.
+#[test]
+fn recover_when_only_a_comparison_showed_the_document_should_open_it_in_a_tab_of_its_own() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let (crashed, right) = typing_in_a_comparison(&files).expect("the desktop starts");
+    crashed.pass(4);
+    let left_behind = after_a_crash(&files).expect("the copies can be read");
+    let next = SolutionOnDisk::new();
+    leave(&next, &left_behind.iter().map(|(document, text)| (document.clone(), text.as_str())).collect::<Vec<_>>());
+    let shell = CrashShell::start(&next).expect("the desktop starts");
+
+    // Act
+    shell.run("recovery.recover", &[]);
+    settle(&shell);
+    let recovered = shell.state("shell.documents");
+    let left = right.with_file_name("left.txt");
+    shell.run("comparison.compare-files", &[("leftPath", &left.to_string_lossy()), ("rightPath", &right.to_string_lossy())]);
+    shell.pass(1);
+    let compared = shell.state("comparison.active").to_string();
+    let closed = shell.run("window.close-document", &[]);
+
+    // Assert
+    let tab = |state: &Value, name: &str| state.pointer(name).cloned().unwrap_or_default();
+    assert_eq!(tab(&recovered, "/documents/0/path"), right.to_string_lossy().as_ref(), "{recovered}");
+    assert_eq!((tab(&recovered, "/documents/0/state/text"), tab(&recovered, "/documents/0/isDirty")), ("mine one new\n".into(), true.into()), "{recovered}");
+    assert_eq!(tab(&recovered, "/withoutTab").as_array().map(Vec::len), Some(0), "{recovered}");
+    assert!(compared.contains("mine one new"), "{compared}");
+    let left_open = shell.state("shell.documents");
+    assert_eq!((closed, tab(&left_open, "/documents/0/state/text")), (CommandOutcome::Completed, "mine one new\n".into()), "{left_open}");
+    assert_eq!(fs::read_to_string(&right).ok().as_deref(), Some("one new\n"));
 }
 
 /// Covers COMPARE-107 with RECENTSLN-009: closing the solution, and opening another one, asks about a document that only a comparison shows. Cancel keeps its
