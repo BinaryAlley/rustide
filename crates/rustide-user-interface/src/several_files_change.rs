@@ -373,7 +373,9 @@ impl SeveralFilesChange {
         })?;
         well.update(app, |open, context| {
             open.open_behind(opened_for_it.clone(), context);
-            shown_already.iter().for_each(|entry| open.keep_without_tab(entry.clone(), context));
+            for entry in &shown_already {
+                open.keep_without_tab(entry.clone(), context);
+            }
         });
         opened_for_it.append(&mut shown_already);
         Ok((documents, opened_for_it))

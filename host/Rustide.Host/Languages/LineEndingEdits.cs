@@ -56,6 +56,15 @@ internal static class LineEndingEdits
         return edits;
     }
 
+    /// <summary>Returns the line end of the first line of <paramref name="text"/>, or <see langword="null"/> when it has only one.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>The line end.</returns>
+    public static string? LineEndingOf(SourceText text)
+    {
+        TextLine first = text.Lines[0];
+        return first.EndIncludingLineBreak == first.End ? null : text.ToString(TextSpan.FromBounds(first.End, first.EndIncludingLineBreak));
+    }
+
     /// <summary>Returns <paramref name="changes"/> in order, with those that touch each other made one.</summary>
     private static List<(TextSpan Span, string Replacement)> Joined(IEnumerable<TextChange> changes)
     {
@@ -93,11 +102,4 @@ internal static class LineEndingEdits
     private static bool BeginsInsidePair(string text, int position) => position > 0 && IsPair(text[position - 1], text[position]);
 
     private static bool IsPair(char first, char second) => (first == '\r' && second == '\n') || char.IsSurrogatePair(first, second);
-
-    /// <summary>Returns the line end of the first line of <paramref name="text"/>, or <see langword="null"/> when it has only one.</summary>
-    private static string? LineEndingOf(SourceText text)
-    {
-        TextLine first = text.Lines[0];
-        return first.EndIncludingLineBreak == first.End ? null : text.ToString(TextSpan.FromBounds(first.End, first.EndIncludingLineBreak));
-    }
 }

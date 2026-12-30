@@ -468,10 +468,15 @@ impl ComparisonDocument {
             area: Rc::default(),
             _subscriptions: subscriptions,
         };
-        view.follow_paths(context);
-        view.look_at_whole_versions(context);
-        view.compare(context);
+        view.start(context);
         view
+    }
+
+    /// Follows the files, and lets the versions be compared for the first time.
+    fn start(&mut self, context: &mut Context<'_, Self>) {
+        self.follow_paths(context);
+        self.look_at_whole_versions(context);
+        self.compare(context);
     }
 
     /// Follows both `editors`, the left one first, the `document`, the settings and the tabs of `well`.
@@ -698,8 +703,8 @@ impl ComparisonDocument {
         self.changes = changes;
         context.notify();
         if changes == DocumentChanges::Unsaved {
-            let document = self.document.clone();
-            context.defer(move |app| keep_changed(&document, app));
+            let changed = self.document.clone();
+            context.defer(move |app| keep_changed(&changed, app));
         }
     }
 

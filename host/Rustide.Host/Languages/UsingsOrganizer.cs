@@ -41,7 +41,8 @@ internal static class UsingsOrganizer
             ? await UnnecessaryUsings.RemoveAsync(document, isLoose, providers, cancellationToken).ConfigureAwait(false)
             : (document, null);
         List<string> reasons = leftUndone is null ? [] : [leftUndone];
-        foreach (UsingsPlace place in (await PlacesInAsync(kept, cancellationToken).ConfigureAwait(false)).Where(place => place.IsInterrupted))
+        IReadOnlyList<UsingsPlace> keptPlaces = await PlacesInAsync(kept, cancellationToken).ConfigureAwait(false);
+        foreach (UsingsPlace place in keptPlaces.Where(place => place.IsInterrupted))
         {
             if (await HasOtherOrderAsync(kept, place, request, cancellationToken).ConfigureAwait(false))
             {
@@ -53,6 +54,12 @@ internal static class UsingsOrganizer
         SourceText keptText = await kept.GetTextAsync(cancellationToken).ConfigureAwait(false);
         Document sorted = await SortedAsync(kept, keptText, request, cancellationToken).ConfigureAwait(false);
         IReadOnlyList<UsingsPlace> sortedPlaces = await PlacesInAsync(sorted, cancellationToken).ConfigureAwait(false);
+        if (LineBreaksForMoved(keptText, keptPlaces, sortedPlaces) is { Count: > 0 } lineBreaks)
+        {
+            // Roslyn takes the empty line below for the end of a directive that has none of its own.
+            sorted = await SortedAsync(kept, keptText.WithChanges(lineBreaks), request, cancellationToken).ConfigureAwait(false);
+            sortedPlaces = await PlacesInAsync(sorted, cancellationToken).ConfigureAwait(false);
+        }
         if (places.Count != sortedPlaces.Count)
         {
             throw new InvalidOperationException("The file has other namespaces after its using directives were sorted.");
@@ -61,7 +68,7 @@ internal static class UsingsOrganizer
         SourceText after = await sorted.GetTextAsync(cancellationToken).ConfigureAwait(false);
         IEnumerable<TextChange> changes = places.Zip(sortedPlaces)
             .Where(pair => pair.First.Directives.Count > 0)
-            .Select(pair => ChangeOf(before, pair.First.Span, after, pair.Second.Span))
+            .Select(pair => ChangeOf(before, pair.First, after, pair.Second))
             .OfType<TextChange>();
         int removedCount = places.Sum(place => place.Directives.Count) - sortedPlaces.Sum(place => place.Directives.Count);
         return new OrganizeUsingsOutcome.Organized(LineEndingEdits.Of(before, changes), (uint)Math.Max(removedCount, 0), reasons);
@@ -105,16 +112,97 @@ internal static class UsingsOrganizer
     }
 
     /// <summary>
-    /// Returns what changes from <paramref name="oldSpan"/> of <paramref name="before"/> to <paramref name="newSpan"/> of <paramref name="after"/>, in whole
+    /// Returns the line breaks that give each directive of <paramref name="text"/> a line of its own, in those of its <paramref name="places"/> whose
+    /// directives have another order in <paramref name="sorted"/>.
+    /// </summary>
+    private static List<TextChange> LineBreaksForMoved(SourceText text, IReadOnlyList<UsingsPlace> places, IReadOnlyList<UsingsPlace> sorted)
+    {
+        string lineBreak = LineEndingEdits.LineEndingOf(text) ?? "\n";
+        return
+        [
+            .. places.Zip(sorted)
+                .Where(pair => !pair.First.Directives.Select(TokensOf).SequenceEqual(pair.Second.Directives.Select(TokensOf)))
+                .SelectMany(pair => pair.First.Directives.Zip(pair.First.Directives.Skip(1)))
+                .Where(pair => text.Lines.IndexOf(pair.First.Span.End) == text.Lines.IndexOf(pair.Second.SpanStart))
+                .Select(pair => new TextChange(WhiteSpaceBefore(text, pair.Second.FullSpan.Start), lineBreak)),
+        ];
+    }
+
+    /// <summary>Returns the spaces and tabs right before <paramref name="end"/>.</summary>
+    private static TextSpan WhiteSpaceBefore(SourceText text, int end)
+    {
+        int start = end;
+        while (start > 0 && text[start - 1] is ' ' or '\t')
+        {
+            start--;
+        }
+        return TextSpan.FromBounds(start, end);
+    }
+
+    /// <summary>
+    /// Returns the lines of <paramref name="newPlace"/>. When all directives of <paramref name="oldPlace"/> are gone, the empty lines that were below them are
+    /// too, and those above them stay below a header (USINGS-027).
+    /// </summary>
+    private static IReadOnlyList<Line> LinesLeft(SourceText before, UsingsPlace oldPlace, SourceText after, UsingsPlace newPlace)
+    {
+        IReadOnlyList<Line> left = LinesIn(after, newPlace.Span);
+        if (oldPlace.Directives.Count == 0 || newPlace.Directives.Count > 0)
+        {
+            return left;
+        }
+        // Behind the brace or the semicolon of a namespace the first line is the rest of that line.
+        bool isInNamespace = oldPlace.Span.Start > 0;
+        IReadOnlyList<Line> old = LinesIn(before, oldPlace.Span);
+        int first = before.Lines.IndexOf(oldPlace.Span.Start);
+        HashSet<int> taken = [];
+        foreach (SyntaxNode directive in oldPlace.Directives)
+        {
+            int start = before.Lines.IndexOf(directive.SpanStart) - first;
+            taken.UnionWith(Enumerable.Range(start, before.Lines.IndexOf(directive.Span.End) - first - start + 1));
+        }
+        int last = taken.Max();
+        int emptyAbove = 0;
+        int above = last;
+        while (above >= 0 && (taken.Contains(above) || (old[above].Words.Length == 0 && !(isInNamespace && above == 0))))
+        {
+            emptyAbove = taken.Contains(above) ? 0 : emptyAbove + 1;
+            above--;
+        }
+        if (above < 0)
+        {
+            emptyAbove = 0;
+        }
+        int wordsBelow = old.Skip(last + 1).Count(line => line.Words.Length > 0);
+        int end = left.Count - 1;
+        if (end >= 0 && left[end].Words.Length == 0)
+        {
+            end--;
+        }
+        for (; wordsBelow > 0 && end >= 0; end--)
+        {
+            wordsBelow -= left[end].Words.Length > 0 ? 1 : 0;
+        }
+        int stays = end;
+        while (stays >= 0 && left[stays].Words.Length == 0 && !(isInNamespace && stays == 0))
+        {
+            stays--;
+        }
+        return [.. left.Take(stays + 1), .. Enumerable.Repeat(new Line("", "", "\n"), emptyAbove), .. left.Skip(end + 1)];
+    }
+
+    /// <summary>
+    /// Returns what changes from <paramref name="oldPlace"/> of <paramref name="before"/> to <paramref name="newPlace"/> of <paramref name="after"/>, in whole
     /// lines, or <see langword="null"/> when only white space inside of lines does. A line that is still there is written as it was (USINGS-025).
     /// </summary>
-    private static TextChange? ChangeOf(SourceText before, TextSpan oldSpan, SourceText after, TextSpan newSpan)
+    private static TextChange? ChangeOf(SourceText before, UsingsPlace oldPlace, SourceText after, UsingsPlace newPlace)
     {
+        TextSpan oldSpan = oldPlace.Span;
         IReadOnlyList<Line> oldLines = LinesIn(before, oldSpan);
-        IReadOnlyList<Line> newLines = LinesIn(after, newSpan);
+        IReadOnlyList<Line> newLines = LinesLeft(before, oldPlace, after, newPlace);
         int shorter = Math.Min(oldLines.Count, newLines.Count);
         int same = 0;
-        while (same < shorter && oldLines[same].Words == newLines[same].Words)
+        // The last line, which has no line break, is where the code begins and no other line.
+        while (same < shorter && oldLines[same].Words == newLines[same].Words && oldLines[same].LineBreak.Length > 0 == newLines[same].LineBreak.Length > 0)
         {
             same++;
         }

@@ -5,7 +5,7 @@
 //! cancels the request. A command's answer is used for the text it was made for only; an answer for something typed or pasted is moved along with changes in
 //! other lines, and dropped when one of its own lines has changed (FORMAT-023).
 
-use std::{future::Future, ops::Range, pin::Pin, rc::Rc, sync::Arc};
+use std::{future::Future, iter, ops::Range, pin::Pin, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext as _, Context, Task};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin};
@@ -479,7 +479,7 @@ fn imports_message(changed_lines: usize, report: &ImportsReport) -> String {
         ImportsLeftUndone::OtherProjects => " None was removed, because the projects or target frameworks of the file need different ones.",
         ImportsLeftUndone::PreprocessorDirectives => " Some were not sorted, because preprocessor directives stand between them.",
     });
-    std::iter::once(done.as_str()).chain(reasons).collect()
+    iter::once(done.as_str()).chain(reasons).collect()
 }
 
 /// Works out what the edits of `code`, which are for the text `asked`, change in `document`, in which `changes` were made since.

@@ -323,13 +323,13 @@ impl DocumentWell {
         }
         // What is open without a tab gets one now, with its unsaved text (COMPARE-109).
         let entry = self.take_without_tab(&path).map_or(entry, |known| known.entry);
-        let path = entry.path().to_path_buf();
+        let opened_path = entry.path().to_path_buf();
         let color = self.coloring.color_of(&entry, context);
         let is_preview = opened_as == OpenedAs::Preview && SettingsRegistry::get(context, &OPEN_NEW_FILES_AS_PREVIEW) && !entry.shows_unsaved_text(context);
         let replaced = if is_preview { self.take_preview(context) } else { None };
         let index = if is_preview { self.docked_count() } else { self.index_of_new_tab(context) };
         self.documents.insert(index, OpenDocument { is_preview, color, ..Self::follow(entry, context) });
-        self.make_active(path, focus, context);
+        self.make_active(opened_path, focus, context);
         if let Some(closed) = replaced {
             self.forget(&[closed], context);
         }
@@ -824,10 +824,10 @@ impl DocumentWell {
     /// Closes every document that [closes with the solution](DocumentEntry::closes_with_solution), whatever is unsaved in it (RECENTSLN-008). The other tabs
     /// stay; the one of them that was active last becomes the active one.
     pub(crate) fn close_files(&mut self, context: &mut Context<'_, Self>) {
-        let closes = |document: &OpenDocument| document.entry.closes_with_solution(context);
-        let (mut closed, kept): (Vec<_>, Vec<_>) = mem::take(&mut self.documents).into_iter().partition(closes);
+        let goes = |document: &OpenDocument| document.entry.closes_with_solution(context);
+        let (mut closed, kept): (Vec<_>, Vec<_>) = mem::take(&mut self.documents).into_iter().partition(goes);
         self.documents = kept;
-        closed.extend(self.without_tab.extract_if(.., |document| closes(document)));
+        closed.extend(self.without_tab.extract_if(.., |document| goes(document)));
         if !closed.is_empty() {
             self.forget(&closed, context);
         }

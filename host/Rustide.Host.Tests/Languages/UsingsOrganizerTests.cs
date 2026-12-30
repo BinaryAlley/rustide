@@ -26,6 +26,8 @@ public sealed class UsingsOrganizerTests
     [InlineData("a directive over two lines", "using B = System.Collections\n     .Generic.List<int>;\nusing A;\nclass C { }\n", "using A;\nusing B = System.Collections\n     .Generic.List<int>;\nclass C { }\n")]
     [InlineData("empty lines", "using B;\n\n\nusing A;\n\n\nclass C { }\n", "using A;\nusing B;\n\n\nclass C { }\n")]
     [InlineData("a region around them", "#region u\nusing B;\nusing A;\n#endregion\nclass C { }\n", "#region u\nusing A;\nusing B;\n#endregion\nclass C { }\n")]
+    [InlineData("several in one line", "using B; /* b */ using A; // a\n\nclass C { }\n", "using A; // a\nusing B; /* b */\n\nclass C { }\n")]
+    [InlineData("several in one line in order", "using A; using B;\n\nclass C { }\n", "using A; using B;\n\nclass C { }\n")]
     [InlineData("no directives", "class C {\n int  a;}\n", "class C {\n int  a;}\n")]
     [InlineData("no text", "", "")]
     public async Task OrganizeAsync_WhenSorting_ShouldPutOnlyTheDirectivesInOrder(string testCase, string before, string after)
@@ -131,6 +133,8 @@ public sealed class UsingsOrganizerTests
     [Theory]
     [InlineData("all, below a header", "// header\n\nusing System.IO;\nusing System.Text;\n\nclass C { }\n", 2, "// header\n\nclass C { }\n")]
     [InlineData("all, with empty lines", "using System.IO;\n\n\nclass C { }\n", 1, "class C { }\n")]
+    [InlineData("all, between a comment above and one below", "// header\n\nusing System.IO;\n// about it\nusing System.Text;\n\n\n// of the class\n\nclass C { }\n", 2, "// header\n\n// about it\n// of the class\n\nclass C { }\n")]
+    [InlineData("all in a namespace, with empty lines", "namespace N {\n\n    using System.Text;\n\n\n    class C { }\n}\n", 1, "namespace N {\n\n    class C { }\n}\n")]
     [InlineData("some", "using System.Text;\nusing System.Linq; // gone\nusing System;\n\nclass C { StringBuilder s; Action a;}\n", 1, "using System;\nusing System.Text;\n\nclass C { StringBuilder s; Action a;}\n")]
     [InlineData("the comment above one", "using System;\n// about it\nusing System.IO;\n\nclass C { Action  a; }\n", 1, "using System;\n// about it\n\nclass C { Action  a; }\n")]
     [InlineData("in a namespace whose brace is not in style", "namespace N {\r\n    using System.Text;\r\n    class C { }\r\n}\r\n", 1, "namespace N {\r\n    class C { }\r\n}\r\n")]
