@@ -8,7 +8,7 @@ use rustide_editor::{BraceStructureProvider, EditorModel};
 use rustide_editor_view::EditorView;
 use rustide_language::SymbolRelation;
 use rustide_text::{ByteOffset, ComparedSide, LineIndex, TextPosition};
-use rustide_user_interface::{CommandDispatcher, DocumentEntry, RenamedFiles, SolutionService, SolutionState};
+use rustide_user_interface::{CommandDispatcher, CommandOrigin, DocumentEntry, RenamedFiles, SolutionService, SolutionState};
 use rustide_workspace::{DocumentPlace, PlacedSelection, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
@@ -409,6 +409,45 @@ fn reopen_when_rustide_was_started_again_should_know_it_from_the_solution() {
 
     // Assert
     assert_eq!((without_solution, collapsed(&second)), (ALL.to_vec(), vec![5, 9]));
+}
+
+/// Covers SOLSTATE-019: in a solution that an agent opened, blocks start as in a file that was never seen, and what is expanded there is not written.
+#[test]
+fn reopen_when_an_agent_opened_the_solution_should_start_afresh_and_write_nothing() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.add_project("Core", &["A.cs"]);
+    let path = files.write("A.cs", TEXT);
+    let first = EditorFixture::new().expect("the shell can be set up");
+    open_solution(&first, &files);
+    open_again(&first, &path);
+    click_glyph(&first, 3);
+    first.settle();
+    first.quit();
+
+    // Act
+    let of_agent = EditorFixture::new().expect("the shell can be set up");
+    of_agent.context.update(|app| {
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| {
+            SolutionState::start(agent_app, Some(files.key_folder()));
+            let service = SolutionService::main(agent_app).expect("the shell has a solution");
+            service.update(agent_app, |solution, context| solution.open_load(files.load(), context));
+        });
+    });
+    of_agent.settle();
+    open_again(&of_agent, &path);
+    let at_first = collapsed(&of_agent);
+    click_glyph(&of_agent, 9);
+    of_agent.settle();
+    reopen(&of_agent, &path);
+    let while_open = collapsed(&of_agent);
+    of_agent.quit();
+    let later = EditorFixture::new().expect("the shell can be set up");
+    open_solution(&later, &files);
+    open_again(&later, &path);
+
+    // Assert
+    assert_eq!((at_first, while_open, collapsed(&later)), (ALL.to_vec(), vec![3, 5], vec![5, 9]));
 }
 
 /// Covers SOLSTATE-019: a file that is renamed takes what is remembered along.

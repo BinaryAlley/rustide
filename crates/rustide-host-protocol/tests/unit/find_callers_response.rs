@@ -1,6 +1,6 @@
 //! Unit tests for [`FindCallersResponse`].
 
-use proptest::prelude::*;
+use proptest::{collection, prelude::*};
 
 use crate::{CallingMethod, FindCallersOutcome, FindCallersResponse, MessageFromHost, RequestId};
 
@@ -54,7 +54,7 @@ proptest! {
     #[test]
     fn deserialize_when_given_serialized_response_should_return_the_same_response(
         request_id in 0..=u64::MAX,
-        names in proptest::collection::vec(("\\PC{0,16}", "\\PC{0,16}", "\\PC{0,16}"), 0..=4),
+        names in collection::vec(("\\PC{0,16}", "\\PC{0,16}", "\\PC{0,16}"), 0..=4),
     ) {
         // Arrange
         let callers = names.into_iter().map(|(project_path, type_name, method_name)| CallingMethod { project_path, type_name, method_name }).collect();

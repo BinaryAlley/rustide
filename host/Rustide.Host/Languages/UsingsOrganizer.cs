@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Formatting;
 using Microsoft.CodeAnalysis.Text;
 using Rustide.Host.Protocol;
@@ -13,6 +14,9 @@ internal static class UsingsOrganizer
 {
     /// <summary>Why a file with a directive that has an error of syntax is left alone (USINGS-029).</summary>
     private const string BrokenDirective = "A using directive has a syntax error.";
+
+    /// <summary>A directive that is above all others while they are sorted, so that a comment below it is not taken for the header of the file.</summary>
+    private const string Divider = "extern alias __RustideDivider;";
 
     /// <summary>Finds the edits for <paramref name="document"/>.</summary>
     /// <param name="document">The document.</param>
@@ -52,12 +56,13 @@ internal static class UsingsOrganizer
         }
 
         SourceText keptText = await kept.GetTextAsync(cancellationToken).ConfigureAwait(false);
-        Document sorted = await SortedAsync(kept, keptText, request, cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<TextChange> dividers = [.. places.Zip(keptPlaces).Select(pair => DividerOf(pair.First, pair.Second)).OfType<TextChange>()];
+        Document sorted = await SortedWithAsync(kept, keptText, dividers, request, cancellationToken).ConfigureAwait(false);
         IReadOnlyList<UsingsPlace> sortedPlaces = await PlacesInAsync(sorted, cancellationToken).ConfigureAwait(false);
         if (LineBreaksForMoved(keptText, keptPlaces, sortedPlaces) is { Count: > 0 } lineBreaks)
         {
             // Roslyn takes the empty line below for the end of a directive that has none of its own.
-            sorted = await SortedAsync(kept, keptText.WithChanges(lineBreaks), request, cancellationToken).ConfigureAwait(false);
+            sorted = await SortedWithAsync(kept, keptText, [.. dividers.Concat(lineBreaks).OrderBy(change => change.Span.Start)], request, cancellationToken).ConfigureAwait(false);
             sortedPlaces = await PlacesInAsync(sorted, cancellationToken).ConfigureAwait(false);
         }
         if (places.Count != sortedPlaces.Count)
@@ -72,6 +77,62 @@ internal static class UsingsOrganizer
             .OfType<TextChange>();
         int removedCount = places.Sum(place => place.Directives.Count) - sortedPlaces.Sum(place => place.Directives.Count);
         return new OrganizeUsingsOutcome.Organized(LineEndingEdits.Of(before, changes), (uint)Math.Max(removedCount, 0), reasons);
+    }
+
+    /// <summary>
+    /// Returns the divider below the header of <paramref name="keptPlace"/>, or <see langword="null"/> when none is needed. Once the first directive of
+    /// <paramref name="place"/> is removed, a comment that was above another one comes first, and Roslyn would keep it there as a header. But it moves with the
+    /// directive below it (USINGS-026).
+    /// </summary>
+    private static TextChange? DividerOf(UsingsPlace place, UsingsPlace keptPlace)
+    {
+        if (keptPlace.IsInterrupted || keptPlace.Directives.Count == 0 || keptPlace.Directives.Any(directive => directive.IsKind(SyntaxKind.ExternAliasDirective)))
+        {
+            return null;
+        }
+        string header = place.Directives[0].GetLeadingTrivia().ToFullString();
+        SyntaxTriviaList above = keptPlace.Directives[0].GetLeadingTrivia();
+        if (above.Any(trivia => trivia.IsDirective) || !above.ToFullString().StartsWith(header, StringComparison.Ordinal))
+        {
+            return null;
+        }
+        int start = above.FullSpan.Start + header.Length;
+        foreach (SyntaxTrivia trivia in above.Where(trivia => trivia.SpanStart >= start))
+        {
+            if (!trivia.IsKind(SyntaxKind.WhitespaceTrivia) && !trivia.IsKind(SyntaxKind.EndOfLineTrivia))
+            {
+                return new TextChange(new TextSpan(trivia.SpanStart, 0), Divider + "\n");
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Returns <paramref name="document"/> with its <paramref name="text"/> changed and then sorted, without the dividers that the changes brought.</summary>
+    private static async Task<Document> SortedWithAsync(
+        Document document,
+        SourceText text,
+        IReadOnlyList<TextChange> changes,
+        OrganizeUsingsRequest request,
+        CancellationToken cancellationToken)
+    {
+        Document sorted = await SortedAsync(document, text.WithChanges(changes), request, cancellationToken).ConfigureAwait(false);
+        SourceText after = await sorted.GetTextAsync(cancellationToken).ConfigureAwait(false);
+        List<TextChange> dividers = [];
+        for (int line = 0; line < after.Lines.Count; line++)
+        {
+            if (after.ToString(after.Lines[line].Span).Trim() != Divider)
+            {
+                continue;
+            }
+            int start = after.Lines[line].Start;
+            // The empty line that separates the groups goes with it.
+            while (line + 1 < after.Lines.Count - 1 && string.IsNullOrWhiteSpace(after.ToString(after.Lines[line + 1].Span)))
+            {
+                line++;
+            }
+            dividers.Add(new TextChange(TextSpan.FromBounds(start, after.Lines[line].EndIncludingLineBreak), ""));
+        }
+        return dividers.Count == 0 ? sorted : sorted.WithText(after.WithChanges(dividers));
     }
 
     private static async Task<IReadOnlyList<UsingsPlace>> PlacesInAsync(Document document, CancellationToken cancellationToken) =>

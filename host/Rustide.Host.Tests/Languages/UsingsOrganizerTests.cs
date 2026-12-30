@@ -136,6 +136,7 @@ public sealed class UsingsOrganizerTests
     [InlineData("all, between a comment above and one below", "// header\n\nusing System.IO;\n// about it\nusing System.Text;\n\n\n// of the class\n\nclass C { }\n", 2, "// header\n\n// about it\n// of the class\n\nclass C { }\n")]
     [InlineData("all in a namespace, with empty lines", "namespace N {\n\n    using System.Text;\n\n\n    class C { }\n}\n", 1, "namespace N {\n\n    class C { }\n}\n")]
     [InlineData("some", "using System.Text;\nusing System.Linq; // gone\nusing System;\n\nclass C { StringBuilder s; Action a;}\n", 1, "using System;\nusing System.Text;\n\nclass C { StringBuilder s; Action a;}\n")]
+    [InlineData("the one above a comment", "// header\nusing System.IO;\n// about texts\nusing System.Text;\nusing System;\n\nclass C { StringBuilder s; Action a;}\n", 1, "// header\nusing System;\n// about texts\nusing System.Text;\n\nclass C { StringBuilder s; Action a;}\n")]
     [InlineData("the comment above one", "using System;\n// about it\nusing System.IO;\n\nclass C { Action  a; }\n", 1, "using System;\n// about it\n\nclass C { Action  a; }\n")]
     [InlineData("in a namespace whose brace is not in style", "namespace N {\r\n    using System.Text;\r\n    class C { }\r\n}\r\n", 1, "namespace N {\r\n    class C { }\r\n}\r\n")]
     [InlineData("the second of two", "using System.Text;\nusing System.Text;\nclass C { StringBuilder s; }\n", 1, "using System.Text;\nclass C { StringBuilder s; }\n")]

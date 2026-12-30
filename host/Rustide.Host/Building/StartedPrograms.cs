@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -12,11 +13,16 @@ namespace Rustide.Host.Building;
 /// </summary>
 internal sealed class StartedPrograms
 {
+    // A job of Windows ends this process with the others when it is closed. So it stays open until this process ends by itself, also when nothing asks for it any
+    // more: otherwise the garbage collector would close it, perhaps before the last answer was written.
+    private static readonly ConcurrentBag<IJob> HeldJobs = [];
+
     private readonly IJob _job;
 
     private StartedPrograms(IJob job)
     {
         _job = job;
+        HeldJobs.Add(job);
     }
 
     /// <summary>

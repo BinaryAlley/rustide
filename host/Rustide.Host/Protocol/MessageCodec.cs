@@ -237,7 +237,7 @@ internal static class MessageCodec
             {
                 throw new InvalidMessageException("the field `projectPaths` is empty or holds a null");
             }
-            if (message is DiscoverTestsRequest { ProjectPaths: { } lookedIn } && lookedIn.Any(projectPath => projectPath is null))
+            if (((message as DiscoverTestsRequest)?.ProjectPaths ?? (message as FindCallersRequest)?.ProjectPaths)?.Contains(null!) == true)
             {
                 throw new InvalidMessageException("the field `projectPaths` holds a null");
             }

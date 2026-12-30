@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, Global};
 use rustide_workspace::SolutionStateFolder;
 
-use crate::{Evaluations, settings_registry::close_to_agents};
+use crate::{CommandOrigin, Evaluations, settings_registry::close_to_agents};
 
 /// What Rustide remembers about the open solution, in the hidden folder `.rt` beside it (specs/shell/solution-folder-state.md, ADR 0007).
 ///
@@ -26,6 +26,8 @@ pub struct SolutionState {
     key_folder: Option<PathBuf>,
     /// The folder of the open solution, if one is open and things are remembered.
     folder: Option<SolutionStateFolder>,
+    /// Whether an agent opened that solution.
+    is_opened_by_agent: bool,
 }
 
 impl Global for SolutionState {}
@@ -41,7 +43,7 @@ impl SolutionState {
             tracing::warn!("no folder for what belongs to this computer is known, so nothing is remembered about solutions");
         }
         Evaluations::gate(app).keep_notes(key_folder.as_deref());
-        app.set_global(Self { key_folder, folder: None });
+        app.set_global(Self { key_folder, folder: None, is_opened_by_agent: false });
     }
 
     /// Returns the folder for what belongs to this computer, which holds the key, or `None` when it is not known.
@@ -54,11 +56,17 @@ impl SolutionState {
         app.try_global::<Self>()?.folder.clone()
     }
 
-    /// Takes the solution at `solution_path` as the open one, or none.
-    pub(crate) fn set_solution(app: &mut App, solution_path: Option<&Path>) {
+    /// Returns whether an agent opened the solution of [`SolutionState::folder`]. What a feature shows of it to a person starts afresh then, and nothing about
+    /// that is written (SOLSTATE-019, SOLSTATE-040).
+    pub fn is_opened_by_agent(app: &App) -> bool {
+        app.try_global::<Self>().is_some_and(|state| state.is_opened_by_agent)
+    }
+
+    /// Takes the solution at `solution_path`, which `opener` has opened, as the open one, or none.
+    pub(crate) fn set_solution(app: &mut App, solution_path: Option<&Path>, opener: CommandOrigin) {
         Evaluations::gate(app).set_solution(solution_path);
         let Some(key_folder) = app.try_global::<Self>().and_then(|state| state.key_folder.clone()) else { return };
         let folder = solution_path.map(|path| SolutionStateFolder::new(path, &key_folder));
-        app.set_global(Self { key_folder: Some(key_folder), folder });
+        app.set_global(Self { key_folder: Some(key_folder), folder, is_opened_by_agent: matches!(opener, CommandOrigin::Agent(_)) });
     }
 }

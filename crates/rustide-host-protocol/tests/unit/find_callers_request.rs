@@ -1,6 +1,6 @@
 //! Unit tests for [`FindCallersRequest`].
 
-use proptest::prelude::*;
+use proptest::{collection, prelude::*};
 
 use crate::{FindCallersRequest, MessageToHost, RequestId, Utf16Offset};
 
@@ -45,7 +45,7 @@ proptest! {
         path in "\\PC{0,32}",
         version in 0..=u64::MAX,
         position in 0..=u32::MAX,
-        project_paths in proptest::collection::vec("\\PC{0,16}", 0..=4),
+        project_paths in collection::vec("\\PC{0,16}", 0..=4),
     ) {
         // Arrange
         let request = FindCallersRequest { request_id: RequestId::new(request_id), path, version, position: Utf16Offset::new(position), project_paths };

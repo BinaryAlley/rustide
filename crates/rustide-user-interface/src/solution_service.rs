@@ -800,7 +800,7 @@ impl SolutionService {
         OpenSolutionSaves::set_solution(context, None);
         SolutionDocuments::solution_closes(context);
         RememberedWindows::solution_closes(context);
-        SolutionState::set_solution(context, None);
+        SolutionState::set_solution(context, None, CommandOrigin::Rustide);
         let closed = self.session.take().map(|session| (session, self.tree.take()));
         StatusMessage::set(context, StatusMessage::READY);
         RecentSolutions::follow_places(context);
@@ -1373,7 +1373,7 @@ impl SolutionService {
         AgentFolders::set_solution(context, Some(folder));
         Evaluations::gate(context).set_projects(solution.project_paths());
         OpenSolutionSaves::set_solution(context, Some(solution.path()));
-        SolutionState::set_solution(context, Some(solution.path()));
+        SolutionState::set_solution(context, Some(solution.path()), self.opener);
         SolutionDocuments::solution_opened(context, self.opener);
         RememberedWindows::solution_opened(context, self.opener);
         RecentSolutions::note_opened(context, solution.path());

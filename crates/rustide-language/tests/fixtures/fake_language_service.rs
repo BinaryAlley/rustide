@@ -1027,7 +1027,7 @@ impl FakeLanguageServiceShared {
     /// Returns the callers chosen for the name at `name` in `snapshot`.
     pub(crate) fn callers_of(&self, snapshot: &TextSnapshot, name: ByteOffset) -> Vec<CallingMethod> {
         let asked = name_at(snapshot, name);
-        self.callers.iter().rev().find(|(called, _)| *called == asked).map(|(_, callers)| callers.clone()).unwrap_or_default()
+        self.callers.iter().rev().find(|(called, _)| *called == asked).map_or_default(|(_, callers)| callers.clone())
     }
 
     /// Returns the count chosen for the name at `name` in `snapshot`, if there is one.

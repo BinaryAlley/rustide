@@ -36,6 +36,8 @@ pub(crate) struct RegionMemory {
 struct SolutionRegions {
     /// Where it is kept.
     folder: SolutionStateFolder,
+    /// Whether it is read and written. When an agent opened the solution, blocks start as in a file that was never seen, and nothing is written.
+    is_kept: bool,
     /// The blocks. While they are being read, what the user has done meanwhile.
     regions: RememberedRegions,
     /// What the user has done while they are being read, in that order. It is done to them again once they were read, because only then it is known what it
@@ -153,7 +155,7 @@ impl RegionMemory {
         if solution.reading.is_some() {
             // What the file has is not known yet, so this is written afterwards.
             solution.meanwhile.push(change);
-        } else if has_changed {
+        } else if has_changed && solution.is_kept {
             memory.keeper.write(solution.folder.clone(), solution.regions.clone());
         }
     }
@@ -165,7 +167,11 @@ impl RegionMemory {
         if folder.as_ref().map(SolutionStateFolder::path) == memory.solution.as_ref().map(|solution| solution.folder.path()) {
             return;
         }
+        let is_kept = !SolutionState::is_opened_by_agent(app);
         let solution = folder.map(|folder| {
+            if !is_kept {
+                return SolutionRegions { folder, is_kept, regions: RememberedRegions::default(), meanwhile: Vec::new(), reading: None };
+            }
             let stored = memory.keeper.read(folder.clone());
             let (done, reading) = async_channel::bounded::<()>(1);
             let path = folder.path().to_path_buf();
@@ -176,7 +182,7 @@ impl RegionMemory {
                 drop(done);
             })
             .detach();
-            SolutionRegions { folder, regions: RememberedRegions::default(), meanwhile: Vec::new(), reading: Some(reading) }
+            SolutionRegions { folder, is_kept, regions: RememberedRegions::default(), meanwhile: Vec::new(), reading: Some(reading) }
         });
         app.global_mut::<Self>().solution = solution;
     }
