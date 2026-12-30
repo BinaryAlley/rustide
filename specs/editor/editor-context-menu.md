@@ -16,7 +16,7 @@ Right-clicking in the text editor opens a menu of commands for the code at the p
   |---|---|---|---|---|---|
   | 1 | Quick Actions and Refactorings... | Ctrl+. | quick-actions | `edit.quick-actions` | no |
   | 2 | Rename... | F2 | rename | `edit.rename` | no |
-  | 3 | Remove and Sort Usings | Ctrl+R, Ctrl+G | none | `edit.remove-and-sort-usings` | no |
+  | 3 | Remove and Sort Usings | Ctrl+R, Ctrl+G | none | `edit.remove-and-sort-usings` | yes ([sort-usings.md](sort-usings.md), USINGS-001) |
   | — | | | | | |
   | 4 | Peek Definition | Alt+F12 | peek-definition | `edit.peek-definition` | yes (PEEK-001) |
   | 5 | Go To Definition | F12 | go-to-definition | `edit.go-to-definition` | yes |

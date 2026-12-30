@@ -180,7 +180,7 @@ its undo), 2026-12-25-02-52-15.png and 2026-12-25-02-52-17.png (`{` and Enter), 
 ## Out of scope
 
 - Code cleanup, its profiles and the broom button in the bottom bar; formatting on save.
-- Remove and Sort Usings.
+- Remove and Sort Usings: [sort-usings.md](sort-usings.md).
 - Adding a missing using directive on paste (OPTCSHARP-004, off as seen).
 
 ## Open questions
