@@ -405,6 +405,7 @@ fn commands_when_finished_should_tell_what_was_done_and_what_was_not() {
             json!(["errors", "preprocessorDirectives"]),
         ),
         (exchanged(), 0, vec![ImportsLeftUndone::OtherProjects], "The using directives were sorted. ", "projects", json!(["otherProjects"])),
+        (vec![without_first()], 1, vec![ImportsLeftUndone::Errors], "1 using directive was removed. ", "errors themselves", json!(["errors"])),
     ];
 
     for (edits, removed_count, left_undone, start, reason, names) in cases {

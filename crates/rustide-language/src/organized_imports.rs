@@ -36,7 +36,7 @@ pub enum ImportsLeftUndone {
     NoProject,
     /// None was removed: the project lacks the library with the basic types.
     MissingReferences,
-    /// None was removed: the code has errors.
+    /// Some were not removed: they are marked with an error themselves.
     Errors,
     /// None was removed: the projects of the file need different ones.
     OtherProjects,

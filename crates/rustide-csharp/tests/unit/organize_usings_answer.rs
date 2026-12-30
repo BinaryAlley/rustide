@@ -52,7 +52,7 @@ fn organized_imports_when_the_answer_contradicts_itself_should_refuse_it() {
     let cases = [
         ("sorting removed one", sort, 1, vec![]),
         ("sorting says why it removed none", sort, 0, vec![errors]),
-        ("one was removed and none was", remove, 1, vec![errors]),
+        ("one was removed and none was", remove, 1, vec![UsingsLeftUndone::OtherProjects]),
         ("none was removed for two reasons", remove, 0, vec![UsingsLeftUndone::NoProject, errors]),
         ("a reason is there twice", remove, 0, vec![errors, errors]),
         ("the last reason is there twice", remove, 0, vec![between, between]),

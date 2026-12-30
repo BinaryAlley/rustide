@@ -47,16 +47,17 @@ pub(crate) fn organized_imports(
     }
 }
 
-/// Returns whether an answer to `action` cannot be true: it removed directives though it was only asked to sort them or says why it removed none, says why more
-/// than once, or does not have its reasons in the order of the protocol, each once (USINGS-042, USINGS-043).
+/// Returns whether an answer to `action` cannot be true: it removed directives though it was only asked to sort them or says why it removed none, says more
+/// than once why some stayed, or does not have its reasons in the order of the protocol, each once (USINGS-042, USINGS-043).
 fn is_contradiction(action: OrganizeUsingsAction, removed_count: u32, left_undone: &[UsingsLeftUndone]) -> bool {
-    let kept_all = left_undone.iter().filter(|reason| **reason != UsingsLeftUndone::PreprocessorDirectives).count();
+    let kept = left_undone.iter().filter(|reason| **reason != UsingsLeftUndone::PreprocessorDirectives).count();
+    let kept_all = kept > 0 && !left_undone.contains(&UsingsLeftUndone::Errors);
     let removes = match action {
         OrganizeUsingsAction::Sort => false,
         OrganizeUsingsAction::RemoveAndSort => true,
     };
     let is_in_order = left_undone.is_sorted_by(|first, second| place_in_list(*first) < place_in_list(*second));
-    kept_all > 1 || (kept_all > 0 && !removes) || (removed_count > 0 && (kept_all > 0 || !removes)) || !is_in_order
+    kept > 1 || (kept > 0 && !removes) || (removed_count > 0 && (kept_all || !removes)) || !is_in_order
 }
 
 /// Returns at which place the list of an answer has `reason`.

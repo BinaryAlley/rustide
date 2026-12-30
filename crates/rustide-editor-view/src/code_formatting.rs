@@ -475,7 +475,7 @@ fn imports_message(changed_lines: usize, report: &ImportsReport) -> String {
     let reasons = report.left_undone.iter().map(|left_undone| match left_undone {
         ImportsLeftUndone::NoProject => " None was removed, because the project of the file is not loaded yet.",
         ImportsLeftUndone::MissingReferences => " None was removed, because the project lacks references. Restore its packages first.",
-        ImportsLeftUndone::Errors => " None was removed, because the code has errors.",
+        ImportsLeftUndone::Errors => " Some were kept, because they have errors themselves.",
         ImportsLeftUndone::OtherProjects => " None was removed, because the projects or target frameworks of the file need different ones.",
         ImportsLeftUndone::PreprocessorDirectives => " Some were not sorted, because preprocessor directives stand between them.",
     });

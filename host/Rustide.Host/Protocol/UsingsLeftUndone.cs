@@ -9,7 +9,7 @@ internal static class UsingsLeftUndone
     /// <summary>None was removed: the project lacks the library with the basic types.</summary>
     public const string MissingReferences = "missingReferences";
 
-    /// <summary>None was removed: the code has errors.</summary>
+    /// <summary>Some were not removed: they are marked with an error themselves.</summary>
     public const string Errors = "errors";
 
     /// <summary>None was removed: the projects of the file need different ones.</summary>

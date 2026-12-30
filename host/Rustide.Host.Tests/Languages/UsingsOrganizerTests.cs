@@ -153,22 +153,54 @@ public sealed class UsingsOrganizerTests
         Assert.Empty(leftUndone);
     }
 
+    /// <summary>Covers USINGS-011: a directive with an error of its own stays, whatever stands around it, and the others go.</summary>
+    [Theory]
+    [InlineData("alone", "using Missing;\nusing System;\nclass C { }\n", "using Missing;\nclass C { }\n", 1U)]
+    [InlineData("between two", "using System.IO;\nusing Missing;\nusing System.Text;\nclass C { }\n", "using Missing;\nclass C { }\n", 2U)]
+    [InlineData("beside one that is needed", "using Missing;\nusing System.IO;\nusing System.Text;\nclass C { Stream s; }\n", "using System.IO;\nusing Missing;\nclass C { Stream s; }\n", 1U)]
+    [InlineData("in one line", "using System.IO; using Missing;\nclass C { }\n", "using Missing;\nclass C { }\n", 1U)]
+    [InlineData("comments", "// Header\n\nusing Missing;\n// Why\nusing System.IO; // gone\nclass C { }\n", "// Header\n\nusing Missing;\n// Why\nclass C { }\n", 1U)]
+    [InlineData("a global one", "global using Missing;\nglobal using System.IO;\n", "global using Missing;\n", 1U)]
+    public async Task OrganizeAsync_WhenADirectiveHasAnError_ShouldKeepItAndRemoveTheOthers(string testCase, string before, string after, uint expectedCount)
+    {
+        // Act
+        (string text, uint removedCount, IReadOnlyList<string> leftUndone) = await new UsingsFile(before).OrganizeAsync(RemoveAndSort);
+
+        // Assert
+        Assert.True(after == text, $"{testCase}: {text}");
+        Assert.Equal(expectedCount, removedCount);
+        Assert.Equal([UsingsLeftUndone.Errors], leftUndone);
+    }
+
+    /// <summary>Covers USINGS-011: errors that have nothing to do with the directives keep none of them.</summary>
+    [Theory]
+    [InlineData("class C { int number = \"text\"; }\n")]
+    [InlineData("class C { Missing field; }\n")]
+    [InlineData("class C { int first = ; }\n")]
+    public async Task OrganizeAsync_WhenTheCodeHasOtherErrors_ShouldRemove(string code)
+    {
+        // Act
+        (string text, uint removedCount, IReadOnlyList<string> leftUndone) = await new UsingsFile($"using System.IO;\n{code}").OrganizeAsync(RemoveAndSort);
+
+        // Assert
+        Assert.Equal((code, 1U), (text, removedCount));
+        Assert.Empty(leftUndone);
+    }
+
     /// <summary>Covers USINGS-011 and USINGS-012: nothing is removed when it cannot be known what is needed, but the rest is sorted.</summary>
     [Theory]
-    [InlineData(UsingsLeftUndone.Errors)]
     [InlineData(UsingsLeftUndone.NoProject)]
     [InlineData(UsingsLeftUndone.MissingReferences)]
     public async Task OrganizeAsync_WhenTheNeedIsNotKnown_ShouldOnlySort(string reason)
     {
         // Arrange
-        string second = reason == UsingsLeftUndone.Errors ? "using Missing;\n" : "using System.IO;\n";
-        UsingsFile file = new($"{second}using System;\nclass C {{ }}\n") { IsLoose = reason == UsingsLeftUndone.NoProject, HasReferences = reason != UsingsLeftUndone.MissingReferences };
+        UsingsFile file = new("using System.IO;\nusing System;\nclass C { }\n") { IsLoose = reason == UsingsLeftUndone.NoProject, HasReferences = reason != UsingsLeftUndone.MissingReferences };
 
         // Act
         (string text, uint removedCount, IReadOnlyList<string> leftUndone) = await file.OrganizeAsync(RemoveAndSort);
 
         // Assert
-        Assert.Equal($"using System;\n{second}class C {{ }}\n", text);
+        Assert.Equal("using System;\nusing System.IO;\nclass C { }\n", text);
         Assert.Equal(0U, removedCount);
         Assert.Equal([reason], leftUndone);
     }
@@ -188,11 +220,11 @@ public sealed class UsingsOrganizerTests
         Assert.Empty(leftUndone);
     }
 
-    /// <summary>Covers USINGS-010 and USINGS-011: a global directive is needed when another file uses it, which an error in that file could hide.</summary>
+    /// <summary>Covers USINGS-010 and USINGS-011: a global directive is needed when another file uses it, also when that file has an error.</summary>
     [Theory]
-    [InlineData("class D { StringBuilder s; }", "global using System.Text;\n", 1, false)]
-    [InlineData("class D { StringBuilder s; Missing field; }", "global using System.IO;\nglobal using System.Text;\n", 0, true)]
-    public async Task OrganizeAsync_WhenTheDirectiveIsGlobal_ShouldLookAtTheWholeProject(string other, string after, uint expectedCount, bool hasErrors)
+    [InlineData("class D { StringBuilder s; }")]
+    [InlineData("class D { StringBuilder s; Missing field; }")]
+    public async Task OrganizeAsync_WhenTheDirectiveIsGlobal_ShouldLookAtTheWholeProject(string other)
     {
         // Arrange
         UsingsFile file = new("global using System.Text;\nglobal using System.IO;\n") { OtherText = other };
@@ -201,9 +233,9 @@ public sealed class UsingsOrganizerTests
         (string text, uint removedCount, IReadOnlyList<string> leftUndone) = await file.OrganizeAsync(RemoveAndSort);
 
         // Assert
-        Assert.Equal(after, text);
-        Assert.Equal(expectedCount, removedCount);
-        Assert.Equal(hasErrors ? [UsingsLeftUndone.Errors] : [], leftUndone);
+        Assert.Equal("global using System.Text;\n", text);
+        Assert.Equal(1U, removedCount);
+        Assert.Empty(leftUndone);
     }
 
     /// <summary>Covers USINGS-013: with two projects a directive goes only when neither needs it.</summary>
