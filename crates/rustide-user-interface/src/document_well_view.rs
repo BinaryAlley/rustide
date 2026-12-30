@@ -188,9 +188,9 @@ impl DocumentWellView {
         let place = well.place_when_docked(path, index, app);
         let drawn = self.tab_bounds.borrow();
         let tabs: Vec<Bounds<Pixels>> = well.tabs_in(self.area).filter(|tab| !tab.is_preview).filter_map(|tab| drawn.get(tab.entry.path()).copied()).collect();
-        let strip_bottom = self.drawn.get().strip.filter(|_| !tabs.is_empty()).map_or(whole.top() + row_height, |strip| strip.bottom());
+        let strip_bottom = self.drawn.get().strip.filter(|_| !tabs.is_empty()).map_or_else(|| whole.top() + row_height, |strip| strip.bottom());
         let gap = px(theme.metrics.document_tab_gap.get());
-        let left = tabs.get(place).map(Bounds::left).or_else(|| tabs.last().map(|last| last.right() + gap)).unwrap_or(whole.left());
+        let left = tabs.get(place).map(Bounds::left).or_else(|| tabs.last().map(|last| last.right() + gap)).unwrap_or_else(|| whole.left());
         let own_width = well.floating_tab_places().borrow().get(path).map(|tab| tab.size.width);
         let width = own_width.or_else(|| tabs.first().map(|tab| tab.size.width)).unwrap_or(whole.size.width / 4.0).min(whole.size.width);
         Some(PageWithTab {
@@ -215,9 +215,9 @@ impl DocumentWellView {
         }
         strip.filter(|bounds| bounds.contains(&position))?;
         let drawn = self.tab_bounds.borrow();
-        let places = tabs.iter().enumerate().filter_map(|(index, path)| Some((index, *drawn.get(path)?)));
+        let mut places = tabs.iter().enumerate().filter_map(|(index, path)| Some((index, *drawn.get(path)?)));
         let in_row = |bounds: &Bounds<Pixels>| (bounds.top()..bounds.bottom()).contains(&position.y);
-        let before = places.filter(|(_, bounds)| in_row(bounds) && bounds.left() <= position.x).last();
+        let before = places.rfind(|(_, bounds)| in_row(bounds) && bounds.left() <= position.x);
         Some(before.map_or(0, |(index, bounds)| if position.x < bounds.right() { index } else { index + 1 }))
     }
 
@@ -358,7 +358,10 @@ impl DocumentWellView {
             .with("y", place.y.to_string())
             .with("width", place.width.to_string())
             .with("height", place.height.to_string());
-        let arguments = monitor.map_or(arguments.clone(), |id| arguments.with("monitor", id.as_str()));
+        let arguments = match monitor {
+            Some(id) => arguments.with("monitor", id.as_str()),
+            None => arguments,
+        };
         let outcome = CommandDispatcher::run(FLOAT_DOCUMENT, &arguments, context);
         tracing::debug!(?outcome, "document tab dropped outside the strip");
     }
@@ -546,7 +549,7 @@ impl DocumentWellView {
             .items_center()
             .child(icon("gear", window))
             .tooltip(TooltipView::builder("Tab Well Options"))
-            .on_click(|_, _, app| run_command(TAB_WELL_OPTIONS, &CommandArguments::default(), app));
+            .on_click(|_, _, click_app| run_command(TAB_WELL_OPTIONS, &CommandArguments::default(), click_app));
         div()
             .flex()
             .flex_row()

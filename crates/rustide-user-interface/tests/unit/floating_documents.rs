@@ -91,7 +91,7 @@ impl DragShell {
         main.simulate_resize(size(px(1_200.0), px(800.0)));
         let windows_of = documents.clone();
         let floating = main.update(|window, app| app.new(|windows_context| FloatingDocuments::new(windows_of, solution, well_view, window, windows_context)));
-        main.update(|_, app| documents.update(app, |well, well_context| well.float(&path, place, well_context))).map_err(|error| error.to_string())?;
+        main.update(|_, app| documents.update(app, |open, open_context| open.float(&path, place, open_context))).map_err(|error| error.to_string())?;
         main.run_until_parked();
         let id = main.read(|app| documents.read(app).floating_place(&path).map(|found| found.id)).ok_or("the document does not float")?;
         Ok(Self { main, documents, floating, path, id })

@@ -171,14 +171,14 @@ fn simulate_input_when_the_document_changes_its_window_should_rename_once_the_bo
     let mut floating = open_window(&shell);
     let moved = shell.state("/snapshots/0/name");
     type_name(&mut floating, "Floating");
-    let left_there = leave(&mut floating);
+    let named_there = leave(&mut floating);
     show_document(&mut floating, false);
     show_document(&mut well, true);
     type_name(&mut well, "Docked");
-    let left_here = leave(&mut well);
+    let named_at_home = leave(&mut well);
 
     // Assert
-    assert_eq!([moved, left_there, left_here], [json!("At rest"), json!("Floating"), json!("Docked")]);
+    assert_eq!([moved, named_there, named_at_home], [json!("At rest"), json!("Floating"), json!("Docked")]);
 }
 
 /// Covers MEMPROF-020, MEMPROF-030 and MEMPROF-031: the buttons and links of a tile, and the name that is changed in it.

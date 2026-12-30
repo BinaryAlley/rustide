@@ -127,11 +127,11 @@ impl FloatingPanels {
         }
     }
 
-    /// Takes note of a press at `start` on the title bar of the panel with `content`, or on its `edge`.
-    fn press(&mut self, content: PanelContent, edge: Option<ResizeEdge>, start: Point<Pixels>, window: &Window, context: &mut Context<'_, Self>) {
-        let Some(own) = self.bounds_of(content, context) else { return };
+    /// Takes note of a press at `start` on the title bar of `panel`, or on its `edge`.
+    fn press(&mut self, panel: PanelContent, edge: Option<ResizeEdge>, start: Point<Pixels>, window: &Window, context: &mut Context<'_, Self>) {
+        let Some(own) = self.bounds_of(panel, context) else { return };
         let from = room_of(window, context).shown(own);
-        self.drag = Some(PanelDrag { content, edge, start, from, current: None });
+        self.drag = Some(PanelDrag { content: panel, edge, start, from, current: None });
         context.notify();
     }
 
@@ -183,10 +183,10 @@ impl FloatingPanels {
         }
     }
 
-    /// Makes `place` the place of the panel with `content`, which was shown at `from`. Only what is different is told, so that a panel which is shown elsewhere
+    /// Makes `place` the place of `panel`, which was shown at `from`. Only what is different is told, so that a panel which is shown elsewhere
     /// or smaller because the main window is small keeps the rest of its own place.
-    fn place(&self, content: PanelContent, from: FloatingBounds, place: FloatingBounds, context: &mut Context<'_, Self>) {
-        let (command, whose) = match content {
+    fn place(&self, panel: PanelContent, from: FloatingBounds, place: FloatingBounds, context: &mut Context<'_, Self>) {
+        let (command, whose) = match panel {
             PanelContent::ToolWindows(group) => {
                 let layout = self.docking.read(context).layout();
                 let Some(shown) = layout.group(group).and_then(|found| layout.shown_window(found)) else { return };
@@ -264,10 +264,10 @@ impl FloatingPanels {
         Some(self.render_place(PanelContent::ToolWindows(group), floating.bounds, frame, window, context))
     }
 
-    /// Returns the panel around `frame`, whose own place is `own`: where it is shown now, with the edges that resize it.
-    fn render_place(&self, content: PanelContent, own: FloatingBounds, frame: AnyElement, window: &Window, context: &Context<'_, Self>) -> AnyElement {
+    /// Returns `panel` around `frame`, whose own place is `own`: where it is shown now, with the edges that resize it.
+    fn render_place(&self, panel: PanelContent, own: FloatingBounds, frame: AnyElement, window: &Window, context: &Context<'_, Self>) -> AnyElement {
         let theme = ActiveTheme::of(context);
-        let dragged = self.drag.filter(|drag| drag.content == content).and_then(|drag| drag.current);
+        let dragged = self.drag.filter(|drag| drag.content == panel).and_then(|drag| drag.current);
         let place = room_of(window, context).shown(dragged.unwrap_or(own));
         let panels = context.entity().downgrade();
         let raised_docking = self.docking.clone();
@@ -275,15 +275,15 @@ impl FloatingPanels {
         let edges = edge_strips(&theme, move |edge, event, press_window, app| {
             // The panel that is resized keeps the focus, and so does everything else.
             press_window.prevent_default();
-            bring_to_front(&edge_docking, content, app);
-            press_panel(&panels, content, Some(edge), event, press_window, app);
+            bring_to_front(&edge_docking, panel, app);
+            press_panel(&panels, panel, Some(edge), event, press_window, app);
         });
-        let name = match content {
+        let name = match panel {
             PanelContent::ToolWindows(group) => format!("floating-panel-{}", group.0),
             PanelContent::Document(id) => format!("floating-document-{id}"),
         };
         let selector = name.clone();
-        let panel = div()
+        let drawn = div()
             .id(gpui::ElementId::Name(name.into()))
             .debug_selector(move || selector)
             .absolute()
@@ -292,10 +292,10 @@ impl FloatingPanels {
             .w(px(place.width))
             .h(px(place.height))
             .occlude()
-            .capture_any_mouse_down(move |_, _, app| bring_to_front(&raised_docking, content, app))
+            .capture_any_mouse_down(move |_, _, app| bring_to_front(&raised_docking, panel, app))
             .child(frame)
             .children(edges);
-        panel.into_any_element()
+        drawn.into_any_element()
     }
 }
 
@@ -309,7 +309,7 @@ impl Render for FloatingPanels {
         let well = self.floating_documents.read(context).documents().read(context);
         let are_panels = well.floating_host() == FloatingHost::MainWindow;
         let floating_documents: Vec<FloatingDocument> = well.floating_by_use().filter(|_| are_panels).cloned().collect();
-        let documents: Vec<AnyElement> = floating_documents.iter().filter_map(|floating| self.render_document(floating, window, context)).collect();
+        let documents: Vec<AnyElement> = floating_documents.iter().filter_map(|document| self.render_document(document, window, context)).collect();
         let listener = self.drag.is_some().then(|| drag_listener(context.entity().downgrade()));
         div().absolute().inset_0().children(documents).children(panels).children(listener).children(FloatingTabRows::listener(&self.tab_rows, context))
     }

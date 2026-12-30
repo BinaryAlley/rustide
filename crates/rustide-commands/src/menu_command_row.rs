@@ -7,6 +7,7 @@ use crate::{CommandArguments, CommandId, MenuItem};
 /// Its shortcut, its icon, unless it has one of its own, and whether it is implemented and enabled come from the command, as for [`crate::MenuItem::Command`].
 /// The check mark stands in the place of the icon.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own about how a row looks or acts, and menus combine them freely")]
 pub struct MenuCommandRow {
     /// The command.
     pub command: CommandId,

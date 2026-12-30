@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use gpui::{AnyElement, AnyWindowHandle, App, DispatchPhase, Global, IntoElement as _, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Styled as _, Task, canvas};
+use gpui::{
+    AnyElement, AnyWindowHandle, App, DispatchPhase, Global, IntoElement as _, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Styled as _, Task, canvas,
+};
 
 use crate::{ModalDialog, QuestionService, floating_document_window::FloatingDocumentWindow, popup_layer::PopupFocus};
 

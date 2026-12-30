@@ -81,7 +81,7 @@ impl FloatingDocumentWindow {
         ];
         WindowActivation::report(window, context);
         close_with_document(&documents, id, window, context);
-        let mut content = Self {
+        let mut shown = Self {
             documents,
             solution,
             id,
@@ -93,11 +93,11 @@ impl FloatingDocumentWindow {
             is_moved: false,
             _subscriptions: subscriptions,
         };
-        content.show_title(window, context);
-        if is_active(&content.documents, id, context) {
-            content.focus_document(window, context);
+        shown.show_title(window, context);
+        if is_active(&shown.documents, id, context) {
+            shown.focus_document(window, context);
         }
-        content
+        shown
     }
 
     /// Gives the focus of this window to its document.

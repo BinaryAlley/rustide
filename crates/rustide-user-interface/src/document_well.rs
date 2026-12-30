@@ -508,9 +508,9 @@ impl DocumentWell {
         let mut returned = Vec::with_capacity(returning.len());
         for ReturningDocument { path, is_pinned, entry, floating, .. } in returning {
             let open = self.position(&path).map(|index| self.documents.remove(index));
-            let come_back = |entry| {
-                let floating = floating.map(|place| FloatingDocument { id: self.next_floating(), place });
-                OpenDocument { floating, ..Self::follow(entry, context) }
+            let come_back = |new_entry| {
+                let own_window = floating.map(|place| FloatingDocument { id: self.next_floating(), place });
+                OpenDocument { floating: own_window, ..Self::follow(new_entry, context) }
             };
             let Some(document) = open.or_else(|| entry.map(come_back)) else { continue };
             returned.push(OpenDocument { is_pinned: is_pinned || document.is_pinned, is_preview: false, last_use: self.uses, ..document });
@@ -900,7 +900,7 @@ impl DocumentWell {
         if self.tabs_in(area).next().is_none() {
             return Err(DocumentError::NoDocument);
         }
-        self.tab_list = Some(area).filter(|_| self.tab_list != Some(area));
+        self.tab_list = (self.tab_list != Some(area)).then_some(area);
         context.notify();
         Ok(())
     }

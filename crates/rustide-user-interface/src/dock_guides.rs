@@ -124,7 +124,7 @@ pub(crate) fn plate_outline(plate: Bounds<Pixels>, metrics: &ThemeMetrics, inset
 }
 
 /// What a window looks like once it is a tab: its page, and its tab beside that. The drop preview has this shape over a row of tabs (DOCK-074).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageWithTab {
     /// The area of the page, without the row of tabs.
     pub page: Bounds<Pixels>,
@@ -166,9 +166,9 @@ impl PageWithTab {
         ];
         let mut outline: Vec<Point<Pixels>> = corners
             .into_iter()
-            .map(|(along, across)| match axis {
-                SplitAxis::Column => point(along, across),
-                SplitAxis::Row => point(across, along),
+            .map(|(place, height)| match axis {
+                SplitAxis::Column => point(place, height),
+                SplitAxis::Row => point(height, place),
             })
             .collect();
         outline.dedup();

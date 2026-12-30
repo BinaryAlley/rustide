@@ -1,7 +1,7 @@
 //! Integration tests for the context menu of a document tab and its commands (DOCWELL-057 to DOCWELL-063).
 
 use std::{
-    fs, io,
+    env, fs, io,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -71,7 +71,7 @@ fn open_all(shell: &FileCommandShell, names: &[&str]) -> Vec<PathBuf> {
 
 /// Gives `answer` to the open question.
 fn answer(shell: &FileCommandShell, answer: &str) -> CommandOutcome {
-    let id = question_state(&shell.context).get("id").map(|id| id.as_str().map_or_else(|| id.to_string(), str::to_owned)).unwrap_or_default();
+    let id = question_state(&shell.context).get("id").map_or_default(|id| id.as_str().map_or_else(|| id.to_string(), str::to_owned));
     shell.run(ANSWER_QUESTION.as_str(), &[("question", &id), ("answer", answer)])
 }
 
@@ -147,7 +147,7 @@ fn tab_menu_when_a_tab_is_pinned_should_offer_to_unpin_it_and_to_close_all_other
 fn tab_menu_when_the_document_is_a_preview_or_has_no_file_should_say_what_applies() {
     // Arrange
     let shell = FileCommandShell::new().expect("the shell can be set up");
-    let path = std::env::temp_dir().join("looked-at.txt");
+    let path = env::temp_dir().join("looked-at.txt");
 
     // Act
     shell.run("file.open-file", &[("path", &path.to_string_lossy()), ("preview", "true")]);
@@ -322,7 +322,7 @@ fn run_when_the_path_is_copied_should_put_it_on_the_clipboard() {
     let shell = FileCommandShell::new().expect("the shell can be set up");
     let paths = open_all(&shell, &["first.txt", "second.txt"]);
     let first = paths[0].to_string_lossy().into_owned();
-    let copied = |shell: &FileCommandShell| shell.context.read_from_clipboard().and_then(|item| item.text());
+    let copied = |from: &FileCommandShell| from.context.read_from_clipboard().and_then(|item| item.text());
 
     // Act
     shell.run("window.copy-full-path", &[]);
@@ -345,7 +345,7 @@ fn run_when_the_containing_folder_is_opened_should_show_the_folder_of_the_file()
     shell.context.update(|app| FolderPrograms::use_opener(app, used));
     let root = tempfile::tempdir().expect("a temporary folder can be created");
     let folder = root.path().join("notes");
-    fs::create_dir(&folder).expect("the folder can be created");
+    fs::create_dir_all(&folder).expect("the folder can be created");
     let path = folder.join("first.txt").to_string_lossy().into_owned();
     shell.run("file.open-file", &[("path", &path)]);
 
@@ -387,8 +387,8 @@ fn run_when_the_rows_about_the_layout_are_chosen_should_switch_their_settings() 
     // Arrange
     let shell = FileCommandShell::new().expect("the shell can be set up");
     shell.open("first.txt");
-    let marks = |shell: &FileCommandShell| {
-        let menu = menu(shell);
+    let marks = |of: &FileCommandShell| {
+        let menu = menu(of);
         ["window.show-tabs-in-multiple-rows", "window.toggle-multiple-rows-with-mouse-wheel"]
             .map(|command| entry_of(&menu, command).get("isChecked").and_then(Value::as_bool))
     };
@@ -418,7 +418,7 @@ fn save_when_a_path_is_given_should_save_that_document() {
 
     // Act
     shell.run("file.save", &[("path", &paths[0].to_string_lossy())]);
-    let unknown = shell.run("file.save", &[("path", &std::env::temp_dir().join("not-open.txt").to_string_lossy())]);
+    let unknown = shell.run("file.save", &[("path", &env::temp_dir().join("not-open.txt").to_string_lossy())]);
 
     // Assert
     assert_eq!(paths.iter().map(|path| shell.changes_and_saves(path)).collect::<Vec<_>>(), [Some((false, 1)), Some((true, 0))]);

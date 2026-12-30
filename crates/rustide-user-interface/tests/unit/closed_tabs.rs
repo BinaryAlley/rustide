@@ -1,6 +1,6 @@
 //! Unit tests for [`ClosedTabs`].
 
-use std::path::PathBuf;
+use std::{iter, path::PathBuf};
 
 use crate::closed_tabs::{ClosedTab, ClosedTabs, MOST_REMEMBERED};
 
@@ -59,7 +59,7 @@ fn remember_when_there_are_too_many_should_forget_the_oldest() {
     }
 
     // Assert
-    let taken: Vec<ClosedTab> = std::iter::from_fn(|| tabs.take_last(|_| false)).collect();
+    let taken: Vec<ClosedTab> = iter::from_fn(|| tabs.take_last(|_| false)).collect();
     assert_eq!(taken.len(), MOST_REMEMBERED);
     assert_eq!(taken.last(), Some(&closed("1")));
 }
