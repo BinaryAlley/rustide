@@ -15,7 +15,8 @@ asked for by the operator, 2026-12-24.
 
 - **LISTCOL-001** — **Widths.** Dragging the line between two headings changes the width of the column at its left and
   of no other, as FINDFILES-074 describes for the results of Find in Files, down to the narrowest width that the column
-  can have. When the columns need more room than there is, the list scrolls to the side.
+  can have. When the columns need more room than there is, the list scrolls to the side. A column that has a narrowest width
+  of its own keeps it in a list whose columns are not for the user to arrange too (decision, 2026-12-30).
 - **LISTCOL-002** — **Order.** Dragging a heading to another place moves its column there, with everything in it. The
   drag begins when the pointer has gone a few pixels from where the button was pressed; the heading is lit from then on.
   The column lands before the heading whose left half the pointer is over, after the one whose right half it is over,
