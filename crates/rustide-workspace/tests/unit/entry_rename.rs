@@ -144,6 +144,6 @@ fn change_when_the_entries_cannot_be_told_should_say_so() {
     let broken = customer_to_order().change(&project_file(), "<Project><ItemGroup></Project>");
 
     // Assert
-    assert_eq!(unclear, Err(EntryRenameError::Unclear { path: project_file(), item: "Customer.cs".to_owned() }));
-    assert!(matches!(broken, Err(EntryRenameError::NotAProject { .. })), "{broken:?}");
+    assert_eq!(unclear, Err(EntryChangeError::Unclear { path: project_file(), item: "Customer.cs".to_owned() }));
+    assert!(matches!(broken, Err(EntryChangeError::NotAProject { .. })), "{broken:?}");
 }

@@ -414,6 +414,17 @@ operations must look and work the same.
   names Customer.cs by a property, so it has to be changed there by hand first." The same holds for a project file that is
   no valid XML, with the reason. Patterns do not count, as FILEOP-091 says. A project that has the item by an entry
   that Rustide does not find is refused with the same message (decision, 2026-12-29).
+- **FILEOP-098** (stage 4) — **What a deletion takes out of project files** (decision, 2026-12-30):
+  - An entry goes with its line, and a group that is then empty goes too, in both kinds of projects. A group with a
+    comment in it stays. An entry that names several files loses only those that are deleted, and a pattern loses the
+    exception (`Exclude`) that names one.
+  - With a folder the entries of everything in it go.
+  - The project files are written before the first file goes to the recycle bin. If an item then cannot be deleted, its
+    entries come back as they were, in one more write for all of them. So no file is ever gone while only its entry could
+    not be taken out.
+  - FILEOP-092 and FILEOP-097 stop the whole operation, also when they hold for one of several items.
+  - A solution file that names the file, or a project in the folder, stays as it is. A folder that holds the solution file
+    itself cannot be deleted: "This would change Shop.slnx, which Rustide cannot do yet."
 - **FILEOP-096** (stage 10) — **Exclude From Project** (capture, SECTX-018 and SECTX-020) takes a file or folder out of
   the project and leaves it on disk; **Include In Project** brings it back (public documentation). In an SDK-style
   project the first writes an entry that takes the file out of the pattern's result. Both come with Show All Files

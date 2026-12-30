@@ -37,6 +37,7 @@ mod debug_session_state;
 mod debug_session_step;
 mod debug_step_kind;
 mod debugger_words;
+mod deletion_plan;
 mod dependent_projects;
 mod deployment_rules;
 mod document_edit;
@@ -49,6 +50,7 @@ mod entries_by_file;
 mod entry_order;
 mod entry_place;
 mod entry_project;
+mod entry_removal;
 mod entry_rename;
 mod entry_sources;
 mod equal_strings;
@@ -244,6 +246,7 @@ mod tab_words;
 mod text_file;
 mod text_insertions;
 mod text_lines;
+mod tied_files;
 mod told_layouts;
 mod unfinished_output;
 mod unhandled_exception;
@@ -280,6 +283,7 @@ pub use debug_session_state::DebugSessionState;
 pub use debug_session_step::DebugSessionStep;
 pub use debug_step_kind::DebugStepKind;
 pub use debugger_words::{characters_in_one_line, in_one_line};
+pub use deletion_plan::{DeletedItem, DeletionPlan};
 pub use dependent_projects::DependentProjects;
 pub use document_edit::{DocumentEdit, EditedPlace};
 pub use document_place::DocumentPlace;
@@ -288,15 +292,16 @@ pub use earlier_entries::EarlierEntries;
 pub use edit_log::EditLog;
 pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
+pub use entry_removal::EntryRemoval;
 pub use entry_rename::EntryRename;
 pub use entry_sources::EntrySources;
 pub use equal_strings::EqualStrings;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
-    AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, EntryRenameError, FileEditsError, FileOperationError, HostMessageError,
-    LaunchProfilesError, LaunchSettingsError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, NugetFilesError,
+    AgentNoteError, BreakpointSettingsError, BreakpointsFileError, DebugSessionError, EntryChangeError, FileEditsError, FileOperationError, HostMessageError,
+    ItemPlanError, LaunchProfilesError, LaunchSettingsError, MemoryQueryError, MemorySessionError, MemorySnapshotError, NewItemNameError, NugetFilesError,
     PackageReferencesError, ProjectAdditionError, ProjectChoicesFileError, ProjectPropertiesError, ProjectReferencesError, RecentSolutionsFileError,
-    RecoveryError, RememberedConfigurationsFileError, RenamePlanError, SettingsFileError, SharedBreakpointsFileError, SnapshotDumpError, SnapshotFileError,
+    RecoveryError, RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, SnapshotDumpError, SnapshotFileError,
     SolutionFileEditError, SolutionStateError, TextFileError, UnfollowedError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;

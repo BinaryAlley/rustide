@@ -11,7 +11,7 @@ use rustide_host_protocol::{EvaluatedProject, ProjectItem};
 use rustide_platform::{PathMap, is_same_path, normalize_lexically, path_after_rename};
 
 use crate::{
-    ChangedFiles, ProjectChange, ProjectContents, ProjectModel,
+    ChangedFiles, EntryRemoval, ProjectChange, ProjectContents, ProjectModel,
     entry_rename::usual_kind,
     file_nesting::file_name_of,
     project_patterns::ProjectPatterns,
@@ -90,6 +90,23 @@ impl LoadedProject {
     /// the new files that it compiles; or `None` when nothing changes (OUTSIDE-066). An item of another type than the pattern gives the file is one that the
     /// project names itself, so it stays, under its new name when it was renamed.
     pub(crate) fn following(&self, files: &ChangedFiles) -> Option<(Self, Vec<PathBuf>)> {
+        let Some(without) = self.without_entries(files) else { return self.following_names(files) };
+        Some(without.following_names(files).unwrap_or_else(|| (without, Vec::new())))
+    }
+
+    /// Returns the project without the items that its file has no entry for any more, or `None` when that are none.
+    fn without_entries(&self, files: &ChangedFiles) -> Option<Self> {
+        let removals: Vec<&EntryRemoval> = files.removed_entries(&self.path).collect();
+        let is_removed = |item: &ProjectItem| removals.iter().any(|removal| removal.covers(Path::new(&item.path)));
+        if removals.is_empty() || !self.items.iter().any(is_removed) {
+            return None;
+        }
+        let left = self.items.iter().filter(|item| !is_removed(item)).cloned().collect();
+        Some(Self::with_contents(self.path.clone(), self.contents.with_all_items(left)))
+    }
+
+    /// Does what [`Self::following`] says for the files that are there or gone or have another name.
+    fn following_names(&self, files: &ChangedFiles) -> Option<(Self, Vec<PathBuf>)> {
         let Some((renamed, mut renamed_sources)) = self.with_renamed_entries(files.renames()) else { return self.following_patterns(files) };
         let Some((followed, new_sources)) = renamed.following_patterns(files) else { return Some((renamed, renamed_sources)) };
         renamed_sources.extend(new_sources);
@@ -165,6 +182,13 @@ impl LoadedProject {
     /// Returns whether the file at `path` is an item of the project that no pattern takes, so that an entry somewhere must name it.
     pub(crate) fn has_by_entry(&self, path: &Path) -> bool {
         self.items.contains(path) && ProjectPatterns::of(&self.path, self).item_type_of(path).is_none()
+    }
+
+    /// Returns the paths that `is_wanted` takes of the files that are items of the project and that no pattern takes, so that entries somewhere must name them.
+    pub(crate) fn paths_by_entry(&self, is_wanted: impl Fn(&Path) -> bool) -> Vec<&Path> {
+        let patterns = ProjectPatterns::of(&self.path, self);
+        let files = self.items.iter().filter(|item| item.item_type != FOLDER_ITEM).map(|item| Path::new(&item.path));
+        files.filter(|path| is_wanted(path) && patterns.item_type_of(path).is_none()).collect()
     }
 
     /// Returns whether a file below the folder at `folder` is an item of the project that no pattern takes, so that an entry somewhere must name it. A folder

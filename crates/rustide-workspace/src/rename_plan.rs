@@ -1,11 +1,14 @@
 //! The [`RenamePlan`] type.
 
-use std::path::{Path, PathBuf};
+use std::{
+    iter,
+    path::{Path, PathBuf},
+};
 
-use rustide_platform::{is_same_path, path_after_rename};
+use rustide_platform::path_after_rename;
 use rustide_text::EncodingDetection;
 
-use crate::{ProjectFileChange, RenamePlanError, SolutionSession, file_nesting::file_name_of, loaded_project::FOLDER_ITEM};
+use crate::{ItemPlanError, ProjectFileChange, SolutionSession, loaded_project::FOLDER_ITEM, tied_files::TiedFiles};
 
 /// A path as it is, and as it will be.
 type Move = (PathBuf, PathBuf);
@@ -35,11 +38,11 @@ impl RenamePlan {
     /// # Errors
     ///
     /// Returns the file that would have to change with it when Rustide cannot do that (FILEOP-082, FILEOP-092, FILEOP-097).
-    pub fn new(session: &SolutionSession, old: &Path, new_name: &str, is_folder: bool, detection: EncodingDetection) -> Result<Self, RenamePlanError> {
+    pub fn new(session: &SolutionSession, old: &Path, new_name: &str, is_folder: bool, detection: EncodingDetection) -> Result<Self, ItemPlanError> {
         let main = (old.to_path_buf(), old.with_file_name(new_name));
         let renames = if is_folder { vec![main] } else { with_nested(session, main) };
         if let Some(path) = renames.iter().find_map(|(path, _)| session.file_that_names(path)) {
-            return Err(RenamePlanError::WouldChange { path });
+            return Err(ItemPlanError::WouldChange { path });
         }
         let project_files = ProjectFileChange::of_renames(session, &renames, is_folder, detection)?;
         if !is_folder {
@@ -102,28 +105,14 @@ fn both_ends(moves: &[Move]) -> Vec<PathBuf> {
 fn with_nested(session: &SolutionSession, main: Move) -> Vec<Move> {
     let stem_of = |path: &Path| path.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned);
     let stems = stem_of(&main.0).zip(stem_of(&main.1));
-    let mut renames = vec![main];
-    let Some((old_stem, new_stem)) = stems.filter(|(old_stem, new_stem)| old_stem != new_stem) else { return renames };
-    let tied: Vec<(&Path, &str)> = session
-        .evaluated_projects()
-        .flat_map(|project| project.items.iter())
-        .filter_map(|item| Some((Path::new(&item.path), file_name_of(item.dependent_upon.as_deref()?))))
-        .collect();
-    let mut place = 0;
-    // A file that goes along can have others under it.
-    while let Some((owner, _)) = renames.get(place).cloned() {
-        let owner_name = owner.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-        for (path, _) in tied.iter().filter(|(path, tie)| tie.to_lowercase() == owner_name && path.parent() == owner.parent()) {
-            let new_name = path.file_name().and_then(|name| name.to_str()).and_then(|name| name_with_stem(name, &old_stem, &new_stem));
-            if let Some(name) = new_name
-                && !renames.iter().any(|(known, _)| is_same_path(known, path))
-            {
-                renames.push((path.to_path_buf(), path.with_file_name(name)));
-            }
-        }
-        place += 1;
-    }
-    renames
+    let Some((old_stem, new_stem)) = stems.filter(|(old_stem, new_stem)| old_stem != new_stem) else { return vec![main] };
+    let new_path = |path: &Path| {
+        let name = path.file_name().and_then(|name| name.to_str()).and_then(|name| name_with_stem(name, &old_stem, &new_stem))?;
+        Some(path.with_file_name(name))
+    };
+    let files = TiedFiles::of(session).with_tied(&main.0, |path| new_path(path).is_some());
+    let along: Vec<Move> = files.into_iter().skip(1).filter_map(|path| new_path(&path).map(|new| (path, new))).collect();
+    iter::once(main).chain(along).collect()
 }
 
 /// Returns `name` with `new_stem` instead of `old_stem`, or `None` when it does not begin with that and a dot. The letter case makes no difference.

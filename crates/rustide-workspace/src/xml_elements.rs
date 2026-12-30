@@ -260,10 +260,17 @@ impl<'text> XmlElements<'text> {
 
     /// Takes the element at `index` out, with its line if nothing else is in that.
     pub fn remove(&self, edits: &mut TextInsertions<'_>, index: usize) {
-        let Some(place) = self.get(index).map(XmlElement::place) else { return };
+        if let Some(place) = self.place_with_line(index) {
+            edits.replace(place, String::new());
+        }
+    }
+
+    /// Returns where the element at `index` is, with its line if nothing else is in that.
+    pub(crate) fn place_with_line(&self, index: usize) -> Option<Range<usize>> {
+        let place = self.get(index)?.place();
         let line_end = self.line_end(place.end);
         let is_alone = self.indentation(place.start).is_some() && self.source(place.end..line_end).trim().is_empty();
-        edits.replace(if is_alone { line_start(self.text, place.start)..line_end } else { place }, String::new());
+        Some(if is_alone { line_start(self.text, place.start)..line_end } else { place })
     }
 
     /// Returns whether `edited`, which was made from this text, still has everything that is in it, in the same order and as deep as before: the elements with

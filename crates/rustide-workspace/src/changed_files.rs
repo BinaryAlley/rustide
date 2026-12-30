@@ -2,11 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{FilePresence, named_file::NamedFile};
+use rustide_platform::is_same_path;
+
+use crate::{EntryRemoval, FilePresence, named_file::NamedFile};
 
 /// Files that something other than a file operation of the Solution Explorer has made, changed or removed, such as a checkout of Git, and which of them are
 /// there now. [`SolutionSession::compare`](crate::SolutionSession::compare) finds out what that means for the projects (OUTSIDE-066).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ChangedFiles {
     /// The files that are there, sorted.
     present: Vec<NamedFile>,
@@ -18,6 +20,8 @@ pub struct ChangedFiles {
     gone_folders: Vec<PathBuf>,
     /// What is there under another name than before, each with the path that it had and the one that it has.
     renames: Vec<(PathBuf, PathBuf)>,
+    /// What project files have no entry for any more, each project file with the files and folders.
+    without_entry: Vec<(PathBuf, EntryRemoval)>,
 }
 
 impl ChangedFiles {
@@ -54,9 +58,24 @@ impl ChangedFiles {
         self
     }
 
+    /// Adds that the entries of the project file at `project_path` do not name what `removal` has any more, so that the project loses these items, whether or
+    /// not they are still on the disk (FILEOP-091).
+    #[must_use]
+    pub fn with_removed_entries(mut self, project_path: PathBuf, removal: EntryRemoval) -> Self {
+        self.without_entry.push((project_path, removal));
+        self
+    }
+
     /// Creates the value for files of which it is known that those at `present` are there and those at `gone` are not.
     pub(crate) fn new(present: impl IntoIterator<Item = PathBuf>, gone: impl IntoIterator<Item = PathBuf>) -> Self {
-        Self { present: NamedFile::sorted(present), gone: NamedFile::sorted(gone), present_folders: Vec::new(), gone_folders: Vec::new(), renames: Vec::new() }
+        Self {
+            present: NamedFile::sorted(present),
+            gone: NamedFile::sorted(gone),
+            present_folders: Vec::new(),
+            gone_folders: Vec::new(),
+            renames: Vec::new(),
+            without_entry: Vec::new(),
+        }
     }
 
     /// Returns the paths of all the files, whether they are there or gone.
@@ -87,6 +106,11 @@ impl ChangedFiles {
     /// Returns what is there under another name than before, each with the path that it had and the one that it has.
     pub(crate) fn renames(&self) -> &[(PathBuf, PathBuf)] {
         &self.renames
+    }
+
+    /// Returns what the project file at `project_path` has no entry for any more.
+    pub(crate) fn removed_entries(&self, project_path: &Path) -> impl Iterator<Item = &EntryRemoval> {
+        self.without_entry.iter().filter(move |(path, _)| is_same_path(path, project_path)).map(|(_, removal)| removal)
     }
 }
 

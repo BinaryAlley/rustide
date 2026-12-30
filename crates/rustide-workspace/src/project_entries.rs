@@ -1,6 +1,9 @@
 //! The [`ProjectEntries`] type.
 
-use std::path::Path;
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 use rustide_platform::is_same_path;
 use rustide_text::EncodingDetection;
@@ -20,6 +23,9 @@ pub(crate) const NAMING_ATTRIBUTES: [&str; 4] = ["Include", "Exclude", "Update",
 
 /// What ties the file of an entry to another file, as an attribute or an element in the entry (FILEOP-091).
 pub(crate) const TIE: &str = "DependentUpon";
+
+/// What separates the names of a path in a project file, on every system.
+pub(crate) const SEPARATORS: [char; 2] = ['/', '\\'];
 
 /// The entries of one project file, or of a file that projects import, that can be about a file with a certain name (FILEOP-091).
 ///
@@ -76,9 +82,7 @@ impl ProjectEntries {
         }
         let elements = XmlElements::of(text);
         elements.check().map_err(|_| EntriesProblem::NotAProject)?;
-        let is_entry = |parent: Option<usize>| parent.and_then(|index| elements.get(index)).is_some_and(|group| group.name == ITEM_GROUP);
-        let entries = elements.all().filter(|(_, element)| is_entry(element.parent));
-        Ok(Self(entries.flat_map(|(index, _)| naming_entries(&elements, index, &name)).collect()))
+        Ok(Self(entries_of(&elements).flat_map(|index| naming_entries(&elements, index, &name)).collect()))
     }
 
     /// Returns whether one of the entries names the file at `path`, or is tied to it, in a project whose folder is `folder`.
@@ -116,13 +120,58 @@ pub(crate) fn read_text(path: &Path, detection: EncodingDetection) -> Result<Opt
     }
 }
 
+/// Returns the indices of the entries in `elements`, in their order.
+pub(crate) fn entries_of(elements: &XmlElements<'_>) -> impl Iterator<Item = usize> {
+    let is_entry = |parent: Option<usize>| parent.and_then(|index| elements.get(index)).is_some_and(|group| group.name == ITEM_GROUP);
+    elements.all().filter(move |(_, element)| is_entry(element.parent)).map(|(index, _)| index)
+}
+
+/// Returns the elements in the entry at `index` of `elements` that tie its file to others, each with its index and where these are named.
+pub(crate) fn tie_elements(elements: &XmlElements<'_>, index: usize) -> impl Iterator<Item = (usize, Range<usize>)> {
+    let ties = elements.children(index).filter(|(_, child)| child.name == TIE);
+    ties.filter_map(|(tie, child)| Some((tie, child.tag.end..child.end_tag.as_ref()?.start)))
+}
+
+/// Returns the folders that the path of a tie in the entry at `index` of `elements` can start from: those of the files of the entry, then `folder`, that of
+/// the project.
+pub(crate) fn starts_of_ties(elements: &XmlElements<'_>, index: usize, folder: &Path) -> Vec<PathBuf> {
+    let owners = ["Include", "Update"].into_iter().filter_map(|attribute| elements.attribute_place(index, attribute));
+    let owner_paths = owners.flat_map(|place| list_parts(elements.source(place))).map(|owner| resolve_path(folder, &plain(owner)));
+    let mut starts: Vec<PathBuf> = owner_paths.filter_map(|path| path.parent().map(Path::to_path_buf)).collect();
+    starts.push(folder.to_path_buf());
+    starts
+}
+
+/// Returns the path or name `written` in a project file as it is meant.
+pub(crate) fn plain(written: &str) -> String {
+    without_escapes(unescape_xml(written).trim())
+}
+
+/// Returns the names behind the properties in `value`, a path with something in it that only MSBuild can tell. A pattern names nothing by itself.
+pub(crate) fn names_after_properties(value: &str) -> impl Iterator<Item = String> {
+    let after_properties = if value.contains(['*', '?']) { "" } else { value.rsplit(')').next().unwrap_or_default() };
+    after_properties.split(SEPARATORS).map(|name| without_escapes(name.trim()))
+}
+
+/// Returns whether `is_wanted` takes a name in one of the paths that the entries of `elements` have, wherever these lead.
+pub(crate) fn has_name(elements: &XmlElements<'_>, is_wanted: impl Fn(&str) -> bool) -> bool {
+    let has_in = |place: Range<usize>| {
+        let mut parts = list_parts(elements.source(place)).into_iter();
+        // What follows a property can be a name too.
+        parts.any(|part| plain(part).split([SEPARATORS[0], SEPARATORS[1], ')']).any(|written| is_wanted(written.trim())))
+    };
+    entries_of(elements).any(|index| {
+        let attributes = NAMING_ATTRIBUTES.iter().chain([&TIE]).filter_map(|attribute| elements.attribute_place(index, attribute));
+        attributes.chain(tie_elements(elements, index).map(|(_, place)| place)).any(has_in)
+    })
+}
+
 /// Returns what the entry at `index` of `elements` says about a file called `name`, which is in lower case.
 fn naming_entries(elements: &XmlElements<'_>, index: usize, name: &str) -> Vec<NamingEntry> {
     let values = |attribute: &str| elements.attribute_place(index, attribute).map_or("", |place| elements.source(place));
     let named = NAMING_ATTRIBUTES.iter().flat_map(|attribute| parts_with_name(values(attribute), name));
     let mut entries: Vec<NamingEntry> = named.map(|path| path.map_or(NamingEntry::Anywhere, NamingEntry::At)).collect();
-    let tie_elements = elements.children(index).filter(|(_, child)| child.name == TIE);
-    let written_ties = tie_elements.filter_map(|(_, child)| Some(elements.source(child.tag.end..child.end_tag.as_ref()?.start)));
+    let written_ties = tie_elements(elements, index).map(|(_, place)| elements.source(place));
     for tie in written_ties.chain([values(TIE)]).flat_map(|written| parts_with_name(written, name)) {
         let owners = ["Include", "Update"].into_iter().flat_map(|attribute| list_parts(values(attribute)));
         match tie {

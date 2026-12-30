@@ -1289,9 +1289,9 @@ pub enum NugetFilesError {
     UnknownPattern,
 }
 
-/// Why the entries of a project file cannot follow a file or folder that gets another name (FILEOP-097). The texts are the ones the user sees.
+/// Why the entries of a project file cannot follow a file or folder that gets another name or goes (FILEOP-097). The texts are the ones the user sees.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum EntryRenameError {
+pub enum EntryChangeError {
     /// The text is not that of a project file.
     #[error("{} cannot be read as a project file: {reason}.", name_of(path))]
     NotAProject {
@@ -1310,9 +1310,9 @@ pub enum EntryRenameError {
     },
 }
 
-/// Why a file or folder cannot get another name (FILEOP-082, FILEOP-092, FILEOP-097). The texts are the ones the user sees.
+/// Why a file or folder cannot get another name or go (FILEOP-082, FILEOP-092, FILEOP-097). The texts are the ones the user sees.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum RenamePlanError {
+pub enum ItemPlanError {
     /// The solution file names it or something below it, or a project imports that, and would have to follow.
     #[error("This would change {}, which Rustide cannot do yet.", name_of(path))]
     WouldChange {
@@ -1329,16 +1329,16 @@ pub enum RenamePlanError {
     },
     /// The entries of a project file cannot follow.
     #[error(transparent)]
-    Entry(#[from] EntryRenameError),
+    Entry(#[from] EntryChangeError),
 }
 
-impl RenamePlanError {
+impl ItemPlanError {
     /// Returns the file that the message names beside the item, which an agent may read only when it may use the file.
     pub fn path(&self) -> &Path {
         match self {
             Self::WouldChange { path }
             | Self::NamedInImport { path, .. }
-            | Self::Entry(EntryRenameError::NotAProject { path, .. } | EntryRenameError::Unclear { path, .. }) => path,
+            | Self::Entry(EntryChangeError::NotAProject { path, .. } | EntryChangeError::Unclear { path, .. }) => path,
         }
     }
 }

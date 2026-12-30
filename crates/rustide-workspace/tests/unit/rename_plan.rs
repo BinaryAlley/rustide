@@ -9,7 +9,7 @@ use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectEvaluationOutc
 use rustide_text::EncodingDetection;
 use tempfile::TempDir;
 
-use crate::{RenamePlan, RenamePlanError, SolutionFile, SolutionSession, fixtures::project_of};
+use crate::{ItemPlanError, RenamePlan, SolutionFile, SolutionSession, fixtures::project_of};
 
 /// The name of the project file.
 const PROJECT: &str = "Shop.csproj";
@@ -127,7 +127,7 @@ fn entry(path: &str) -> String {
 
 /// Returns the plan that gives `Models/Order.cs`, to which `Models/Order.Texts.cs` is tied, or whatever `name` is, the name `new_name`, with the folder that it
 /// is made in. The project takes its files by a pattern when `has_patterns`, and has the text `texts.0`; what it imports has the other one.
-fn plan_of((name, new_name): (&str, &str), has_patterns: bool, texts: (&str, &str)) -> (TempDir, Result<RenamePlan, RenamePlanError>) {
+fn plan_of((name, new_name): (&str, &str), has_patterns: bool, texts: (&str, &str)) -> (TempDir, Result<RenamePlan, ItemPlanError>) {
     let folder = TempDir::new().expect("a folder can be made");
     let items = vec![item(&folder, "Compile", ("Models/Order.cs", None)), item(&folder, "Compile", ("Models/Order.Texts.cs", Some("Order.cs")))];
     let session = session(&folder, items, has_patterns, texts);
@@ -144,7 +144,7 @@ fn new_when_the_solution_or_an_import_names_the_item_should_say_which_would_chan
         let (folder, plan) = plan_of((name, "Renamed"), true, (PLAIN, PLAIN));
 
         // Assert
-        assert_eq!(plan, Err(RenamePlanError::WouldChange { path: path_in(&folder, naming) }), "case: {case}");
+        assert_eq!(plan, Err(ItemPlanError::WouldChange { path: path_in(&folder, naming) }), "case: {case}");
     }
 }
 
@@ -230,7 +230,7 @@ fn new_when_the_entries_cannot_follow_should_say_why() {
 #[test]
 fn to_string_when_a_project_would_change_should_name_it() {
     // Arrange
-    let refusal = RenamePlanError::WouldChange { path: Path::new("shop").join(PROJECT) };
+    let refusal = ItemPlanError::WouldChange { path: Path::new("shop").join(PROJECT) };
 
     // Act
     let message = refusal.to_string();

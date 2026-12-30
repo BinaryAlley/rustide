@@ -8,15 +8,12 @@ use std::{
 use rustide_platform::is_same_path;
 
 use crate::{
-    EntryRenameError, LoadedProject, TextInsertions,
-    project_entries::{EntriesProblem, ITEM_GROUP, NAMING_ATTRIBUTES, TIE},
+    EntryChangeError, LoadedProject, TextInsertions,
+    project_entries::{EntriesProblem, NAMING_ATTRIBUTES, SEPARATORS, TIE, entries_of, has_name, names_after_properties, plain, starts_of_ties, tie_elements},
     project_references::{in_attribute, is_for_msbuild_alone, without_escapes},
     solution_file::resolve_path,
     xml_elements::{XmlElements, list_parts, unescape_xml},
 };
-
-/// What separates the names of a path in a project file, on every system.
-const SEPARATORS: [char; 2] = ['/', '\\'];
 
 /// The type of the items that are resources.
 const RESOURCE_ITEM: &str = "EmbeddedResource";
@@ -60,15 +57,14 @@ impl EntryRename {
     ///
     /// # Errors
     ///
-    /// Returns [`EntryRenameError::NotAProject`] when the text is no valid XML, and [`EntryRenameError::Unclear`] when an entry names the file or folder in a
+    /// Returns [`EntryChangeError::NotAProject`] when the text is no valid XML, and [`EntryChangeError::Unclear`] when an entry names the file or folder in a
     /// way that only MSBuild can tell.
-    pub fn change(&self, project_file: &Path, text: &str) -> Result<Option<String>, EntryRenameError> {
+    pub fn change(&self, project_file: &Path, text: &str) -> Result<Option<String>, EntryChangeError> {
         let elements = XmlElements::of(text);
-        elements.check().map_err(|reason| EntryRenameError::NotAProject { path: project_file.to_path_buf(), reason })?;
+        elements.check().map_err(|reason| EntryChangeError::NotAProject { path: project_file.to_path_buf(), reason })?;
         let folder = project_file.parent().unwrap_or(project_file);
-        let is_entry = |parent: Option<usize>| parent.and_then(|index| elements.get(index)).is_some_and(|group| group.name == ITEM_GROUP);
         let mut edits = TextInsertions::new(text);
-        for (index, _) in elements.all().filter(|(_, element)| is_entry(element.parent)) {
+        for index in entries_of(&elements) {
             let changes = self.changes_of_entry(&elements, index, folder);
             for (place, new) in changes.ok_or_else(|| self.unclear(project_file))? {
                 edits.replace(place, new);
@@ -92,18 +88,7 @@ impl EntryRename {
         }
         let elements = XmlElements::of(text);
         elements.check().map_err(|_| EntriesProblem::NotAProject)?;
-        let has_name = |place: Range<usize>| {
-            let mut parts = list_parts(elements.source(place)).into_iter();
-            // What follows a property can be a name too.
-            parts.any(|part| plain(part).split([SEPARATORS[0], SEPARATORS[1], ')']).any(|written| self.is_old_name(written.trim())))
-        };
-        let is_entry = |parent: Option<usize>| parent.and_then(|index| elements.get(index)).is_some_and(|group| group.name == ITEM_GROUP);
-        Ok(elements.all().filter(|(_, element)| is_entry(element.parent)).any(|(index, _)| {
-            let attributes = NAMING_ATTRIBUTES.iter().chain([&TIE]).filter_map(|attribute| elements.attribute_place(index, attribute));
-            let ties = elements.children(index).filter(|(_, child)| child.name == TIE);
-            let tie_places = ties.filter_map(|(_, child)| Some(child.tag.end..child.end_tag.as_ref()?.start));
-            attributes.chain(tie_places).any(has_name)
-        }))
+        Ok(has_name(&elements, |name| self.is_old_name(name)))
     }
 
     /// Returns the changes of the entry at `index` of `elements` in a project whose folder is `folder`, or `None` when only MSBuild can tell them.
@@ -115,13 +100,9 @@ impl EntryRename {
         if self.changes_kinds {
             changes.extend(self.changes_of_kind(elements, index, folder));
         }
-        let owners = ["Include", "Update"].into_iter().filter_map(|attribute| elements.attribute_place(index, attribute));
-        let owner_paths = owners.flat_map(|place| list_parts(elements.source(place))).map(|owner| resolve_path(folder, &plain(owner)));
-        let mut starts: Vec<PathBuf> = owner_paths.filter_map(|path| path.parent().map(Path::to_path_buf)).collect();
-        starts.push(folder.to_path_buf());
+        let starts = starts_of_ties(elements, index, folder);
         let starts: Vec<&Path> = starts.iter().map(PathBuf::as_path).collect();
-        let tie_elements = elements.children(index).filter(|(_, child)| child.name == TIE);
-        let tie_places = tie_elements.filter_map(|(_, child)| Some(child.tag.end..child.end_tag.as_ref()?.start));
+        let tie_places = tie_elements(elements, index).map(|(_, place)| place);
         for place in tie_places.chain(elements.attribute_place(index, TIE)) {
             changes.extend(self.changes_of_list(elements, &place, &starts)?);
         }
@@ -152,7 +133,8 @@ impl EntryRename {
     fn name_in(&self, part: &str, starts: &[&Path]) -> Result<Option<Range<usize>>, OnlyForMsbuild> {
         let value = unescape_xml(part);
         if is_for_msbuild_alone(value.trim()) {
-            return if self.may_be_named_by(&value) { Err(OnlyForMsbuild) } else { Ok(None) };
+            let may_be_named = names_after_properties(&value).any(|name| self.is_old_name(&name));
+            return if may_be_named { Err(OnlyForMsbuild) } else { Ok(None) };
         }
         let written = without_escapes(value.trim());
         if written.is_empty() {
@@ -175,12 +157,6 @@ impl EntryRename {
         if self.is_old_name(&plain(name)) { Ok(Some(start..start + name.len())) } else { Err(OnlyForMsbuild) }
     }
 
-    /// Returns whether `value`, a path with something in it that only MSBuild can tell, can be that of the file or folder. A pattern names nothing by itself.
-    fn may_be_named_by(&self, value: &str) -> bool {
-        let after_properties = value.rsplit(')').next().unwrap_or_default();
-        !value.contains(['*', '?']) && after_properties.split(SEPARATORS).any(|name| self.is_old_name(&without_escapes(name.trim())))
-    }
-
     /// Returns whether `name` is the old name. The letter case makes no difference, as in MSBuild.
     fn is_old_name(&self, name: &str) -> bool {
         self.old.file_name().is_some_and(|old| old.to_string_lossy().to_lowercase() == name.to_lowercase())
@@ -198,20 +174,15 @@ impl EntryRename {
     }
 
     /// Returns the error that says that only MSBuild can tell what the project file at `project_file` names.
-    fn unclear(&self, project_file: &Path) -> EntryRenameError {
+    fn unclear(&self, project_file: &Path) -> EntryChangeError {
         let item = self.old.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        EntryRenameError::Unclear { path: project_file.to_path_buf(), item }
+        EntryChangeError::Unclear { path: project_file.to_path_buf(), item }
     }
 }
 
 /// Only MSBuild can tell what a path in a project file names.
 #[derive(Debug)]
 struct OnlyForMsbuild;
-
-/// Returns the path or name `written` in a project file as it is meant.
-fn plain(written: &str) -> String {
-    without_escapes(unescape_xml(written).trim())
-}
 
 /// Returns the type of the item that a file with the name of `path` usually is.
 pub(crate) fn usual_kind(path: &Path) -> &'static str {
