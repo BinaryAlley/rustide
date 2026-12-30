@@ -734,6 +734,16 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     assert_eq!(listed.len(), registered.len());
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
     let expected: Vec<&str> = [
+        "code-coverage.enabled",
+        "code-coverage.margin-covered",
+        "code-coverage.margin-partially-covered",
+        "code-coverage.margin-uncovered",
+        "code-coverage.scroll-bar-covered",
+        "code-coverage.scroll-bar-partially-covered",
+        "code-coverage.scroll-bar-uncovered",
+        "code-coverage.show-in-editor",
+        "code-coverage.show-in-margin",
+        "code-coverage.show-in-scroll-bar",
         "comparison.display-mode",
         "comparison.open-from-margin",
         "comparison.show-overview-margin",

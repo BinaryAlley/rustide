@@ -53,6 +53,8 @@ const STATES: &[&str] = &[
     "build.projects",
     "build.status",
     "call-stack.window",
+    "code-coverage.file",
+    "code-coverage.results",
     "comparison.active",
     "comparison.files",
     "containers.details",

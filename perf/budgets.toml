@@ -530,3 +530,47 @@ target = 16
 unit = "ms"
 platforms = ["windows", "linux", "macos"]
 status = "measured"
+
+[[budget]]
+id = "code_coverage.typing_100k"
+description = "Typing in a file of 100,000 lines, all with marks of code coverage in the margin and in the scroll bar: key to painted frame at the 99th percentile."
+source = "COVERAGE-101"
+measurement = "code_coverage.typing_100k_p99_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "The measurement harness has no text with marks of code coverage yet."
+
+[[budget]]
+id = "code_coverage.scrolling_100k"
+description = "Scrolling a file of 100,000 lines, all with marks of code coverage in the margin and in the scroll bar: dropped frames at 60 Hz."
+source = "COVERAGE-101"
+measurement = "code_coverage.dropped_frames"
+target = 0
+unit = "frames"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "The measurement harness has no text with marks of code coverage yet."
+
+[[budget]]
+id = "code_coverage.results_large_solution"
+description = "From the end of a run to the results, for a solution of 1,000 projects and 5,000,000 lines that can run."
+source = "COVERAGE-101"
+measurement = "code_coverage.results_large_solution_seconds"
+target = 5
+unit = "seconds"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "The measurement harness has no results of that size yet."
+
+[[budget]]
+id = "code_coverage.memory_large_solution"
+description = "The memory that the results of a solution with 1,000 projects and 5,000,000 lines that can run take."
+source = "COVERAGE-101"
+measurement = "code_coverage.memory_large_solution_mb"
+target = 100
+unit = "MB"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "The measurement harness has no results of that size yet."

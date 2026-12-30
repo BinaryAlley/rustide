@@ -141,7 +141,8 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   one that was edited while the run was going on (public documentation). The class in the window then says that its file
   has changed (decision). A document that is closed and opened again with the same text has the marks it had (public
   documentation). "Changed since the run" goes by the time of the file: one that was written after the build of the run
-  began, or, without a build, after the run began, is another one than was tested (decision, 2026-12-30).
+  went on with the files it had saved, or, without a build, after the run began, is another one than was tested
+  (decision, 2026-12-30).
 - **COVERAGE-042** (stage 4) — **Changed code.** In languages with language services, C# first, changing anything inside
   a method or another member takes the marks from all its lines, since the run no longer says anything about it, and
   gives the line where the member starts a mark "Changed" (public documentation: readme file and pictures). Until stage
@@ -365,11 +366,14 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   with the numbers of COVERAGE-053, their assembly, namespace and files, and whether a file changed since. Other fields:
   whether coverage is on, whether a run is going on, when the last one was, how many tests it had, why it gave no
   coverage, the summary, and what the window shows: view, grouping, filter, order and how many classes are hidden.
-- **COVERAGE-121** (stage 1) — **State `code-coverage.file`**, a long state with a file's `path`: its coverable lines as
+- **COVERAGE-121** (stage 1) — **State `code-coverage.file`**, a long state with a file's `path`, that of the active
+  document or the one chosen with `code-coverage.choose-file` (decision, 2026-12-30: a state is read without
+  arguments): its coverable lines as
   the document has them now, each with its number, kind, how often it ran, and its branches taken and in total. It works
   for files that are not open (AGENTS.md rule 61). From stage 5, `code-coverage.risk-hotspots`, a long state too, lists
   the methods of COVERAGE-070.
-- **COVERAGE-122** (stage 1) — **Commands**: besides those of COVERAGE-052, `code-coverage.set-view`,
+- **COVERAGE-122** (stage 1) — **Commands**: besides those of COVERAGE-052, `code-coverage.choose-file` with
+  an optional `path` for the state of COVERAGE-121 (stage 1), and `code-coverage.set-view`,
   `code-coverage.group-by`, `code-coverage.filter`, `code-coverage.sort`, `code-coverage.collapse-all`,
   `code-coverage.expand-all`, `code-coverage.open-class` and `code-coverage.open-method`, each with the stage of its
   part, and `view.code-coverage` (AGENTS.md rule 22).
