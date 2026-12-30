@@ -89,6 +89,7 @@ mod held_documents;
 mod held_track;
 mod hidden_diagnostics;
 mod hint_box;
+mod hint_box_frame;
 mod hint_layout;
 mod horizontal_scroll_bar;
 mod indicator_margin;

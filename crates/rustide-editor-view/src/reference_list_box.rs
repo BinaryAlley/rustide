@@ -1,20 +1,20 @@
 //! The [`ReferenceListBox`] view: the box over the text with the references of a declaration (REFHINT-050, REFHINT-053 to REFHINT-057).
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
-    PathBuilder, Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, canvas, deferred, div, point, px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, CommandDispatcher, ListRows as _, PopupFocus, PopupKeyboard, PressBeside,
-    SelectionChange, TooltipView, icon_of_size, popup_backdrop, popup_panel, progress_line, to_color, to_pixels,
+    SelectionChange, TooltipView, icon_of_size, progress_line, to_color, to_pixels,
 };
 
 use crate::{
     code_around_box::{CodeAroundBox, ShowsCodeAround},
-    completion_popup::POPUP_PRIORITY,
     editor_geometry::to_float,
+    hint_box_frame::{BORDER, HintBoxFrame, HintBoxNames, HintPlace},
     reference_list::{CLOSE, MOVE_TO_WINDOW},
     symbol_result_arrangement::SymbolResultGroup,
     symbol_results::SymbolResults,
@@ -27,61 +27,14 @@ use crate::{
 /// How many rows show at most (REFHINT-053).
 const MOST_ROWS: usize = 7;
 
-/// How wide the border of the box is, which [`popup_panel`] draws.
-const BORDER: f32 = 1.0;
+/// What the box is called.
+const NAMES: HintBoxNames = HintBoxNames { panel: "reference-list", popup: "reference-list-popup", close: CLOSE };
 
-/// Where a hint is in the window.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct HintPlace {
-    /// The left edge of its text.
-    pub(crate) left: Pixels,
-    /// The middle of its text, at which the box points.
-    pub(crate) middle: Pixels,
-    /// The top of its line.
-    pub(crate) top: Pixels,
-    /// The bottom of its line.
-    pub(crate) bottom: Pixels,
-}
-
-impl HintPlace {
-    /// Returns whether `position` is on the text.
-    pub(crate) fn contains(self, position: Point<Pixels>) -> bool {
-        let half = self.middle - self.left;
-        (self.left..self.middle + half).contains(&position.x) && (self.top..self.bottom).contains(&position.y)
-    }
-}
-
-/// Where the box goes.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct BoxPlace {
-    /// The box without its pointer.
-    pub(crate) bounds: Bounds<Pixels>,
-    /// Whether it is above the hint, so that the pointer is at its lower edge.
-    pub(crate) is_above: bool,
-    /// How far the tip of the pointer is from the left edge of the box.
-    pub(crate) pointer: Pixels,
-}
-
-/// Returns where a box for `row_count` rows goes at `hint` in a window of `room`: above the hint, or below it where only there is room enough (REFHINT-053).
-pub(crate) fn box_place(hint: HintPlace, row_count: usize, room: gpui::Size<Pixels>, theme: &Theme) -> BoxPlace {
+/// Returns how high the box for `row_count` rows is (REFHINT-053).
+pub(crate) fn list_height(row_count: usize, theme: &Theme) -> Pixels {
     let metrics = &theme.metrics;
     let rows = metrics.reference_list_row_height.get() * to_float(row_count.clamp(1, MOST_ROWS));
-    let height = px(rows + metrics.reference_list_padding.get() + metrics.reference_list_footer_height.get() + 2.0 * BORDER);
-    box_place_of_height(hint, height, room, theme)
-}
-
-/// Returns where a box that is `height` high goes at `hint`, as [`box_place`] says.
-pub(crate) fn box_place_of_height(hint: HintPlace, height: Pixels, room: gpui::Size<Pixels>, theme: &Theme) -> BoxPlace {
-    let metrics = &theme.metrics;
-    let width = to_pixels(metrics.reference_list_width).min(room.width);
-    let tip = to_pixels(metrics.reference_list_pointer_height);
-    let left = (hint.left - to_pixels(metrics.reference_list_offset)).min(room.width - width).max(px(0.0));
-    let (room_above, room_below) = (hint.top - tip, room.height - hint.bottom - tip);
-    let is_above = height <= room_above || room_above >= room_below;
-    let top = if is_above { room_above - height } else { hint.bottom + tip };
-    // The pointer stays between the corners.
-    let pointer = (hint.middle - left).min(width - tip * 2.0).max(tip * 2.0);
-    BoxPlace { bounds: Bounds::new(point(left, top.max(px(0.0))), gpui::size(width, height)), is_above, pointer }
+    px(rows + metrics.reference_list_padding.get() + metrics.reference_list_footer_height.get() + 2.0 * BORDER)
 }
 
 /// The box with the list of references of a declaration. It has the keyboard while it is open. What the user does in it runs the commands for the results,
@@ -92,14 +45,10 @@ pub(crate) struct ReferenceListBox {
     results: Entity<SymbolResults>,
     /// The list control.
     list: Entity<ColumnList<SymbolResultsRows>>,
-    /// Where the hint is.
-    place: HintPlace,
+    /// The box around it, and its keyboard.
+    frame: HintBoxFrame,
     /// The row that was selected last when the list was refreshed, to show it once another is.
     current: Option<SymbolResultKey>,
-    /// The keyboard of the box, and what had it before.
-    focus: PopupFocus,
-    /// What the editor does with a press beside the box.
-    press_beside: PressBeside,
     /// The lines around the place under the pointer (FINDREF-011).
     code_box: Option<CodeAroundBox>,
     /// The subscriptions to the results and the list control.
@@ -122,9 +71,9 @@ impl ReferenceListBox {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Self {
-        let focus = PopupFocus::open(keyboard, window, context);
+        let frame = HintBoxFrame::new(NAMES, place, (keyboard, press_beside), window, context);
         let theme = ActiveTheme::of(context);
-        let (rows, reading, list_focus) = (results.read(context).rows(), results.clone(), focus.handle().clone());
+        let (rows, reading, list_focus) = (results.read(context).rows(), results.clone(), frame.focus().handle().clone());
         let list = context.new(|list_context| {
             let created = ColumnList::new("reference-list", file_content(), rows, move |app| reading.read(app).selection(), list_focus);
             let mut list = created.with_row_height(theme.metrics.reference_list_row_height).with_background(theme.colors.reference_list_fill);
@@ -145,7 +94,7 @@ impl ReferenceListBox {
                 | ColumnListPointerEvent::RowDropped { .. } => {}
             }),
         ];
-        let mut created = Self { results: results.clone(), list, place, current: None, focus, press_beside, code_box: None, _subscriptions: subscriptions };
+        let mut created = Self { results: results.clone(), list, frame, current: None, code_box: None, _subscriptions: subscriptions };
         created.refresh(context);
         created
     }
@@ -157,12 +106,12 @@ impl ReferenceListBox {
 
     /// Returns the keyboard of the box, and what had it before.
     pub(crate) const fn focus(&self) -> &PopupFocus {
-        &self.focus
+        self.frame.focus()
     }
 
     /// Follows the hint, which is at `place` now.
     pub(crate) const fn set_place(&mut self, place: HintPlace) {
-        self.place = place;
+        self.frame.set_place(place);
     }
 
     /// Shows the results as they are now, and the row selected last if that is another one than before.
@@ -290,26 +239,15 @@ impl ReferenceListBox {
             .child(icon_of_size("undock-to-window", theme.metrics.icon_size, window))
     }
 
-    /// Returns the box without its pointer.
-    fn render_panel(&self, place: BoxPlace, theme: &Theme, window: &Window, app: &App) -> AnyElement {
+    /// Returns what is in the box.
+    fn render_content(&self, theme: &Theme, window: &Window, app: &App) -> AnyElement {
         let metrics = &theme.metrics;
         let progress = self.results.read(app).is_searching().then(|| progress_line(("reference-list-progress", "reference-list-progress-part"), app));
         let rows = div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().child(self.list.clone()));
         let footer = div().flex_none().h(to_pixels(metrics.reference_list_footer_height)).flex().items_center().px(to_pixels(metrics.reference_list_padding));
-        let handle = self.focus.handle().clone();
-        popup_panel(theme)
-            .id("reference-list")
-            // A box that an agent has opened gets the keyboard once somebody works in it (REFHINT-056).
-            .capture_any_mouse_down(move |_, press_window, press_app| press_window.focus(&handle, press_app))
-            .debug_selector(|| "reference-list".to_owned())
-            .occlude()
-            .absolute()
-            .left_0()
-            .top(if place.is_above { px(0.0) } else { to_pixels(metrics.reference_list_pointer_height) })
-            .w(place.bounds.size.width)
-            .h(place.bounds.size.height)
-            .bg(to_color(theme.colors.reference_list_fill))
-            .border_color(to_color(theme.colors.reference_list_border))
+        div()
+            .relative()
+            .size_full()
             .flex()
             .flex_col()
             .child(div().absolute().top_0().left_0().w_full().children(progress))
@@ -317,38 +255,6 @@ impl ReferenceListBox {
             .child(footer.child(list_link("reference-list-collapse-all", "Collapse All", COLLAPSE_ALL, app)))
             .into_any_element()
     }
-}
-
-/// Returns the triangle that points from the box at `place` to the hint. It covers the border of the box where it begins.
-pub(crate) fn render_pointer(place: BoxPlace, theme: &Theme) -> impl IntoElement {
-    let tip = to_pixels(theme.metrics.reference_list_pointer_height);
-    let (inside, edge) = (to_color(theme.colors.reference_list_fill), to_color(theme.colors.reference_list_border));
-    let element = canvas(
-        |_, _, _| {},
-        move |bounds, (), window, _| {
-            let (base, end) = if place.is_above { (bounds.top(), bounds.bottom()) } else { (bounds.bottom(), bounds.top()) };
-            let corners = [point(bounds.left(), base), point(bounds.left() + tip, end), point(bounds.right(), base)];
-            for (mut builder, color) in [(PathBuilder::fill(), inside), (PathBuilder::stroke(px(BORDER)), edge)] {
-                let [first, middle, last] = corners;
-                builder.move_to(first);
-                builder.line_to(middle);
-                builder.line_to(last);
-                match builder.build() {
-                    Ok(path) => window.paint_path(path, color),
-                    Err(error) => tracing::warn!(%error, "the pointer of the list of references could not be painted"),
-                }
-            }
-        },
-    );
-    let top = if place.is_above { place.bounds.size.height - px(BORDER) } else { px(0.0) };
-    div()
-        .debug_selector(|| "reference-list-pointer".to_owned())
-        .absolute()
-        .left(place.pointer - tip)
-        .top(top)
-        .w(tip * 2.0)
-        .h(tip + px(BORDER))
-        .child(element.size_full())
 }
 
 /// Returns `label` as a link that runs `command`, or in the color of what cannot be used while the command cannot run.
@@ -372,36 +278,10 @@ mod tests;
 impl Render for ReferenceListBox {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
-        let row_count = self.results.read(context).rows().row_count();
-        let place = box_place(self.place, row_count, window.viewport_size(), &theme);
-        let tip = to_pixels(theme.metrics.reference_list_pointer_height);
-        let origin = if place.is_above { place.bounds.origin } else { point(place.bounds.left(), place.bounds.top() - tip) };
-        // The panel is drawn before the pointer, which covers a part of its border.
-        let content = div()
-            .relative()
-            .w(place.bounds.size.width)
-            .h(place.bounds.size.height + tip)
-            .child(self.render_panel(place, &theme, window, context))
-            .child(render_pointer(place, &theme));
-        let (focus, press_beside, hint) = (self.focus.clone(), self.press_beside.clone(), self.place);
-        let backdrop = popup_backdrop(window, move |event, press_window, app| {
-            // Another press on the hint leaves its list open (REFHINT-006).
-            if hint.contains(event.position) {
-                return;
-            }
-            focus.give_back(press_window, app);
-            run_later(CLOSE, CommandArguments::default(), app);
-            press_beside.hand_on(event, press_window, app);
-        });
+        let height = list_height(self.results.read(context).rows().row_count(), &theme);
+        let content = self.render_content(&theme, window, context);
+        let drawn = self.frame.render(height, content, context.listener(Self::key_down), window, &theme);
         let code_box = self.code_box.as_mut().and_then(|shown| shown.render(window, context));
-        div()
-            .id("reference-list-popup")
-            .track_focus(self.focus.handle())
-            .on_key_down(context.listener(Self::key_down))
-            .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, app| app.stop_propagation())
-            .child(backdrop)
-            .child(deferred(anchored().position(origin).child(content)).with_priority(POPUP_PRIORITY))
-            .children(code_box)
+        drawn.children(code_box)
     }
 }

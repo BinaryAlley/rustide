@@ -3,8 +3,8 @@
 
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
-use gpui::{AppContext as _, Context, IntoElement, ParentElement as _, Render, Window, div, px};
-use rustide_commands::{Command, CommandId, CommandOutcome};
+use gpui::{AppContext as _, Context, IntoElement, Modifiers, ParentElement as _, Render, Window, div, point, px};
+use rustide_commands::{Command, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor::{DeclaredName, NavigationMember, NavigationOutline, NavigationType, StructureProvider, StructureRegion, fixtures::FakeStructureProvider};
 use rustide_language::{Accessibility, CallingMethod, CompletionItemKind, fixtures::FakeLanguageService};
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
@@ -215,6 +215,59 @@ fn close_hint_box_when_a_box_is_open_should_close_it_and_tell_the_feature() {
     assert_eq!(shell.feature.closed.get(), 1);
     let again = shell.shell.fixture.run("editor.close-hint-box", &[]);
     assert_ne!(again, CommandOutcome::Completed, "nothing is open any more");
+}
+
+/// Covers REFHINT-071: a box that an agent opens leaves the keyboard to the person who types, until they click into it. That of a person has it at once.
+#[test]
+fn open_hint_box_when_an_agent_opens_it_should_leave_the_keyboard_where_it_is() {
+    for (origin, has_keyboard) in [(CommandOrigin::User, true), (CommandOrigin::Agent(None), false)] {
+        // Arrange
+        let mut shell = PartsShell::new(true).expect("the window opens");
+        let surface = shell.shell.surface.clone();
+
+        // Act
+        let opened = shell
+            .shell
+            .fixture
+            .context
+            .update(|app| CommandDispatcher::run_for(app, origin, |opening_app| surface.open_hint_box(LineIndex::new(2), "callers", opening_app)));
+        shell.shell.draw();
+        shell.shell.draw();
+        let was_drawn = shell.is_box_drawn();
+        shell.shell.window.simulate_keystrokes("escape");
+        shell.shell.draw();
+        let is_closed_by_key = !shell.is_box_drawn();
+        if let Some(place) = shell.shell.window.debug_bounds("hint-box") {
+            shell.shell.window.simulate_click(place.center(), Modifiers::none());
+            shell.shell.window.simulate_keystrokes("escape");
+            shell.shell.draw();
+        }
+
+        // Assert
+        assert_eq!((opened, was_drawn), (Ok(()), true), "{origin:?}");
+        assert_eq!(is_closed_by_key, has_keyboard, "{origin:?}");
+        assert!(!shell.is_box_drawn(), "{origin:?}: it has the keyboard after a click into it");
+    }
+}
+
+/// Covers REFHINT-071: another press on the part leaves its box open, and one beside it closes it.
+#[test]
+fn simulate_click_when_the_part_is_pressed_again_should_leave_its_box_open() {
+    // Arrange
+    let mut shell = PartsShell::new(true).expect("the window opens");
+    shell.open_box(2).expect("Fill has a hint");
+    let part = shell.shell.window.debug_bounds("reference-hint-callers-3").expect("the part is drawn");
+    let text = shell.shell.window.debug_bounds("editor-text-area").expect("the text is drawn");
+
+    // Act
+    shell.shell.window.simulate_click(part.center(), Modifiers::none());
+    shell.shell.draw();
+    let after_the_part = shell.is_box_drawn();
+    shell.shell.window.simulate_click(point(text.center().x, text.bottom() - px(30.0)), Modifiers::none());
+    shell.shell.draw();
+
+    // Assert
+    assert_eq!((after_the_part, shell.is_box_drawn()), (true, false));
 }
 
 /// Covers REFHINT-071: one box is open at a time, that of the references included.

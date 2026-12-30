@@ -62,7 +62,7 @@ use crate::{
     followed_settings::{EditorSwitch, FollowedSettings},
     go_to_line::GoToLineForm,
     held_track::HeldTrack,
-    hint_box::{HintBoxFrame, WantedHintBox},
+    hint_box::{PartBox, WantedHintBox},
     horizontal_scroll_bar::{HeldThumb, HorizontalScrollBarPlace},
     inheritance_margin::InheritanceMargin,
     inheritance_menu::InheritanceMenu,
@@ -287,7 +287,7 @@ pub struct EditorView {
     /// The box that a part of a hint of this editor is to have open (REFHINT-071).
     pub(crate) hint_box: Option<WantedHintBox>,
     /// The view of it, once it was drawn.
-    pub(crate) hint_box_view: Option<Entity<HintBoxFrame>>,
+    pub(crate) hint_box_view: Option<Entity<PartBox>>,
     /// The request for the unnecessary code, which is faded, and the settings of that.
     pub(crate) unnecessary_code: UnnecessaryCodeRequests,
     /// The request for the errors, warnings and messages.

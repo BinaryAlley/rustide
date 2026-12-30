@@ -3,7 +3,8 @@
 use gpui::{Pixels, px, size};
 use rustide_theme::Theme;
 
-use crate::reference_list_box::{BoxPlace, HintPlace, box_place};
+use super::list_height;
+use crate::hint_box_frame::{BoxPlace, HintPlace, box_place};
 
 /// Returns the place of a hint 100 px wide whose line begins at `left` and `top`.
 fn hint_at(left: f32, top: f32) -> HintPlace {
@@ -12,7 +13,8 @@ fn hint_at(left: f32, top: f32) -> HintPlace {
 
 /// Returns where the box with `row_count` rows goes for the hint `hint` in a window 1,200 px wide and 800 px high.
 fn place_for(hint: HintPlace, row_count: usize) -> BoxPlace {
-    box_place(hint, row_count, size(px(1_200.0), px(800.0)), &Theme::dark())
+    let theme = Theme::dark();
+    box_place(hint, list_height(row_count, &theme), size(px(1_200.0), px(800.0)), &theme)
 }
 
 /// Returns where the tip of the pointer of `place` is in the window.
@@ -56,7 +58,7 @@ fn box_place_when_there_are_more_rows_should_grow_up_to_seven() {
 fn box_place_when_the_hint_is_at_an_edge_should_stay_in_the_window() {
     for (left, room) in [(-400.0, 1_200.0), (0.0, 1_200.0), (1_150.0, 1_200.0), (5_000.0, 1_200.0), (100.0, 300.0)] {
         // Act
-        let place = box_place(hint_at(left, 400.0), 3, size(px(room), px(800.0)), &Theme::dark());
+        let place = box_place(hint_at(left, 400.0), list_height(3, &Theme::dark()), size(px(room), px(800.0)), &Theme::dark());
 
         // Assert
         assert!(place.bounds.left() >= px(0.0) && place.bounds.right() <= px(room), "{left} in {room}: {place:?}");

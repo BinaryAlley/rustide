@@ -17,9 +17,9 @@ use crate::{
     EditorView,
     editor_geometry::to_float,
     editor_painter::EditorPaint,
+    hint_box_frame::HintPlace,
     hint_layout::{HintLayout, HintTarget},
     reference_list::{SHOW_REFERENCES, SHOW_REFERENCES_KEY},
-    reference_list_box::HintPlace,
 };
 
 /// How thick the line below the text under the pointer is.
@@ -95,6 +95,12 @@ impl HintHitboxes {
     }
 }
 
+/// Returns `elements`, which stand at places from the left edge of the text on, cut off where the text of `paint` is, or `None` when there are none.
+pub(crate) fn over_text(elements: Vec<AnyElement>, paint: &EditorPaint) -> Option<AnyElement> {
+    let area = div().absolute().left(px(paint.geometry.text_left)).right(px(paint.scroll_bar.0)).top_0().bottom_0().overflow_hidden();
+    (!elements.is_empty()).then(|| area.children(elements).into_any_element())
+}
+
 impl EditorView {
     /// Opens the list of the hint or the box of the part at `position`, if there is one that is a button, by the command for it (AGENTS.md rule 22). It runs
     /// after the current update.
@@ -138,8 +144,7 @@ impl EditorView {
                 Some(element.into_any_element())
             })
             .collect();
-        let area = div().absolute().left(px(geometry.text_left)).right(px(paint.scroll_bar.0)).top_0().bottom_0().overflow_hidden();
-        (!buttons.is_empty()).then(|| area.children(buttons).into_any_element())
+        over_text(buttons, paint)
     }
 
     /// Returns the line of the hint at `position` with the command of the button there. The number is none while there are no references to list.

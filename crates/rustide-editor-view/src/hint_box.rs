@@ -3,29 +3,32 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Global, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, anchored, deferred, div, point, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Global, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use rustide_commands::{Command, CommandArguments, CommandError};
 use rustide_editor::{EditorModel, ReferenceHint};
 use rustide_text::{Bias, ByteOffset, LineIndex, TextVersion};
-use rustide_theme::{LogicalPixels, Theme};
+use rustide_theme::LogicalPixels;
 use rustide_user_interface::{
-    ActiveTheme, CLOSE_HINT_BOX, CommandDispatcher, CommandHandler, HintBox, HintPart, HintPartChanges, HintParts, HintedDeclaration, PopupFocus, PressBeside,
-    TooltipView, icon_of_size, popup_backdrop, popup_panel, to_color, to_pixels,
+    ActiveTheme, CLOSE_HINT_BOX, CommandDispatcher, CommandHandler, HintBox, HintPart, HintPartChanges, HintParts, HintedDeclaration, PopupKeyboard,
+    TooltipView, icon_of_size,
 };
 use serde_json::{Value, json};
 
 use crate::{
     EditorView,
-    completion_popup::POPUP_PRIORITY,
     editor_frame::EditorFrame,
     editor_painter::EditorPaint,
+    hint_box_frame::{HintBoxFrame, HintBoxNames, HintPlace},
     hint_layout::HintTarget,
+    reference_hint_button::over_text,
     reference_list::{close_reference_list, hint_above, hint_at_caret, shown_hints},
-    reference_list_box::{HintPlace, box_place_of_height, render_pointer},
     symbol_results_window::run_later,
 };
+
+/// What the box is called.
+const NAMES: HintBoxNames = HintBoxNames { panel: "hint-box", popup: "hint-box-popup", close: CLOSE_HINT_BOX };
 
 /// The box that a feature wants open at a hint of an editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +39,8 @@ pub(crate) struct WantedHintBox {
     name: (ByteOffset, TextVersion),
     /// The id of the part.
     part: &'static str,
+    /// Whether it gets the keyboard, which an agent leaves to the person at the window.
+    keyboard: PopupKeyboard,
 }
 
 /// The one box that is open in the application.
@@ -130,8 +135,8 @@ impl EditorView {
         self.parts_of_hint(model, hint, app).into_iter().map(state_of).collect()
     }
 
-    /// Returns the glyphs of the parts that `paint` paints, over the text canvas, each with the tooltip of its part.
-    pub(crate) fn render_hint_parts(paint: &EditorPaint, window: &Window) -> Vec<AnyElement> {
+    /// Returns the glyphs of the parts that `paint` paints, over the text canvas and cut off where the text is, each with the tooltip of its part.
+    pub(crate) fn render_hint_parts(paint: &EditorPaint, window: &Window) -> Option<AnyElement> {
         let mut elements = Vec::new();
         for hint in &paint.frame.hints {
             let layout = hint.layout(paint, window);
@@ -143,7 +148,7 @@ impl EditorView {
                     .id(ElementId::Name(selector.clone().into()))
                     .debug_selector(move || selector)
                     .absolute()
-                    .left(px(hint.left + place.start))
+                    .left(px(hint.left + place.start - paint.geometry.text_left))
                     .top(px(hint.top))
                     .w(px(place.end - place.start))
                     .h(px(paint.geometry.hint_height))
@@ -154,7 +159,7 @@ impl EditorView {
                 elements.push(element.into_any_element());
             }
         }
-        elements
+        over_text(elements, paint)
     }
 
     /// Returns the member whose hint is above `line`, or the innermost one that the caret is in.
@@ -187,7 +192,7 @@ impl EditorView {
         let open = context.default_global::<OpenHintBox>();
         open.count = open.count.saturating_add(1);
         let (number, before) = (open.count, open.editor.replace(this.clone()));
-        self.hint_box = Some(WantedHintBox { number, name, part });
+        self.hint_box = Some(WantedHintBox { number, name, part, keyboard: PopupKeyboard::now(context) });
         self.reveal_hint_above(row);
         context.defer(move |app| {
             close_reference_list(app);
@@ -231,12 +236,12 @@ impl EditorView {
         if let Some(shown) = self.hint_box_view.clone() {
             if wanted.is_some_and(|known| shown.read(context).wanted == known) {
                 if let Some(place) = place {
-                    shown.update(context, |frame, _| frame.place = place);
+                    shown.update(context, |part_box, _| part_box.frame.set_place(place));
                 }
                 return;
             }
             self.hint_box_view = None;
-            let focus = shown.read(context).focus.clone();
+            let focus = shown.read(context).frame.focus().clone();
             if focus.handle().is_focused(window) {
                 window.defer(context, move |deferred_window, app| focus.give_back(deferred_window, app));
             }
@@ -255,35 +260,35 @@ impl EditorView {
         if self.hint_box != Some(wanted) || self.hint_box_view.is_some() {
             return;
         }
-        window.focus(&self.focus_handle, context);
+        if wanted.keyboard == PopupKeyboard::Taken {
+            window.focus(&self.focus_handle, context);
+        }
         let press_beside = Self::press_beside_menus(context);
-        let focus = PopupFocus::take(window, context);
-        let Some(content) = HintParts::of(context).and_then(|parts| (parts.box_view)(focus.handle(), window, context)) else {
-            focus.give_back(window, context);
+        let frame = HintBoxFrame::new(NAMES, place, (wanted.keyboard, press_beside), window, context);
+        let Some(content) = HintParts::of(context).and_then(|parts| (parts.box_view)(frame.focus().handle(), window, context)) else {
+            if wanted.keyboard == PopupKeyboard::Taken {
+                frame.focus().give_back(window, context);
+            }
             self.close_own_hint_box(context);
             return;
         };
-        self.hint_box_view = Some(context.new(|_| HintBoxFrame { wanted, content, place, focus, press_beside }));
+        self.hint_box_view = Some(context.new(|_| PartBox { wanted, content, frame }));
         context.notify();
     }
 }
 
-/// The box over the text with the view of a feature. It has the keyboard while it is open.
+/// The box of a part, with the view of a feature.
 #[derive(Debug)]
-pub(crate) struct HintBoxFrame {
+pub(crate) struct PartBox {
     /// Which box it is.
     wanted: WantedHintBox,
     /// What it shows.
     content: HintBox,
-    /// Where its part is.
-    place: HintPlace,
-    /// The keyboard of the box, and what had it before.
-    focus: PopupFocus,
-    /// What the editor does with a press beside the box.
-    press_beside: PressBeside,
+    /// The box around that, and its keyboard.
+    frame: HintBoxFrame,
 }
 
-impl HintBoxFrame {
+impl PartBox {
     /// Handles a key: Esc closes the box, and the feature has the others.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
@@ -293,45 +298,11 @@ impl HintBoxFrame {
         }
         context.stop_propagation();
     }
-
-    /// Returns the box with its pointer at `self.place`.
-    fn render_content(&self, theme: &Theme, window: &Window, app: &App) -> impl IntoElement {
-        let place = box_place_of_height(self.place, (self.content.height)(app), window.viewport_size(), theme);
-        let tip = to_pixels(theme.metrics.reference_list_pointer_height);
-        let origin = if place.is_above { place.bounds.origin } else { point(place.bounds.left(), place.bounds.top() - tip) };
-        let panel = popup_panel(theme)
-            .id("hint-box")
-            .debug_selector(|| "hint-box".to_owned())
-            .occlude()
-            .absolute()
-            .left_0()
-            .top(if place.is_above { px(0.0) } else { tip })
-            .w(place.bounds.size.width)
-            .h(place.bounds.size.height)
-            .bg(to_color(theme.colors.reference_list_fill))
-            .border_color(to_color(theme.colors.reference_list_border))
-            .child(self.content.view.clone());
-        let content = div().relative().w(place.bounds.size.width).h(place.bounds.size.height + tip).child(panel).child(render_pointer(place, theme));
-        deferred(anchored().position(origin).child(content)).with_priority(POPUP_PRIORITY)
-    }
 }
 
-impl Render for HintBoxFrame {
+impl Render for PartBox {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = ActiveTheme::of(context);
-        let (focus, press_beside) = (self.focus.clone(), self.press_beside.clone());
-        let backdrop = popup_backdrop(window, move |event, press_window, app| {
-            focus.give_back(press_window, app);
-            run_later(CLOSE_HINT_BOX, CommandArguments::default(), app);
-            press_beside.hand_on(event, press_window, app);
-        });
-        div()
-            .id("hint-box-popup")
-            .track_focus(self.focus.handle())
-            .on_key_down(context.listener(Self::key_down))
-            .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, app| app.stop_propagation())
-            .child(backdrop)
-            .child(self.render_content(&theme, window, context))
+        let (theme, height) = (ActiveTheme::of(context), (self.content.height)(context));
+        self.frame.render(height, self.content.view.clone().into_any_element(), context.listener(Self::key_down), window, &theme)
     }
 }
