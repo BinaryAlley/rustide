@@ -6,7 +6,9 @@ use std::{fs, thread, time::Duration};
 use gpui::{App, ClipboardItem};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_editor_view::TextInUse;
+use rustide_git::fixtures::TestRepository;
 use rustide_user_interface::{CommandDispatcher, DISCARD_UNSAVED_WORK};
+use serde_json::{Value, json};
 
 use crate::{
     agent_folders::{end_of_command, run_as_agent},
@@ -23,6 +25,9 @@ const REVERT: &str = "git.revert-selected-range";
 
 /// Copies the address of the selected lines.
 const PERMALINK: &str = "git.copy-permalink";
+
+/// The kind of the question before lines are reverted, which is that of undoing a difference.
+const QUESTION: &str = "git.undo-difference";
 
 /// The file.
 const FILE: &str = "Cart.cs";
@@ -126,6 +131,142 @@ fn revert_selected_range_when_everything_is_selected_should_give_the_text_of_the
     // Assert
     assert!(is_reverted, "{outcome:?}, {}", text(&window));
     assert_eq!(text(&window), changed());
+}
+
+/// Runs [`REVERT`] as a person, waits until the question is open, and returns it.
+fn question_before_reverting(window: &mut RepositoryWindow) -> Value {
+    window.run(REVERT, &[]);
+    wait_until(window, |shown| shown.question()["kind"] == json!(QUESTION));
+    window.question()
+}
+
+/// Covers GITLINK-046 and COMPARE-108: reverting asks as undoing a difference does. The question names one difference, some lines of one, or the selected
+/// lines when they have several, and nothing changes before the answer or after Cancel.
+#[test]
+fn revert_selected_range_when_a_person_runs_it_should_ask_and_change_nothing_before_the_answer() {
+    let cases = [
+        (Some("10"), "This change to Cart.cs will be undone.", "Undo Change"),
+        (Some("21"), "The change to line 21 of Cart.cs will be undone.", "Undo Line 21"),
+        (None, "The changes in lines 1-41 of Cart.cs will be undone.", "Undo Lines 1-41"),
+    ];
+    for (line, text_of_question, label) in cases {
+        // Arrange
+        let mut window = editing(&changed()).expect("the file opens");
+        match line {
+            Some(number) => go_to(&mut window, number),
+            None => drop(window.run("edit.select-all", &[])),
+        }
+
+        // Act
+        let question = question_before_reverting(&mut window);
+        let while_asked = text(&window);
+        window.answer("cancel");
+
+        // Assert
+        assert_eq!((&question["title"], &question["question"]), (&json!("Undo Change"), &json!(text_of_question)), "{line:?}: {question}");
+        assert_eq!((&question["answers"][0]["label"], &question["answers"][1]["isDefault"]), (&json!(label), &json!(true)), "{line:?}: {question}");
+        assert!(question["items"].to_string().contains(FILE), "{line:?}: {question}");
+        assert_eq!((while_asked, text(&window)), (changed(), changed()), "{line:?}");
+    }
+}
+
+/// Covers GITLINK-046 and COMPARE-108: once the question is answered the lines come back in one step, which is taken back without a question, and the disk
+/// stays as it is.
+#[test]
+fn revert_selected_range_when_the_question_is_answered_should_revert_in_one_step() {
+    for (line, expected) in [(Some("31"), changed().replace("line 29\n", "line 29\nline 30\n")), (None, committed())] {
+        // Arrange
+        let mut window = editing(&changed()).expect("the file opens");
+        match line {
+            Some(number) => go_to(&mut window, number),
+            None => drop(window.run("edit.select-all", &[])),
+        }
+        question_before_reverting(&mut window);
+
+        // Act
+        window.answer("undo");
+        let reverted = text(&window);
+        window.run("edit.undo", &[]);
+
+        // Assert
+        assert_eq!(reverted, expected, "{line:?}");
+        assert_eq!((text(&window), window.question()["kind"].clone()), (changed(), Value::Null), "{line:?}");
+        assert_eq!(fs::read_to_string(window.repo.path(FILE)).unwrap_or_default(), changed(), "{line:?}: nothing is written");
+    }
+}
+
+/// Covers GITLINK-046 and COMPARE-108: when the text has changed, the document was closed or there is a new commit while the question is open, nothing is
+/// reverted, that is said, and nobody is asked again.
+#[test]
+fn revert_selected_range_when_something_changes_while_it_is_asked_should_do_nothing_and_say_why() {
+    for (case, said) in [("text", "changed since then"), ("closed", "closed meanwhile"), ("commit", "Another commit")] {
+        // Arrange
+        let mut window = editing(&changed()).expect("the file opens");
+        go_to(&mut window, "10");
+        question_before_reverting(&mut window);
+        match case {
+            "text" => drop(window.run("editor.insert-text", &[("text", "typed ")])),
+            "closed" => drop(window.run("file.close", &[])),
+            _ => {
+                window.repo.git(["commit", "--quiet", "--allow-empty", "--message", "another"]).expect("git works");
+                window.run("git.refresh", &[]);
+                wait_until(&mut window, |shown| shown.git.shell.repository()["isReading"] == json!(false));
+            }
+        }
+        let before = text(&window);
+
+        // Act
+        window.answer("undo");
+
+        // Assert
+        let message = window.changes()["message"].to_string();
+        assert!(message.contains(said) && message.contains("Nothing was reverted"), "{case}: {message}");
+        assert_eq!((text(&window), window.question()["kind"].clone()), (before, Value::Null), "{case}");
+    }
+}
+
+/// Covers GITLINK-046 and COMPARE-086: when nothing differs any more, the file is written like that of the last commit, with its encoding and line endings.
+#[test]
+fn revert_selected_range_when_nothing_differs_afterwards_should_bring_back_how_the_file_was_written() {
+    // Arrange
+    const WRITTEN: &str = "\u{feff}one\r\ntwo\r\nthree\r\n";
+    let prepare = |repository: &TestRepository| {
+        repository.commit_file(FILE, WRITTEN)?;
+        repository.write(FILE, "one\n2\nthree\n")
+    };
+    let mut window = changed_window(prepare).expect("the repository opens");
+    let path = file_path(&window);
+    window.run("file.open-file", &[("path", &path)]);
+    window.run("edit.select-all", &[]);
+    let is_ready = wait_until(&mut window, |shown| shown.git.shell.is_enabled(REVERT));
+    question_before_reverting(&mut window);
+
+    // Act
+    window.answer("undo");
+    window.run("file.save", &[]);
+
+    // Assert
+    let is_written = wait_until(&mut window, |shown| fs::read_to_string(shown.repo.path(FILE)).is_ok_and(|now| now == WRITTEN));
+    assert!(is_ready && is_written, "{:?}", fs::read_to_string(window.repo.path(FILE)));
+}
+
+/// Covers GITLINK-046 and GITBASE-050: after Don't Save the file on the disk counts, so nothing is staged when the selected line is not the same there.
+#[test]
+fn stage_selected_range_when_the_line_is_not_saved_should_stage_nothing_after_dont_save() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    go_to(&mut window, "10");
+    window.run("editor.insert-text", &[("text", "typed ")]);
+    window.run(STAGE, &[]);
+    let is_asked = wait_until(&mut window, |shown| shown.question()["kind"] == json!("git.save-before-staging"));
+
+    // Act
+    window.answer("dont-save");
+    let is_said = wait_until(&mut window, |shown| shown.repository_message().to_string().contains("Nothing was staged"));
+
+    // Assert
+    assert!(is_asked && is_said, "{}", window.repository_message());
+    assert_eq!(staged(&window), committed());
 }
 
 /// Covers GITLINK-046: where nothing has changed in the lines, neither command can run.
@@ -244,4 +385,24 @@ fn copy_permalink_when_the_remote_is_known_should_copy_the_address_of_the_line_i
     let commit = window.repo.git(["rev-parse", "HEAD"]).unwrap_or_default();
     // Two lines were added above it, so it is line 23 of the commit.
     assert_eq!(copied(&window), format!("https://github.com/owner/shop/blob/{}/Cart.cs#L23", commit.trim()));
+}
+
+/// Covers GITLINK-047: the address is that of the remote as Git really uses it, after `insteadOf` in its settings.
+#[test]
+fn copy_permalink_when_git_uses_another_address_should_follow_that() {
+    // Arrange
+    let mut window = editing(&changed()).expect("the file opens");
+    go_to(&mut window, "1");
+    window.repo.git(["remote", "add", "origin", "https://mirror.example.org/owner/shop.git"]).expect("the remote is added");
+    window.repo.git(["config", "url.https://github.com/.insteadOf", "https://mirror.example.org/"]).expect("the setting is written");
+    window.run("git.refresh", &[]);
+    let is_ready = wait_until(&mut window, |shown| shown.git.shell.is_enabled(PERMALINK));
+    let copied = |shown: &RepositoryWindow| shown.git.shell.context.update(|app| app.read_from_clipboard().and_then(|item| item.text())).unwrap_or_default();
+
+    // Act
+    window.run(PERMALINK, &[]);
+    let is_copied = wait_until(&mut window, |shown| copied(shown).starts_with("https://github.com/owner/shop/blob/"));
+
+    // Assert
+    assert!(is_ready && is_copied, "{}", copied(&window));
 }

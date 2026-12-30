@@ -1,10 +1,10 @@
-//! Unit tests for [`edit_with_lines_of`] and [`edits_with_lines_of`].
+//! Unit tests for [`edit_with_lines_of`], [`edits_with_lines_of`] and [`edits_with_parts_of`].
 
 use std::{ops::Range, sync::atomic::AtomicBool};
 
 use proptest::{collection, prelude::*};
 
-use crate::{ChosenLines, LineIndex, TextBuffer, TextComparison, TextSnapshot, WhiteSpaceAtEnds, edit_with_lines_of, edits_with_lines_of};
+use crate::{ChosenLines, LineIndex, TextBuffer, TextComparison, TextSnapshot, WhiteSpaceAtEnds, edit_with_lines_of, edits_with_lines_of, edits_with_parts_of};
 
 /// Returns the lines with these numbers.
 fn lines(numbers: Range<usize>) -> Range<LineIndex> {
@@ -99,6 +99,31 @@ fn edits_with_lines_of_when_nothing_differs_afterwards_should_give_the_source() 
 
         // Act
         let edits = edits_with_lines_of(&buffer.snapshot(), lines(replaced), &snapshot(source), lines(taken));
+
+        // Assert
+        let result = buffer.apply(&edits).expect("the edits are in the text").to_text();
+        assert_eq!(result, expected, "case: {case}");
+    }
+}
+
+/// Covers GITLINK-046 and COMPARE-086: several parts are taken at once. When nothing differs afterwards the text is the source to the byte, and otherwise only
+/// the parts change.
+#[test]
+fn edits_with_parts_of_when_several_parts_are_taken_should_change_all_of_them() {
+    let source = "a\nX\nb\nY\nZ\nc\n";
+    let cases = [
+        ("all differences", "a\r\nb\r\nold\r\nc\r\n", vec![(1..1, 1..2), (2..3, 3..5)], source),
+        ("another line still differs", "a\r\nb\r\nold\r\nd\r\n", vec![(1..1, 1..2), (2..3, 3..5)], "a\r\nX\r\nb\r\nY\r\nZ\r\nd\r\n"),
+        ("one of two", "a\r\nb\r\nold\r\nc\r\n", vec![(1..1, 1..2)], "a\r\nX\r\nb\r\nold\r\nc\r\n"),
+        ("none", "a\r\nb\r\n", Vec::new(), "a\r\nb\r\n"),
+    ];
+    for (case, text, parts, expected) in cases {
+        // Arrange
+        let mut buffer = TextBuffer::new(text);
+        let parts: Vec<_> = parts.into_iter().map(|(replaced, taken)| (lines(replaced), lines(taken))).collect();
+
+        // Act
+        let edits = edits_with_parts_of(&buffer.snapshot(), &snapshot(source), &parts);
 
         // Assert
         let result = buffer.apply(&edits).expect("the edits are in the text").to_text();

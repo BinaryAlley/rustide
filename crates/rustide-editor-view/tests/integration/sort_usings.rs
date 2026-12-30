@@ -432,7 +432,8 @@ fn sort_usings_when_it_fails_should_change_nothing_and_say_why() {
     }
 }
 
-/// Covers USINGS-001 and USINGS-002: an agent does not change a document that is closed to it, and the language is not asked.
+/// Covers USINGS-001, USINGS-002 and USINGS-034: an agent does not change a document that is closed to it, and the language is not asked. How the run of a
+/// person ended is told to it in counts, which name nothing and quote nothing.
 #[test]
 fn sort_usings_when_the_document_is_closed_to_the_agent_should_refuse() {
     // Arrange
@@ -456,9 +457,13 @@ fn sort_usings_when_the_document_is_closed_to_the_agent_should_refuse() {
     let refused = run_as(CommandOrigin::Agent(None));
     let calls_of_the_agent = fixture.service.organize_calls().len();
     let made = run_as(CommandOrigin::User);
+    fixture.answer(0, vec![without_first()], removed(1));
+    let read = |app: &mut App| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| StateRegistry::read(agent_app, "editor.formatting"));
+    let told = fixture.editor.context.update(read).unwrap_or_default().to_string();
 
     // Assert
     assert!(matches!(refused, CommandOutcome::Failed { .. }), "{refused:?}");
     assert_eq!(calls_of_the_agent, 0);
     assert!(matches!(made, CommandOutcome::Started { .. }), "{made:?}");
+    assert!(told.contains("\"removedCount\":1") && !told.contains("Closed.cs") && !told.contains("System"), "{told}");
 }

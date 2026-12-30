@@ -427,6 +427,33 @@ fn undo_difference_when_something_changes_while_it_is_asked_should_undo_nothing_
     }
 }
 
+/// Covers COMPARE-108: while a question is open a second command that asks is refused, and the answer is for the comparison that asked, also when another tab
+/// is active by then.
+#[test]
+fn undo_difference_when_a_question_is_open_should_refuse_a_second_one_and_undo_where_it_was_asked() {
+    // Arrange
+    let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+    window.repo.write("Other.txt", "other\n").expect("the file can be written");
+    let other = window.repo.path("Other.txt").to_string_lossy().into_owned();
+    let first = with_versions(&mut window, &[("index", "0")]);
+    let second = with_versions(&mut window, &[("index", "1")]);
+    window.run(UNDO, &borrowed(&first));
+    let asked = window.question()["id"].clone();
+
+    // Act
+    let refused = window.run(UNDO, &borrowed(&second));
+    let still_asked = window.question()["id"].clone();
+    window.run("file.open-file", &[("path", &other)]);
+    window.answer("undo");
+    window.run("window.close-document", &[("path", &other)]);
+
+    // Assert
+    assert!(matches!(refused, CommandOutcome::Failed { .. }), "{refused:?}");
+    assert!(asked.is_u64() && asked == still_asked, "{asked}, {still_asked}");
+    let left = state(&mut window);
+    assert_eq!((&left["differenceCount"], &left["differences"][0]["right"]["firstLine"]), (&json!(1), &json!(5)), "{left}");
+}
+
 /// Covers COMPARE-104 and COMPARE-108: the command of an agent has finished once the question is open, and the answer that undoes needs the permission again.
 #[test]
 fn undo_difference_when_an_agent_runs_it_should_ask_and_check_the_permission_again_at_the_answer() {

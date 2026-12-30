@@ -77,14 +77,15 @@ fn organized_imports_when_the_host_failed_with_many_lines_should_tell_the_first(
     let snapshot = TextSnapshot::new(TEXT, TextVersion::new(4));
     let long = "a".repeat(20_000);
 
-    for (message, is_cut) in [("broken\nat Program.Main".to_owned(), false), ("broken\r\nat Program.Main".to_owned(), false), (format!("{long}\n{long}"), true)] {
+    for (message, is_cut) in [("broken\nat Program.Main".to_owned(), false), ("broken\r\nat Program.Main".to_owned(), false), (format!("{long}\n{long}"), true)]
+    {
         // Act
         let failed = organized_imports(&snapshot, OrganizeUsingsAction::Sort, OrganizeUsingsOutcome::Failed { message });
 
         // Assert
         let Err(LanguageServiceError::Failed { message: told }) = failed else { panic!("the failure is told: {failed:?}") };
         assert!(!told.contains(['\r', '\n']) && told.len() < long.len(), "{told}");
-        assert_eq!((told == "broken", told.ends_with('â€¦')), (!is_cut, is_cut), "{told}");
+        assert_eq!((told == "broken", told.ends_with('…')), (!is_cut, is_cut), "{told}");
     }
 }
 

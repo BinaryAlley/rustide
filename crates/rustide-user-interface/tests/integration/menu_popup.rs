@@ -138,6 +138,27 @@ fn render_when_nobody_gives_a_submenu_rows_should_mark_it_and_not_open_it() {
     assert!(window.debug_bounds("menu-1").is_none(), "no submenu opened");
 }
 
+/// Covers NOTDONE-002: a submenu whose rows are all not implemented is marked and opens all the same, and shows them marked too.
+#[test]
+fn render_when_all_rows_of_a_submenu_are_not_implemented_should_mark_it_and_open_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(register_commands).expect("the ids are new");
+    let rows = vec![MenuItem::Submenu { label: "More", items: vec![MenuItem::Command(CommandId::new("test.open"))] }];
+    let (_, window) = context.add_window_view(|window, popup_context| MenuPopup::new(rows, point(px(10.0), px(10.0)), window, popup_context));
+    window.run_until_parked();
+
+    // Act
+    let is_marked = window.debug_bounds("submenu-arrow-not-implemented").is_some();
+    window.simulate_mouse_move(point(px(80.0), row_middle(10.0, 0, 0)), None, Modifiers::none());
+    window.simulate_click(point(px(80.0), row_middle(10.0, 0, 0)), Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert!(is_marked, "the row is marked");
+    assert!(window.debug_bounds("menu-1").is_some() && window.debug_bounds("menu-1-row-0").is_some(), "the submenu shows its row");
+}
+
 #[test]
 fn render_when_clicked_outside_should_close() {
     // Arrange

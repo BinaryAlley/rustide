@@ -290,6 +290,34 @@ fn close_tabs_when_two_comparisons_show_the_document_should_ask_only_when_both_g
     }
 }
 
+/// Covers RECENTSLN-008 and DOCWELL-059: Close Document Tabs closes comparisons of files too. It asks once about the unsaved text that only they show, and not
+/// when nothing is unsaved.
+#[test]
+fn close_document_tabs_when_files_are_compared_should_close_the_comparisons_after_one_question() {
+    for (answer, is_open, saved) in [("cancel", true, NOW), ("dont-save", false, NOW), ("save", false, TYPED)] {
+        // Arrange
+        let shell = Changed::new().expect("the comparison opens");
+        shell.compare_again().expect("the second comparison opens");
+
+        // Act
+        let outcome = shell.run("window.close-document-tabs");
+        let question = shell.question();
+        let is_answered = shell.answer(&outcome, answer);
+
+        // Assert
+        assert!(is_answered, "{answer}: {outcome:?}");
+        assert_eq!((&question["kind"], question["items"].as_array().map(Vec::len)), (&json!(SAVE_CHANGES), Some(1)), "{answer}: {question}");
+        assert_eq!((shell.tabs().len(), shell.document().is_some()), (if is_open { 2 } else { 0 }, is_open), "{answer}: {}", shell.state());
+        assert_eq!(shell.on_disk(), saved, "{answer}");
+    }
+
+    let unchanged = EditorFixture::new().expect("the shell can be set up");
+    compare(&unchanged, "one\ntwo old\n", NOW).expect("the comparison opens");
+    let outcome = unchanged.run("window.close-document-tabs", &[]);
+    let left = unchanged.context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
+    assert_eq!((outcome, titles(&left["documents"])), (CommandOutcome::Completed, Vec::new()));
+}
+
 /// Covers COMPARE-109: what opens the file gives it a tab with the same unsaved text and history. Closing that tab again asks nothing while the comparison is
 /// open, and then the document has none again.
 #[test]

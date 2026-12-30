@@ -7,8 +7,7 @@ use rustide_commands::{CommandArguments, CommandParameter, ParameterKind};
 use rustide_editor::{EditorModel, StepId};
 use rustide_platform::is_same_path;
 use rustide_text::{
-    ChosenLines, ComparedSide, LineEnding, LineIndex, TextComparison, TextDifference, TextEdit, TextEncoding, edit_with_lines_of,
-    edits_with_parts_of,
+    ChosenLines, ComparedSide, LineEnding, LineIndex, TextComparison, TextDifference, TextEdit, TextEncoding, edit_with_lines_of, edits_with_parts_of,
 };
 use rustide_user_interface::{FileAccess, TextStep};
 
@@ -191,12 +190,7 @@ pub(crate) fn edits_with_left_lines(comparison: &TextComparison, parts: &[TextDi
 /// Lets the file of `document` be written as it has to be since the step `made` put left lines of `comparison`, whose left text was written like
 /// `left_written`, into its text, which was the right one: like the left version when it is that text now, and otherwise so that it can hold the lines
 /// (COMPARE-082, COMPARE-086).
-pub(crate) fn write_with_left_lines(
-    document: &mut EditorView,
-    made: StepId,
-    comparison: &TextComparison,
-    (left_encoding, left_line_ending): LeftWrittenAs,
-) {
+pub(crate) fn write_with_left_lines(document: &mut EditorView, made: StepId, comparison: &TextComparison, (left_encoding, left_line_ending): LeftWrittenAs) {
     let Some((encoding, line_ending)) = document.written_as() else { return };
     let is_left_text = document.model().is_some_and(|model| model.snapshot().is_same_text(comparison.text(ComparedSide::Left)));
     let after: WrittenAs = if is_left_text {

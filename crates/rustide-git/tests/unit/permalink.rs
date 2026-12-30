@@ -42,6 +42,8 @@ fn permalink_when_the_service_is_known_should_have_its_form() {
         ("git@ssh.dev.azure.com:v3/owner/project/shop", azure),
         ("owner@vs-ssh.visualstudio.com:v3/owner/project/shop", azure),
         ("https://owner.visualstudio.com/project/_git/shop", older_azure),
+        ("https://github.example.org:8443/owner/shop.git", "https://github.example.org:8443/owner/shop/blob/0123abcd/src/Cart.cs#L3-L5"),
+        ("ssh://git@github.example.org:2222/owner/shop.git", "https://github.example.org/owner/shop/blob/0123abcd/src/Cart.cs#L3-L5"),
     ];
 
     for (remote, expected) in cases {
@@ -111,6 +113,8 @@ fn permalink_when_the_path_has_special_characters_should_escape_them() {
 fn permalink_when_the_service_is_not_known_should_be_none() {
     let remotes = [
         "https://example.com/owner/shop.git",
+        "https://mygithub.com/owner/shop.git",
+        "https://code.gitlab-mirror.org/owner/shop.git",
         "https://bitbucket.example.com/scm/owner/shop.git",
         "https://github.com/",
         "https://github.com/owner",

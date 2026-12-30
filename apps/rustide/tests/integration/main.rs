@@ -169,6 +169,7 @@ mod tests_and_agents;
 mod tests_at_the_caret;
 mod tests_from_an_untrusted_host;
 mod undecided_versions;
+mod undo_question_again;
 mod undo_question_for_agents;
 mod undo_redo;
 mod unfinished_saves;

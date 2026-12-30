@@ -16,7 +16,6 @@ use crate::{
     GitService, IndexPart,
     agent_paths::follow_as_operation,
     changes_commands::{STAGE, UNDO_CHANGES, UNSTAGE},
-
     compare_commands::OpenComparison,
     git_service::set_check,
     index_comparison::FollowedComparison,
