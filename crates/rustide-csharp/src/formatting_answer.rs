@@ -50,6 +50,22 @@ pub(crate) fn style_of(style: FormattingStyle) -> FormatStyle {
 /// Returns [`LanguageServiceError::Failed`] when one edit does not fit the text, overlaps the one before it or comes before it, lies inside a character, or
 /// changes anything but white space. The whole answer is refused then (FORMAT-022).
 pub(crate) fn formatted_code(snapshot: &TextSnapshot, edits: Vec<DocumentChange>) -> Result<FormattedCode, LanguageServiceError> {
+    let code_of = |part: &str| part.chars().filter(|character| !matches!(character, ' ' | '\t' | '\r' | '\n')).collect::<String>();
+    let edits = accepted_edits(snapshot, edits, |old, new| (code_of(old) != code_of(new)).then_some("is more than white space"))?;
+    Ok(FormattedCode { version: snapshot.version(), edits })
+}
+
+/// Returns the host's `edits` of `snapshot` in byte offsets. `wrong_in` is given the old and the new text of each, and says what else is wrong with it.
+///
+/// # Errors
+///
+/// Returns [`LanguageServiceError::Failed`] when one edit does not fit the text, overlaps the one before it or comes before it, lies inside a character, or
+/// is wrong as `wrong_in` says. The whole answer is refused then.
+pub(crate) fn accepted_edits(
+    snapshot: &TextSnapshot,
+    edits: Vec<DocumentChange>,
+    wrong_in: impl Fn(&str, &str) -> Option<&'static str>,
+) -> Result<Vec<TextEdit>, LanguageServiceError> {
     let refused = |reason: &str, start: Utf16Offset, end: Utf16Offset| LanguageServiceError::Failed {
         message: format!("the language host wants to change {start}..{end}, which {reason}"),
     };
@@ -60,13 +76,12 @@ pub(crate) fn formatted_code(snapshot: &TextSnapshot, edits: Vec<DocumentChange>
             return Err(refused("is not behind the change before it", start, end));
         }
         let old = snapshot.text_in(range.clone()).map_err(|_| refused("does not fit the text", start, end))?;
-        let code_of = |part: &str| part.chars().filter(|character| !matches!(character, ' ' | '\t' | '\r' | '\n')).collect::<String>();
-        if code_of(&old) != code_of(&text) {
-            return Err(refused("is more than white space", start, end));
+        if let Some(reason) = wrong_in(&old, &text) {
+            return Err(refused(reason, start, end));
         }
         accepted.push(TextEdit::new(range, text));
     }
-    Ok(FormattedCode { version: snapshot.version(), edits: accepted })
+    Ok(accepted)
 }
 
 #[cfg(test)]
