@@ -2,11 +2,9 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    future::{Future, poll_fn},
-    path::PathBuf,
-    pin::pin,
+    future::Future,
+    path::{Path, PathBuf},
     rc::Rc,
-    task::Poll,
     time::Duration,
 };
 
@@ -15,13 +13,13 @@ use gpui::{App, AsyncApp, Entity, Subscription};
 use rustide_commands::{CommandOrigin, Guarded};
 use rustide_host_protocol::{MessageFromHost, OtherProjectChange, PackageEffect, PackageLicenseDemand, PreparePackageChangeOutcome, StillNeededPackage};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, PackageRestoreEnd, PackageTurn, PackageTurns, PreparedQuestion, Question, QuestionLook, QuestionService,
-    SettingsRegistry, SolutionService, StatusMessage, follow_changed_files, main_document_well,
+    AgentPermissions, CommandDispatcher, PackageRestoreEnd, PackageTurns, PreparedQuestion, Question, QuestionLook, QuestionService, SettingsRegistry,
+    SolutionService, StatusMessage, follow_changed_files, main_document_well,
 };
 use rustide_workspace::{OutputLineKind, PackageFileNote};
 
 use crate::{
-    bounded_work::{PROJECTS_AT_ONCE, try_bounded},
+    bounded_work::{PROJECTS_AT_ONCE, try_bounded, until_closed},
     change_report::ChangeReport,
     license_question::{ACCEPT, LICENSE_LOOK, demanding_packages, license_question},
     package_change_run::{ChangeResult, ChangeStep, PackageChangeRun},
@@ -30,7 +28,7 @@ use crate::{
     packages_permission::ASK_PACKAGE_SOURCES,
     packages_view_commands::SHOW_PREVIEW,
     planned_change::{PlannedChange, refusal_text},
-    planned_changes::PlannedChanges,
+    planned_changes::{PlannedChanges, gone_text},
     preview_question::{APPLY, PREVIEW_LOOK, preview_question},
     project_file_writer::{CHANGE_NEEDS, ProjectFileWriter, TakeBackFailure, WrittenPackageFiles, file_name},
 };
@@ -120,20 +118,10 @@ impl Stop {
 }
 
 impl PackageChangeWork {
-    /// Carries the change out and says how it ended. The turn is kept until the very end, so that nothing builds or restores in between (NUGET-058).
+    /// Carries the change out and says how it ended. Whoever calls this has the turn (NUGET-058).
     pub(crate) async fn carry_out(self, app: &mut AsyncApp) {
-        let turn = self.wait_for_turn(app).await;
-        let (_kept, outcome) = match turn {
-            Ok(turn) => (Some(turn), self.change(app).await),
-            Err(stop) => (None, Err(stop.into())),
-        };
+        let outcome = self.change(app).await;
         self.tell_end(outcome, app).await;
-    }
-
-    /// Waits until nothing else builds, restores or changes packages.
-    async fn wait_for_turn(&self, app: &AsyncApp) -> Result<PackageTurn, Stop> {
-        let turn = app.update(|turn_app| self.turns.take_turn(turn_app));
-        self.unless_cancelled(turn.recv()).await?.map_err(|_| Stop::SolutionClosed)
     }
 
     /// Does the four steps, and takes the files back when the restore does not succeed (NUGET-055).
@@ -313,7 +301,7 @@ impl PackageChangeWork {
         app.update(|check_app| {
             let session = self.solution.read(check_app).session().ok_or(Stop::SolutionClosed)?;
             match self.plan.parts().iter().find(|part| session.project_state(&part.project).is_none()) {
-                Some(part) => Err(Stop::because(format!("{} is not in the solution any more, so nothing was written.", part.project_name))),
+                Some(part) => Err(Stop::because(gone_text(&part.project_name))),
                 None => Ok(()),
             }
         })
@@ -377,17 +365,7 @@ impl PackageChangeWork {
             Ok(made) => (ChangeResult::Succeeded, success_text(&self.plan, &made), Vec::new()),
             Err(unmade) => self.failure_texts(&unmade),
         };
-        let kind = match result {
-            ChangeResult::Succeeded => OutputLineKind::BuildMessage,
-            ChangeResult::Failed => OutputLineKind::Error,
-            ChangeResult::Cancelled => OutputLineKind::Warning,
-        };
-        self.say(kind, message.clone());
-        app.update(|show_app| self.report.show_errors(&project.unwrap_or_default(), errors, show_app)).await;
-        app.update(|end_app| {
-            StatusMessage::set_guarded(end_app, Guarded::new(message.clone(), Some(&ASK_PACKAGE_SOURCES)));
-            self.run.update(end_app, |run, context| run.finish(result, message, context));
-        });
+        show_end((&self.run, &self.report), &project.unwrap_or_default(), (result, message, errors), app).await;
     }
 
     /// Returns the result of a change that was not made, its message and its errors for the Error List.
@@ -442,15 +420,7 @@ impl PackageChangeWork {
 
     /// Waits for `work`, or until somebody cancels the change. `work` is given up then.
     async fn unless_cancelled<Output>(&self, work: impl Future<Output = Output>) -> Result<Output, Stop> {
-        let mut cancelled = pin!(self.cancelled.recv());
-        let mut working = pin!(work);
-        poll_fn(|task_context| {
-            if cancelled.as_mut().poll(task_context).is_ready() {
-                return Poll::Ready(Err(Stop::Cancelled));
-            }
-            working.as_mut().poll(task_context).map(Ok)
-        })
-        .await
+        until_closed(&self.cancelled, work).await.ok_or(Stop::Cancelled)
     }
 
     /// Notes that the change does `step` now.
@@ -462,6 +432,26 @@ impl PackageChangeWork {
     fn say(&self, kind: OutputLineKind, text: impl Into<String>) {
         self.report.say(kind, text.into());
     }
+}
+
+/// Says that the change of `run` has ended: its result, the message, and the errors for the Error List, which stand there for the project at `project`.
+pub(crate) async fn show_end(
+    (run, report): (&Entity<PackageChangeRun>, &ChangeReport),
+    project: &Path,
+    (result, message, errors): (ChangeResult, String, Vec<String>),
+    app: &AsyncApp,
+) {
+    let kind = match result {
+        ChangeResult::Succeeded => OutputLineKind::BuildMessage,
+        ChangeResult::Failed => OutputLineKind::Error,
+        ChangeResult::Cancelled => OutputLineKind::Warning,
+    };
+    report.say(kind, message.clone());
+    app.update(|show_app| report.show_errors(project, errors, show_app)).await;
+    app.update(|end_app| {
+        StatusMessage::set_guarded(end_app, Guarded::new(message.clone(), Some(&ASK_PACKAGE_SOURCES)));
+        run.update(end_app, |ended, context| ended.finish(result, message, context));
+    });
 }
 
 /// Returns the packages of `tried` that want their license accepted, each version once.

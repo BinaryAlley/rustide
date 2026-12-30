@@ -236,7 +236,12 @@ impl PackagesWindow {
 
     /// Returns the packages of the solution by projects, once they are known, if it is about the solution.
     pub(crate) fn solution_packages(&self) -> Option<&SolutionPackages> {
-        (self.is_solution() && matches!(self.installed, Some(Ok(_)))).then(|| self.solution_listing.packages.as_ref())
+        self.shared_solution_packages().map(Arc::as_ref)
+    }
+
+    /// Returns what [`Self::solution_packages`] does, for whoever takes it to another thread.
+    pub(crate) fn shared_solution_packages(&self) -> Option<&Arc<SolutionPackages>> {
+        (self.is_solution() && matches!(self.installed, Some(Ok(_)))).then_some(&self.solution_listing.packages)
     }
 
     /// Returns the projects whose packages are not known, with the reasons, unless none is.
@@ -1086,7 +1091,7 @@ impl PackagesWindow {
         let Some((packages, selection)) = self.solution_packages().zip(self.selection.as_ref()) else { return BTreeSet::new() };
         match self.page {
             PackagePage::Consolidate => packages.uses_of(&selection.name).iter().filter(|used| used.is_top_level).map(|used| used.project).collect(),
-            PackagePage::Updates => lagging_uses(self, packages, &selection.name.to_lowercase()).map(|(used, _)| used.project).collect(),
+            PackagePage::Updates => lagging_uses(self, packages, &selection.name.to_lowercase()).map(|used| used.project).collect(),
             PackagePage::Browse | PackagePage::Installed => BTreeSet::new(),
         }
     }

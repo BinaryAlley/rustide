@@ -8,8 +8,8 @@ use std::{
 use gpui::{App, Subscription};
 use rustide_commands::AgentPermission;
 use rustide_host_protocol::PackageChange;
-use rustide_platform::is_same_path;
-use rustide_user_interface::{FileAccess, OpenSolutionSaves, RUN_PROGRAMS, WaitingAccess, open_document};
+use rustide_platform::{PathSet, is_same_path};
+use rustide_user_interface::{FileAccess, OpenSolutionSaves, RUN_PROGRAMS, WaitingAccess, main_document_well};
 use rustide_workspace::{PackageFileNote, PackageReferences, SolutionSaves, TextFile, TextFileError};
 
 use crate::{
@@ -73,6 +73,36 @@ impl ChangedFile {
     }
 }
 
+/// The files with unsaved changes in an editor at one moment (NUGET-090). They are few, however many files somebody asks about.
+#[derive(Debug)]
+pub(crate) struct UnsavedFiles(PathSet);
+
+impl UnsavedFiles {
+    /// Returns the files that have unsaved changes now.
+    pub(crate) fn now(app: &App) -> Self {
+        let Some(documents) = main_document_well(app) else { return Self(PathSet::default()) };
+        let open = documents.read(app).documents().into_iter();
+        Self(open.filter(|document| document.is_dirty(app)).map(|document| document.path().to_path_buf()).collect())
+    }
+
+    /// Returns whether there are none.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Checks that the file at `path` has no unsaved changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it has.
+    pub(crate) fn check(&self, path: &Path) -> Result<(), String> {
+        if !self.is_empty() && self.0.contains(path) {
+            return Err(format!("{} has unsaved changes in the editor. Save or undo them first.", file_name(path)));
+        }
+        Ok(())
+    }
+}
+
 /// Why a file did not get its former text back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TakeBackFailure {
@@ -89,7 +119,10 @@ impl ProjectFileWriter {
     ///
     /// Returns that one of the files is open with unsaved changes.
     pub(crate) fn now(plan: &PlannedChanges, app: &mut App) -> Result<(Self, Vec<Subscription>), String> {
-        plan.files().into_iter().try_for_each(|file| check_saved(file, app))?;
+        let unsaved = UnsavedFiles::now(app);
+        if !unsaved.is_empty() {
+            plan.files().into_iter().try_for_each(|file| unsaved.check(file))?;
+        }
         let (waiting, following) = WaitingAccess::follow_with(app, CHANGE_NEEDS);
         Ok((Self { access: FileAccess::now(app), waiting, saves: OpenSolutionSaves::now(app) }, following))
     }
@@ -225,18 +258,6 @@ fn brought_version(note: &PackageFileNote) -> Option<(String, String)> {
         PackageFileNote::CentralVersionChanged { package, version, .. } => Some((package.clone(), version.clone())),
         PackageFileNote::CentralVersionKept { .. } | PackageFileNote::RangeReplaced { .. } => None,
     }
-}
-
-/// Checks that the file at `path` has no unsaved changes in an editor (NUGET-090).
-///
-/// # Errors
-///
-/// Returns that it has.
-pub(crate) fn check_saved(path: &Path, app: &App) -> Result<(), String> {
-    if open_document(app, path).is_some_and(|document| document.is_dirty(app)) {
-        return Err(format!("{} has unsaved changes in the editor. Save or undo them first.", file_name(path)));
-    }
-    Ok(())
 }
 
 /// Returns why the file at `path` cannot be used, as a sentence.

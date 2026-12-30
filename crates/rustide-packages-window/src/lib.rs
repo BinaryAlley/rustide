@@ -6,6 +6,7 @@
 
 mod bounded_work;
 mod central_versions;
+mod change_planning;
 mod change_report;
 mod harmless_text;
 mod inline_markdown;
@@ -54,6 +55,7 @@ mod source_draft;
 mod source_pages;
 mod source_settings;
 mod view_parts;
+mod wanted_change;
 
 pub use packages_options::PackagesOptions;
 pub use packages_permission::ASK_PACKAGE_SOURCES;

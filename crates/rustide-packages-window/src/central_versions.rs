@@ -1,7 +1,7 @@
 //! The [`CentralVersions`] and [`CentralFollower`] types.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -38,7 +38,7 @@ impl CentralVersions {
     /// versions stand in its own file has none.
     pub(crate) fn of(session: &SolutionSession, project: &Path, evaluated: &LoadedProject, changes: &[PackageChange]) -> Option<Self> {
         let file = central_file_of(evaluated)?;
-        let is_concerned = changes.iter().any(|change| is_central(change, &evaluated.package_references));
+        let is_concerned = concerned_file(evaluated, changes).is_some();
         let names: BTreeSet<String> = changes.iter().map(|change| name_of(change).to_lowercase()).collect();
         let mut followers = if is_concerned { followers_of(session, file, &names) } else { Vec::new() };
         followers.retain(|follower| follower.project != project);
@@ -52,7 +52,7 @@ impl CentralVersions {
         let mut followers_by_file: PathMap<Arc<[CentralFollower]>> = PathMap::default();
         let mut central_of = |(evaluated, changes): &(&LoadedProject, &[PackageChange])| {
             let file = central_file_of(evaluated)?;
-            let is_concerned = changes.iter().any(|change| is_central(change, &evaluated.package_references));
+            let is_concerned = concerned_file(evaluated, changes).is_some();
             let known = followers_by_file.get(file).filter(|_| is_concerned).map(Arc::clone);
             let followers = match known {
                 Some(followers) => followers,
@@ -90,16 +90,24 @@ fn central_file_of(evaluated: &LoadedProject) -> Option<&Path> {
     evaluated.restore.as_ref()?.central_versions_file.as_deref().map(Path::new)
 }
 
-/// Returns whether `change` looks at the central file in a project with `references`.
-fn is_central(change: &PackageChange, references: &[PackageReference]) -> bool {
-    match change {
-        PackageChange::Install { .. } => true,
-        PackageChange::Update { package } => {
-            let key = package.name.to_lowercase();
-            !references.iter().any(|reference| reference.version.is_some() && reference.name.to_lowercase() == key)
+/// Returns the central file that the project `evaluated` follows, if `changes` of its packages look at it: installing does, and so does updating a package
+/// without a version of the project's own.
+pub(crate) fn concerned_file<'project>(evaluated: &'project LoadedProject, changes: &[PackageChange]) -> Option<&'project Path> {
+    let file = central_file_of(evaluated)?;
+    let mut updated = Vec::new();
+    for change in changes {
+        match change {
+            PackageChange::Install { .. } => return Some(file),
+            PackageChange::Update { package } => updated.push(package.name.to_lowercase()),
+            PackageChange::Uninstall { .. } => {}
         }
-        PackageChange::Uninstall { .. } => false,
     }
+    if updated.is_empty() {
+        return None;
+    }
+    let references = evaluated.package_references.iter().filter(|reference| reference.version.is_some());
+    let with_own_version: HashSet<String> = references.map(|reference| reference.name.to_lowercase()).collect();
+    updated.iter().any(|name| !with_own_version.contains(name)).then_some(file)
 }
 
 /// Returns those of the packages `names`, in lowercase, that `references` name without a version of their own.

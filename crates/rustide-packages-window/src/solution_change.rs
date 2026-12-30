@@ -7,6 +7,7 @@ use rustide_host_protocol::{PackageChange, PackageIdentity, PackageMessageLimits
 
 use crate::{
     package_selection::PackageSelection,
+    package_version_number::is_higher,
     packages_window::{NOTHING_SELECTED, PackagesWindow, check_version},
     planned_change::{ChangeKind, NOT_KNOWN, obstacle_text},
     planned_changes::is_same_name,
@@ -16,12 +17,39 @@ use crate::{
 /// What changes in one project: its place among the projects of [`SolutionPackages`], and the changes of its packages.
 pub(crate) type ProjectChanges = (usize, Vec<PackageChange>);
 
+/// What changes in the projects of [`SolutionPackages`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SolutionChanges {
+    /// The selected package changes in these projects, which have the order of their places.
+    Selected(Vec<ProjectChanges>),
+    /// These packages are brought to their latest versions, which stand here, in each project that lags behind. There can be many in many projects, so which
+    /// these are is found out when somebody asks.
+    Updates(Vec<PackageIdentity>),
+}
+
+impl SolutionChanges {
+    /// Returns what changes in the project at `place` among those of `packages`.
+    pub(crate) fn of_project(&self, packages: &SolutionPackages, place: usize) -> Vec<PackageChange> {
+        match self {
+            Self::Selected(projects) => {
+                let found = projects.binary_search_by_key(&place, |(project, _)| *project).ok().and_then(|found| projects.get(found));
+                found.map_or_default(|(_, changes)| changes.clone())
+            }
+            Self::Updates(updates) => {
+                let lagging =
+                    updates.iter().filter(|latest| use_in(packages.uses_of(&latest.name), place).is_some_and(|used| is_lagging(used, &latest.version)));
+                lagging.map(|latest| PackageChange::Update { package: latest.clone() }).collect()
+            }
+        }
+    }
+}
+
 /// Returns what a command of `kind` with `arguments` changes in each project of the solution of `window`.
 ///
 /// # Errors
 ///
 /// Returns why nothing can be changed, as a sentence.
-pub(crate) fn solution_changes(window: &PackagesWindow, kind: ChangeKind, arguments: &CommandArguments) -> Result<Vec<ProjectChanges>, String> {
+pub(crate) fn solution_changes(window: &PackagesWindow, kind: ChangeKind, arguments: &CommandArguments) -> Result<SolutionChanges, String> {
     let packages = window.solution_packages().ok_or(NOT_KNOWN)?;
     if kind == ChangeKind::UpdateChecked {
         return checked_updates(window, packages);
@@ -34,13 +62,13 @@ pub(crate) fn solution_changes(window: &PackagesWindow, kind: ChangeKind, argume
         return Err("No project is checked.".to_owned());
     }
     match kind {
-        ChangeKind::Uninstall => uninstalling(packages, selection, window.checked_projects()),
+        ChangeKind::Uninstall => uninstalling(packages, selection, window.checked_projects()).map(SolutionChanges::Selected),
         ChangeKind::Install | ChangeKind::Update | ChangeKind::UpdateChecked => {
             let version = match arguments.get("version") {
                 Some(version) => check_version(version).map(|()| version)?,
                 None => selection.chosen_version.as_deref().ok_or_else(|| format!("No version of {} is chosen.", selection.name))?,
             };
-            bringing(packages, selection, version, window.checked_projects())
+            bringing(packages, selection, version, window.checked_projects()).map(SolutionChanges::Selected)
         }
     }
 }
@@ -83,43 +111,43 @@ fn uninstalling(packages: &SolutionPackages, selection: &PackageSelection, check
     if changes.is_empty() { Err(format!("No checked project names {name} itself.")) } else { Ok(changes) }
 }
 
-/// Returns the updates that are checked in `window`, for each project that lags behind.
+/// Returns the updates that are checked in `window`, for the projects that lag behind.
 ///
 /// # Errors
 ///
 /// Returns that there are none, or too many.
-fn checked_updates(window: &PackagesWindow, packages: &SolutionPackages) -> Result<Vec<ProjectChanges>, String> {
+fn checked_updates(window: &PackagesWindow, packages: &SolutionPackages) -> Result<SolutionChanges, String> {
     if window.checked().is_empty() {
         return Err("No update is checked.".to_owned());
     }
     if window.checked().len() > PackageMessageLimits::CHANGE_COUNT {
         return Err(format!("At most {} packages can be updated at once.", PackageMessageLimits::CHANGE_COUNT));
     }
-    let mut by_project: Vec<ProjectChanges> = (0..packages.projects().len()).map(|place| (place, Vec::new())).collect();
-    for entry in packages.merged().entries().iter().filter(|entry| window.checked().contains(&entry.key)) {
-        for (used, version) in lagging_uses(window, packages, &entry.key) {
-            if let Some((_, changes)) = by_project.get_mut(used.project) {
-                let package = PackageIdentity { name: entry.package.name.clone(), version: version.to_owned() };
-                changes.push(PackageChange::Update { package });
-            }
-        }
-    }
-    by_project.retain(|(_, changes)| !changes.is_empty());
-    if by_project.is_empty() { Err("No project can update the checked packages.".to_owned()) } else { Ok(by_project) }
+    let should_include_prerelease = window.includes_prerelease();
+    let update_of = |key: &String| {
+        let version = window.news().get(key)?.latest(should_include_prerelease)?.to_owned();
+        let name = packages.merged().find(key)?.package.name.clone();
+        Some(PackageIdentity { name, version })
+    };
+    let updates: Vec<PackageIdentity> = window.checked().iter().filter_map(update_of).collect();
+    // The first project that is found is enough. Which others there are is found out in the background.
+    let is_needed = updates.iter().any(|latest| packages.uses_of(&latest.name).iter().any(|used| is_lagging(used, &latest.version)));
+    if is_needed { Ok(SolutionChanges::Updates(updates)) } else { Err("No project can update the checked packages.".to_owned()) }
 }
 
-/// Returns the uses of the package `key` by projects that name it themselves, can change it and have a lower version than the latest one, with that one.
-pub(crate) fn lagging_uses<'window>(
-    window: &'window PackagesWindow,
-    packages: &'window SolutionPackages,
+/// Returns the uses of the package `key` by projects that name it themselves, can change it and have a lower version than the latest one.
+pub(crate) fn lagging_uses<'packages>(
+    window: &PackagesWindow,
+    packages: &'packages SolutionPackages,
     key: &str,
-) -> impl Iterator<Item = (&'window PackageUse, &'window str)> {
-    let news = window.news().get(key);
-    let should_include_prerelease = window.includes_prerelease();
-    packages.uses_of(key).iter().filter(|used| used.is_top_level && used.obstacle.is_none()).filter_map(move |used| {
-        let version = news?.update_of(used.installed_version.as_deref()?, should_include_prerelease)?;
-        Some((used, version))
-    })
+) -> impl Iterator<Item = &'packages PackageUse> {
+    let latest = window.news().get(key).and_then(|news| news.latest(window.includes_prerelease())).map(str::to_owned);
+    packages.uses_of(key).iter().filter(move |used| latest.as_deref().is_some_and(|version| is_lagging(used, version)))
+}
+
+/// Returns whether the project of `used` names the package itself, can change it and has a lower version than `latest`.
+fn is_lagging(used: &PackageUse, latest: &str) -> bool {
+    used.is_top_level && used.obstacle.is_none() && used.installed_version.as_deref().is_some_and(|installed| is_higher(latest, installed))
 }
 
 /// Returns the use by the project at `place` among `uses`, which have the order of the projects.

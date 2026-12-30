@@ -19,20 +19,34 @@ pub(crate) struct PlannedChanges {
     /// What changes in each project, in the order of their names. There is at least one.
     parts: Arc<[PlannedChange]>,
     /// The solution as it was when this was planned, which says who builds on whom. A change of one project does not need it.
-    session: Option<SolutionSession>,
+    session: Option<Arc<SolutionSession>>,
     /// Who wants it.
     origin: CommandOrigin,
+    /// What the change is about when it does the same in several projects: the one package and version, or how many packages there are.
+    subject: Arc<str>,
+    /// Whether packages are taken out of the projects.
+    is_uninstalling: bool,
 }
 
 impl PlannedChanges {
     /// Returns the change of the one project of `part`.
     pub(crate) fn of_project(part: PlannedChange) -> Self {
-        Self { origin: part.origin, parts: Arc::new([part]), session: None }
+        let origin = part.origin;
+        Self::of(Arc::new([part]), None, origin)
     }
 
-    /// Returns the change of the projects of `parts` in the solution of `session`, which `origin` wants.
+    /// Returns the change of the projects of `parts` in the solution of `session`, which `origin` wants. It looks at every change, so it belongs in the
+    /// background when there are many.
     pub(crate) fn of_solution(parts: Vec<PlannedChange>, session: SolutionSession, origin: CommandOrigin) -> Self {
-        Self { parts: parts.into(), session: Some(session), origin }
+        Self::of(parts.into(), Some(Arc::new(session)), origin)
+    }
+
+    /// Creates the change with what is said about it, which is asked for on the user interface thread.
+    fn of(parts: Arc<[PlannedChange]>, session: Option<Arc<SolutionSession>>, origin: CommandOrigin) -> Self {
+        let changes = || parts.iter().flat_map(|part| &part.changes);
+        let subject = subject_of(changes()).into();
+        let is_uninstalling = changes().all(|change| matches!(change, PackageChange::Uninstall { .. }));
+        Self { parts, session, origin, subject, is_uninstalling }
     }
 
     /// Returns what changes in each project.
@@ -98,22 +112,6 @@ impl PlannedChanges {
         found
     }
 
-    /// Returns what the change is about when it does the same in several projects: the one package and version, or how many packages there are.
-    fn subject(&self) -> String {
-        let changes = || self.parts.iter().flat_map(|part| &part.changes);
-        let names: BTreeSet<String> = changes().map(|change| name_of(change).to_lowercase()).collect();
-        match changes().next().filter(|_| names.len() == 1) {
-            Some(PackageChange::Install { package } | PackageChange::Update { package }) => format!("{} {}", package.name, package.version),
-            Some(PackageChange::Uninstall { package_name }) => package_name.clone(),
-            None => format!("{} packages", names.len()),
-        }
-    }
-
-    /// Returns whether packages are taken out of the projects.
-    fn is_uninstalling(&self) -> bool {
-        self.parts.iter().flat_map(|part| &part.changes).all(|change| matches!(change, PackageChange::Uninstall { .. }))
-    }
-
     /// Returns where the packages change: the name of the project, or how many there are.
     pub(crate) fn place(&self) -> String {
         match &*self.parts {
@@ -126,8 +124,8 @@ impl PlannedChanges {
     pub(crate) fn beginning(&self) -> String {
         match &*self.parts {
             [only] => only.beginning(),
-            _ if self.is_uninstalling() => format!("Uninstalling {} from {}...", self.subject(), self.place()),
-            _ => format!("Bringing {} to {}...", self.subject(), self.place()),
+            _ if self.is_uninstalling => format!("Uninstalling {} from {}...", self.subject, self.place()),
+            _ => format!("Bringing {} to {}...", self.subject, self.place()),
         }
     }
 
@@ -135,8 +133,8 @@ impl PlannedChanges {
     pub(crate) fn success(&self, notes: &[Vec<PackageFileNote>]) -> String {
         match (&*self.parts, notes) {
             ([only], [only_notes]) => only.clone().with_kept_versions(only_notes).success(),
-            _ if self.is_uninstalling() => format!("{} was uninstalled from {}.", self.subject(), self.place()),
-            _ => format!("{} was brought to {}.", self.subject(), self.place()),
+            _ if self.is_uninstalling => format!("{} was uninstalled from {}.", self.subject, self.place()),
+            _ => format!("{} was brought to {}.", self.subject, self.place()),
         }
     }
 
@@ -144,8 +142,8 @@ impl PlannedChanges {
     pub(crate) fn failure(&self) -> String {
         match &*self.parts {
             [only] => only.failure(),
-            _ if self.is_uninstalling() => format!("{} was not uninstalled from {}.", self.subject(), self.place()),
-            _ => format!("{} was not brought to {}.", self.subject(), self.place()),
+            _ if self.is_uninstalling => format!("{} was not uninstalled from {}.", self.subject, self.place()),
+            _ => format!("{} was not brought to {}.", self.subject, self.place()),
         }
     }
 }
@@ -155,6 +153,21 @@ fn changes_central_version(other: &PlannedChange, part: &PlannedChange) -> bool 
     let Some((followed, own)) = other.central_file().zip(part.central_file()) else { return false };
     let is_installed = |name: &str| part.changes.iter().any(|change| matches!(change, PackageChange::Install { package } if is_same_name(&package.name, name)));
     is_same_path(followed, own) && other.changes.iter().any(|change| matches!(change, PackageChange::Update { package } if is_installed(&package.name)))
+}
+
+/// Returns what `changes` are about: the one package and version, or how many packages there are.
+fn subject_of<'changes>(changes: impl Iterator<Item = &'changes PackageChange> + Clone) -> String {
+    let names: BTreeSet<String> = changes.clone().map(|change| name_of(change).to_lowercase()).collect();
+    match changes.into_iter().next().filter(|_| names.len() == 1) {
+        Some(PackageChange::Install { package } | PackageChange::Update { package }) => format!("{} {}", package.name, package.version),
+        Some(PackageChange::Uninstall { package_name }) => package_name.clone(),
+        None => format!("{} packages", names.len()),
+    }
+}
+
+/// Returns why nothing was written when the project `name` of a change was removed from the solution (NUGET-099).
+pub(crate) fn gone_text(name: &str) -> String {
+    format!("{name} is not in the solution any more, so nothing was written.")
 }
 
 /// Returns whether `first` and `second` name the same package.

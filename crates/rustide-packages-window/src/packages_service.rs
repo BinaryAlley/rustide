@@ -9,19 +9,17 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription};
 use rustide_commands::{CommandArguments, CommandOrigin, Guarded, MenuItem};
-use rustide_host_protocol::PackageChange;
 use rustide_user_interface::{
     CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, Evaluations, ExitWork, FileAccess, GroupPlace, MANAGE_SOLUTION_PACKAGES, MenuGroup,
     QuestionService, RegistrationError, SolutionService, StatusMessage, package_turns, register_exit_work, register_menu_group,
 };
-use rustide_workspace::{EvaluationWork, ProjectState};
+use rustide_workspace::EvaluationWork;
 
 use crate::{
-    central_versions::CentralVersions,
+    change_planning::ChangePlanning,
     change_report::ChangeReport,
     license_question::ACCEPT_LICENSES,
     package_change_run::PackageChangeRun,
-    package_change_work::PackageChangeWork,
     package_host::PackageHost,
     packages_commands::register_commands,
     packages_document::PackagesDocument,
@@ -29,14 +27,12 @@ use crate::{
     packages_permission::{ASK_PACKAGE_SOURCES, register_packages_permission},
     packages_states::register_states,
     packages_window::{PackagesSubject, PackagesWindow},
-    planned_change::{ChangeKind, NOT_KNOWN, PlannedChange},
-    planned_changes::PlannedChanges,
+    planned_change::ChangeKind,
     preview_question::PREVIEW_CHANGES,
-    project_file_writer::check_saved,
-    solution_change::{ProjectChanges, solution_changes},
     source_commands::register_source_changes,
     source_pages::register_source_pages,
     source_settings::SourceSettings,
+    wanted_change::WantedChange,
 };
 
 /// How long Rustide waits for what was chosen to be written when it exits.
@@ -47,28 +43,6 @@ pub(crate) const NOT_OPEN: &str = "No NuGet window is open.";
 
 /// Why no window can be opened.
 const NO_SOLUTION: &str = "No solution is open.";
-
-/// Why the packages of a project cannot be changed.
-const NOTHING_RESTORED: &str = "The project has no package references that Rustide can restore.";
-
-/// What a command changes, before it is planned.
-enum WantedChanges {
-    /// In the project of the window.
-    Project(Vec<PackageChange>),
-    /// In each project that is checked in the window of the solution.
-    Solution(Vec<ProjectChanges>),
-}
-
-impl WantedChanges {
-    /// Returns what a command of `kind` with `arguments` changes in `window`.
-    ///
-    /// # Errors
-    ///
-    /// Returns why nothing can be changed, as a sentence.
-    fn of(window: &PackagesWindow, kind: ChangeKind, arguments: &CommandArguments) -> Result<Self, String> {
-        if window.is_solution() { solution_changes(window, kind, arguments).map(Self::Solution) } else { kind.changes_in(window, arguments).map(Self::Project) }
-    }
-}
 
 /// The open NuGet windows, and the one among them that the commands act on: the one that was in front last.
 #[derive(Debug)]
@@ -309,21 +283,16 @@ impl PackagesService {
         context: &mut Context<'_, Self>,
     ) -> Result<(), String> {
         let origin = CommandDispatcher::origin(context);
-        if kind != ChangeKind::UpdateChecked {
+        let access = FileAccess::now(context);
+        if kind != ChangeKind::UpdateChecked && !access.is_unrestricted() {
             // An agent learns nothing about the packages of a project outside its folders, not even by a refusal (NUGET-100).
-            for project in window.read(context).checked_project_files() {
-                FileAccess::now(context).check(project, None)?;
-            }
+            window.read(context).checked_project_files().try_for_each(|project| access.check(project, None))?;
         }
         // Whoever asks for something that cannot be done is told that before anything else.
-        let wanted = WantedChanges::of(window.read(context), kind, arguments)?;
+        let wanted = WantedChange::of(window.read(context), kind, arguments)?;
         let turns = package_turns(context).ok_or("Packages cannot be restored here, so they cannot be changed either.")?;
         turns.check(context)?;
-        let plan = self.plan_of(window.read(context), wanted, origin, context)?;
-        for file in plan.files() {
-            FileAccess::now(context).check(file, None)?;
-            check_saved(file, context)?;
-        }
+        wanted.check(self.solution.read(context).session().ok_or(NO_SOLUTION)?, context)?;
         // A person who changes packages accepts by that what agents have written for the build, as when they build or restore.
         Evaluations::clear(context, EvaluationWork::Build)?;
         let (run, cancelled) = PackageChangeRun::new(Rc::clone(&turns));
@@ -333,52 +302,11 @@ impl PackagesService {
             this.follow_change(run.clone(), origin, window_context);
         });
         let (host, solution, report) = (self.host.clone(), self.solution.clone(), Rc::clone(&self.report));
-        let work = PackageChangeWork { plan, run, cancelled, host, solution, turns, report };
+        let closing_count = solution.read(context).closing_count();
+        let planning = ChangePlanning { wanted: Arc::new(wanted), origin, closing_count, run, cancelled, host, solution, turns, report };
         let app: &mut App = context;
-        app.spawn(async move |task_app| work.carry_out(task_app).await).detach();
+        app.spawn(async move |task_app| planning.carry_out(task_app).await).detach();
         Ok(())
-    }
-
-    /// Returns the plan of `wanted` in the window `window`, which `origin` wants.
-    fn plan_of(&self, window: &PackagesWindow, wanted: WantedChanges, origin: CommandOrigin, app: &App) -> Result<PlannedChanges, String> {
-        let session = self.solution.read(app).session().ok_or(NO_SOLUTION)?;
-        let projects: Vec<(PathBuf, String, Vec<PackageChange>)> = match wanted {
-            WantedChanges::Project(changes) => {
-                let project = window.project().ok_or(NOT_OPEN)?.to_path_buf();
-                vec![(project, window.project_name().unwrap_or_default(), changes)]
-            }
-            WantedChanges::Solution(changes) => {
-                let packages = window.solution_packages().ok_or(NOT_KNOWN)?;
-                let named =
-                    |(place, changes): ProjectChanges| packages.projects().get(place).map(|project| (project.path.clone(), project.name.clone(), changes));
-                changes.into_iter().filter_map(named).collect()
-            }
-        };
-        let mut evaluations = Vec::new();
-        for (project, name, _) in &projects {
-            let evaluated = session.project_state(project).and_then(ProjectState::last_evaluated);
-            let evaluated = evaluated.and_then(|evaluated| evaluated.restore.as_ref().map(|restore| (evaluated.as_ref(), restore)));
-            evaluations.push(evaluated.ok_or_else(
-                || {
-                    if window.is_solution() { format!("{name}: {NOTHING_RESTORED}") } else { NOTHING_RESTORED.to_owned() }
-                },
-            )?);
-        }
-        if let [(project, name, changes)] = projects.as_slice()
-            && let [(evaluated, restore)] = evaluations.as_slice()
-        {
-            let central = CentralVersions::of(session, project, evaluated, changes);
-            let (restore_folder, project_name) = (restore.folder.clone(), name.clone());
-            let part = PlannedChange { project: project.to_path_buf(), project_name, restore_folder, central, changes: changes.to_vec(), origin };
-            return Ok(PlannedChanges::of_project(part));
-        }
-        let concerned: Vec<_> = projects.iter().zip(&evaluations).map(|((_, _, changes), (evaluated, _))| (*evaluated, changes.as_slice())).collect();
-        let centrals = CentralVersions::of_all(session, &concerned);
-        let restore_folders: Vec<String> = evaluations.iter().map(|(_, restore)| restore.folder.clone()).collect();
-        let parts = projects.into_iter().zip(centrals).zip(restore_folders).map(|(((project, project_name, changes), central), restore_folder)| {
-            PlannedChange { project, project_name, restore_folder, central, changes, origin }
-        });
-        Ok(PlannedChanges::of_solution(parts.collect(), session.clone(), origin))
     }
 
     /// Returns the project at `named`, or the only one, with the folder of its solution.

@@ -3,9 +3,11 @@
 use std::{
     future::{Future, poll_fn},
     mem,
-    pin::Pin,
+    pin::{Pin, pin},
     task::Poll,
 };
+
+use async_channel::Receiver;
 
 /// How many projects are asked about at the same time. The host works on eight requests, so that others find room beside them.
 pub(crate) const PROJECTS_AT_ONCE: usize = 6;
@@ -43,6 +45,19 @@ where
                 return Poll::Pending;
             }
         }
+    })
+    .await
+}
+
+/// Waits for `work`, or until `closing` closes, which gives `None`. `work` is given up then.
+pub(crate) async fn until_closed<Output>(closing: &Receiver<()>, work: impl Future<Output = Output>) -> Option<Output> {
+    let mut closed = pin!(closing.recv());
+    let mut working = pin!(work);
+    poll_fn(|task_context| {
+        if closed.as_mut().poll(task_context).is_ready() {
+            return Poll::Ready(None);
+        }
+        working.as_mut().poll(task_context).map(Some)
     })
     .await
 }

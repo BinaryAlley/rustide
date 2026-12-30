@@ -27,7 +27,7 @@ pub(crate) struct PackageChangeRun {
 pub(crate) enum ChangeStep {
     /// It waits for a build, a restore or another change.
     Waiting,
-    /// It looks at the project file, and restores packages that are out of date.
+    /// It works out what changes in each project, looks at the project files, and restores packages that are out of date.
     Preparing,
     /// The host works out what it leads to.
     TryingOut,

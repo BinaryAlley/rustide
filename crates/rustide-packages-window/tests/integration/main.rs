@@ -12,6 +12,7 @@ mod installed_page;
 mod opening;
 mod package_host_process;
 mod packages_shell;
+mod preparing_changes;
 mod previewing;
 mod real_host;
 mod selected_package;
