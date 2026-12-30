@@ -1,6 +1,7 @@
 //! Unit tests for [`FormattingOperations`].
 
 use gpui::TestAppContext;
+use rustide_language::{ImportsLeftUndone, ImportsReport};
 use serde_json::{Value, json};
 
 use crate::formatting_operations::{FormattingOperations, FormattingStatus, KEPT_OPERATIONS};
@@ -37,4 +38,34 @@ fn state_when_nothing_was_formatted_should_have_no_operations() {
 
     // Assert
     assert_eq!(state, json!({ "operations": [] }));
+}
+
+/// Covers USINGS-034 and USINGS-042: a finished run for using directives has how many were removed, and the names of what was not done.
+#[test]
+fn state_when_using_directives_were_organized_should_tell_what_was_left_undone() {
+    // Arrange
+    let context = TestAppContext::single();
+    let number = context.update(FormattingOperations::start);
+    let left_undone = vec![
+        ImportsLeftUndone::NoProject,
+        ImportsLeftUndone::MissingReferences,
+        ImportsLeftUndone::Errors,
+        ImportsLeftUndone::OtherProjects,
+        ImportsLeftUndone::PreprocessorDirectives,
+    ];
+
+    // Act
+    let status = FormattingStatus::Organized(4, ImportsReport { removed_count: 2, left_undone });
+    context.update(|app| FormattingOperations::set_status(app, number, status));
+
+    // Assert
+    let expected = json!({
+        "operation": number,
+        "status": "finished",
+        "changedLineCount": 4,
+        "message": null,
+        "removedCount": 2,
+        "leftUndone": ["noProject", "missingReferences", "errors", "otherProjects", "preprocessorDirectives"],
+    });
+    assert_eq!(context.read(FormattingOperations::state), json!({ "operations": [expected] }));
 }

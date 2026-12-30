@@ -8,10 +8,11 @@ use std::{
 
 use parking_lot::Mutex;
 use rustide_language::{
-    CompletionCommit, CompletionList, EndedReferenceSearch, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports,
-    LanguageDocument, LanguageServiceError, PendingCallInformation, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingRename, PendingRenamePlaces, PendingSymbolLocations,
-    PendingUnnecessaryCode, QuickActionId, QuickActionList, QuickActionListId, ReferenceSearch, RenameTarget, SemanticClassification, SymbolRelation,
+    CompletionCommit, CompletionList, EndedReferenceSearch, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction,
+    LanguageDocument, LanguageServiceError, OrganizedImports, PendingCallInformation, PendingDiagnostics, PendingFormatting, PendingHighlights,
+    PendingInformation, PendingInheritanceMargin, PendingOrganizedImports, PendingQuickActionChanges, PendingQuickActions, PendingRename, PendingRenamePlaces,
+    PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId, QuickActionList, QuickActionListId, ReferenceSearch, RenameTarget, SemanticClassification,
+    SymbolRelation,
 };
 use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot, TextVersion};
 
@@ -245,6 +246,25 @@ impl LanguageDocument for SharedLanguageDocument {
                 })
             }
         }
+    }
+
+    fn organizes_imports(&self) -> bool {
+        self.editable().is_some_and(|shared| shared.lock().document.organizes_imports())
+    }
+
+    fn organize_imports(&mut self, snapshot: &TextSnapshot, action: ImportsAction) -> PendingOrganizedImports {
+        let own_version = snapshot.version();
+        let asked = self.editable().and_then(|_| self.ask(snapshot, |document, text| (text.version(), document.organize_imports(text, action))));
+        let Some((given_version, pending)) = asked else { return Box::pin(ready(Err(LanguageServiceError::Outdated))) };
+        Box::pin(async move {
+            let OrganizedImports { code, report } = pending.await?;
+            // An answer for another text stays one, whatever its version is called here.
+            if code.version == given_version {
+                Ok(OrganizedImports { code: FormattedCode { version: own_version, ..code }, report })
+            } else {
+                Err(LanguageServiceError::Outdated)
+            }
+        })
     }
 
     fn has_quick_actions(&self) -> bool {

@@ -71,6 +71,7 @@ mod restoring_after_references_over_mcp;
 mod restoring_over_mcp;
 mod rustide_cli_program;
 mod session_end;
+mod sort_usings_over_mcp;
 mod split_editor_over_mcp;
 mod split_editor_zoom_over_mcp;
 mod split_side_by_side_over_mcp;

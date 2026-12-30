@@ -1,17 +1,20 @@
-//! Formatting code (specs/editor/formatting.md): Format Document and Format Selection, and the formatting while typing and after a paste.
+//! Formatting code (specs/editor/formatting.md): Format Document and Format Selection, and the formatting while typing and after a paste. Sort Usings and
+//! Remove and Sort Usings (specs/editor/sort-usings.md) go the same way, with a request of their own.
 //!
 //! The language works out the edits. Nothing here waits for it (AGENTS.md rule 24): each request runs in a task that the editor keeps, and dropping the task
 //! cancels the request. A command's answer is used for the text it was made for only; an answer for something typed or pasted is moved along with changes in
 //! other lines, and dropped when one of its own lines has changed (FORMAT-023).
 
-use std::{ops::Range, rc::Rc, sync::Arc};
+use std::{future::Future, ops::Range, pin::Pin, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext as _, Context, Task};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin};
 use rustide_editor::{EditorError, EditorModel, Indentation, PreparedChange, TextToChange};
-use rustide_language::{FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, LanguageServiceError, PendingFormatting};
+use rustide_language::{
+    FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, ImportsAction, ImportsLeftUndone, ImportsReport, LanguageServiceError, OrganizedImports,
+};
 use rustide_text::{Bias, ByteOffset, LineIndex, TextEdit, TextSnapshot, TextVersion};
-use rustide_user_interface::{AgentConnections, CommandDispatcher, StatusMessage, drop_in_background};
+use rustide_user_interface::{AgentConnections, CommandDispatcher, SolutionService, StatusMessage, drop_in_background};
 
 use crate::{
     EditorView,
@@ -21,8 +24,11 @@ use crate::{
     formatting_operations::{FormattingOperations, FormattingStatus},
 };
 
-/// What the status bar says while a command waits for the language (FORMAT-016).
-const WAITING_MESSAGE: &str = "Formatting...";
+/// The edits that a language works out, which arrive later: those that format code, or those for the imports with what they do.
+type PendingEdits = Pin<Box<dyn Future<Output = Result<(FormattedCode, Option<ImportsReport>), LanguageServiceError>> + Send>>;
+
+/// What is said before the reason why code could not be formatted.
+const CODE_NOT_FORMATTED: &str = "The code could not be formatted";
 
 /// What the step is called that formats what was typed or pasted (FORMAT-013).
 const AUTOMATIC_STEP: &str = "Automatic Formatting";
@@ -34,33 +40,90 @@ enum FormattingCommand {
     Document,
     /// Format Selection.
     Selection,
+    /// Sort Usings.
+    SortUsings,
+    /// Remove and Sort Usings.
+    RemoveAndSortUsings,
 }
 
 impl FormattingCommand {
-    /// Returns the command's identifier, its label, which its step has too, and its shortcut (FORMAT-001).
-    const fn description(self) -> (CommandId, &'static str, &'static str) {
+    /// Every command.
+    const ALL: [Self; 4] = [Self::Document, Self::Selection, Self::SortUsings, Self::RemoveAndSortUsings];
+
+    /// Returns the command's identifier, its label, which its step has too, and its shortcut (FORMAT-001, USINGS-001).
+    const fn description(self) -> (CommandId, &'static str, Option<&'static str>) {
         match self {
-            Self::Document => (CommandId::new("edit.format-document"), "Format Document", "Ctrl+E, D"),
-            Self::Selection => (CommandId::new("edit.format-selection"), "Format Selection", "Ctrl+E, F"),
+            Self::Document => (CommandId::new("edit.format-document"), "Format Document", Some("Ctrl+E, D")),
+            Self::Selection => (CommandId::new("edit.format-selection"), "Format Selection", Some("Ctrl+E, F")),
+            Self::SortUsings => (CommandId::new("edit.sort-usings"), "Sort Usings", None),
+            Self::RemoveAndSortUsings => (CommandId::new("edit.remove-and-sort-usings"), "Remove and Sort Usings", Some("Ctrl+R, Ctrl+G")),
         }
     }
 
-    /// Returns what the command formats in `model`: everything, or what is selected in the main selection, and with nothing selected the line of the caret
-    /// without its line break (FORMAT-004).
-    fn scope(self, model: &EditorModel) -> FormattingScope {
+    /// Returns what the status bar says while the command waits for the language (FORMAT-016, USINGS-032).
+    const fn waiting_message(self) -> &'static str {
         match self {
-            Self::Document => FormattingScope::Document,
-            Self::Selection => {
-                let selection = model.selection();
-                if !selection.is_empty() {
-                    return FormattingScope::Range(selection.range());
-                }
-                let snapshot = model.snapshot();
-                let line = snapshot.line_of(selection.head);
-                let start = snapshot.line_start(line).unwrap_or(selection.head);
-                FormattingScope::Range(start..snapshot.line_end(line).unwrap_or(selection.head))
-            }
+            Self::Document | Self::Selection => "Formatting...",
+            Self::SortUsings => "Sorting using directives...",
+            Self::RemoveAndSortUsings => "Removing and sorting using directives...",
         }
+    }
+
+    /// Returns what the command could not do, for the message with the reason.
+    const fn failure(self) -> &'static str {
+        match self {
+            Self::Document | Self::Selection => CODE_NOT_FORMATTED,
+            Self::SortUsings | Self::RemoveAndSortUsings => "The using directives could not be changed",
+        }
+    }
+
+    /// Returns what the command does with the imports, or `None` when it formats code.
+    const fn imports_action(self) -> Option<ImportsAction> {
+        match self {
+            Self::Document | Self::Selection => None,
+            Self::SortUsings => Some(ImportsAction::Sort),
+            Self::RemoveAndSortUsings => Some(ImportsAction::RemoveAndSort),
+        }
+    }
+
+    /// Returns what the command is about in `model`: everything, or for Format Selection what is selected in the main selection, and with nothing selected the
+    /// line of the caret without its line break (FORMAT-004).
+    fn scope(self, model: &EditorModel) -> FormattingScope {
+        let selection = model.selection();
+        if self != Self::Selection {
+            return FormattingScope::Document;
+        }
+        if !selection.is_empty() {
+            return FormattingScope::Range(selection.range());
+        }
+        let snapshot = model.snapshot();
+        let line = snapshot.line_of(selection.head);
+        let start = snapshot.line_start(line).unwrap_or(selection.head);
+        FormattingScope::Range(start..snapshot.line_end(line).unwrap_or(selection.head))
+    }
+
+    /// Asks the language of `view` for the edits of the command, and returns the text they are for with the request.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was asked: the file is not open, or the language cannot do it.
+    fn ask(self, view: &mut EditorView) -> Result<(TextSnapshot, PendingEdits), String> {
+        let model = view.model_mut()?;
+        let (snapshot, scope, style) = (model.snapshot(), self.scope(model), style_of(model));
+        if let Some(action) = self.imports_action() {
+            let unable = format!("Rustide cannot sort the using directives of {}.", view.file_path().display());
+            if !view.organizes_imports() {
+                return Err(unable);
+            }
+            let request = view.language_document().ok_or(unable)?.organize_imports(&snapshot, action);
+            return Ok((snapshot, Box::pin(async move { request.await.map(|OrganizedImports { code, report }| (code, Some(report))) })));
+        }
+        let unable = format!("Rustide cannot format the code of {}.", view.file_path().display());
+        if !view.has_formatter() {
+            return Err(unable);
+        }
+        let request = view.language_document().ok_or(unable)?.format(&snapshot, scope, style);
+        Ok((snapshot, Box::pin(async move { request.await.map(|code| (code, None)) })))
     }
 }
 
@@ -90,6 +153,8 @@ pub(crate) struct EditorFormatting {
 struct WaitingCommand {
     /// The number of its operation.
     operation: u64,
+    /// What the status bar says meanwhile.
+    message: &'static str,
     /// The version of the text that it formats.
     version: TextVersion,
     /// Waits for the answer; dropping it cancels the request.
@@ -126,19 +191,24 @@ enum PreparedFormatting {
     Change(Box<PreparedChange>, usize),
 }
 
-/// Registers Format Document and Format Selection, and the state of their last runs (FORMAT-001, FORMAT-017).
+/// Registers the commands that format code and those that sort using directives, and the state of their last runs (FORMAT-001, FORMAT-017, USINGS-001,
+/// USINGS-034).
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_code_formatting(app: &mut App) -> Result<(), CommandError> {
-    for command in [FormattingCommand::Document, FormattingCommand::Selection] {
+    for command in FormattingCommand::ALL {
         let (id, label, shortcut) = command.description();
-        let registered = Command::new(id, label).with_shortcut(shortcut).with_shortcut_context(KEY_CONTEXT).with_parameters(PATH_PARAMETERS);
+        let described = Command::new(id, label).with_parameters(PATH_PARAMETERS);
+        let registered = match shortcut {
+            Some(shortcut) => described.with_shortcut(shortcut).with_shortcut_context(KEY_CONTEXT),
+            None => described,
+        };
         CommandDispatcher::set_enablement(
             app,
             id,
-            Rc::new(|enabled_app| target_editor(None, enabled_app).is_ok_and(|editor| editor.read(enabled_app).can_format(enabled_app))),
+            Rc::new(move |enabled_app| target_editor(None, enabled_app).is_ok_and(|editor| editor.read(enabled_app).can_run_formatting(command, enabled_app))),
         );
         let start = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
             let editor = target_editor(arguments.get("path"), run_app)?;
@@ -151,9 +221,20 @@ pub(crate) fn register_code_formatting(app: &mut App) -> Result<(), CommandError
 }
 
 impl EditorView {
-    /// Returns whether the commands can format the document: it is open and may be changed, and its language has a formatter.
-    fn can_format(&self, app: &App) -> bool {
-        self.model().is_some() && self.has_formatter() && self.check_access(app).is_ok()
+    /// Returns whether `command` can run: the document is open and may be changed, its language can do it, and for using directives its file belongs to a
+    /// loaded project (FORMAT-012, USINGS-002).
+    fn can_run_formatting(&self, command: FormattingCommand, app: &App) -> bool {
+        let is_able = match command.imports_action() {
+            None => self.has_formatter(),
+            Some(_) => self.organizes_imports() && self.is_in_loaded_project(app),
+        };
+        is_able && self.model().is_some() && self.check_access(app).is_ok()
+    }
+
+    /// Returns whether the file belongs to a project of the open solution. One that is not loaded has no files there.
+    fn is_in_loaded_project(&self, app: &App) -> bool {
+        let tree = SolutionService::main(app).and_then(|solution| solution.read(app).tree());
+        tree.is_some_and(|tree| tree.project_of(self.file_path()).is_some())
     }
 
     /// Asks the language for the edits of `command`, and returns the number of the operation. It takes the place of every other request to format the document
@@ -161,24 +242,23 @@ impl EditorView {
     ///
     /// # Errors
     ///
-    /// Returns why nothing was asked: the document is closed to the agent that wants this, the file is not open, or its language has no formatter.
+    /// Returns why nothing was asked: the document is closed to the agent that wants this, the file is not open, its language cannot do it, or its file is in
+    /// no loaded project although the command needs one.
     fn start_formatting(&mut self, command: FormattingCommand, context: &mut Context<'_, Self>) -> Result<u64, String> {
         self.check_access(context)?;
-        let model = self.model_mut()?;
-        let (snapshot, scope, style) = (model.snapshot(), command.scope(model), style_of(model));
-        let no_formatter = format!("Rustide cannot format the code of {}.", self.file_path().display());
-        if !self.has_formatter() {
-            return Err(no_formatter);
+        if command.imports_action().is_some() && self.organizes_imports() && !self.is_in_loaded_project(context) {
+            return Err(format!("{} belongs to no loaded project.", self.file_path().display()));
         }
-        let request = self.language_document().ok_or(no_formatter)?.format(&snapshot, scope, style);
+        let (snapshot, request) = command.ask(self)?;
         self.formatting.automatic = None;
         self.formatting.held = None;
         self.cancel_formatting_command(context);
         let operation = FormattingOperations::start(context);
-        StatusMessage::set(context, WAITING_MESSAGE);
+        let message = command.waiting_message();
+        StatusMessage::set(context, message);
         let version = snapshot.version();
         let task = Self::follow_formatting_request(request, snapshot, FormattingCause::Command(command, operation), context);
-        self.formatting.command = Some(WaitingCommand { operation, version, _task: task });
+        self.formatting.command = Some(WaitingCommand { operation, message, version, _task: task });
         Ok(operation)
     }
 
@@ -186,7 +266,7 @@ impl EditorView {
     fn cancel_formatting_command(&mut self, app: &mut App) {
         if let Some(waiting) = self.formatting.command.take() {
             FormattingOperations::set_status(app, waiting.operation, FormattingStatus::Cancelled);
-            StatusMessage::take_back(app, WAITING_MESSAGE);
+            StatusMessage::take_back(app, waiting.message);
         }
     }
 
@@ -269,16 +349,21 @@ impl EditorView {
         let Some((snapshot, style)) = self.model().map(|model| (model.snapshot(), style_of(model))) else { return };
         let Some(request) = self.language_document().map(|document| document.format(&snapshot, scope, style)) else { return };
         self.formatting.held = None;
+        let request = Box::pin(async move { request.await.map(|code| (code, None)) });
         self.formatting.automatic = Some(Self::follow_formatting_request(request, snapshot, cause, context));
     }
 
     /// Returns the task that waits for the answer to `request` about the text `asked`, works out in the background what it changes, and puts that into the text
     /// on behalf of whoever runs this. What changed beside the text meanwhile, such as a region that was collapsed, makes it work the change out again.
-    fn follow_formatting_request(request: PendingFormatting, asked: TextSnapshot, cause: FormattingCause, context: &Context<'_, Self>) -> Task<()> {
+    fn follow_formatting_request(request: PendingEdits, asked: TextSnapshot, cause: FormattingCause, context: &Context<'_, Self>) -> Task<()> {
         let origin = CommandDispatcher::origin(context);
         let answered = context.background_spawn(request);
         context.spawn(async move |view, task_context| {
-            let mut answer = Some(answered.await.map(Arc::new));
+            let (answer, report) = match answered.await {
+                Ok((code, report)) => (Ok(Arc::new(code)), report),
+                Err(error) => (Err(error), None),
+            };
+            let mut answer = Some(answer);
             while let Some(current) = answer.take() {
                 let prepared = match &current {
                     Ok(code) => {
@@ -291,7 +376,7 @@ impl EditorView {
                 };
                 let is_over = task_context.update(|app| {
                     CommandDispatcher::run_for(app, origin, |origin_app| {
-                        view.update(origin_app, |this, view_context| this.finish_formatting(prepared, cause, origin, view_context))
+                        view.update(origin_app, |this, view_context| this.finish_formatting(prepared, report.as_ref(), cause, origin, view_context))
                     })
                 });
                 if is_over.is_ok_and(|is_over| !is_over) {
@@ -307,20 +392,29 @@ impl EditorView {
         Some((model.text_to_change(), model.edits_since(code.version).ok()?))
     }
 
-    /// Does what `prepared` says for `cause`, on behalf of `origin`, and tells how that went. Returns `false` when the document has changed meanwhile, so that
-    /// the change has to be worked out again; nothing has happened then.
+    /// Does what `prepared` says for `cause`, on behalf of `origin`, and tells how that went, with `report` when it was about imports. Returns `false` when the
+    /// document has changed meanwhile, so that the change has to be worked out again; nothing has happened then.
     fn finish_formatting(
         &mut self,
         prepared: Result<PreparedFormatting, String>,
+        report: Option<&ImportsReport>,
         cause: FormattingCause,
         origin: CommandOrigin,
         context: &mut Context<'_, Self>,
     ) -> bool {
         // Nobody is left who wanted it, or an input method is composing text, which a change of the text would end.
         let is_unwanted = AgentConnections::has_ended(context, origin) || (self.marked.is_some() && !matches!(cause, FormattingCause::Command(..)));
+        let failure = match cause {
+            FormattingCause::Command(command, _) => command.failure(),
+            FormattingCause::Typing | FormattingCause::Paste => CODE_NOT_FORMATTED,
+        };
+        let finished = |changed_lines| match report {
+            Some(report) => FormattingStatus::Organized(changed_lines, report.clone()),
+            None => FormattingStatus::Finished(changed_lines),
+        };
         let status = match prepared {
-            Err(reason) => FormattingStatus::Failed(format!("The code could not be formatted: {reason}")),
-            Ok(PreparedFormatting::InStyle) => FormattingStatus::Finished(0),
+            Err(reason) => FormattingStatus::Failed(format!("{failure}: {reason}")),
+            Ok(PreparedFormatting::InStyle) => finished(0),
             Ok(PreparedFormatting::Change(change, _)) if is_unwanted => {
                 drop_in_background(change, context);
                 FormattingStatus::Cancelled
@@ -339,8 +433,8 @@ impl EditorView {
                     self.formatting.command = None;
                 }
                 match self.put_formatting(*change, name, is_asked_for, context) {
-                    Ok(()) => FormattingStatus::Finished(changed_lines),
-                    Err(reason) => FormattingStatus::Failed(format!("The code could not be formatted: {reason}")),
+                    Ok(()) => finished(changed_lines),
+                    Err(reason) => FormattingStatus::Failed(format!("{failure}: {reason}")),
                 }
             }
             Ok(PreparedFormatting::Outdated) => FormattingStatus::Cancelled,
@@ -352,7 +446,7 @@ impl EditorView {
     /// Records that the formatting for `cause` has come to its end with `status`. For a command the status bar says so; while somebody types nothing is said,
     /// and the log has the reason (FORMAT-016, FORMAT-022).
     fn tell_formatting_end(&mut self, status: FormattingStatus, cause: FormattingCause, app: &mut App) {
-        let FormattingCause::Command(_, operation) = cause else {
+        let FormattingCause::Command(command, operation) = cause else {
             self.formatting.automatic = None;
             tracing::debug!(?status, ?cause, "code was formatted without being asked");
             return;
@@ -362,11 +456,30 @@ impl EditorView {
             FormattingStatus::Finished(0) => StatusMessage::set(app, "Nothing had to be formatted."),
             FormattingStatus::Finished(1) => StatusMessage::set(app, "1 line was formatted."),
             FormattingStatus::Finished(count) => StatusMessage::set(app, format!("{count} lines were formatted.")),
+            FormattingStatus::Organized(changed_lines, report) => StatusMessage::set(app, imports_message(*changed_lines, report)),
             FormattingStatus::Failed(message) => StatusMessage::set(app, message.clone()),
-            FormattingStatus::Cancelled | FormattingStatus::Running => StatusMessage::take_back(app, WAITING_MESSAGE),
+            FormattingStatus::Cancelled | FormattingStatus::Running => StatusMessage::take_back(app, command.waiting_message()),
         }
         FormattingOperations::set_status(app, operation, status);
     }
+}
+
+/// Returns what the status bar says when a command for using directives has changed `changed_lines` lines as `report` tells (USINGS-032).
+fn imports_message(changed_lines: usize, report: &ImportsReport) -> String {
+    let done = match (changed_lines, report.removed_count) {
+        (0, 0) => "No using directive had to be changed.".to_owned(),
+        (_, 0) => "The using directives were sorted.".to_owned(),
+        (_, 1) => "1 using directive was removed.".to_owned(),
+        (_, count) => format!("{count} using directives were removed."),
+    };
+    let reasons = report.left_undone.iter().map(|left_undone| match left_undone {
+        ImportsLeftUndone::NoProject => " None was removed, because the project of the file is not loaded yet.",
+        ImportsLeftUndone::MissingReferences => " None was removed, because the project lacks references. Restore its packages first.",
+        ImportsLeftUndone::Errors => " None was removed, because the code has errors.",
+        ImportsLeftUndone::OtherProjects => " None was removed, because the projects or target frameworks of the file need different ones.",
+        ImportsLeftUndone::PreprocessorDirectives => " Some were not sorted, because preprocessor directives stand between them.",
+    });
+    std::iter::once(done.as_str()).chain(reasons).collect()
 }
 
 /// Works out what the edits of `code`, which are for the text `asked`, change in `document`, in which `changes` were made since.

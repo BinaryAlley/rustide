@@ -27,7 +27,7 @@ fn options_page_when_there_is_no_csharp_language_service_should_show_its_setting
     let window = fixture.context.read(|app| StateRegistry::read(app, "options.window")).unwrap_or_default();
     let groups = window.get("contents").and_then(Value::as_array).cloned().unwrap_or_default();
     let headings: Vec<&str> = groups.iter().filter_map(|group| group.get("heading")?.as_str()).collect();
-    assert_eq!(headings, ["Highlighting", "Fading", "Editor Help", "Regular Expressions", "JSON strings", "Inheritance Margin"]);
+    assert_eq!(headings, ["Using Directives", "Highlighting", "Fading", "Editor Help", "Regular Expressions", "JSON strings", "Inheritance Margin"]);
     let planned: Vec<&str> = groups
         .iter()
         .filter_map(|group| group.get("items")?.as_array())
@@ -35,5 +35,13 @@ fn options_page_when_there_is_no_csharp_language_service_should_show_its_setting
         .filter(|item| item.get("isImplemented") == Some(&json!(false)))
         .filter_map(|item| item.get("label")?.as_str())
         .collect();
-    assert_eq!(planned, ["Fade out unused members", "Colorize regular expressions", "Show completion list", "Colorize JSON strings"], "COMPLETION-182");
+    let expected = [
+        "Place 'System' directives first when sorting usings",
+        "Separate using directive groups",
+        "Fade out unused members",
+        "Colorize regular expressions",
+        "Show completion list",
+        "Colorize JSON strings",
+    ];
+    assert_eq!(planned, expected, "COMPLETION-182 and USINGS-022");
 }

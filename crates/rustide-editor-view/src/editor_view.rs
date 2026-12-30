@@ -1138,6 +1138,11 @@ impl EditorView {
         self.semantics.as_ref().is_some_and(|semantics| semantics.document.has_formatter())
     }
 
+    /// Returns whether the document's language can remove and sort imports (USINGS-002).
+    pub(crate) fn organizes_imports(&self) -> bool {
+        self.semantics.as_ref().is_some_and(|semantics| semantics.document.organizes_imports())
+    }
+
     /// Returns whether the document's language can offer quick actions (QUICKACT-020).
     pub(crate) fn has_quick_actions(&self) -> bool {
         self.semantics.as_ref().is_some_and(|semantics| semantics.document.has_quick_actions())

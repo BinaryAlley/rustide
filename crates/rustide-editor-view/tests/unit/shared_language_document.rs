@@ -8,8 +8,9 @@ use std::{
 };
 
 use rustide_language::{
-    CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageService as _,
-    LanguageServiceError, QuickActionId, ReferenceSearchStep, RenameTarget, SymbolRelation, fixtures::FakeLanguageService,
+    CompletionItemId, CompletionTrigger, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, ImportsReport,
+    LanguageDocument, LanguageService as _, LanguageServiceError, OrganizedImports, QuickActionId, ReferenceSearchStep, RenameTarget, SymbolRelation,
+    fixtures::FakeLanguageService,
 };
 use rustide_text::{ByteOffset, LineEnding, TextSnapshot, TextVersion};
 
@@ -296,6 +297,37 @@ fn format_when_owner_and_follower_ask_should_ask_the_document_for_the_owner_only
     assert_eq!(service.format_calls().len(), 1);
     assert_eq!((document.has_formatter(), follower.has_formatter()), (true, false));
     assert_eq!((document.formats_after(FormattingTrigger::Pasted), follower.formats_after(FormattingTrigger::Pasted)), (true, false));
+}
+
+/// Covers USINGS-003: a follower that only shows the text changes no using directives. One that edits it asks through the owner, and its answer is about its
+/// own version of the text.
+#[test]
+fn organize_imports_when_owner_and_followers_ask_should_ask_the_document_for_those_that_edit() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    service.offer_organizing_imports();
+    let mut document = owner(&service);
+    let (mut showing, mut editing) = (document.follower(), document.follower().for_editing());
+    let report = ImportsReport { removed_count: 1, left_undone: Vec::new() };
+    let organized = |version: u64| OrganizedImports { code: FormattedCode { version: TextVersion::new(version), edits: Vec::new() }, report: report.clone() };
+
+    // Act
+    let offered = [&document, &showing, &editing].map(LanguageDocument::organizes_imports);
+    let refused = answer_now(showing.organize_imports(&snapshot(TEXT, 9), ImportsAction::Sort));
+    let owned = document.organize_imports(&snapshot(TEXT, 1), ImportsAction::Sort);
+    let followed = editing.organize_imports(&snapshot(TEXT, 9), ImportsAction::RemoveAndSort);
+    let outdated = editing.organize_imports(&snapshot(TEXT, 9), ImportsAction::Sort);
+    for (call, version) in [1, 1, 7].into_iter().enumerate() {
+        service.answer_organize_with(call, Ok(organized(version)));
+    }
+
+    // Assert
+    assert_eq!(offered, [true, false, true]);
+    assert_eq!(refused, Some(Err(LanguageServiceError::Outdated)));
+    assert_eq!((answer_now(owned), answer_now(followed)), (Some(Ok(organized(1))), Some(Ok(organized(9)))));
+    assert_eq!(answer_now(outdated), Some(Err(LanguageServiceError::Outdated)), "an answer for another text");
+    let calls: Vec<_> = service.organize_calls().into_iter().map(|(text, action)| (text.version().get(), action)).collect();
+    assert_eq!(calls, [(1, ImportsAction::Sort), (1, ImportsAction::RemoveAndSort), (1, ImportsAction::Sort)]);
 }
 
 /// Covers RENAME-001: a follower that only shows the text renames nothing. One that edits it asks through the owner, for the text that the owner gave.

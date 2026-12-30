@@ -110,6 +110,7 @@ mod scroll_arrows;
 mod scrolling_sensitivity;
 mod selected_text;
 mod selection_count;
+mod sort_usings;
 mod split_editor;
 mod split_editor_edge_cases;
 mod split_editor_other_pane;

@@ -21,7 +21,20 @@ const ADVANCED_PAGE: OptionsEntry = OptionsEntry {
     name: "Advanced",
     parent: Some("text-editor.c-sharp"),
     place: Some(GroupPlace::new(400)),
-    search_words: &["highlight", "references", "remarks", "inheritance", "margin", "fading", "unnecessary", "regular expressions", "JSON", "completion"],
+    search_words: &[
+        "usings",
+        "sort",
+        "highlight",
+        "references",
+        "remarks",
+        "inheritance",
+        "margin",
+        "fading",
+        "unnecessary",
+        "regular expressions",
+        "JSON",
+        "completion",
+    ],
 };
 
 /// A setting on the page.
@@ -43,7 +56,14 @@ struct OptionGroup {
 }
 
 /// The groups of the page in its order. The features register the settings themselves.
-const GROUPS: [OptionGroup; 6] = [
+const GROUPS: [OptionGroup; 7] = [
+    OptionGroup {
+        heading: "Using Directives",
+        items: &[
+            (PageSetting::OfLanguage("csharp.sort-system-usings-first"), "Place 'System' directives first when sorting usings"),
+            (PageSetting::OfLanguage("csharp.separate-using-groups"), "Separate using directive groups"),
+        ],
+    },
     OptionGroup { heading: "Highlighting", items: &[(PageSetting::Own(&HIGHLIGHT_SYMBOL), "Highlight references to symbol under cursor")] },
     OptionGroup {
         heading: "Fading",

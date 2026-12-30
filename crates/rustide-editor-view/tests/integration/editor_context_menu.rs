@@ -29,7 +29,7 @@ enum ExpectedRow {
 const EXPECTED_ROWS: [ExpectedRow; 35] = [
     ExpectedRow::Command("edit.quick-actions", "Quick Actions and Refactorings...", Some("Ctrl+."), true),
     ExpectedRow::Command("edit.rename", "Rename...", Some("F2"), true),
-    ExpectedRow::Command("edit.remove-and-sort-usings", "Remove and Sort Usings", Some("Ctrl+R, Ctrl+G"), false),
+    ExpectedRow::Command("edit.remove-and-sort-usings", "Remove and Sort Usings", Some("Ctrl+R, Ctrl+G"), true),
     ExpectedRow::Line,
     ExpectedRow::Command("edit.peek-definition", "Peek Definition", Some("Alt+F12"), true),
     ExpectedRow::Command("edit.go-to-definition", "Go To Definition", Some("F12"), true),
