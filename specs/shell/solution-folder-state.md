@@ -76,6 +76,16 @@ project, 2026-12-19).
 - **SOLSTATE-015** (stage 1) — **The projects that show all their files are in `all-files.json`** (decision, 2026-12-30; SETOOL-026), with paths
   relative to the solution's folder. What is no project of the solution any more is left out. An unloaded project keeps its entry, so its
   files are all shown again once it is loaded.
+- **SOLSTATE-019** (stage 1) — **Which `#region` blocks the user has expanded is in `regions.json`** (operator, 2026-12-30), for each file, as
+  [../editor/text-editor.md](../editor/text-editor.md) says (EDITOR-151, EDITOR-152); with the setting off, those that the user has collapsed. The
+  rest is a decision of 2026-12-30:
+  - Everything that the user expands while the solution is open belongs to it, also in files outside its folder. Paths inside the folder are
+    relative to it. A file that is renamed or moved in Rustide takes what is remembered along.
+  - It is written after each change, and gone when nothing is remembered any more. A document that is opened waits until it was read, and is
+    then right from the first drawing on. A document that was open before the solution stays as it is.
+  - Limits: 10,000 blocks in a file, 2,000 files and 8 MiB in all. When there is more, the files go whose blocks were changed the longest
+    ago; of a file with more, the blocks further down are left out. What makes no sense in the file is left out, and the rest counts.
+  - It holds names of blocks and no other text of a file.
 
 ### Open documents
 
@@ -138,7 +148,7 @@ project, 2026-12-19).
   whether the files outside the solution's folder are there. What is not known by then counts as a file that cannot be
   read at the moment (SOLSTATE-023) (decision, 2026-12-24).
 - **SOLSTATE-034** (stage 1) — **What else comes back as it is for a new document**: the zoom, which is the last one used
-  (EDITOR-139), regions that were collapsed, and the split of an editor, of which the pane with the focus gives the
+  (EDITOR-139), collapsed regions other than `#region` blocks (SOLSTATE-019), and the split of an editor, of which the pane with the focus gives the
   place. A document that came back is colored by meaning once it is shown for the first time, so that hundreds of them
   do not keep the language service from the one on screen (decision, 2026-12-24).
 - **SOLSTATE-035** (stage 1) — **Tabs that are no files** come back too when their feature can tell them in words and open

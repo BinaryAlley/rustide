@@ -95,12 +95,12 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Indent size | [Text Editor > C# > Tabs](pages/text-editor-csharp.md), OPTCSHARP-003 | EDITOR-030 | 4 | 4 | fixed in the spec | as above |
 | Editor | Insert spaces or Keep tabs | [Text Editor > C# > Tabs](pages/text-editor-csharp.md), OPTCSHARP-003 | EDITOR-067, EDITOR-118 | spaces, unless the file uses tabs | Insert spaces | fixed in the spec | for each language |
 | Editor | Enter outlining mode when files open | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-013 | on | on | fixed in the spec | — |
-| Editor | Collapse #regions on file open | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-089 | not given | on | behavior missing | the spec does not say whether regions start collapsed |
+| Editor | Collapse #regions on file open | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-150 | on | on | setting exists | `editor.collapse-regions-on-file-open` |
 | Editor | Collapse usings on file open | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-013 | not given | off | behavior missing | — |
 | Editor | Show outlining for declaration level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-013 | on | on | fixed in the spec | — |
 | Editor | Show outlining for code level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-088 | on | on | fixed in the spec | — |
 | Editor | Show outlining for comments and preprocessor regions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-013, EDITOR-089, EDITOR-090 | on | on | fixed in the spec | — |
-| Editor | Collapse #regions when collapsing to definitions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-075 | not given | off | behavior missing | — |
+| Editor | Collapse #regions when collapsing to definitions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-075 | off | off | fixed in the spec | Collapse to Definitions is not there yet, so the page shows it in the not-implemented red |
 | Editor | Collapse local functions when collapsing to definitions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-075 | not given | off | behavior missing | — |
 | Editor | Show procedure line separators | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | off | behavior missing | — |
 | Editor | Automatically format when typing | [Text Editor > C# > Code Style > Formatting > General](pages/text-editor-csharp.md), OPTCSHARP-006 | FORMAT-010 | on | on | setting exists | `csharp.format-when-typing` |

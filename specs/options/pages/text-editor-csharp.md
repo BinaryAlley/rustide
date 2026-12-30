@@ -104,7 +104,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Highlighting | Highlight references to symbol under cursor | check box | on | — | marks the other uses of the name at the caret | `editor.highlight-symbol-references` (SYMHIGH-021) |
   | Highlighting | Highlight related keywords under cursor | check box | on | — | — | **differs**: not there yet |
   | Outlining | Enter outlining mode when files open | check box | on | — | code can be collapsed from the start | as on (EDITOR-013) |
-  | Outlining | ↳ Collapse #regions on file open | check box | on | depends on the one above (inferred) | — | not decided by EDITOR-089 |
+  | Outlining | ↳ Collapse #regions on file open | check box | on | depends on the one above (inferred) | — | `editor.collapse-regions-on-file-open` (EDITOR-150) |
   | Outlining | ↳ Collapse usings on file open | check box | off | as above | — | not decided |
   | Outlining | ↳ Collapse Source Link, Embedded, and Decompiled source to definitions on file open | check box | off | as above | — | not decided |
   | Outlining | ↳ Collapse metadata signature files to definitions on file open | check box | on | as above | — | not decided |
@@ -112,7 +112,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Outlining | Show outlining for declaration level constructs | check box | on | — | — | as on (EDITOR-013) |
   | Outlining | Show outlining for code level constructs | check box | on | — | — | as on (EDITOR-088) |
   | Outlining | Show outlining for comments and preprocessor regions | check box | on | — | — | as on (EDITOR-013, EDITOR-089, EDITOR-090) |
-  | Outlining | Collapse #regions when collapsing to definitions | check box | off | — | — | not decided by EDITOR-075 |
+  | Outlining | Collapse #regions when collapsing to definitions | check box | off | — | — | in the not-implemented red until Collapse to Definitions exists (EDITOR-075) |
   | Outlining | Collapse local functions when collapsing to definitions | check box | off | — | — | not decided by EDITOR-075 |
   | Fading | Fade out unused usings | check box | on | — | — | `csharp.fade-out-unused-usings` (SYNTAX-089) |
   | Fading | Fade out unused members | check box | on | — | — | not decided: not observed; in the not-implemented red (SYNTAX-089) |

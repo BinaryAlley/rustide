@@ -295,6 +295,34 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   guide lines (inferred: they have no braces). Directives that cover only their own line (`#pragma`, `#nullable`,
   `#define`, `#error` and the like) get no glyph. A directive with no match (an `#endregion` or `#endif` without its
   start, or a start without its end) forms no region (inferred).
+- **EDITOR-150** — **`#region` blocks start collapsed** (operator, 2026-12-30). A document that is opened shows every
+  `#region` block collapsed that has its `#endregion`, from the first time its text is drawn: the text is not shown
+  first and folded afterwards. Blocks inside of a collapsed one are collapsed too, so opening the outer one shows them
+  as one line each. This is about opening alone (decision, 2026-12-30): a block that is typed, pasted or that an outside
+  change brings while the document is open stays open, and other regions, such as members, comments and `#if` blocks,
+  start expanded. The setting `editor.collapse-regions-on-file-open` ("Collapse #regions on file open"), on by default,
+  switches it off; a change of it holds for the documents that are opened from then on (decision).
+- **EDITOR-151** — **What the user opened is open again** (operator, 2026-12-30). For each file Rustide remembers which
+  `#region` blocks the user has expanded, and these start expanded: after its tab was closed, after the solution was
+  closed, and after a restart (SOLSTATE-019). Files that are opened without a solution are remembered while Rustide
+  runs. With the setting of EDITOR-150 off it is the other way round: blocks start expanded, and those that the user has
+  collapsed start collapsed. What was remembered while the setting had the other value stays remembered and counts again
+  when it is switched back (decision). What counts is what the user does to a region: clicking its glyph, Toggle
+  Outlining Expansion and Toggle All Outlining, whoever runs them, an agent included. Stop Outlining expands
+  everything for the moment and is not remembered (decision, 2026-12-30). Both panes of a split editor share this, as they
+  share which regions are collapsed (SPLIT-015).
+- **EDITOR-152** — **How a block is recognized again** (operator, 2026-12-30: which region in what file; decision for
+  the rest): by its name, by the `#region` blocks around it, and by its number among those with the same name in the
+  same block, and never by its line. So edits elsewhere, also by other programs, change nothing. A block that is not
+  recognized, because it is new or has another name now, starts as the setting says. The letter case of the name
+  counts, the white space around it does not. Of a name longer than 200 characters the beginning counts, and a block
+  inside of more than 32 others is not remembered.
+- **EDITOR-153** — **Nobody lands inside of a collapsed block** (decision, 2026-12-30). A jump, such as Go To
+  Definition, an error, a search result, a pause of the debugger, a bookmark or a line from the command line, expands
+  the blocks around its place, and so do the carets and selections that come back with a document (SOLSTATE-021). Blocks
+  that were expanded this way are not remembered: only what the user expanded is.
+- **EDITOR-154** — **Comparisons, the peek view and previews start with everything expanded** (decision, 2026-12-30),
+  since what they show has to be seen. What is collapsed or expanded there is not remembered.
 
 ### Structure guide lines
 
@@ -1070,7 +1098,10 @@ These are in the **Edit > Outlining** menu (public documentation).
 - **EDITOR-074** — **Toggle All Outlining** (Ctrl+M, Ctrl+L) sets all regions to the same state: if some are
   collapsed, all are expanded; otherwise all are collapsed (public documentation describes the mixed case; the
   all-expanded case is inferred).
-- **EDITOR-075** — **Collapse to Definitions** (Ctrl+M, Ctrl+O) collapses the members of all types.
+- **EDITOR-075** — **Collapse to Definitions** (Ctrl+M, Ctrl+O) collapses the members of all types. It leaves `#region`
+  blocks as they are, unless "Collapse #regions when collapsing to definitions" is on, which it is not by default
+  (decision, 2026-12-30). Until the command exists, the setting is on its page in the not-implemented red
+  (OPTIONS-033), because nothing could follow it.
 - **EDITOR-076** — **Stop Outlining** (Ctrl+M, Ctrl+P) removes all regions from the document: every region expands and
   the expander glyphs disappear. **Start Automatic Outlining** in the same menu turns them back on.
 - **EDITOR-077** — A chord such as Ctrl+M, Ctrl+M is two key presses in a row; after the first, the editor waits for
