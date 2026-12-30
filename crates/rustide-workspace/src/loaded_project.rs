@@ -238,6 +238,16 @@ impl LoadedProject {
         self.items.iter().any(|item| item.item_type != FOLDER_ITEM && is_below(item) && patterns.item_type_of(Path::new(&item.path)).is_none())
     }
 
+    /// Returns whether the folder at `folder` is one that the project does not include, so that what comes into it is not in the project either (SECTX-041): no
+    /// pattern of it takes anything there, and a project that lists its files has neither the folder nor anything in it.
+    pub fn leaves_folder_out(&self, folder: &Path) -> bool {
+        if !self.item_patterns.is_empty() {
+            return !ProjectPatterns::of(&self.path, self).take_files_in(folder);
+        }
+        let is_own = self.path.parent().is_some_and(|own| is_same_path(own, folder));
+        !is_own && !self.items.iter().any(|item| path_after_rename(Path::new(&item.path), folder, folder).is_some())
+    }
+
     /// Returns the items for those of `files`, each given with the type of its item, that the project does not have yet.
     fn unknown_items<'files>(&self, files: impl Iterator<Item = (&'files Path, &'files str)>) -> Vec<ProjectItem> {
         let new_files = files.filter(|(path, _)| !self.items.contains(path));

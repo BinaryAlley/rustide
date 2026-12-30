@@ -21,6 +21,8 @@ use crate::{
 pub struct Transfer {
     /// The file of the project that it comes into.
     pub project: PathBuf,
+    /// The folder that was chosen for it, or an empty path when that is one of the project in any case.
+    pub folder: PathBuf,
     /// The chosen files and folders that move, of which those of [`Self::moved`] are parts.
     pub moved_items: Vec<PathBuf>,
     /// Every file that moves, each with the path that it had and the one that it gets.
@@ -205,14 +207,18 @@ impl ProjectPart {
         let has = |path: &Path| project.is_some_and(|evaluated| evaluated.items.contains(path));
         let is_inside = |path: &Path| path_after_rename(path, folder, folder).is_some();
         let is_target = ties.is_some();
+        // The folder is in the tree although it is not in the project, and so is what comes into it (SECTX-041).
+        let goes_outside = disk.is_shown_for(project_path)
+            && !(transfer.takes_in_left_out || transfer.folder.as_os_str().is_empty())
+            && project.is_some_and(|evaluated| evaluated.leaves_folder_out(&transfer.folder));
         // What replaces a file of the project needs no second entry, and what lies in another project's folder belongs to it alone.
-        let (leaving, staying): (Vec<_>, Vec<_>) = transfer.moves().partition(|(old, new)| if is_target { has(new) } else { is_inside(old) });
+        let (leaving, staying): (Vec<_>, Vec<_>) = transfer.moves().partition(|(old, new)| if is_target { goes_outside || has(new) } else { is_inside(old) });
         let is_link_here = |link: &&LinkTransfer| link.from_project.as_deref().is_some_and(|from| is_same_path(from, project_path));
         let leaving_links = transfer.links.iter().filter(|link| !is_target && is_link_here(link)).map(|link| link.path.clone());
         let gone: Vec<PathBuf> = leaving.into_iter().map(|(old, _)| old.clone()).chain(leaving_links).collect();
         let mut entries = match &ties {
-            Some(known) => new_entries((transfer, outside), (project_path, project), known, disk.is_shown_for(project_path))?,
-            None => Vec::new(),
+            Some(known) if !goes_outside => new_entries((transfer, outside), (project_path, project), known, disk.is_shown_for(project_path))?,
+            Some(_) | None => Vec::new(),
         };
         let mut added: Vec<ProjectItem> = entries.iter().map(item_of).collect();
         let mut places = Vec::new();

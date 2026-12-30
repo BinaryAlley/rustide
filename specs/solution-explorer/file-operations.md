@@ -501,6 +501,10 @@ operations must look and work the same.
 
   A file that was chosen in another program, while its project does not show all files, has no row that says that it is out. It is pasted as any file from the
   disk. Add Existing Item and Include In Project take things in, whatever they were.
+- **FILEOP-224** (stage 10) — **New Item and New Folder in a folder that is not in the project**, which Show All Files shows, make the file or folder as
+  anywhere else, and it is opened, selected or named as there (decision, 2026-12-30). It is not in the project, and nothing is written into the project
+  file, as with Paste (SECTX-041). The same holds for a name with a folder that the project leaves out, such as `bin/notes.txt`. A folder on the way that is
+  still closed is opened. What is moved out of the project into such a folder loses its entry.
 
 ### Cut, copy and paste
 
@@ -889,7 +893,8 @@ A link's arrow on a file's icon: a small light arrow on a dark square at the low
   solution that contain it follow (decision).
 - **The file is used by a running build**: FILEOP-181.
 - **A new file would lie where the project leaves files out**, such as in the build output folder: the dialog says
-  "Sample.Library leaves this folder out." and Add is disabled until stage 4, which writes the entry.
+  "Sample.Library leaves this folder out." and Add is disabled until stage 4, which writes the entry. While the project shows all files,
+  FILEOP-224 holds instead.
 - **Deleting a folder that holds another project's file**: the question's note names the project. Afterwards it is shown
   as one whose file is gone (OUTSIDE-074).
 - **Deleting `wwwroot` or `Properties`**: like any other folder.

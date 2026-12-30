@@ -26,6 +26,8 @@ pub(crate) struct NewItemPlace {
     project_name: String,
     /// The names of the folders from the project's own one to the place, as the tree shows them.
     folder_names: Vec<String>,
+    /// Whether the project shows all files of its folder, also what it does not include.
+    shows_all_files: bool,
 }
 
 impl NewItemPlace {
@@ -69,6 +71,7 @@ impl NewItemPlace {
             folder: folder.ok_or_else(refusal)?.to_path_buf(),
             project_name: project_node.text().to_owned(),
             folder_names,
+            shows_all_files: session.shown_disk().is_shown_for(project_path),
         })
     }
 
@@ -141,9 +144,18 @@ impl NewItemPlace {
         items.iter().try_for_each(|item| access.check(&item.path_in(&self.folder), None))
     }
 
-    /// Returns why `files` and the empty `folders` cannot be added to the project, if they cannot.
+    /// Returns why `files` and the empty `folders` cannot be added to the project, if they cannot. While it shows all files, what comes into a folder that it
+    /// leaves out is only made on the disk, as with Paste (FILEOP-224).
     fn check_paths(&self, files: &[PathBuf], folders: &[PathBuf]) -> Result<(), String> {
-        match self.project.change_for_adding(files, folders) {
+        let is_listing = self.project.item_patterns.is_empty();
+        if self.shows_all_files && is_listing && self.project.leaves_folder_out(&self.folder) {
+            return Ok(());
+        }
+        // A new folder is no part yet of a project that lists its files, wherever it is made.
+        let is_outside = |folder: &Path| self.shows_all_files && !is_listing && self.project.leaves_folder_out(folder);
+        let files: Vec<PathBuf> = files.iter().filter(|file| !file.parent().is_some_and(is_outside)).cloned().collect();
+        let folders: Vec<PathBuf> = folders.iter().filter(|folder| !is_outside(folder)).cloned().collect();
+        match self.project.change_for_adding(&files, &folders) {
             ProjectChange::Nothing => Ok(()),
             ProjectChange::Files { paths } => {
                 let names: Vec<_> = paths.iter().filter_map(|path| path.file_name()).map(|name| name.to_string_lossy()).collect();

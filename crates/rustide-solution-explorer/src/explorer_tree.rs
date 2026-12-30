@@ -230,6 +230,15 @@ impl ExplorerTree {
         }
     }
 
+    /// Expands the node `node_id` when it is collapsed and holds something that was not read from the disk yet. Returns whether it did.
+    pub(crate) fn expand_unread(&mut self, node_id: NodeId) -> bool {
+        let is_closed = !self.is_expanded(node_id) && self.solution_tree().unread_nodes().contains(&node_id);
+        if is_closed {
+            self.set_expanded(node_id, true);
+        }
+        is_closed
+    }
+
     /// Returns the folders of the nodes that are expanded and hold something that was not read from the disk yet.
     pub(crate) fn unread_open_folders(&self) -> Vec<PathBuf> {
         let unread = self.solution_tree().unread_nodes().iter().filter_map(|node_id| self.node(*node_id));

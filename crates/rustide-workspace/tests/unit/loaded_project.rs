@@ -11,7 +11,7 @@ use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectItem, StartTar
 use rustide_platform::is_same_path;
 use tempfile::TempDir;
 
-use crate::{ChangedFiles, LoadedProject};
+use crate::{ChangedFiles, LoadedProject, fixtures::project_of};
 
 /// Returns the project file of the project the tests load.
 fn project_path() -> PathBuf {
@@ -281,4 +281,23 @@ fn following_when_files_were_renamed_should_rename_the_items_of_entries() {
     assert_eq!(changed.items.iter().cloned().collect::<Vec<_>>(), expected);
     assert_eq!(sources, [path("Row.cs")]);
     assert_eq!(without_renames, None, "a project that lists its files follows nothing else");
+}
+
+/// Covers SECTX-041 and FILEOP-224: a project with patterns leaves out the folders where these take nothing, and one that lists its files those that it has
+/// nothing in, but never its own.
+#[test]
+fn leaves_folder_out_when_asked_should_go_by_the_patterns_or_by_the_items() {
+    // Arrange
+    let project_path = std::env::temp_dir().join("Shop").join("Shop.csproj");
+    let folder = |name: &str| project_path.with_file_name(name);
+    let file = folder("Models").join("Order.cs");
+    let by_pattern = LoadedProject::new(project_path.clone(), project_of(&[]));
+    let listing = LoadedProject::new(project_path.clone(), EvaluatedProject { item_patterns: Vec::new(), ..project_of(&[&file]) });
+    let own = project_path.parent().expect("the project is in a folder");
+
+    // Act
+    let answers = [&by_pattern, &listing].map(|project| [own, &folder("Models"), &folder("Data"), &folder("bin")].map(|path| project.leaves_folder_out(path)));
+
+    // Assert
+    assert_eq!(answers, [[false, false, false, true], [false, false, true, true]]);
 }

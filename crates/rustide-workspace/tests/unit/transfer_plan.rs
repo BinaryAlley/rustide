@@ -236,3 +236,33 @@ fn new_when_something_cannot_follow_should_refuse_it() {
     assert!(matches!(folder, Some(ItemPlanError::WouldChange { .. })), "{folder:?}");
     assert!(unclear.as_ref().is_some_and(|error| error.path() == Path::new(&desk.path(LISTING))), "{unclear:?}");
 }
+
+/// Covers SECTX-041 and FILEOP-224: in a project that lists its files, what comes into a folder that is not in the project gets no entry while all files are
+/// shown, and a file that is moved there loses its own.
+#[test]
+fn new_when_the_folder_of_a_listing_project_is_outside_should_write_no_entry() {
+    // Arrange
+    let mut desk = Desk::new();
+    let into = |desk: &Desk, moved: &[(&str, &str)], copied: &[(&str, &str)]| Transfer {
+        project: desk.path(LISTING),
+        folder: desk.path("Listing/Old"),
+        moved: desk.paths(moved),
+        copied: desk.paths(copied),
+        ..Transfer::default()
+    };
+    let copying = into(&desk, &[], &[("Pattern/Program.cs", "Listing/Old/Program.cs")]);
+    let moving = into(&desk, &[("Listing/Models/Order.Texts.cs", "Listing/Old/Order.Texts.cs")], &[]);
+    let not_shown = desk.plan(&copying).expect("nothing is in the way");
+    let listing = desk.path(LISTING);
+    desk.session.show_all_files(&listing);
+
+    // Act
+    let copied = desk.plan(&copying).expect("nothing is in the way");
+    let moved = desk.plan(&moving).expect("nothing is in the way");
+
+    // Assert
+    assert!(desk.text_after(&not_shown, LISTING).is_some_and(|text| text.contains("Old\\Program.cs")));
+    assert_eq!((copied.project_files().len(), copied.with_entry().len()), (0, 0));
+    let text = desk.text_after(&moved, LISTING).expect("the entry goes");
+    assert!(!text.contains("Order.Texts.cs") && text.contains("Models\\Order.cs"), "{text}");
+}

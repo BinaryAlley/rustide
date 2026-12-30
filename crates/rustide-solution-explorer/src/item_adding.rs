@@ -464,7 +464,10 @@ impl SolutionExplorer {
     /// the tree has it now. While the results of a search are shown, it waits until they are those of the new tree, and clears the search when they do not have
     /// it (FILEOP-190). The name of a new folder is edited then, unless another one is (FILEOP-030).
     pub(crate) fn select_new_item(&mut self, context: &mut Context<'_, Self>) {
-        let Some(key) = self.key_of_new_item() else { return };
+        let Some(key) = self.key_of_new_item() else {
+            self.open_way_to_new_item(context);
+            return;
+        };
         let edits_name = self.new_selection.as_ref().is_some_and(|selection| selection.edits_name) && !self.is_editing_name();
         let selection = self.new_selection.take();
         if let Some((selection, tree)) = selection.as_ref().zip(self.full_tree.as_mut()) {
@@ -483,6 +486,23 @@ impl SolutionExplorer {
             self.select_together(&several, context);
         } else if edits_name && let Err(reason) = self.begin_renaming(Some(key.as_str()), None, context) {
             tracing::debug!(reason, "the name of a new folder cannot be edited");
+        }
+    }
+
+    /// Expands the folders on the way to the item that was added last whose contents were not read yet, as in a folder that the project does not include, so
+    /// that they are read and the tree gets the item (SETOOL-024).
+    fn open_way_to_new_item(&mut self, context: &mut Context<'_, Self>) {
+        let Some((selection, tree)) = self.new_selection.as_ref().zip(self.full_tree.as_mut()) else { return };
+        let solution_tree = Arc::clone(tree.solution_tree());
+        let Some(place) = solution_tree.find(&selection.place) else { return };
+        let mut is_any_opened = tree.expand_unread(place);
+        for count in 1..=selection.folders.len() {
+            let way = selection.folders.get(..count).and_then(|names| folders_below(&solution_tree, place, names));
+            let Some(folder) = way.and_then(|folders| folders.last().copied()) else { break };
+            is_any_opened |= tree.expand_unread(folder);
+        }
+        if is_any_opened {
+            self.refresh_rows(context);
         }
     }
 

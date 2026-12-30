@@ -5,10 +5,15 @@ use std::fs;
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, DETECT_UTF8, GIT_FOLDER_REFUSAL, OPEN_SOLUTIONS, SettingsRegistry, SolutionState};
+use rustide_user_interface::{
+    CommandDispatcher, DETECT_UTF8, GIT_FOLDER_REFUSAL, OPEN_SOLUTIONS, SettingsRegistry, SolutionState, fixtures::expect_other_threads,
+};
 use serde_json::{Value, json};
 
-use crate::file_shell::{ADD_NEW_FOLDER, ADD_NEW_ITEM, CONFIRM_NEW_ITEM, FileShell, SET_NEW_ITEM_NAME};
+use crate::{
+    file_shell::{ADD_NEW_FOLDER, ADD_NEW_ITEM, CONFIRM_NEW_ITEM, FileShell, SET_NEW_ITEM_NAME},
+    showing_all_files::SHOW_ALL_FILES,
+};
 
 /// How many operations the state remembers (FILEOP-213).
 const REMEMBERED_OPERATIONS: usize = 20;
@@ -639,4 +644,69 @@ fn add_new_item_when_it_cannot_be_noted_should_make_no_file_of_the_build_for_an_
         assert_eq!(files.files.path("Sample.Library").join(name).is_file(), is_made, "case: {name}");
         assert_eq!(files.shell.status().contains("could not note"), !is_made, "case: {name}: {}", files.shell.status());
     }
+}
+
+/// Covers FILEOP-224: in a folder that is not in the project a file is made, opened and selected, also when the folder is still closed, and the project file
+/// stays as it is, whether the project takes its files by patterns or lists them.
+#[test]
+fn add_new_item_when_the_folder_is_not_in_the_project_should_make_the_file_outside() {
+    for (project, place, name, made) in [
+        ("Sample.Library", "Sample.Library/bin", "Order.cs", "Sample.Library/bin/Order.cs"),
+        ("Sample.Library", "Sample.Library", "bin/Data/Order.cs", "Sample.Library/bin/Data/Order.cs"),
+        ("Sample.Listing", "Sample.Listing/Old", "Order.cs", "Sample.Listing/Old/Order.cs"),
+    ] {
+        // Arrange
+        let files = shell_with_all_files_of(project);
+        let project_file = format!("{project}/{project}.csproj");
+        let before = files.text(&project_file);
+
+        // Act
+        let outcome = files.add(place, name);
+
+        // Assert
+        assert!(!matches!(outcome, CommandOutcome::Failed { .. }), "case: {made}: {outcome:?}");
+        assert_eq!((files.results(), files.text(&project_file)), (vec!["succeeded".to_owned()], before), "case: {made}");
+        assert!(files.path_exists(made), "case: {made}");
+        assert_eq!((files.shell.opened(), files.shell.selected().as_deref()), (vec!["Order.cs".to_owned()], Some("Order.cs")), "case: {made}");
+        let is_excluded = files.shell.row("Order.cs").and_then(|row| row.get("isExcluded").cloned());
+        assert_eq!(is_excluded, Some(json!(true)), "case: {made}");
+    }
+}
+
+/// Covers FILEOP-224: a new folder in a folder that is not in the project is there too, and the commands can run on such a folder.
+#[test]
+fn add_new_folder_when_the_folder_is_not_in_the_project_should_make_it_outside() {
+    for (project, place) in [("Sample.Library", "Sample.Library/bin"), ("Sample.Listing", "Sample.Listing/Old")] {
+        // Arrange
+        let files = shell_with_all_files_of(project);
+        let project_file = format!("{project}/{project}.csproj");
+        let before = files.text(&project_file);
+        files.shell.run("solution-explorer.select-node", &[("node", &files.key(place))]);
+        let can_run = [ADD_NEW_ITEM, ADD_NEW_FOLDER].map(|id| files.shell.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(id))));
+
+        // Act
+        files.shell.run(ADD_NEW_FOLDER, &[("name", "Data")]);
+
+        // Assert
+        assert_eq!(can_run, [true, true], "case: {place}");
+        assert!(files.files.path(&format!("{place}/Data")).is_dir(), "case: {place}");
+        assert_eq!((files.text(&project_file), files.shell.selected().as_deref()), (before, Some("Data")), "case: {place}");
+    }
+}
+
+/// Returns the shell with `project` expanded and showing all files, among them a folder `Old` that a project that lists its files does not have.
+///
+/// # Panics
+///
+/// Panics when the shell cannot be set up, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test")]
+fn shell_with_all_files_of(project: &str) -> FileShell {
+    let files = FileShell::new().expect("the shell can be set up");
+    fs::create_dir_all(files.files.path("Sample.Listing/Old")).expect("the folder can be made");
+    // The folder of the project is followed, which has a thread of the system.
+    expect_other_threads(&files.shell.context);
+    files.shell.run_on("solution-explorer.expand-node", project);
+    files.shell.run_on("solution-explorer.select-node", project);
+    files.shell.run(SHOW_ALL_FILES, &[]);
+    files
 }

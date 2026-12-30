@@ -242,6 +242,7 @@ impl TransferStep {
 pub(crate) fn transfer_of<'steps>(wanted: &WantedTransfer, steps: impl Iterator<Item = &'steps TransferStep>) -> Transfer {
     let mut transfer = Transfer {
         project: wanted.project.clone(),
+        folder: wanted.folder.clone(),
         links: wanted.links.clone(),
         chosen: wanted.items.iter().map(|(path, _)| path.clone()).collect(),
         takes_in_left_out: wanted.in_own_folder == InOwnFolder::BecomesPart,
