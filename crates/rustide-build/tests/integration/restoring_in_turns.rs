@@ -3,7 +3,7 @@
 use async_channel::Receiver;
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::BuildOutcome;
-use rustide_user_interface::{PackageRestoreEnd, PackageTurn, SolutionService, package_turns};
+use rustide_user_interface::{ClosedFolder, ClosedFolders, PackageRestoreEnd, PackageTurn, RUN_PROGRAMS, SolutionService, package_turns};
 use serde_json::json;
 
 use crate::{
@@ -225,4 +225,29 @@ fn restore_command_when_packages_are_being_changed_should_be_disabled() {
 
     // Assert
     assert_eq!((was_enabled, is_enabled_meanwhile, is_enabled()), (true, false, true));
+}
+
+/// Covers NUGET-100: the restore after a change of an agent leaves out a project that the agent may not use, and one for a person restores everything.
+#[test]
+fn restore_when_an_agent_may_not_use_every_project_should_name_the_others() {
+    for (origin, expected) in [(CommandOrigin::Agent(None), Some("Shop.Web")), (CommandOrigin::User, None)] {
+        // Arrange
+        let restoring = RestoringShell::new(&["Shop.Core", "Shop.Web"]).expect("the shell starts");
+        restoring.write_all_results().expect("the results can be written");
+        restoring.open().expect("the solution opens");
+        restoring.shell.settle();
+        allow(&restoring, &[RUN_PROGRAMS.name]);
+        let closed = ClosedFolder::new(restoring.shell.path_of("Shop.Core"), "This did not run. The folder is closed.");
+        restoring.shell.context.update(|app| ClosedFolders::close(app, closed));
+        let _turn = wait_for_turn(&restoring).try_recv().expect("nothing else runs");
+
+        // Act
+        let end = restore_in_turn(&restoring, origin);
+        let restore = restoring.take_restore().expect("the restore starts");
+
+        // Assert
+        assert!(end.is_ok(), "{origin:?}");
+        let expected = expected.map(|name| vec![restoring.project_path(name).to_string_lossy().into_owned()]);
+        assert_eq!(restore.request.project_paths, expected, "{origin:?}");
+    }
 }

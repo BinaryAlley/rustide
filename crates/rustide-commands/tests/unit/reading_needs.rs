@@ -1,5 +1,7 @@
 //! Unit tests for [`ReadingNeeds`].
 
+use std::path::PathBuf;
+
 use crate::{AgentPermission, ReadingNeeds};
 
 /// A permission.
@@ -61,4 +63,21 @@ fn is_empty_when_no_permission_is_needed_should_say_so() {
 
     // Assert
     assert_eq!(answers, [true, true, false]);
+}
+
+/// Covers NUGET-100: what tells something of files needs each of them once, together with everything else.
+#[test]
+fn of_files_when_mixed_with_others_should_need_every_file_once() {
+    // Arrange
+    let (app, tools) = (PathBuf::from("App.csproj"), PathBuf::from("Tools.csproj"));
+    let of_both = ReadingNeeds::of_files([tools.clone(), app.clone(), tools.clone()]);
+
+    // Act
+    let mixed = of_both.and(Some(&FIRST)).and(ReadingNeeds::of_files([app.clone()]));
+
+    // Assert
+    assert_eq!(mixed.files().collect::<Vec<_>>(), [app.as_path(), tools.as_path()]);
+    assert_eq!((mixed.permissions().count(), mixed.is_empty(), mixed.is_of_closed_file()), (1, false, false));
+    assert!(!ReadingNeeds::of_files([app]).is_empty(), "a file alone is a need");
+    assert!(ReadingNeeds::of_files([]).is_empty(), "no file is none");
 }

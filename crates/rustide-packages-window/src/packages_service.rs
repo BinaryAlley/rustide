@@ -8,30 +8,31 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription};
-use rustide_commands::{CommandArguments, CommandOrigin, Guarded};
+use rustide_commands::{CommandArguments, CommandOrigin, Guarded, MenuItem};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, Evaluations, ExitWork, FileAccess, QuestionService, RegistrationError, SolutionService,
-    StatusMessage, package_turns, register_exit_work,
+    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, Evaluations, ExitWork, FileAccess, GroupPlace, MANAGE_SOLUTION_PACKAGES, MenuGroup,
+    QuestionService, RegistrationError, SolutionService, StatusMessage, package_turns, register_exit_work, register_menu_group,
 };
-use rustide_workspace::{EvaluationWork, ProjectState};
+use rustide_workspace::EvaluationWork;
 
 use crate::{
+    change_planning::ChangePlanning,
     change_report::ChangeReport,
     license_question::ACCEPT_LICENSES,
     package_change_run::PackageChangeRun,
-    package_change_work::PackageChangeWork,
     package_host::PackageHost,
     packages_commands::register_commands,
     packages_document::PackagesDocument,
     packages_options::PackagesOptions,
     packages_permission::{ASK_PACKAGE_SOURCES, register_packages_permission},
     packages_states::register_states,
-    packages_window::PackagesWindow,
-    planned_change::{ChangeKind, PlannedChange},
-    project_file_writer::check_saved,
+    packages_window::{PackagesSubject, PackagesWindow},
+    planned_change::ChangeKind,
+    preview_question::PREVIEW_CHANGES,
     source_commands::register_source_changes,
     source_pages::register_source_pages,
     source_settings::SourceSettings,
+    wanted_change::WantedChange,
 };
 
 /// How long Rustide waits for what was chosen to be written when it exits.
@@ -96,6 +97,7 @@ pub fn register_packages_window(
 ) -> Result<Entity<PackagesService>, RegistrationError> {
     register_packages_permission(app)?;
     QuestionService::register(app, ACCEPT_LICENSES)?;
+    QuestionService::register(app, PREVIEW_CHANGES)?;
     let report = ChangeReport::register(app)?;
     let host = app.new(|context| PackageHost::new(Arc::clone(&options.connect), context));
     let service = app.new(|context| PackagesService::new((host, report), solution.clone(), documents.clone(), context));
@@ -105,6 +107,7 @@ pub fn register_packages_window(
     SourceSettings::register(app, Arc::clone(&options.connect), solution.clone(), service.read(app).host.clone())?;
     register_source_pages(app)?;
     register_source_changes(app)?;
+    register_packages_menus(app)?;
     let ending = service.clone();
     let finish = Rc::new(move |exiting_app: &mut App| {
         let ending_host = ending.read(exiting_app).host.clone();
@@ -116,6 +119,16 @@ pub fn register_packages_window(
     });
     register_exit_work(app, ExitWork { name: "NuGet windows", limit: EXIT_PATIENCE, finish })?;
     Ok(service)
+}
+
+/// Adds the row of the solution to the menus Project and Tools (NUGET-093).
+fn register_packages_menus(app: &mut App) -> Result<(), RegistrationError> {
+    let groups: [(&str, &[&str]); 2] = [("packages.project-menu", &["Project"]), ("packages.tools-menu", &["Tools", "NuGet Package Manager"])];
+    for (id, menu) in groups {
+        let items = vec![MenuItem::Command(MANAGE_SOLUTION_PACKAGES)];
+        register_menu_group(app, MenuGroup { id, menu, place: GroupPlace::new(100), items })?;
+    }
+    Ok(())
 }
 
 impl PackagesService {
@@ -149,7 +162,7 @@ impl PackagesService {
     /// Returns what is not so.
     pub(crate) fn check_usable(app: &App) -> Result<(), String> {
         if Self::check_open(app)?.is_changing() {
-            return Err("The packages of this project are being changed. This window can be used again when that has ended.".to_owned());
+            return Err("The packages are being changed. This window can be used again when that has ended.".to_owned());
         }
         Ok(())
     }
@@ -166,8 +179,29 @@ impl PackagesService {
     /// Returns that there is no such project, or that an agent may not use it.
     pub(crate) fn open(&mut self, named: Option<PathBuf>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let (project, folder) = self.project_of(named, context)?;
-        FileAccess::now(context).check(&project, None)?;
-        if let Some(place) = self.windows.iter().position(|window| window.read(context).project() == project) {
+        self.show(PackagesSubject::Project(project), &folder, context)
+    }
+
+    /// Opens the window of the solution, or puts it in front when it is open already (NUGET-093).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no solution is open, or that an agent may not use it.
+    pub(crate) fn open_solution(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let solution = self.solution.read(context).session().ok_or(NO_SOLUTION)?.solution();
+        let (file, folder) = (solution.path().to_path_buf(), solution.folder().to_path_buf());
+        self.show(PackagesSubject::Solution(file), &folder, context)
+    }
+
+    /// Returns whether a solution is open, so that there is a window for it.
+    pub(crate) fn has_solution(&self, app: &App) -> bool {
+        self.solution.read(app).session().is_some()
+    }
+
+    /// Opens the window of `subject` in the solution of `folder`, or puts it in front.
+    fn show(&mut self, subject: PackagesSubject, folder: &Path, context: &mut Context<'_, Self>) -> Result<(), String> {
+        FileAccess::now(context).check(subject.file(), None)?;
+        if let Some(place) = self.windows.iter().position(|window| *window.read(context).subject() == subject) {
             // The next command acts on it, also before the document well has told that its tab is in front.
             let open = self.windows.remove(place);
             self.windows.push(open.clone());
@@ -181,7 +215,7 @@ impl PackagesService {
         let path = PathBuf::from(format!("nuget:{}", self.last_number));
         let origin = CommandDispatcher::origin(context);
         let (host, solution) = (self.host.clone(), self.solution.clone());
-        let window = context.new(|window_context| PackagesWindow::new(path, project, (&host, &solution), origin, window_context));
+        let window = context.new(|window_context| PackagesWindow::new(path, subject, (&host, &solution), origin, window_context));
         self.windows.push(window.clone());
         let view = context.new(|view_context| PackagesDocument::new(&window, view_context));
         let entry = DocumentEntry::new(&view, context);
@@ -198,7 +232,8 @@ impl PackagesService {
     /// Returns why nothing begins, as a sentence.
     pub(crate) fn change(&mut self, kind: ChangeKind, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let window = self.current().cloned().ok_or(NOT_OPEN)?;
-        if kind == ChangeKind::Uninstall && arguments.get("package").is_some() && window.read(context).installed().is_none() {
+        let is_known = window.read(context).is_solution() || window.read(context).installed().is_some();
+        if kind == ChangeKind::Uninstall && arguments.get("package").is_some() && !is_known {
             self.uninstall_later(window, arguments, context);
             return Ok(());
         }
@@ -229,7 +264,7 @@ impl PackagesService {
             CommandDispatcher::run_for(app, origin, |origin_app| {
                 let begun = service.update(origin_app, |this, service_context| {
                     if window.read(service_context).is_changing() {
-                        return Err("The packages of this project are being changed.".to_owned());
+                        return Err("The packages are being changed.".to_owned());
                     }
                     this.change_in(&window, ChangeKind::Uninstall, &arguments, service_context)
                 });
@@ -253,19 +288,18 @@ impl PackagesService {
         context: &mut Context<'_, Self>,
     ) -> Result<(), String> {
         let origin = CommandDispatcher::origin(context);
-        let changes = kind.changes_in(window.read(context), arguments)?;
-        let project = window.read(context).project().to_path_buf();
-        FileAccess::now(context).check(&project, None)?;
-        check_saved(&project, context)?;
+        let access = FileAccess::now(context);
+        if kind != ChangeKind::UpdateChecked && !access.is_unrestricted() {
+            // An agent learns nothing about the packages of a project outside its folders, not even by a refusal (NUGET-100).
+            window.read(context).checked_project_files().try_for_each(|project| access.check(project, None))?;
+        }
+        // Whoever asks for something that cannot be done is told that before anything else.
+        let wanted = WantedChange::of(window.read(context), kind, arguments)?;
         let turns = package_turns(context).ok_or("Packages cannot be restored here, so they cannot be changed either.")?;
         turns.check(context)?;
-        let state = self.solution.read(context).session().and_then(|session| session.project_state(&project));
-        let restore = state.and_then(ProjectState::last_evaluated).and_then(|evaluated| evaluated.restore.as_ref());
-        let restore_folder = restore.map(|files| files.folder.clone()).ok_or("The project has no package references that Rustide can restore.")?;
+        wanted.check(self.solution.read(context).session().ok_or(NO_SOLUTION)?, context)?;
         // A person who changes packages accepts by that what agents have written for the build, as when they build or restore.
         Evaluations::clear(context, EvaluationWork::Build)?;
-        let project_name = window.read(context).project_name();
-        let plan = PlannedChange { project, project_name, restore_folder, changes, origin };
         let (run, cancelled) = PackageChangeRun::new(Rc::clone(&turns));
         let run = context.new(|_| run);
         window.update(context, |this, window_context| {
@@ -273,9 +307,10 @@ impl PackagesService {
             this.follow_change(run.clone(), origin, window_context);
         });
         let (host, solution, report) = (self.host.clone(), self.solution.clone(), Rc::clone(&self.report));
-        let work = PackageChangeWork { plan, run, cancelled, host, solution, turns, report };
+        let closing_count = solution.read(context).closing_count();
+        let planning = ChangePlanning { wanted: Arc::new(wanted), origin, closing_count, run, cancelled, host, solution, turns, report };
         let app: &mut App = context;
-        app.spawn(async move |task_app| work.carry_out(task_app).await).detach();
+        app.spawn(async move |task_app| planning.carry_out(task_app).await).detach();
         Ok(())
     }
 
@@ -332,7 +367,7 @@ impl PackagesService {
         let is_other = solution.closing_count() != self.closing_count;
         self.closing_count = solution.closing_count();
         let has_project = |window: &Entity<PackagesWindow>| {
-            !is_other && solution.session().is_some_and(|session| session.project_state(window.read(context).project()).is_some())
+            !is_other && solution.session().is_some_and(|session| window.read(context).project().is_none_or(|project| session.project_state(project).is_some()))
         };
         let gone: Vec<PathBuf> = self.windows.iter().filter(|window| !has_project(window)).map(|window| window.read(context).path().to_path_buf()).collect();
         for window in self.windows.clone() {

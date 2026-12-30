@@ -20,6 +20,7 @@ use rustide_workspace::{MemoryProfiler, MemorySessionError, ProfiledProgram, Sto
 use serde_json::{Value, json};
 
 use crate::{
+    allocation_commands::register_allocation_commands,
     condition_commands::register_condition_commands,
     following_setting::register_following_setting,
     graph_commands::register_graph_commands,
@@ -29,6 +30,7 @@ use crate::{
     profiler_columns::register_profiler_columns,
     profiler_commands::{NOT_OPEN, register_commands},
     profiler_document::{ProfilerDocument, view_tabs},
+    recording_setting::register_recording_setting,
     shown_table::ShownTable,
     snapshot_commands::register_snapshot_commands,
     snapshot_files::{kept_name, register_snapshot_files},
@@ -45,6 +47,9 @@ const VALUES_STATE: &str = "memory-profiler.values";
 
 /// The state with the graph of the memory over the time (MEMPROF-141).
 const GRAPH_STATE: &str = "memory-profiler.graph";
+
+/// The state with the allocations of the session (MEMPROF-141).
+const ALLOCATIONS_STATE: &str = "memory-profiler.allocations";
 
 /// Why there is no snapshot of the debugged program: there is none.
 const NOT_DEBUGGED: &str = "No program is being debugged.";
@@ -108,10 +113,12 @@ pub fn register_memory_profiler(
     register_commands(app, &service)?;
     register_snapshot_commands(app, &service)?;
     register_graph_commands(app, &service)?;
+    register_allocation_commands(app, &service)?;
     register_condition_commands(app, &service)?;
     register_profiler_columns(app)?;
     register_storage_settings(app)?;
     register_following_setting(app)?;
+    register_recording_setting(app)?;
     register_snapshot_files(app, &service)?;
     AgentPermissions::need_for_reading(app, &READ_PROGRAM_OUTPUT);
     AgentPermissions::need_for_reading(app, &READ_PROGRAM_MEMORY);
@@ -140,6 +147,7 @@ pub fn register_memory_profiler(
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     register_values_state(app, &service)?;
+    register_allocations_state(app, &service)?;
     let ending = service.clone();
     let finish = Rc::new(move |exiting_app: &mut App| ending.update(exiting_app, MemoryProfilerService::finish_work));
     register_exit_work(app, ExitWork { name: "Memory Profiler", limit: EXIT_PATIENCE, finish })?;
@@ -336,27 +344,27 @@ impl MemoryProfilerService {
         self.documents.update(context, |well, well_context| well.activate(&path, well_context)).map_err(|error| error.to_string())
     }
 
-    /// Returns whether the selected row is a type for whose declaration can be looked now.
+    /// Returns whether the selected row is a type or a method for whose declaration can be looked now.
     pub(crate) fn can_go_to_source(&self, app: &App) -> bool {
-        self.solution.read(app).tree().is_some() && self.current().is_some_and(|analysis| analysis.read(app).type_in_row(None, app).is_ok())
+        self.solution.read(app).tree().is_some() && self.current().is_some_and(|analysis| analysis.read(app).source_in_row(None, app).is_ok())
     }
 
-    /// Looks in the background for the declaration of the type in the row `row` or in the selected one, and opens it on behalf of whoever is behind this now
-    /// (MEMPROF-052). What comes of it is said in the status bar, unless it is just the declaration.
+    /// Looks in the background for the declaration of the type or the method in the row `row` or in the selected one, and opens it on behalf of whoever is
+    /// behind this now (MEMPROF-052, MEMPROF-093). What comes of it is said in the status bar, unless it is just the declaration.
     ///
     /// # Errors
     ///
     /// Returns at once that there is no type there, or that no solution is open.
     pub(crate) fn go_to_source(&mut self, row: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let wanted = self.current().ok_or(NOT_OPEN)?.read(context).type_in_row(row, context)?;
+        let wanted = self.current().ok_or(NOT_OPEN)?.read(context).source_in_row(row, context)?;
         let tree = self.solution.read(context).tree().ok_or("No solution is open, so there is no source code to go to.")?;
-        let search = SourceSearch::new(WantedType::of(&wanted), tree, &self.documents, context);
+        let search = SourceSearch::new(WantedType::of(&wanted.kind), tree, &self.documents, context).for_member(wanted.member);
         let (canceling, origin, documents) = (search.canceling(), CommandDispatcher::origin(context), self.documents.clone());
         let searching = context.background_spawn(async move { search.run() });
         let task = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let found = searching.await;
             task_context.update(|app| {
-                show_declaration(&wanted.full_name, &found, origin, &documents, app);
+                show_declaration(&wanted.shown, &found, origin, &documents, app);
                 // This ends the task, which has nothing left to do.
                 if service.update(app, |this, _| this.source_search = None).is_err() {
                     tracing::debug!("the Memory Profiler is gone");
@@ -513,6 +521,14 @@ impl MemoryProfilerService {
         self.current().map_or(Value::Null, |analysis| analysis.read(app).graph_state(part))
     }
 
+    /// Returns the allocations with `part` of their rows (MEMPROF-141), or for an agent that may not read them what [`Self::state`] returns then.
+    fn allocations_state(&self, part: StatePart, app: &App) -> Value {
+        if let Err(withheld) = AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT) {
+            return json!({ "withheld": withheld });
+        }
+        self.current().map_or(Value::Null, |analysis| analysis.read(app).allocations_state(part))
+    }
+
     /// Returns `part` of the texts and values of the open object. An agent needs both permissions, because they tell the types too (MEMPROF-143, MEMPROF-144),
     /// and without them gets the same whatever is open.
     fn values_state(&self, part: StatePart, app: &App) -> Value {
@@ -541,14 +557,30 @@ fn register_values_state(app: &mut App, service: &Entity<MemoryProfilerService>)
     .map_err(|id| RegistrationError::DuplicateState { id })
 }
 
+/// Registers the state with the allocations, which acts on `service`.
+///
+/// # Errors
+///
+/// Returns [`RegistrationError::DuplicateState`] when it is registered already.
+fn register_allocations_state(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), RegistrationError> {
+    let read = service.clone();
+    StateRegistry::register_long(
+        app,
+        ALLOCATIONS_STATE,
+        "What the profiled program has allocated, from samples, or null without a session. Times are in milliseconds since the session began. It has whether the allocations are recorded, in which stretches they were, how many samples there are, how many events are missing at least, the limit that was reached and why recording or naming methods has ended; whether recording can be started and stopped now and why not; and the question of memory-profiler.show-allocations and memory-profiler.show-allocations-by, or null: its stretch and how much of that was recorded, the view, what it is about, the parts that were taken out, whether the answer is working, finished or failed, how far it is, and the total. Every number of bytes is an estimate with the number of its samples, and rough when these are fewer than 10. The rows are those of the answer, the largest first: row is the name by which the commands call it. In a view of calls a row has the total and its own bytes, and firstBelow and countBelow say which rows are directly below it, counted from 0; the rows without one above them come first.",
+        Rc::new(move |reader_app, part| read.read(reader_app).allocations_state(part, reader_app)),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })
+}
+
 /// Returns the kept snapshot `stored` as state (MEMPROF-101).
 fn kept_state(stored: &StoredSnapshot) -> Value {
     let seconds = stored.taken_at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
     json!({ "kept": kept_name(stored), "name": stored.name, "program": stored.program, "takenAt": seconds, "bytes": stored.bytes })
 }
 
-/// Opens the first of the declarations `found` of the type `name` in `documents` on behalf of `origin`, and says in the status bar when there are more or none.
-/// That names a type of the program, so it is kept from agents as the snapshot is (MEMPROF-143).
+/// Opens the first of the declarations `found` of the type or method `name` in `documents` on behalf of `origin`, and says in the status bar when there are
+/// more or none. That names a type of the program, so it is kept from agents as the snapshot is (MEMPROF-143).
 fn show_declaration(name: &str, found: &[FoundDeclaration], origin: CommandOrigin, documents: &Entity<DocumentWell>, app: &mut App) {
     let say = |text: String, status_app: &mut App| StatusMessage::set_guarded(status_app, Guarded::new(text, Some(&READ_PROGRAM_OUTPUT)));
     if AgentConnections::has_ended(app, origin) {

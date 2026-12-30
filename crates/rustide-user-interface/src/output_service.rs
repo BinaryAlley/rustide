@@ -1,9 +1,9 @@
 //! The [`OutputService`] type.
 
-use std::{collections::BTreeMap, fmt, path::Path, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, fmt, mem, path::Path, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Global, Task};
-use rustide_commands::{AgentPermission, Guarded};
+use rustide_commands::{AgentPermission, Guarded, ReadingNeeds};
 use rustide_workspace::{FilePlace, OutputLimits, OutputLine, OutputLineKind, OutputSnapshot, OutputText};
 use serde_json::{Value, json};
 
@@ -42,6 +42,8 @@ impl Global for MainOutput {}
 ///   choose the output, and people notice nothing. The permission is registered like any other ([`AgentPermissions::register`]). A feature that registers its
 ///   output only when it first writes says at start-up that the permission is needed ([`AgentPermissions::need_for_reading`]), so that the user can switch it
 ///   on before.
+/// - A feature that writes to its output about files that not every agent may use, such as the packages of a project outside of their folders, says so before
+///   with [`OutputService::withhold`]. An agent without them gets nothing of that output from then on until it is emptied with its solution (NUGET-100).
 /// - The line of a message about a file in a folder that is closed to agents is withheld from them in every output, by the place that the message names. So a
 ///   feature gives a message its place whenever it knows it (OUTPUT-063).
 /// - Closing the solution empties every output and takes it off the list. The feature keeps its [`OutputText`] and can write again.
@@ -88,6 +90,15 @@ struct RegisteredOutput {
     reading: OutputReading,
     /// What an agent needs to read it, if it can hold what is private.
     permission: Option<&'static AgentPermission>,
+    /// What an agent needs besides, for what was written since the last solution was closed.
+    further_needs: ReadingNeeds,
+}
+
+impl RegisteredOutput {
+    /// Returns what an agent needs to read it now.
+    fn needs(&self) -> ReadingNeeds {
+        ReadingNeeds::from(self.permission).and(&self.further_needs)
+    }
 }
 
 impl OutputService {
@@ -116,6 +127,17 @@ impl OutputService {
         Self::global(app).update(app, |this, context| this.show(name, context))
     }
 
+    /// Keeps the output `name` from every agent that lacks `needs`, from now on until the solution is closed, because what is written to it from now on tells
+    /// something that needs them.
+    pub fn withhold(app: &mut App, name: &str, needs: ReadingNeeds) {
+        Self::global(app).update(app, |this, context| {
+            if let Some(output) = this.outputs.get_mut(name) {
+                output.further_needs = mem::take(&mut output.further_needs).and(needs);
+                context.notify();
+            }
+        });
+    }
+
     /// Returns the service of `app`, which has none until it is needed.
     pub fn global(app: &mut App) -> Entity<Self> {
         if let Some(main) = app.try_global::<MainOutput>() {
@@ -142,14 +164,20 @@ impl OutputService {
         self.outputs.get(name)?.permission
     }
 
+    /// Returns what an agent needs to read the output `name` as it is now, which is nothing when that is not there.
+    pub fn needs_of(&self, name: &str) -> ReadingNeeds {
+        self.outputs.get(name).map_or_default(RegisteredOutput::needs)
+    }
+
     /// Checks whether whoever asks right now may read the chosen output (DEBUGRUN-082).
     ///
     /// # Errors
     ///
-    /// Returns what an agent gets in place of the text ([`AgentPermissions::check_reading`]).
+    /// Returns what an agent gets in place of the text ([`AgentPermissions::check_needs`]).
     fn check_reading(&self, app: &App) -> Result<(), String> {
-        let permission = self.chosen.and_then(|name| self.permission_of(name));
-        permission.map_or(Ok(()), |needed| AgentPermissions::check_reading(app, needed))
+        let Some(output) = self.chosen.and_then(|name| self.outputs.get(name)) else { return Ok(()) };
+        output.permission.map_or(Ok(()), |needed| AgentPermissions::check_reading(app, needed))?;
+        AgentPermissions::check_needs(app, &output.further_needs)
     }
 
     /// Checks whether whoever runs a command right now may read the chosen output of `app` (DEBUGRUN-082).
@@ -162,7 +190,7 @@ impl OutputService {
     }
 
     /// Returns the lines of the chosen output, which are none without one, and how the user reads them. This is for what a person sees: what gives something
-    /// of it to an agent asks for the permission first ([`Self::permission_of`]).
+    /// of it to an agent asks for what that needs first ([`Self::needs_of`]).
     pub fn chosen_text(&self) -> (OutputSnapshot, OutputReading) {
         let chosen = self.chosen.and_then(|name| self.outputs.get(name));
         let snapshot = chosen.map_or_else(OutputSnapshot::default, |output| output.text.snapshot());
@@ -195,6 +223,7 @@ impl OutputService {
             this.chosen = None;
             for output in this.outputs.values_mut() {
                 output.is_listed = false;
+                output.further_needs = ReadingNeeds::default();
                 drop_in_background(output.text.clear(), context);
             }
             context.notify();
@@ -218,7 +247,7 @@ impl OutputService {
     /// Returns `told`, which repeats or tells something of the chosen output, with what an agent needs to read that (DEBUGRUN-082).
     pub(crate) fn guarded<T>(app: &App, told: T) -> Guarded<T> {
         let service = app.try_global::<MainOutput>().map(|main| main.0.read(app));
-        Guarded::new(told, service.and_then(|known| known.permission_of(known.chosen?)))
+        Guarded::new(told, service.and_then(|known| Some(known.needs_of(known.chosen?))).unwrap_or_default())
     }
 
     /// Returns the index of the caret's line in the chosen output, or `None` when that has no lines.
@@ -354,7 +383,8 @@ impl OutputService {
                 task_context.background_executor().timer(TAKE_OVER_INTERVAL).await;
             }
         });
-        let output = RegisteredOutput { _following: following, text: text.clone(), is_listed: false, reading: OutputReading::default(), permission };
+        let (reading, further_needs) = (OutputReading::default(), ReadingNeeds::default());
+        let output = RegisteredOutput { _following: following, text: text.clone(), is_listed: false, reading, permission, further_needs };
         self.outputs.insert(name, output);
         Ok(text)
     }

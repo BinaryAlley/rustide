@@ -2,12 +2,12 @@
 
 use std::rc::Rc;
 
-use gpui::App;
+use gpui::{App, ClipboardItem};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 
 use crate::{
-    AgentPermissions, CommandDispatcher, CommandHandler, QuestionService, RUN_PROGRAMS, StateRegistry, StatusMessage, WebPages,
-    comparison_commands::register_comparison_commands,
+    AgentPermissions, CommandDispatcher, CommandHandler, QuestionService, RUN_PROGRAMS, StateRegistry, StatusMessage, WebPages, asked_question::AskedQuestion,
+    comparison_commands::register_comparison_commands, copy_to_clipboard,
 };
 
 /// Answers the open question, as its buttons do.
@@ -15,6 +15,9 @@ pub const ANSWER_QUESTION: CommandId = CommandId::new("window.answer-question");
 
 /// Opens the page that an item of the open question leads to, as a click on it does (QUESTION-071).
 pub const OPEN_QUESTION_LINK: CommandId = CommandId::new("window.open-question-link");
+
+/// Copies the list of the open question, as its button does (QUESTION-072).
+pub const COPY_QUESTION: CommandId = CommandId::new("window.copy-question");
 
 /// The state that shows the open question.
 const QUESTION_STATE: &str = "shell.question";
@@ -51,6 +54,14 @@ const LINK_PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
+/// The inputs of [`COPY_QUESTION`].
+const COPY_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "question",
+    description: "The number of the question, the id that the state shell.question shows, in digits.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// What agents need to answer a question.
 const ANSWER_ACCESS: AgentAccess = AgentAccess::DependsOnState {
     explanation: "What an AI agent needs for it depends on the open question: read the state shell.question, which lists the permissions of each answer and whether an agent may give it now.",
@@ -81,14 +92,40 @@ pub fn register_question_commands(app: &mut App) -> Result<(), CommandError> {
         .with_parameters(LINK_PARAMETERS)
         .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]));
     CommandDispatcher::register(app, link_command, Some(Rc::new(open_link)))?;
+    CommandDispatcher::register(app, Command::new(COPY_QUESTION, "Copy List of Question").with_parameters(COPY_PARAMETERS), Some(Rc::new(copy_list)))?;
     register_comparison_commands(app)?;
     StateRegistry::register_long(
         app,
         QUESTION_STATE,
-        "The open question, which every other window waits for: its number, kind, title, text and note, its answers with what an AI agent needs for each, who caused it, its items, and, when it is about two versions of a file, their comparison, of which start and count choose the rows. Every field is null or empty while no question is open.",
+        "The open question, which every other window waits for: its number, kind, title, text and note, its answers with what an AI agent needs for each, who caused it, its items, and, when it is about two versions of a file, their comparison, of which start and count choose the rows, and, when its dialog has a check box, checkBox with its label, its command and whether it is checked. Every field is null or empty while no question is open.",
         Rc::new(|reader_app, part| QuestionService::state(reader_app, part, &|permission| AgentPermissions::is_on(reader_app, permission))),
     )
     .map_err(|id| CommandError::DuplicateId { id: CommandId::new(id) })
+}
+
+/// Returns the open question, which `arguments` name by its number.
+///
+/// # Errors
+///
+/// Returns that it is not open.
+fn named_question(arguments: &CommandArguments, app: &App) -> Result<Rc<AskedQuestion>, String> {
+    let question = QuestionService::open(app).filter(|open| arguments.get("question") == Some(open.id.get().to_string().as_str()));
+    question.ok_or_else(|| "This question is not open.".to_owned())
+}
+
+/// Copies the list of the open question that `arguments` name, a line for each item, as whoever wants that may read it.
+///
+/// # Errors
+///
+/// Returns that there is no such question, or that its list is not one that is copied.
+fn copy_list(arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
+    let question = named_question(arguments, app)?;
+    if !question.look.is_some_and(|look| look.can_copy) {
+        return Err("The list of this question cannot be copied.".to_owned());
+    }
+    let lines: Vec<String> = question.items.iter().map(|item| item.line(app)).collect();
+    copy_to_clipboard(ClipboardItem::new_string(lines.join("\n")), app);
+    Ok(())
 }
 
 /// Opens the page that the item of the open question named by `arguments` leads to.
@@ -97,8 +134,7 @@ pub fn register_question_commands(app: &mut App) -> Result<(), CommandError> {
 ///
 /// Returns that there is no such question, item or link, or why no page can be opened.
 fn open_link(arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
-    let question = QuestionService::open(app).filter(|open| arguments.get("question") == Some(open.id.get().to_string().as_str()));
-    let question = question.ok_or("This question is not open.")?;
+    let question = named_question(arguments, app)?;
     let place = arguments.get("item").and_then(|item| item.parse::<usize>().ok()).ok_or("item must be a number, in digits.")?;
     let link = question.items.get(place).and_then(|item| item.link.clone()).ok_or("The question has no such item with a link.")?;
     let opening = WebPages::open(app, &link)?;

@@ -1,6 +1,13 @@
-//! Works out from plain arrays what fills the memory of a program and what holds it: types, dominators, retained sizes, paths to the roots and comparisons.
+//! Works out from plain arrays what fills the memory of a program and what holds it: types, dominators, retained sizes, paths to the roots and comparisons, and
+//! which code has allocated what.
 
+mod allocation_estimate;
+mod allocation_record;
+mod allocation_selection;
+mod allocation_subject;
+mod allocation_tree;
 mod analysis_progress;
+mod code_methods;
 mod collection_outcome;
 mod dominator_branches;
 mod dominator_search;
@@ -46,6 +53,11 @@ mod type_number;
 mod type_total;
 mod way_search;
 
+pub use allocation_estimate::AllocationEstimate;
+pub use allocation_record::{AllocationLimit, AllocationRecord, CompiledMethod, SampledAllocation};
+pub use allocation_selection::{AllocationCaller, AllocationRow, AllocationSelection, CollectedRow};
+pub use allocation_subject::{AllocationFilter, AllocationGrouping, AllocationPart, AllocationSubject};
+pub use allocation_tree::{AllocationTree, AllocationTreeRow};
 pub use analysis_progress::AnalysisProgress;
 pub use collection_outcome::{CollectionOutcome, MovedStretch};
 pub use dominator_branches::{BranchWeights, DominatorBranch, DominatorBranches};

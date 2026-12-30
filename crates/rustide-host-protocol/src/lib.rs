@@ -232,7 +232,7 @@ pub use package_reference::PackageReference;
 pub use package_vulnerability::{PackageVulnerability, VulnerabilitySeverity};
 pub use parameter_info_request::ParameterInfoRequest;
 pub use parameter_info_response::{DescribedCall, DescribedOverload, DescribedParameter, ParameterInfoOutcome, ParameterInfoResponse};
-pub use prepare_package_change_request::{PackageChange, PreparePackageChangeRequest};
+pub use prepare_package_change_request::{OtherProjectChange, PackageChange, PreparePackageChangeRequest};
 pub use prepare_package_change_response::{
     PackageChangeRefusal, PackageEffect, PackageLicenseDemand, PreparePackageChangeOutcome, PreparePackageChangeResponse, StillNeededPackage,
 };

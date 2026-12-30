@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, PermissionNeed, list_argument_item};
-use rustide_user_interface::{CommandDispatcher, MANAGE_PACKAGES, RUN_PROGRAMS};
+use rustide_user_interface::{CommandDispatcher, MANAGE_PACKAGES, MANAGE_SOLUTION_PACKAGES, RUN_PROGRAMS};
 use rustide_workspace::{DependencyGroupKind, NodeId, NodeKey, NodeKind, SolutionTree};
 
 use crate::{
@@ -40,6 +40,8 @@ const START_NEW_INSTANCE: CommandId = CommandId::new("solution-explorer.start-ne
 const START_WITHOUT_DEBUGGING: CommandId = CommandId::new("solution-explorer.start-without-debugging");
 /// A project's menu: Debug > Step Into New Instance (SECTX-027).
 const STEP_INTO_NEW_INSTANCE: CommandId = CommandId::new("solution-explorer.step-into-new-instance");
+/// The menu of the solution: Manage NuGet Packages for Solution... (SECTX-010).
+const MANAGE_PACKAGES_FOR_SOLUTION: CommandId = CommandId::new("solution-explorer.manage-packages-for-solution");
 /// The menus of the Packages group and of a package: Update... (SECTX-016, SECTX-034).
 const UPDATE_PACKAGES: CommandId = CommandId::new("solution-explorer.update-packages");
 /// The menu of a reference to a project: Navigate to Project (SECTX-033).
@@ -97,7 +99,7 @@ struct ForwardedCommand {
 }
 
 /// The rows, top to bottom as the menus have them.
-const FORWARDED: [ForwardedCommand; 13] = [
+const FORWARDED: [ForwardedCommand; 14] = [
     ForwardedCommand {
         command: Command::new(REBUILD_SOLUTION, "Rebuild Solution").with_agent_access(RUNS_PROGRAMS),
         needs: Some(BUILD_THE_SOLUTION),
@@ -154,6 +156,11 @@ const FORWARDED: [ForwardedCommand; 13] = [
         run: |explorer, arguments, app| start_project(explorer, STEP_INTO, arguments, app),
     },
     ForwardedCommand {
+        command: Command::new(MANAGE_PACKAGES_FOR_SOLUTION, "Manage NuGet Packages for Solution...").with_icon("packages"),
+        needs: Some(MANAGE_SOLUTION_PACKAGES),
+        run: |_, _, app| forward(MANAGE_SOLUTION_PACKAGES, &CommandArguments::default(), app),
+    },
+    ForwardedCommand {
         command: Command::new(UPDATE_PACKAGES, "Update...").with_agent_access(RUNS_PROGRAMS),
         needs: Some(MANAGE_PACKAGES),
         run: update_packages,
@@ -162,7 +169,7 @@ const FORWARDED: [ForwardedCommand; 13] = [
 ];
 
 /// Returns the commands of the rows.
-pub(crate) fn forwarded_commands() -> [Command; 13] {
+pub(crate) fn forwarded_commands() -> [Command; 14] {
     FORWARDED.map(|forwarded| {
         let parameters = if FOR_SEVERAL.contains(&forwarded.command.id) { OPTIONAL_NODES_PARAMETERS } else { OPTIONAL_NODE_PARAMETERS };
         forwarded.command.with_parameters(parameters)

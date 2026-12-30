@@ -13,8 +13,10 @@ use rustide_heap_snapshot::{AnalysisProgress, DominatorTreeBuffer};
 use rustide_process_diagnostics::{ProcessDiagnostics, ProcessDiagnosticsEvents, SessionClock};
 
 use crate::{
-    KeptHeap, MemoryComparison, MemoryComparisonState, MemorySessionError, MemorySessionNews, MemorySnapshot, MemorySnapshotId, MemorySnapshotStage,
-    MemorySnapshotState, OpenedSnapshot, ProfiledProgram, SnapshotCopy, UnfollowedError,
+    AllocationStatus, AllocationStretch, KeptHeap, MemoryComparison, MemoryComparisonState, MemorySessionError, MemorySessionNews, MemorySnapshot,
+    MemorySnapshotId, MemorySnapshotStage, MemorySnapshotState, NewObjectBytes, OpenedSnapshot, ProfiledProgram, RecordedAllocations, SnapshotCopy,
+    UnfollowedError,
+    allocation_recorder::AllocationRecorder,
     background_drop::drop_in_background,
     characters_in_one_line,
     kept_heap::KeptTree,
@@ -58,6 +60,8 @@ pub struct MemorySession {
     next_work: u64,
     /// What follows the objects from the first snapshot on that was taken when that was wanted (MEMPROF-044).
     follower: Option<Arc<ObjectFollower>>,
+    /// What records the allocations (MEMPROF-097).
+    recorder: AllocationRecorder,
     /// The comparison that is shown.
     comparison: Option<MemoryComparison>,
     /// The number of the next comparison.
@@ -89,6 +93,7 @@ impl MemorySession {
     /// Creates a session without snapshots for `program`, whose clock is `clock`.
     pub(crate) fn new(core: Arc<ProfilerCore>, program: ProfiledProgram, clock: SessionClock) -> Self {
         let (sender, news) = async_channel::unbounded();
+        let recorder = AllocationRecorder::new(clock.clone(), sender.clone());
         Self {
             core,
             program,
@@ -99,6 +104,7 @@ impl MemorySession {
             next_name: 1,
             next_work: 1,
             follower: None,
+            recorder,
             comparison: None,
             next_comparison: 1,
             is_collecting: false,
@@ -408,6 +414,95 @@ impl MemorySession {
         (self.connection == Connection::Attached).then(|| (self.core.tools.start_measuring)(self.program.process_id, &self.clock))
     }
 
+    /// Checks whether the allocations of the program can be recorded from now on.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::check_can_end`], [`MemorySessionError::Recording`] or [`MemorySessionError::RecordFull`].
+    pub fn check_can_record(&self) -> Result<(), MemorySessionError> {
+        self.check_can_end()?;
+        let status = self.recorder.status();
+        match status.limit {
+            Some(limit) => Err(MemorySessionError::RecordFull { limit }),
+            None if status.is_recording => Err(MemorySessionError::Recording),
+            None => Ok(()),
+        }
+    }
+
+    /// Records what the program allocates from now on, beside what was recorded before (MEMPROF-097). It works a little longer for that.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::check_can_record`].
+    pub fn record_allocations(&mut self) -> Result<(), MemorySessionError> {
+        self.check_can_record()?;
+        self.recorder.start(&self.core.tools, self.program.process_id);
+        Ok(())
+    }
+
+    /// Checks whether allocations are being recorded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemorySessionError::NotRecording`].
+    pub fn check_can_stop_recording(&self) -> Result<(), MemorySessionError> {
+        if self.recorder.status().is_recording { Ok(()) } else { Err(MemorySessionError::NotRecording) }
+    }
+
+    /// Ends the recording of the allocations. What was recorded stays.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemorySessionError::NotRecording`].
+    pub fn stop_recording_allocations(&mut self) -> Result<(), MemorySessionError> {
+        self.check_can_stop_recording()?;
+        self.recorder.stop();
+        Ok(())
+    }
+
+    /// Returns how the recording of the allocations goes.
+    pub fn allocation_status(&self) -> AllocationStatus {
+        self.recorder.status()
+    }
+
+    /// Returns the recorded allocations, for questions on a background thread (MEMPROF-099).
+    pub fn recorded_allocations(&self) -> RecordedAllocations {
+        self.recorder.recorded()
+    }
+
+    /// Returns the session times at which `stretch` begins and ends (MEMPROF-090).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemorySessionError::UnknownSnapshot`], [`MemorySessionError::SameSnapshot`], or [`MemorySessionError::NotOfSession`] for a snapshot from a
+    /// file.
+    pub fn times_of(&self, stretch: AllocationStretch) -> Result<(Duration, Duration), MemorySessionError> {
+        let time_of = |id| self.snapshot(id).ok_or(MemorySessionError::UnknownSnapshot)?.session_time().ok_or(MemorySessionError::NotOfSession);
+        let (first, second) = match stretch {
+            AllocationStretch::Between(first, second) => (first, second),
+            AllocationStretch::UntilSnapshot(id) => (Duration::ZERO, time_of(id)?),
+            AllocationStretch::BetweenSnapshots(first, second) if first == second => return Err(MemorySessionError::SameSnapshot),
+            AllocationStretch::BetweenSnapshots(first, second) => (time_of(first)?, time_of(second)?),
+        };
+        Ok((first.min(second), first.max(second)))
+    }
+
+    /// Returns what tells how many bytes the new objects of each type have in the later of two snapshots, for what was collected between them (MEMPROF-095).
+    /// The present comparison has to be of these two, whichever is named first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemorySessionError::NotCompared`] when it is not or is not finished, and [`MemorySessionError::Unfollowed`] when nobody knows which objects
+    /// are new.
+    pub fn new_object_bytes(&self, first: MemorySnapshotId, second: MemorySnapshotId) -> Result<NewObjectBytes, MemorySessionError> {
+        let comparison = self.comparison.as_ref().filter(|comparison| [(first, second), (second, first)].contains(&(comparison.before, comparison.after)));
+        let comparison = comparison.ok_or(MemorySessionError::NotCompared)?;
+        let MemoryComparisonState::Finished(types) = &comparison.state else { return Err(MemorySessionError::NotCompared) };
+        let objects = comparison.objects().ok_or(MemorySessionError::NotCompared)?;
+        let objects = objects.map_err(|error| MemorySessionError::Unfollowed { error: error.clone() })?;
+        Ok(NewObjectBytes { types: Arc::clone(types), objects: Arc::clone(objects), after: self.open_heap(comparison.after)? })
+    }
+
     /// Returns why the last collection that was asked for, or the end of the program, has failed.
     pub fn request_problem(&self) -> Option<&str> {
         self.request_problem.as_deref()
@@ -486,6 +581,7 @@ impl MemorySession {
     pub fn detach(&mut self) {
         if self.connection == Connection::Attached {
             self.connection = Connection::Detached;
+            self.recorder.stop();
             if let Some(follower) = &self.follower {
                 follower.stop(UnfollowedError::Detached);
             }
@@ -513,6 +609,7 @@ impl MemorySession {
                 }
             }
             NewsKind::Collected(outcome) => (self.is_collecting, self.request_problem) = (false, outcome.err()),
+            NewsKind::AllocationsChanged => self.recorder.take_news(),
             NewsKind::EndAsked(outcome) => self.request_problem = outcome.err(),
             NewsKind::Compared(number, result) => {
                 if let Some(comparison) = self.comparison.as_mut().filter(|comparison| comparison.number == number) {

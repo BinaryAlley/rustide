@@ -145,6 +145,36 @@ public sealed class ProjectEvaluationForRestoringTests : IDisposable
         Assert.Equal(withOne.Folder, beyondIt?.Folder);
     }
 
+    /// <summary>
+    /// Covers NUGET-057: the file with the versions of the packages is named when the project follows it, and not when there is none, when the project
+    /// does not import it, or when it only lies there.
+    /// </summary>
+    [Theory]
+    [InlineData("true", "", true)]
+    [InlineData("false", "", false)]
+    [InlineData("true", "<ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>", false)]
+    [InlineData("true", "<ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>", false)]
+    public async Task AnswerRequestAsync_WhenAFileHasTheVersionsOfThePackages_ShouldNameItOnlyWhenTheProjectFollowsIt(string isManaged, string ownProperties, bool isNamed)
+    {
+        // Arrange
+        string projectPath = _projects.WriteProject("Following", $"""
+            <Project>
+              <PropertyGroup>{ownProperties}</PropertyGroup>
+              <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework>{ownProperties}</PropertyGroup>
+              <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+            </Project>
+            """);
+        string central = Write("Following/Directory.Packages.props", $"<Project><PropertyGroup><ManagePackageVersionsCentrally>{isManaged}</ManagePackageVersionsCentrally></PropertyGroup></Project>");
+
+        // Act
+        RestoreFiles? files = await EvaluateAsync(projectPath);
+
+        // Assert
+        Assert.NotNull(files);
+        Assert.Equal(isNamed ? central : null, files.CentralVersionsFile);
+    }
+
     /// <summary>Covers RESTORE-053: a file that is imported twice, also under another spelling of its path, is named once.</summary>
     [Fact]
     public async Task AnswerRequestAsync_WhenAFileIsImportedTwice_ShouldReportItOnce()

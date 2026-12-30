@@ -146,7 +146,7 @@ fn register_requests(app: &mut App, service: &Entity<MemoryProfilerService>) -> 
 /// # Errors
 ///
 /// Returns that it is missing or no time.
-fn time_argument(arguments: &CommandArguments, name: &str) -> Result<SessionTime, String> {
+pub(crate) fn time_argument(arguments: &CommandArguments, name: &str) -> Result<SessionTime, String> {
     let number = argument(arguments, name)?.parse::<f64>().ok().filter(|time| time.is_finite() && *time >= 0.0);
     number.map(SessionTime::from_milliseconds).ok_or_else(|| format!("{name} must be a number of milliseconds, 0 or more."))
 }

@@ -18,6 +18,7 @@ use rustide_user_interface::{
 use serde_json::{Map, Value, json};
 
 use crate::{
+    allocations_view::AllocationsView,
     command_link::command_link,
     condition_commands::{SNAPSHOT_ON_CONDITION, STOP_CONDITION},
     dominator_view::DominatorView,
@@ -75,6 +76,8 @@ pub(crate) struct ProfilerDocument {
     similar: Entity<SimilarView>,
     /// The values of an object above what it refers to (MEMPROF-081).
     values: Entity<ValuesView>,
+    /// The allocations, in place of the page of the session (MEMPROF-090).
+    allocations: Entity<AllocationsView>,
     /// The page of the session, which is shown while nothing of a snapshot is.
     page: Entity<SessionPage>,
     /// The border between the trail and the view. The share that it has is the one of the analysis.
@@ -100,23 +103,27 @@ impl ProfilerDocument {
         let dominators = context.new(|view_context| DominatorView::new(analysis, &table, view_context));
         let similar = context.new(|view_context| SimilarView::new(analysis, &table, view_context));
         let values = context.new(|view_context| ValuesView::new(analysis, view_context));
+        let allocations = context.new(|view_context| AllocationsView::new(analysis, view_context));
         let page = context.new(|page_context| SessionPage::new(analysis, page_context));
         let shown = analysis.read(context);
         let (path, title, split) = (shown.path().to_path_buf(), shown.title().into(), ViewSplit::new(TRAIL_SPLIT, shown.snapshots_share()));
         let taking_menu = HangingMenu::default();
         let analysis = analysis.clone();
-        Self { path, title, analysis, table, overview, holding, dominators, similar, values, page, split, taking_menu, _observation: observation }
+        Self { path, title, analysis, table, overview, holding, dominators, similar, values, allocations, page, split, taking_menu, _observation: observation }
     }
 
     /// Gives the keyboard to the view that is shown now when it was in one that has gone (MEMPROF-069).
     fn keep_focus(&self, window: &mut Window, context: &mut Context<'_, Self>) {
         let shown = self.focus_handle(context);
         let pages = [self.page.focus_handle(context), self.overview.focus_handle(context)];
-        let views = pages.into_iter().chain([self.table.focus_handle(context), self.holding.focus_handle(context)]).collect::<Vec<_>>();
+        let others = [self.table.focus_handle(context), self.holding.focus_handle(context), self.allocations.focus_handle(context)];
+        let views = pages.into_iter().chain(others).collect::<Vec<_>>();
         // The paths beside the groups can have the keyboard as long as they are shown.
         let is_similar = self.analysis.read(context).view() == Some(ProfilerView::Table(TableKind::Similar));
         let paths = if is_similar { Vec::new() } else { self.similar.read(context).path_focus(context) };
-        if views.iter().chain(&paths).any(|view| *view != shown && view.contains_focused(window, context)) {
+        let are_allocations_shown = self.analysis.read(context).are_allocations_shown();
+        let beside = (!are_allocations_shown).then(|| self.allocations.read(context).beside_focus());
+        if views.iter().chain(&paths).chain(&beside).any(|view| *view != shown && view.contains_focused(window, context)) {
             window.focus(&shown, context);
         }
     }
@@ -132,7 +139,9 @@ impl ProfilerDocument {
         let snapshots = analysis.is_page_shown().then(|| self.page.focus_handle(context));
         let filter = analysis.table().map(|_| self.table.read(context).filter_focus(context));
         let view = analysis.view().map(|_| self.focus_handle(context));
-        let mut parts: Vec<FocusHandle> = [snapshots.clone(), filter, view].into_iter().flatten().collect();
+        let are_allocations_shown = analysis.are_allocations_shown();
+        let allocations = are_allocations_shown.then(|| [self.focus_handle(context), self.allocations.read(context).beside_focus()]);
+        let mut parts: Vec<FocusHandle> = [snapshots.clone(), filter, view].into_iter().flatten().chain(allocations.into_iter().flatten()).collect();
         if is_back {
             parts.reverse();
         }
@@ -153,7 +162,13 @@ impl ProfilerDocument {
     /// Returns the trail of `session` and beside it its page or the view of what was opened (MEMPROF-003, MEMPROF-017).
     fn render_session(&self, session: &ProfiledSession, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let analysis = self.analysis.read(context);
-        let view = if analysis.is_page_shown() { self.render_page(context) } else { self.render_view(theme, context) };
+        let view = if analysis.are_allocations_shown() {
+            self.allocations.clone().into_any_element()
+        } else if analysis.is_page_shown() {
+            self.render_page(context)
+        } else {
+            self.render_view(theme, context)
+        };
         self.split.render((render_trail(analysis, session, theme, context), view), |this: &mut Self| &mut this.split, theme, context)
     }
 
@@ -319,10 +334,12 @@ pub(crate) fn view_tabs(analysis: &MemoryAnalysis) -> Vec<ToolWindowTab> {
 }
 impl Focusable for ProfilerDocument {
     fn focus_handle(&self, app: &App) -> FocusHandle {
-        match self.analysis.read(app).view() {
+        let analysis = self.analysis.read(app);
+        match analysis.view() {
             Some(ProfilerView::Overview) => self.overview.focus_handle(app),
             Some(ProfilerView::WhatHoldsIt) => self.holding.focus_handle(app),
             Some(ProfilerView::Table(_)) => self.table.focus_handle(app),
+            None if analysis.are_allocations_shown() => self.allocations.focus_handle(app),
             None => self.page.focus_handle(app),
         }
     }

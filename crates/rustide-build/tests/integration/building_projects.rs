@@ -76,13 +76,16 @@ fn asked_projects(build: &PlayedBuild) -> Option<Vec<PathBuf>> {
 ///
 /// Returns why it does not start.
 fn start(shell: &BuildShell, id: &'static str, arguments: &CommandArguments) -> Result<PlayedBuild, String> {
-    match shell.run_with(id, arguments) {
-        CommandOutcome::Started { .. } => shell.take_started_build().map_err(|error| error.to_string()),
-        outcome => Err(format!("{id}: {outcome:?}")),
+    let outcome = shell.run_with(id, arguments);
+    if matches!(outcome, CommandOutcome::Started { .. }) {
+        shell.take_started_build().map_err(|error| error.to_string())
+    } else {
+        Err(format!("{id}: {outcome:?}"))
     }
 }
 
 /// Ends `build` with success and without a message, and waits for that.
+#[expect(clippy::expect_used, reason = "an engine that reads nothing must fail the test")]
 fn succeed(shell: &BuildShell, build: &mut PlayedBuild) {
     build.send_response_with(BuildOutcome::Succeeded, [1, 0, 0, 0], [0, 0]).expect("the engine reads");
     assert_eq!(shell.wait_for_end(), "succeeded");

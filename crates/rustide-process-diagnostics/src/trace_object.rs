@@ -16,8 +16,8 @@ pub(crate) enum TraceObject {
     Events(Vec<u8>),
     /// Descriptions of kinds of event.
     Descriptions(Vec<u8>),
-    /// The stacks of calls of some events, which nobody here needs.
-    Stacks,
+    /// The stacks of calls of some events that follow.
+    Stacks(Vec<u8>),
     /// A place at which the runtime has written everything up to a time, with the number of the last event of each thread.
     SequencePoint(Vec<u8>),
 }

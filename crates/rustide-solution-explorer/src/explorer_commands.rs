@@ -418,7 +418,7 @@ const FOCUSED_SHORTCUTS: [&str; 12] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 46] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 45] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -427,7 +427,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 46] = [
     ("solution-explorer.add-custom-file-nesting", "Add Custom Settings...", None, Some("plus")),
     ("solution-explorer.search-within-file-contents", "Search within file contents", None, None),
     ("solution-explorer.batch-build", "Batch Build...", None, None),
-    ("solution-explorer.manage-packages-for-solution", "Manage NuGet Packages for Solution...", None, Some("packages")),
     ("solution-explorer.debug-tests", "Debug Tests", None, Some("debug-tests")),
     ("solution-explorer.new-view", "New Solution Explorer View", None, Some("new-view")),
     ("solution-explorer.project-dependencies", "Project Dependencies...", None, None),

@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
 use gpui::{App, Global, SharedString};
-use rustide_commands::AgentPermission;
+use rustide_commands::ReadingNeeds;
 
 use crate::{AgentPermissions, LineFiles, TextSurfaceHandle, ToolWindowId, ToolWindowInUse};
 
@@ -11,7 +11,7 @@ use crate::{AgentPermissions, LineFiles, TextSurfaceHandle, ToolWindowId, ToolWi
 type TextName = Rc<dyn Fn(&App) -> Option<SharedString>>;
 
 /// Returns what an agent needs to read the text that a tool window shows, or the one that was there when the window's navigation told this item.
-type TextPermission = Rc<dyn Fn(Option<&str>, &App) -> Option<&'static AgentPermission>>;
+type TextNeeds = Rc<dyn Fn(Option<&str>, &App) -> ReadingNeeds>;
 
 /// Returns the files that the lines of the text belong to that a tool window shows, or `None` when its lines belong to none.
 type TextFiles = Rc<dyn Fn(&App) -> Option<LineFiles>>;
@@ -26,9 +26,9 @@ type TextFiles = Rc<dyn Fn(&App) -> Option<LineFiles>>;
 ///   nothing to search. It notifies its view when that changes.
 /// - While the user works in the tool window and it has a text, the commands of such features are about that text, and about the active document otherwise
 ///   ([`Self::in_use`]). What an agent does is always about the active document.
-/// - A tool window whose text can be sensitive says which permission an agent needs for the one that is there ([`Self::with_permission`]). A feature that gives
-///   an agent something of the text, how much there is of it or what was found in it asks [`Self::check_reading`] first, and keeps the [`Self::permission`]
-///   with what it found, because the tool window can show another text by the time an agent reads that.
+/// - A tool window whose text can be sensitive says what an agent needs for the one that is there ([`Self::with_needs`]). A feature that gives an agent
+///   something of the text, how much there is of it or what was found in it asks [`Self::check_reading`] first, and keeps the [`Self::needs`] with what it
+///   found, because the tool window can show another text by the time an agent reads that.
 /// - A tool window whose lines can be about files, such as the messages of a build, says which ([`Self::with_files`]). A feature that keeps something of such a
 ///   line keeps the file of it too, and asks [`crate::FileAccess::check_listed_text`] before it gives an agent the text, because the file can lie in a folder
 ///   that is closed to agents (OUTPUT-063).
@@ -39,7 +39,7 @@ pub struct ToolWindowText {
     /// What it is called.
     name: TextName,
     /// What an agent needs to read it.
-    permission: TextPermission,
+    needs: TextNeeds,
     /// Which files its lines belong to.
     files: TextFiles,
 }
@@ -59,14 +59,14 @@ impl Global for RegisteredTexts {}
 impl ToolWindowText {
     /// Creates the text that `surface` shows, which is called what `name` returns.
     pub fn new(surface: TextSurfaceHandle, name: impl Fn(&App) -> Option<SharedString> + 'static) -> Self {
-        Self { surface, name: Rc::new(name), permission: Rc::new(|_, _| None), files: Rc::new(|_| None) }
+        Self { surface, name: Rc::new(name), needs: Rc::new(|_, _| ReadingNeeds::default()), files: Rc::new(|_| None) }
     }
 
-    /// Returns it with `permission` telling what an agent needs to read the text: the one that is there now, or, given an item that the tool window's
+    /// Returns it with `needs` telling what an agent needs to read the text: the one that is there now, or, given an item that the tool window's
     /// navigation has told ([`crate::ToolWindowNavigation::selected_item`]), the one that the item is in. Without this everybody may read every text.
     #[must_use]
-    pub fn with_permission(mut self, permission: impl Fn(Option<&str>, &App) -> Option<&'static AgentPermission> + 'static) -> Self {
-        self.permission = Rc::new(permission);
+    pub fn with_needs(mut self, needs: impl Fn(Option<&str>, &App) -> ReadingNeeds + 'static) -> Self {
+        self.needs = Rc::new(needs);
         self
     }
 
@@ -82,18 +82,18 @@ impl ToolWindowText {
         (self.files)(app)
     }
 
-    /// Returns what an agent needs to read the text that is there now, or `None` when everybody may.
-    pub fn permission(&self, app: &App) -> Option<&'static AgentPermission> {
-        (self.permission)(None, app)
+    /// Returns what an agent needs to read the text that is there now.
+    pub fn needs(&self, app: &App) -> ReadingNeeds {
+        (self.needs)(None, app)
     }
 
     /// Checks whether whoever asks right now may read the text that is there now.
     ///
     /// # Errors
     ///
-    /// Returns what an agent gets in place of the text ([`AgentPermissions::check_reading`]).
+    /// Returns what an agent gets in place of the text ([`AgentPermissions::check_needs`]).
     pub fn check_reading(&self, app: &App) -> Result<(), String> {
-        self.permission(app).map_or(Ok(()), |needed| AgentPermissions::check_reading(app, needed))
+        AgentPermissions::check_needs(app, &self.needs(app))
     }
 
     /// Checks whether whoever asks right now may read `item`, which the navigation of the tool window `id` has told: it can say how long a text is.
@@ -102,8 +102,7 @@ impl ToolWindowText {
     ///
     /// Returns what an agent gets in place of it.
     pub(crate) fn check_item(app: &App, id: ToolWindowId, item: &str) -> Result<(), String> {
-        let permission = Self::of_tool_window(app, id).and_then(|text| (text.permission)(Some(item), app));
-        permission.map_or(Ok(()), |needed| AgentPermissions::check_reading(app, needed))
+        Self::of_tool_window(app, id).map_or(Ok(()), |text| AgentPermissions::check_needs(app, &(text.needs)(Some(item), app)))
     }
 
     /// Returns the text.

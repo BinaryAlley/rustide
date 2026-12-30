@@ -69,8 +69,7 @@ internal sealed class ProjectNotes(LockFile assets)
     public IEnumerable<LockFileTargetLibrary> LibrariesOf(NuGetFramework framework) => LibrariesOf(assets, framework);
 
     /// <summary>
-    /// Returns why not everything can be done with the package of <paramref name="reference"/>, one of <see cref="PackageObstacle"/>, or <see langword="null"/>. One that
-    /// cannot be uninstalled either comes before one that can only not be updated.
+    /// Returns why nothing can be done with the package of <paramref name="reference"/>, one of <see cref="PackageObstacle"/>, or <see langword="null"/>.
     /// </summary>
     public string? ObstacleOf(LibraryDependency reference)
     {
@@ -78,15 +77,9 @@ internal sealed class ProjectNotes(LockFile assets)
         {
             return PackageObstacle.FromSdk;
         }
-        if (reference.VersionCentrallyManaged || Project.RestoreMetadata.CentralPackageVersionsEnabled)
-        {
-            return PackageObstacle.CentralVersions;
-        }
-        if (!Project.TargetFrameworks.All(framework => framework.Dependencies.Any(other =>
-                other.Name.Equals(reference.Name, StringComparison.OrdinalIgnoreCase) && Equals(other.LibraryRange.VersionRange, reference.LibraryRange.VersionRange))))
-        {
-            return PackageObstacle.SomeFrameworks;
-        }
-        return reference.LibraryRange.VersionRange is { IsFloating: false, HasUpperBound: false, HasLowerBound: true, IsMinInclusive: true } ? null : PackageObstacle.VersionRange;
+        return Project.TargetFrameworks.All(framework => framework.Dependencies.Any(other =>
+            other.Name.Equals(reference.Name, StringComparison.OrdinalIgnoreCase) && Equals(other.LibraryRange.VersionRange, reference.LibraryRange.VersionRange)))
+            ? null
+            : PackageObstacle.SomeFrameworks;
     }
 }

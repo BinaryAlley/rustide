@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, Render, SharedString, Task, Window, div};
-use rustide_host_protocol::{MessageToHost, PackageChange, ProjectEvaluationOutcome, RestoreFiles};
+use rustide_host_protocol::{MessageToHost, PackageChange, PackageReference, ProjectEvaluationOutcome, RestoreFiles};
 use rustide_user_interface::{DocumentEntry, DocumentView, PackageRestoreEnd, set_package_turns};
 use rustide_workspace::fixtures::SampleSolutionFolder;
 use serde_json::{Value, json};
@@ -20,12 +20,33 @@ const PROJECT: &str = "Sample.Library";
 /// Its project file before.
 pub(crate) const PROJECT_TEXT: &str = "<Project Sdk=\"Microsoft.NET.Sdk\">\r\n  <!-- The shop -->\r\n  <ItemGroup>\r\n    <PackageReference Include=\"Alpha\" Version=\"1.0.0\" />\r\n  </ItemGroup>\r\n</Project>\r\n";
 
+/// The files that say which packages the project has. Without a central file each project names its own versions.
+#[derive(Debug, Clone)]
+pub(crate) struct ProjectFiles {
+    /// The text of the project file.
+    pub(crate) project_text: String,
+    /// The version that evaluating the project finds for Alpha, or `None` when it is only in the central file.
+    pub(crate) alpha_version: Option<String>,
+    /// The text of the central file, which every project follows. Sample.Listing references Alpha in the version there, and Sample.Standard overrides it.
+    pub(crate) central_text: Option<String>,
+    /// The folder with the central file, when that is not the one of the solution.
+    pub(crate) outer_folder: Option<PathBuf>,
+}
+
+impl Default for ProjectFiles {
+    fn default() -> Self {
+        Self { project_text: PROJECT_TEXT.to_owned(), alpha_version: Some("1.0.0".to_owned()), central_text: None, outer_folder: None }
+    }
+}
+
 /// The shell with the window open and everything loaded.
 pub(crate) struct ChangingShell {
     /// The shell with the window.
     pub(crate) shell: PackagesShell,
     /// The solution on the disk.
     pub(crate) folder: SampleSolutionFolder,
+    /// Where the central file is, if there is one.
+    pub(crate) central_path: PathBuf,
     /// What restores the packages.
     pub(crate) turns: Rc<FakeTurns>,
 }
@@ -37,13 +58,31 @@ impl ChangingShell {
     ///
     /// Returns why that did not work.
     pub(crate) fn new(answers: ShopHost) -> Result<Self, String> {
+        Self::with_files(answers, &ProjectFiles::default())
+    }
+
+    /// Opens the window as [`Self::new`] does, for a project with `files`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why that did not work.
+    pub(crate) fn with_files(answers: ShopHost, files: &ProjectFiles) -> Result<Self, String> {
         let folder = SampleSolutionFolder::new(0).map_err(|error| error.to_string())?;
-        fs::write(folder.project_path(PROJECT), PROJECT_TEXT).map_err(|error| error.to_string())?;
+        fs::write(folder.project_path(PROJECT), &files.project_text).map_err(|error| error.to_string())?;
+        let central_path = files.outer_folder.as_ref().map_or_else(|| folder.path("Directory.Packages.props"), |outer| outer.join("Directory.Packages.props"));
+        if let Some(text) = &files.central_text {
+            fs::write(&central_path, text).map_err(|error| error.to_string())?;
+        }
+        let central_versions_file = files.central_text.as_ref().map(|_| central_path.to_string_lossy().into_owned());
+        let alpha = |version: Option<String>| vec![PackageReference { name: "Alpha".to_owned(), version }];
+        let projects = [(PROJECT, alpha(files.alpha_version.clone())), ("Sample.Listing", alpha(None)), ("Sample.Standard", alpha(Some("0.9.0".to_owned())))];
         let shell = PackagesShell::with_load(answers, folder.load(), || {
             folder.read_solution();
-            for project in [PROJECT, "Sample.Listing", "Sample.Standard"] {
+            for (project, references) in projects {
                 if let ProjectEvaluationOutcome::Evaluated { project: mut evaluated } = folder.evaluation(project) {
-                    evaluated.restore = Some(RestoreFiles { folder: "C:/notes".to_owned(), inputs: Vec::new() });
+                    evaluated.package_references = references;
+                    evaluated.restore =
+                        Some(RestoreFiles { folder: "C:/notes".to_owned(), inputs: Vec::new(), central_versions_file: central_versions_file.clone() });
                     folder.report(project, ProjectEvaluationOutcome::Evaluated { project: evaluated });
                 }
             }
@@ -54,7 +93,7 @@ impl ChangingShell {
         shell.context.update(|app| set_package_turns(app, used));
         shell.run("packages.manage", &[("project", &folder.project_path(PROJECT).to_string_lossy())]);
         shell.settle();
-        Ok(Self { shell, folder, turns })
+        Ok(Self { shell, folder, central_path, turns })
     }
 
     /// Opens the window as [`Self::new`] does, with the package Alpha selected.
@@ -86,6 +125,11 @@ impl ChangingShell {
     /// Returns what the project file holds now.
     pub(crate) fn project_text(&self) -> String {
         fs::read_to_string(self.project_path()).unwrap_or_default()
+    }
+
+    /// Returns what the central file holds now.
+    pub(crate) fn central_text(&self) -> String {
+        fs::read_to_string(&self.central_path).unwrap_or_default()
     }
 
     /// Lets the next restores end as `ends` say.

@@ -573,6 +573,20 @@ pub struct ThemeMetrics {
     pub question_minimum_width: LogicalPixels,
     /// The width up to which the question dialog grows for its buttons and the longest row of its list (QUESTION-030).
     pub question_maximum_width: LogicalPixels,
+    /// The size of a heading in the list of the question dialog that stands in large text (QUESTION-072).
+    pub question_heading_size: LogicalPixels,
+    /// The width of the buttons of a question dialog with a size of its own (QUESTION-072).
+    pub question_wide_button_width: LogicalPixels,
+    /// The space between these buttons (QUESTION-072).
+    pub question_wide_button_gap: LogicalPixels,
+    /// The width of the dialog that shows what a change of packages does (NUGET-034).
+    pub packages_preview_width: LogicalPixels,
+    /// The height of that dialog, its title bar included (NUGET-034).
+    pub packages_preview_height: LogicalPixels,
+    /// The width of the dialog that has the licenses of packages accepted (NUGET-033).
+    pub packages_licenses_width: LogicalPixels,
+    /// The height of that dialog, its title bar included (NUGET-033).
+    pub packages_licenses_height: LogicalPixels,
     /// The width of the dialog that offers unsaved work after a crash (RECOVER-040).
     pub recovery_dialog_width: LogicalPixels,
     /// The width of the column with the names in that dialog's list (RECOVER-040).
@@ -1887,8 +1901,6 @@ pub struct ThemeMetrics {
     pub memory_profiler_comparison_height: LogicalPixels,
     /// How high the bar is that shows how full a part of the heap is (MEMPROF-068).
     pub memory_profiler_fill_height: LogicalPixels,
-    /// The width of each column with numbers beside a finding in the overview of a snapshot of the Memory Profiler.
-    pub memory_profiler_finding_column_width: LogicalPixels,
     /// The part of the width of a NuGet window that its list has at first (NUGET-006).
     pub packages_list_fraction: f32,
     /// The size of the text of the page names in a NuGet window (NUGET-003).
@@ -1939,6 +1951,14 @@ pub struct ThemeMetrics {
     pub packages_details_inset: LogicalPixels,
     /// The width of the labels in the details (NUGET-021, NUGET-026).
     pub packages_label_width: LogicalPixels,
+    /// The height of the table of the projects with its heading (NUGET-096).
+    pub packages_projects_height: LogicalPixels,
+    /// The height of a row of that table (NUGET-096).
+    pub packages_project_row_height: LogicalPixels,
+    /// The width of its columns Version and Installed (NUGET-096).
+    pub packages_project_version_width: LogicalPixels,
+    /// The width of its column Package Level (NUGET-096).
+    pub packages_project_level_width: LogicalPixels,
     /// The width of the border between the list and the details (NUGET-006).
     pub packages_splitter_width: LogicalPixels,
     /// The room below a paragraph of a README (NUGET-026).

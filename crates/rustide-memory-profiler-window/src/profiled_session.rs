@@ -5,7 +5,7 @@ use rustide_process_diagnostics::ProcessDiagnostics;
 use rustide_workspace::{MemorySession, MemorySessionError};
 use serde_json::{Value, json};
 
-use crate::{memory_graph::MemoryGraph, snapshot_condition::ActiveCondition};
+use crate::{memory_graph::MemoryGraph, shown_allocations::ShownAllocations, snapshot_condition::ActiveCondition};
 
 /// How the program of a session came to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +55,8 @@ pub(crate) struct ProfiledSession {
     pub(crate) measuring: Option<SessionMeasuring>,
     /// The condition on which snapshots are taken by themselves (MEMPROF-026).
     pub(crate) condition: Option<ActiveCondition>,
+    /// What is asked about its allocations (MEMPROF-090).
+    pub(crate) allocations: Option<ShownAllocations>,
 }
 
 impl ProfiledSession {

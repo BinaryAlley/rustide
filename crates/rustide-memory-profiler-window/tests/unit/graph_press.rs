@@ -79,3 +79,19 @@ fn drag_to_when_the_frame_or_the_graph_is_moved_should_keep_the_length() {
     assert!(is_near(pulled.start(), 35_000.0) && is_near(pulled.end(), 55_000.0), "{pulled:?}");
     assert!(is_near(centered.start(), 60_000.0) && is_near(centered.end(), 80_000.0), "{centered:?}");
 }
+
+/// Covers MEMPROF-090: a stretch goes from where the button was pressed to the pointer in either direction, and ends at the edges of the graph.
+#[test]
+fn drag_to_when_a_stretch_is_selected_should_end_at_the_pointer_or_at_the_edge() {
+    // Arrange
+    let shown = graph();
+    let press = GraphPress::Stretch(SessionTime::from_milliseconds(50_000.0));
+
+    // Act
+    let stretches = [250.0, 750.0, 5_000.0].map(|x| press.drag_to(&shown, x));
+
+    // Assert
+    for (stretch, (start, end)) in stretches.into_iter().zip([(45_000.0, 50_000.0), (50_000.0, 55_000.0), (50_000.0, 60_000.0)]) {
+        assert!(is_near(stretch.start(), start) && is_near(stretch.end(), end), "{stretch:?}");
+    }
+}

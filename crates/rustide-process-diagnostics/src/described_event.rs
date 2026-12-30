@@ -5,6 +5,9 @@ use crate::{byte_cursor::ByteCursor, event_block::TraceEvent, trace_end::TraceEn
 /// The provider of the runtime's own events.
 pub(crate) const RUNTIME_PROVIDER: &str = "Microsoft-Windows-DotNETRuntime";
 
+/// The provider of the events in which the runtime tells everything that it has when a stream is stopped (MEMPROF-098).
+const RUNDOWN_PROVIDER: &str = "Microsoft-Windows-DotNETRuntimeRundown";
+
 /// The provider of the counters that the libraries of .NET keep (MEMPROF-023).
 pub(crate) const COUNTER_PROVIDER: &str = "System.Runtime";
 
@@ -18,6 +21,8 @@ pub(crate) struct DescribedEvent {
     pub(crate) kind: u32,
     /// The number of the event in the documentation of the runtime, or `None` when it is no event of the runtime itself.
     pub(crate) event: Option<u32>,
+    /// The number of the event in the documentation when it tells what the runtime has at the end of a stream, or `None` when it does not.
+    pub(crate) rundown_event: Option<u32>,
     /// The version of the event, which has the fields of all earlier ones.
     pub(crate) version: u32,
     /// Whether it tells a counter of the libraries of .NET.
@@ -40,6 +45,7 @@ impl DescribedEvent {
         fields.long()?;
         let version = fields.number()?;
         let is_counter = provider == COUNTER_PROVIDER && name == COUNTER_EVENT;
-        Ok(Self { kind, event: (provider == RUNTIME_PROVIDER).then_some(event), version, is_counter })
+        let rundown_event = (provider == RUNDOWN_PROVIDER).then_some(event);
+        Ok(Self { kind, event: (provider == RUNTIME_PROVIDER).then_some(event), rundown_event, version, is_counter })
     }
 }

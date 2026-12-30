@@ -196,11 +196,7 @@ impl<'event> HeapFields<'event> {
 
     /// Reads an address.
     fn address(self, fields: &mut ByteCursor<'_>) -> Result<ObjectAddress, TraceEnd> {
-        let value = match self.address_length {
-            AddressLength::Four => u64::from(fields.number()?),
-            AddressLength::Eight => fields.long()?,
-        };
-        Ok(ObjectAddress::new(value))
+        self.address_length.read(fields).map(ObjectAddress::new)
     }
 }
 

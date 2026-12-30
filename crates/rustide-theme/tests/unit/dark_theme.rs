@@ -471,6 +471,24 @@ fn dark_theme_when_called_should_fit_the_question_list_and_buttons_inside_the_di
     assert!(metrics.dialog_list_text_inset < metrics.dialog_content_inset);
 }
 
+/// Covers QUESTION-072, NUGET-033 and NUGET-034: the dialogs with a size of their own hold their buttons, and more of a list than the usual ones.
+#[test]
+fn dark_theme_when_called_should_fit_buttons_and_a_long_list_into_the_dialogs_of_packages() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let metrics = &theme.metrics;
+    let buttons_width = 2.0_f32.mul_add(metrics.question_wide_button_width.get(), metrics.question_wide_button_gap.get());
+    for (width, height) in
+        [(metrics.packages_preview_width, metrics.packages_preview_height), (metrics.packages_licenses_width, metrics.packages_licenses_height)]
+    {
+        assert!(buttons_width < 2.0_f32.mul_add(-metrics.dialog_content_inset.get(), width.get()));
+        assert!(height.get() > 2.0 * metrics.question_list_height.get());
+    }
+    assert!(metrics.question_heading_size > theme.fonts.user_interface_size && metrics.question_heading_size < metrics.tree_row_height);
+}
+
 /// Covers GITBASE-043: the dialog for the name and e-mail address holds its fields, choices and buttons.
 #[test]
 fn dark_theme_when_called_should_size_the_identity_dialog_for_its_fields_choices_and_buttons() {

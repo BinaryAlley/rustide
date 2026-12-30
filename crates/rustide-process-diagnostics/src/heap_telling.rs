@@ -102,7 +102,7 @@ impl HeapTelling {
             }
             TraceObject::Events(block) => for_each_event(block, |event| self.take_event(&event)),
             TraceObject::Descriptions(block) => for_each_event(block, |description| self.take_description(&description)),
-            TraceObject::Stacks => Ok(()),
+            TraceObject::Stacks(_) => Ok(()),
             TraceObject::SequencePoint(content) => self.numbers.take_point(content),
         }
     }

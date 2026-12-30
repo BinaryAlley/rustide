@@ -29,6 +29,9 @@ pub const OUTSIDE_PROJECT: &str = "a project outside the folders AI agents may u
 /// What an agent reads in place of the text of a file in a closed folder (MCPOPTIONS-054).
 pub(crate) const WITHHELD_TEXT: &str = "The text is not shown, because the file is in a folder that is closed to AI agents.";
 
+/// What an agent reads in place of what tells something of a file that it may not use, such as the packages of a project (NUGET-100).
+pub(crate) const WITHHELD_OUTSIDE: &str = "Withheld from AI agents, because it tells something of a file outside the folders they may use.";
+
 /// Which files somebody may open, change and save: the one place that decides it (MCPOPTIONS-055). People and Rustide itself may use every file. An agent may
 /// use what is in the folders it was given or in the open solution's ([`AgentFolders`]), except in a closed folder ([`ClosedFolders`]) or in one named `.git`
 /// or `.rt`.

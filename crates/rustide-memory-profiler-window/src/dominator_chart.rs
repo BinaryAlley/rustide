@@ -81,24 +81,30 @@ impl DominatorChart {
     /// Adds the parts of `rows` with their sizes, which are below `parent` or, without one, below the middle. The largest come first, and `whole` is the size
     /// of what is in the middle. Returns the parts that stand for a row.
     pub(crate) fn add_level(&mut self, parent: Option<ChartPart>, rows: &[(u32, u64)], whole: u64) -> Vec<ChartPart> {
+        let below = rows.iter().fold(0_u64, |sum, (_, size)| sum.saturating_add(*size));
+        self.add_rows(parent, rows.iter().copied(), (below, whole))
+    }
+
+    /// Adds the parts of `rows` as [`Self::add_level`] does, where all rows together have the size `below`. It asks for no more rows than are drawn.
+    pub(crate) fn add_rows(&mut self, parent: Option<ChartPart>, rows: impl IntoIterator<Item = (u32, u64)>, (below, whole): (u64, u64)) -> Vec<ChartPart> {
         let (level, mut offset) = parent.map_or((1, 0), |part| (part.level.saturating_add(1), part.offset));
         let first_color = parent.and_then(|part| part.color).unwrap_or_default();
         let part = |row, begin: u64, bytes: u64, color| {
             let (start, end) = (millionths(begin, whole), millionths(begin.saturating_add(bytes), whole));
             ChartPart { row, level, offset: begin, start, end, color }
         };
-        let (mut added, mut together) = (Vec::new(), None);
-        for (place, (row, bytes)) in rows.iter().enumerate() {
+        let (mut added, mut together, mut rest) = (Vec::new(), None, below);
+        for (place, (row, bytes)) in rows.into_iter().enumerate() {
             let color = first_color.wrapping_add(place) % COLOR_COUNT;
-            let own = part(Some(*row), offset, *bytes, Some(color));
+            let own = part(Some(row), offset, bytes, Some(color));
             if own.end.saturating_sub(own.start) < SMALLEST {
-                let rest = rows.iter().skip(place).fold(0_u64, |sum, (_, size)| sum.saturating_add(*size));
                 together = Some(part(None, offset, rest, None)).filter(|small| small.end > small.start);
                 break;
             }
-            self.colors.insert(*row, color);
+            self.colors.insert(row, color);
             added.push(own);
-            offset = offset.saturating_add(*bytes);
+            offset = offset.saturating_add(bytes);
+            rest = rest.saturating_sub(bytes);
         }
         self.parts.extend(added.iter().copied().chain(together));
         added

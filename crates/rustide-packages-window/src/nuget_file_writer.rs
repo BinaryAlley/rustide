@@ -5,7 +5,7 @@ use rustide_text::EncodingDetection;
 use rustide_user_interface::{FileAccess, OpenSolutionSaves, WaitingAccess};
 use rustide_workspace::{NugetFiles, SolutionSaves};
 
-use crate::project_file_writer::{CHANGE_NEEDS, check_saved, unusable};
+use crate::project_file_writer::{CHANGE_NEEDS, UnsavedFiles, unusable};
 
 /// Writes the NuGet configuration files that were changed (OPTNUGET-019), with what whoever wants that may do. It is made on the user interface thread, and
 /// used on another one because it waits for the disk.
@@ -37,7 +37,8 @@ impl NugetFileWriter {
     ///
     /// Returns which one has.
     pub(crate) fn check_saved(before: &NugetFiles, after: &NugetFiles, app: &App) -> Result<(), String> {
-        after.changes_since(before).try_for_each(|(file, _)| check_saved(&file.path, app))
+        let unsaved = UnsavedFiles::now(app);
+        after.changes_since(before).try_for_each(|(file, _)| unsaved.check(&file.path))
     }
 
     /// Writes the files that differ in `after` from `before`, each in one piece. A file that is not any more as it was in `before` stays as it is, and those

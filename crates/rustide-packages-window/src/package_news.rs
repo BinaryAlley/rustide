@@ -35,8 +35,12 @@ impl PackageNews {
     /// Returns the version to which a package with the version `installed` can be updated, or `None` when it is up to date. A version before a release counts
     /// only when `should_include_prerelease` says so.
     pub(crate) fn update_of(&self, installed: &str, should_include_prerelease: bool) -> Option<&str> {
-        let latest = if should_include_prerelease { self.latest_version.as_deref() } else { self.latest_stable_version.as_deref() };
-        latest.filter(|version| is_higher(version, installed))
+        self.latest(should_include_prerelease).filter(|version| is_higher(version, installed))
+    }
+
+    /// Returns the latest version, or the latest one that is a release unless `should_include_prerelease` says so.
+    pub(crate) fn latest(&self, should_include_prerelease: bool) -> Option<&str> {
+        if should_include_prerelease { self.latest_version.as_deref() } else { self.latest_stable_version.as_deref() }
     }
 
     /// Returns whether the user should be warned about the installed version.

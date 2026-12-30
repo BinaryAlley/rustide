@@ -49,8 +49,8 @@ const SPLIT: ViewSplitStyle = ViewSplitStyle {
 pub(crate) struct PackagesDocument {
     /// The identifier under which the document well keeps its tab.
     path: PathBuf,
-    /// The file of the project, whose color the tab takes.
-    project: PathBuf,
+    /// The file of the project, whose color the tab takes, unless it is about the solution.
+    project: Option<PathBuf>,
     /// What the tab says.
     title: SharedString,
     /// What is shown.
@@ -96,8 +96,8 @@ impl PackagesDocument {
         let shown = window.read(context);
         Self {
             path: shown.path().to_path_buf(),
-            project: shown.project().to_path_buf(),
-            title: format!("NuGet: {}", shown.project_name()).into(),
+            project: shown.project().map(Path::to_path_buf),
+            title: shown.project_name().map_or_else(|| "NuGet - Solution".into(), |name| format!("NuGet: {name}").into()),
             split: ViewSplit::new(SPLIT, shown.drawing().list_share),
             shown: window.clone(),
             list,
@@ -215,8 +215,9 @@ impl PackagesDocument {
                 PackagePage::Installed if has_warning => {
                     Some(div().debug_selector(|| "packages-installed-warning".to_owned()).child(icon("warning", window)).into_any_element())
                 }
-                PackagePage::Updates if shown.update_count() > 0 => Some(render_badge(shown.update_count(), theme)),
-                PackagePage::Browse | PackagePage::Installed | PackagePage::Updates => None,
+                PackagePage::Updates if shown.update_count() > 0 => Some(render_badge("packages-update-count", shown.update_count(), theme)),
+                PackagePage::Consolidate if !shown.divided().is_empty() => Some(render_badge("packages-consolidate-count", shown.divided().len(), theme)),
+                PackagePage::Browse | PackagePage::Installed | PackagePage::Updates | PackagePage::Consolidate => None,
             };
             let id = format!("packages-page-{}", page.name());
             let selector = id.clone();
@@ -226,7 +227,9 @@ impl PackagesDocument {
             tab.on_click(on_click((SHOW_PAGE, with_argument("page", page.name())))).child(label).children(mark)
         };
         let pages = [(PackagePage::Browse, "Browse"), (PackagePage::Installed, "Installed"), (PackagePage::Updates, "Updates")].map(page);
-        let heading = harmless_line(&format!("NuGet Package Manager: {}", shown.project_name()));
+        let consolidate = shown.is_solution().then(|| page((PackagePage::Consolidate, "Consolidate")));
+        let heading =
+            shown.project_name().map_or_else(|| "Manage Packages for Solution".into(), |name| harmless_line(&format!("NuGet Package Manager: {name}")));
         div()
             .flex_none()
             .h(to_pixels(metrics.packages_line_height))
@@ -236,6 +239,7 @@ impl PackagesDocument {
             .gap(to_pixels(metrics.packages_page_gap))
             .overflow_hidden()
             .children(pages)
+            .children(consolidate)
             .child(div().flex_1().min_w_0().truncate().text_right().text_size(to_pixels(metrics.packages_heading_size)).child(heading))
             .into_any_element()
     }
@@ -284,11 +288,11 @@ impl PackagesDocument {
     }
 }
 
-/// Draws the number of updates in its badge (NUGET-004).
-fn render_badge(count: usize, theme: &Theme) -> AnyElement {
+/// Draws `count` in the badge `selector` at the name of a page (NUGET-004, NUGET-095).
+fn render_badge(selector: &'static str, count: usize, theme: &Theme) -> AnyElement {
     let (colors, metrics) = (&theme.colors, &theme.metrics);
     div()
-        .debug_selector(|| "packages-update-count".to_owned())
+        .debug_selector(move || selector.to_owned())
         .flex_none()
         .min_w(to_pixels(metrics.packages_badge_width))
         .h(to_pixels(metrics.packages_badge_height))
@@ -321,7 +325,7 @@ impl DocumentView for PackagesDocument {
     }
 
     fn colored_project(&self) -> Option<&Path> {
-        Some(&self.project)
+        self.project.as_deref()
     }
 
     fn icon_name(&self) -> &'static str {

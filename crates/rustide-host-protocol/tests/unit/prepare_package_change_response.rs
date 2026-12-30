@@ -46,8 +46,8 @@ fn examples() -> Vec<(PreparePackageChangeResponse, &'static str)> {
         (refused(PackageChangeRefusal::NotRestored), r#"{"requestId":3,"outcome":{"kind":"refused","reason":{"kind":"notRestored"}}}"#),
         (refused(PackageChangeRefusal::NotSupported), r#"{"requestId":3,"outcome":{"kind":"refused","reason":{"kind":"notSupported"}}}"#),
         (
-            refused(PackageChangeRefusal::Obstacle { package_name: "River".to_owned(), obstacle: PackageObstacle::CentralVersions }),
-            r#"{"requestId":3,"outcome":{"kind":"refused","reason":{"kind":"obstacle","packageName":"River","obstacle":"centralVersions"}}}"#,
+            refused(PackageChangeRefusal::Obstacle { package_name: "River".to_owned(), obstacle: PackageObstacle::SomeFrameworks }),
+            r#"{"requestId":3,"outcome":{"kind":"refused","reason":{"kind":"obstacle","packageName":"River","obstacle":"someFrameworks"}}}"#,
         ),
         (
             refused(PackageChangeRefusal::NotInstalled { package_name: "River".to_owned() }),

@@ -1,4 +1,5 @@
-//! The commands that only the drawn window needs (NUGET-071), the setting of the note about licenses, and what the drawing keeps of a window.
+//! The commands that only the drawn window needs (NUGET-071), the settings of the note about licenses and of the preview, and what the drawing keeps of a
+//! window.
 
 use std::{mem, rc::Rc};
 
@@ -11,6 +12,7 @@ use rustide_user_interface::{
 
 use crate::{
     packages_commands::{acting, argument, register},
+    packages_permission::NEEDS_CHANGES,
     packages_service::PackagesService,
     packages_window::PackagesWindow,
 };
@@ -45,6 +47,13 @@ pub(crate) const SHOW_LICENSE_NOTE: Setting<bool> = Setting {
     description: "Whether the NuGet windows show the note that each package comes with a license from its owner.",
 };
 
+/// Whether a change of packages is shown before it is made (NUGET-034).
+pub(crate) const SHOW_PREVIEW: Setting<bool> = Setting {
+    name: "packages.show-preview",
+    default: false,
+    description: "Whether a NuGet window shows what a change of packages leads to, and makes it only after Apply.",
+};
+
 /// The input of [`MOVE_SPLITTER`].
 const SHARE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "share",
@@ -68,12 +77,14 @@ pub(crate) struct PackagesDrawing {
     pub(crate) list_share: f32,
     /// Whether the user has asked for the search box since the window was drawn last.
     pub(crate) wants_search_focus: bool,
+    /// Whether the options below the versions are unfolded.
+    pub(crate) is_options_open: bool,
 }
 
 impl PackagesDrawing {
     /// Returns what a new window has.
     pub(crate) fn new() -> Self {
-        Self { list_share: Theme::dark().metrics.packages_list_fraction, wants_search_focus: false }
+        Self { list_share: Theme::dark().metrics.packages_list_fraction, wants_search_focus: false, is_options_open: false }
     }
 
     /// Returns whether the user has asked for the search box since this was asked last.
@@ -92,13 +103,16 @@ pub(crate) fn is_window_in_front(window: &Entity<PackagesWindow>, app: &App) -> 
     app.try_global::<DrawnService>().is_some_and(|drawn| drawn.0.read(app).current() == Some(window))
 }
 
-/// Registers the setting of the note.
+/// Registers the settings of the note and of the preview.
 ///
 /// # Errors
 ///
-/// Returns [`RegistrationError::DuplicateSetting`] when it is registered already.
+/// Returns [`RegistrationError::DuplicateSetting`] when one of them is registered already.
 pub(crate) fn register_view_settings(app: &mut App) -> Result<(), RegistrationError> {
-    SettingsRegistry::register(app, &SHOW_LICENSE_NOTE).map_err(|name| RegistrationError::DuplicateSetting { name })
+    [&SHOW_LICENSE_NOTE, &SHOW_PREVIEW]
+        .into_iter()
+        .try_for_each(|setting| SettingsRegistry::register(app, setting))
+        .map_err(|name| RegistrationError::DuplicateSetting { name })
 }
 
 /// Registers the commands, which act on the window of `service` that was in front last.
@@ -127,6 +141,13 @@ pub(crate) fn register_view_commands(app: &mut App, service: &Entity<PackagesSer
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(HIDE_LICENSE_NOTE, "Hide NuGet License Note"), Some(hide))?;
+    // The dialog of the preview runs it too, while the packages are being changed. The preview protects whoever has switched it on.
+    let toggle: CommandHandler = Rc::new(|_, handler_app| {
+        let is_shown = SettingsRegistry::get(handler_app, &SHOW_PREVIEW);
+        SettingsRegistry::set(handler_app, &SHOW_PREVIEW, !is_shown);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(TOGGLE_PREVIEW, "Show Preview of Package Changes").with_agent_access(NEEDS_CHANGES), Some(toggle))?;
     let open: CommandHandler = Rc::new(|arguments, handler_app| {
         let opening = WebPages::open(handler_app, argument(arguments, "address")?)?;
         handler_app

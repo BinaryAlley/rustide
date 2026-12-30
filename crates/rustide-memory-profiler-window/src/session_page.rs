@@ -6,14 +6,19 @@ use gpui::{
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, check_box, minutes_text, to_color, to_pixels};
+use rustide_user_interface::{
+    ActiveTheme, ToolbarButton, ToolbarItem, check_box, command_tooltip, group_digits, minutes_text, to_color, to_pixels, tool_window_toolbar,
+};
+use rustide_workspace::AllocationStatus;
 
 use crate::{
+    allocation_commands::{RECORD_ALLOCATIONS, STOP_RECORDING_ALLOCATIONS},
     command_link::command_link,
     graph_area::{GraphArea, stretch_arguments},
     graph_commands::{FOLLOW_GRAPH, SHOW_STRETCH, SHOW_WHOLE_TIME, TOGGLE_UNMANAGED_MEMORY},
     memory_analysis::MemoryAnalysis,
     memory_graph::MemoryGraph,
+    profiled_session::sentence,
     profiler_commands::run_later,
     scrolled_page::ScrolledPage,
     snapshot_comparison::render_comparison,
@@ -22,6 +27,9 @@ use crate::{
 
 /// How many findings the line above the graph has. They are the latest.
 const SHOWN_FINDINGS: usize = 3;
+
+/// What the line below the graph says before anything was recorded (MEMPROF-090).
+pub(crate) const NOT_RECORDED: &str = "Recorded allocations show which code allocates. A program that allocates all the time can take twice as long meanwhile.";
 
 /// The page of a session, with which the document begins and to which the first block of the trail leads back: the graph of the memory, the snapshots and
 /// their comparison (MEMPROF-017). What it shows belongs to the [`MemoryAnalysis`].
@@ -70,6 +78,16 @@ impl SessionPage {
         row.child(div().flex_1().min_w_0().flex().gap(gap).children(more).children(links)).children(follow).children(whole)
     }
 
+    /// Returns the button that records the allocations or ends that, with how the recording goes (MEMPROF-090, MEMPROF-097).
+    fn render_recording(status: &AllocationStatus, theme: &Theme, context: &Context<'_, Self>) -> Div {
+        let gap = to_pixels(theme.metrics.list_cell_inset);
+        let command = if status.is_recording { STOP_RECORDING_ALLOCATIONS } else { RECORD_ALLOCATIONS };
+        let button = ToolbarButton::without_icon(command, "Record Allocations", command_tooltip(command, context)).checked(status.is_recording);
+        let text = div().debug_selector(|| "memory-profiler-recording".to_owned()).flex_1().min_w_0().text_color(to_color(theme.colors.text_secondary));
+        let row = div().flex_none().flex().items_center().gap(gap).px(gap);
+        row.child(div().flex_none().child(tool_window_toolbar(vec![ToolbarItem::Button(button)], context))).child(text.child(recording_text(status)))
+    }
+
     /// Returns the heading of the snapshots with the box for what is not managed, while there is a graph (MEMPROF-022).
     fn render_heading(graph: Option<&MemoryGraph>, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
         let metrics = &theme.metrics;
@@ -89,6 +107,23 @@ impl SessionPage {
     }
 }
 
+/// Returns what a person reads of the recording `status` (MEMPROF-097).
+pub(crate) fn recording_text(status: &AllocationStatus) -> String {
+    if status.stretches.is_empty() && status.problem.is_none() {
+        return NOT_RECORDED.to_owned();
+    }
+    let samples = format!("{} samples.", group_digits(&status.sample_count.to_string()));
+    let state = if status.is_recording { "Recording: " } else { "Not recording: " };
+    let limit = status.limit.map(|limit| sentence(&limit));
+    let others = [limit, status.problem.as_ref().map(sentence), missing_text(status.lost_count), status.names_problem.as_ref().map(sentence)];
+    others.into_iter().flatten().fold(format!("{state}{samples}"), |text, other| format!("{text} {other}"))
+}
+
+/// Returns what has to be said of `count` missing events, if there are any (MEMPROF-097).
+pub(crate) fn missing_text(count: u64) -> Option<String> {
+    (count > 0).then(|| format!("At least {} events are missing, so the numbers are too low.", group_digits(&count.to_string())))
+}
+
 impl Focusable for SessionPage {
     fn focus_handle(&self, app: &gpui::App) -> FocusHandle {
         self.snapshots.focus_handle(app)
@@ -106,6 +141,7 @@ impl Render for SessionPage {
         let graph = analysis.graph().ok();
         let findings = graph.map(|shown| Self::render_findings(shown, &theme, context));
         let area = graph.map(|_| div().flex_none().child(self.graph.clone()));
+        let recording = analysis.recording().map(|status| Self::render_recording(&status, &theme, context));
         // Every part keeps its height, and what has no room is reached by scrolling the page (MEMPROF-009).
         let body = div()
             .flex()
@@ -113,9 +149,14 @@ impl Render for SessionPage {
             .children(messages)
             .children(findings)
             .children(area)
+            .children(recording)
             .child(Self::render_heading(graph, &theme, window, context))
             .child(div().flex_none().child(self.snapshots.clone()))
             .child(render_comparison(analysis, &theme, context));
         self.page.render("memory-profiler-page", body, |this: &mut Self| &mut this.page, &theme, context)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/session_page.rs"]
+mod tests;

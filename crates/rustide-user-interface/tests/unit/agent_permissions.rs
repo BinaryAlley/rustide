@@ -1,15 +1,17 @@
 //! Unit tests for [`AgentPermissions`]: what a feature can register, and what is needed and on.
 
-use std::{collections::BTreeSet, fs, rc::Rc};
+use std::{collections::BTreeSet, env, fs, rc::Rc};
 
 use gpui::TestAppContext;
-use rustide_commands::{AgentAccess, AgentPermission, Command, CommandError, CommandId, CommandOrigin, Guarded, PermissionNeed, ReadingNeeds};
+use rustide_commands::{
+    AgentAccess, AgentConnectionId, AgentPermission, Command, CommandError, CommandId, CommandOrigin, Guarded, PermissionNeed, ReadingNeeds,
+};
 use rustide_platform::fixtures::{SaveStep, start_whole_file};
 use serde_json::Value;
 
 use super::{AgentPermissions, DELETE_FILES, PUSH, READ_PROGRAM_OUTPUT, register_agent_permissions};
 use crate::{
-    AgentPermissionEntry, CommandDispatcher, GroupPlace,
+    AgentFolders, AgentPermissionEntry, CommandDispatcher, FolderPlace, GroupPlace,
     fixtures::{switch_agent_permissions_on, switch_mcp},
 };
 
@@ -227,6 +229,31 @@ fn check_needs_when_something_is_from_a_closed_file_should_refuse_every_agent() 
         // Assert
         assert_eq!(checked.is_ok(), expected, "{origin:?}");
         assert!(checked.err().is_none_or(|words| words.contains("closed to AI agents")), "{origin:?}");
+    }
+}
+
+/// Covers NUGET-100: what tells something of a file is read by a person and by the agent that was given its folder, and by no other agent whatever its
+/// permissions are.
+#[test]
+fn check_needs_when_something_is_about_a_file_should_ask_whether_the_reader_may_use_it() {
+    let [given, other] = [1, 2].map(AgentConnectionId::new);
+    let cases = [(CommandOrigin::User, true), (CommandOrigin::Agent(Some(given)), true), (CommandOrigin::Agent(Some(other)), false)];
+    for (origin, expected) in cases {
+        // Arrange
+        let context = TestAppContext::single();
+        let folder = env::temp_dir().join("Elsewhere");
+        let needs = ReadingNeeds::of_files([folder.join("Tools.csproj")]).and(Some(&READ_PROGRAM_OUTPUT));
+
+        // Act
+        let checked = context.update(|app| {
+            AgentFolders::give(app, given, vec![FolderPlace::new(folder)]);
+            let names_on = BTreeSet::from([READ_PROGRAM_OUTPUT.name]);
+            CommandDispatcher::run_with_permissions(app, origin, names_on, |asked| AgentPermissions::check_needs(asked, &needs))
+        });
+
+        // Assert
+        assert_eq!(checked.is_ok(), expected, "{origin:?}");
+        assert!(checked.err().is_none_or(|words| !words.contains("Tools")), "{origin:?}");
     }
 }
 

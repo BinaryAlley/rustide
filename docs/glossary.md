@@ -647,6 +647,14 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Table** of the Memory Profiler: the running programs, the types, the objects of a set, a comparison, the generations,
   or the objects around one (`TableKind`). Its rows are **arranged**, which is filtered and sorted, in the background (`TableRows`).
 - **Side** of a comparison: the older of its two snapshots or the newer one (`ComparisonSide`).
+- **Allocation sample**: one of the few allocations that a .NET runtime tells about, which stands for the bytes of many
+  (`AllocationSample`). The **allocation watch** listens for them (`AllocationWatch`), and the **allocation record** keeps them (`AllocationRecord`).
+- **Allocation estimate**: how many bytes were allocated, worked out from samples, with the number of these (`AllocationEstimate`).
+  It is **rough** when that is fewer than 10.
+- **Call bars**: a tree of calls drawn as bars below each other, each as wide as its share of the allocated bytes (`CallBars`).
+- **Rundown**: a .NET runtime telling everything that it has, such as all compiled methods, when a session with it is stopped.
+- **Call place**: a method, or an address in it, together with the calls that led there from the start of the thread.
+- **Allocation part**: a type, namespace or assembly, for all allocations made by its methods (`AllocationPart`).
 - **Loss on closing**: what a document keeps nowhere else and saving does not write (`DocumentView::loss_on_closing`),
   such as memory snapshots. It is given up only after a question.
 

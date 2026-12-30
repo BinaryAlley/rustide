@@ -43,7 +43,31 @@ pub(crate) struct OverviewView {
     _observation: Subscription,
 }
 
-/// A ring with its heading.
+/// A ring as it is drawn, with its list beside it.
+pub(crate) struct DrawnRing {
+    /// The heading.
+    pub(crate) heading: &'static str,
+    /// The id that the names of its parts have.
+    pub(crate) ending: &'static str,
+    /// Its parts, the largest first.
+    pub(crate) rows: Vec<DrawnRingRow>,
+    /// How many bytes the whole ring stands for.
+    pub(crate) whole: u64,
+}
+
+/// A part of a ring as it is drawn.
+pub(crate) struct DrawnRingRow {
+    /// The name of the row for tests.
+    pub(crate) row: String,
+    /// How large it is.
+    pub(crate) bytes: u64,
+    /// What stands before the size, such as the sign for a rough one.
+    pub(crate) sign: &'static str,
+    /// The name.
+    pub(crate) name: Div,
+}
+
+/// A ring of the overview with its heading.
 struct Ring<'figures> {
     /// The heading.
     heading: &'static str,
@@ -99,26 +123,26 @@ fn color_mark(color: ThemeColor, theme: &Theme) -> Div {
     div().flex_none().size(to_pixels(theme.metrics.memory_profiler_mark_size)).bg(to_color(color))
 }
 
-/// Returns a row of the list beside `ring`, which tests know by `row`: the mark in `color`, `bytes` in the column of the sizes, and `name` in all the room
-/// behind.
-fn render_ring_row(ring: &Ring<'_>, (row, color, bytes): (&str, ThemeColor, u64), name: Div, theme: &Theme) -> Div {
+/// Returns `drawn` as a row of the list beside the ring `ending`: the mark in `color`, the size in its column, and the name in all the room behind.
+fn render_ring_row(ending: &'static str, drawn: DrawnRingRow, color: ThemeColor, theme: &Theme) -> Div {
     let metrics = &theme.metrics;
-    let size = size_label(format!("memory-profiler-size-{}-{row}", ring.ending), bytes).flex_none();
+    let DrawnRingRow { row, bytes, sign, name } = drawn;
+    let size = sizes_label(format!("memory-profiler-size-{ending}-{row}"), |write| format!("{sign}{}", write(bytes))).flex_none();
     let size = size.w(to_pixels(metrics.memory_profiler_size_column_width)).whitespace_nowrap().text_right();
-    let selector = format!("memory-profiler-name-{}-{row}", ring.ending);
+    let selector = format!("memory-profiler-name-{ending}-{row}");
     let name = name.debug_selector(move || selector).flex_1().min_w_0();
     div().flex().items_center().gap(to_pixels(metrics.list_cell_inset)).child(color_mark(color, theme)).child(size).child(name)
 }
 
-/// Returns the row of `part`, whose mark has `color`: its size and its name as a link, before which Largest Retained has the number of its objects.
-fn render_part(ring: &Ring<'_>, part: &RingPart, color: ThemeColor, theme: &Theme, app: &App) -> Div {
+/// Returns the row of `part`: its size and its name as a link, before which Largest Retained has the number of its objects.
+fn draw_part(ring: &Ring<'_>, part: &RingPart, theme: &Theme, app: &App) -> DrawnRingRow {
     let row = RowKey::Type(part.number.get()).text();
     let ending = format!("{}-{row}", ring.ending);
     // The link of what is retained leads to the group among the dominators.
     let (command, count) = if ring.ending == "types" { (OPEN_TYPE, None) } else { (SHOW_DOMINATORS, Some(part.count_text())) };
     let link = command_link(command, &ending, &part.name.name, CommandArguments::default().with("row", row.clone()), theme, app);
     let name = div().flex().gap(to_pixels(theme.metrics.list_cell_inset)).children(count.map(|text| div().flex_none().child(text))).child(link);
-    render_ring_row(ring, (&row, color, part.bytes), name, theme)
+    DrawnRingRow { row, bytes: part.bytes, sign: "", name }
 }
 
 /// Returns how wide a ring with its list beside it wants to be at least. Where two of them have no room side by side, they stand below each other.
@@ -127,18 +151,27 @@ fn ring_width(theme: &Theme) -> Pixels {
     to_pixels(metrics.memory_profiler_ring_size) + to_pixels(metrics.list_cell_inset) * 2.0 + to_pixels(metrics.memory_profiler_ring_list_width)
 }
 
-/// Returns `ring` with its heading, the size of the whole in the middle, and its parts beside it (MEMPROF-066).
+/// Returns `ring` of the overview.
 fn render_ring(ring: &Ring<'_>, theme: &Theme, app: &App) -> AnyElement {
+    let rows = ring.parts.iter().map(|part| draw_part(ring, part, theme, app)).collect();
+    render_drawn_ring(DrawnRing { heading: ring.heading, ending: ring.ending, rows, whole: ring.whole }, theme)
+}
+
+/// Returns `ring` with its heading, the size of the whole in the middle, and its parts beside it (MEMPROF-066).
+pub(crate) fn render_drawn_ring(ring: DrawnRing, theme: &Theme) -> AnyElement {
     let (colors, metrics) = (&theme.colors, &theme.metrics);
     let gap = to_pixels(metrics.list_cell_inset);
-    let named = ring.parts.iter().fold(0_u64, |sum, part| sum.saturating_add(part.bytes));
+    let named = ring.rows.iter().fold(0_u64, |sum, part| sum.saturating_add(part.bytes));
     let rest = ring.whole.saturating_sub(named);
     let mut shares: Vec<(f32, ThemeColor)> =
-        ring.parts.iter().zip(colors.memory_profiler_chart).map(|(part, color)| (share_of(part.bytes, ring.whole), color)).collect();
+        ring.rows.iter().zip(colors.memory_profiler_chart).map(|(part, color)| (share_of(part.bytes, ring.whole), color)).collect();
     shares.push((share_of(rest, ring.whole), colors.memory_profiler_chart_rest));
-    let rows = ring.parts.iter().zip(colors.memory_profiler_chart).map(|(part, color)| render_part(ring, part, color, theme, app));
-    let others = (rest > 0)
-        .then(|| render_ring_row(ring, ("rest", colors.memory_profiler_chart_rest, rest), div().child(div().truncate().child("Everything else")), theme));
+    let ending = ring.ending;
+    let rows = ring.rows.into_iter().zip(colors.memory_profiler_chart).map(|(part, color)| render_ring_row(ending, part, color, theme));
+    let others = (rest > 0).then(|| {
+        let name = div().child(div().truncate().child("Everything else"));
+        render_ring_row(ending, DrawnRingRow { row: "rest".to_owned(), bytes: rest, sign: "", name }, colors.memory_profiler_chart_rest, theme)
+    });
     let middle = size_label(format!("memory-profiler-size-{}", ring.ending), ring.whole);
     let size = to_pixels(metrics.memory_profiler_ring_size);
     let circle = div().relative().flex_none().size(size).flex().items_center().justify_center().child(render_circle(shares, theme)).child(middle);
@@ -162,6 +195,17 @@ fn render_ring(ring: &Ring<'_>, theme: &Theme, app: &App) -> AnyElement {
 /// Returns `text` as a heading.
 pub(crate) fn heading(text: &str) -> Div {
     div().font_weight(FontWeight::BOLD).child(text.to_owned())
+}
+
+/// Returns the `text` of the finding called `selector` and its `list` beside each other, or below each other where there is no room for two rings either
+/// (MEMPROF-067).
+pub(crate) fn finding_parts(selector: &'static str, text: Div, list: Div, theme: &Theme) -> Div {
+    let gap = to_pixels(theme.metrics.list_cell_inset);
+    let part = |content: Div, name: &'static str| {
+        let sized = content.debug_selector(move || format!("{selector}-{name}")).flex_grow(1.0).flex_shrink(1.0).flex_basis(ring_width(theme));
+        sized.min_w_0().flex().flex_col()
+    };
+    div().flex().flex_wrap().gap(gap + gap).child(part(text, "text")).child(part(list, "list"))
 }
 
 /// Returns the row of `object` in a finding, which a double-click opens.
@@ -193,12 +237,12 @@ fn render_waiting(overview: &ShownOverview, waiting: Option<&WaitingObjects>, th
     let noun = if found.total.object_count == 1 { "object" } else { "objects" };
     let count = format!("{} {noun}", group_digits(&found.total.object_count.to_string()));
     let link = command_link(OPEN_WAITING_FOR_FINALIZER, "found", &count, CommandArguments::default(), theme, app);
-    let text = div().flex_1().min_w_0().flex().flex_col().child(heading("Waiting for a finalizer"));
-    let text = text
+    let text = div()
+        .child(heading("Waiting for a finalizer"))
         .child("These objects are in memory only because their finalizers have not run yet. Disposing of them in time frees them earlier.")
         .child(div().flex().gap(gap).child(link).child(size_label("memory-profiler-waiting-size", found.total.bytes)));
     let largest = found.largest.iter().map(|object| render_object(overview, *object));
-    page.child(div().flex().gap(gap + gap).child(text).child(div().flex_1().min_w_0().flex().flex_col().children(largest))).into_any_element()
+    page.child(finding_parts("memory-profiler-finalizers", text, div().children(largest), theme)).into_any_element()
 }
 
 /// Returns the color of a piece of the bar of a part of the heap.

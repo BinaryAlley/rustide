@@ -249,9 +249,9 @@ impl BuildService {
             (Command::new(CLEAN_SOLUTION, "Clean Solution"), BuildTask::Clean),
         ];
         for (command, task) in solution_commands {
-            let built = service.clone();
+            let owner = service.clone();
             let handler = move |_: &CommandArguments, handler_app: &mut App| {
-                built.update(handler_app, |this, context| this.build_after(BuildJob::of_solution(task), Self::save_files, context))
+                owner.update(handler_app, |this, context| this.build_after(BuildJob::of_solution(task), Self::save_files, context))
             };
             let id = command.id;
             CommandDispatcher::register_starting(app, command.with_agent_access(RUNS_PROGRAMS), Rc::new(handler))?;

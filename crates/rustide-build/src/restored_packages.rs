@@ -8,6 +8,7 @@ use std::{
 };
 
 use rustide_host_protocol::RestoreFiles;
+use rustide_user_interface::FileAccess;
 use rustide_workspace::{ProjectState, SolutionSession};
 
 use crate::last_restore::{LastRestore, content_mark, written_files};
@@ -86,6 +87,17 @@ pub(crate) fn projects_to_restore(session: &SolutionSession) -> Vec<(PathBuf, Re
         ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } => None,
     };
     session.solution().project_paths().into_iter().filter_map(files_of).collect()
+}
+
+/// Returns the files of the projects of `session` with packages that somebody with `access` may use, or `None` when these are all of them (NUGET-100). One that
+/// was changed since it was evaluated is among them, unlike for [`projects_to_restore`]. It asks the disk where they lead, so it must not run on the user
+/// interface thread.
+pub(crate) fn usable_projects(session: &SolutionSession, access: &FileAccess) -> Option<Vec<String>> {
+    let has_packages = |path: &PathBuf| session.project_state(path).and_then(ProjectState::last_evaluated).is_some_and(|project| project.restore.is_some());
+    let projects: Vec<PathBuf> = session.solution().project_paths().into_iter().filter(has_packages).collect();
+    let followed = access.with_followed_folders();
+    let usable: Vec<String> = projects.iter().filter(|path| followed.follow_in_folders(path).is_ok()).map(|path| path.to_string_lossy().into_owned()).collect();
+    (usable.len() < projects.len()).then_some(usable)
 }
 
 #[cfg(test)]

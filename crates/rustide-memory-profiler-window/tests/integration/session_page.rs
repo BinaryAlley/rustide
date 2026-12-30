@@ -24,7 +24,7 @@ const SIZES: [u64; 5] = [1_000_000, 2_000_000, 30_000_000, 4_000_000, 500_000];
 
 /// Returns a shell with a session of the program 30, whose memory is measured, once its first sizes have come.
 #[expect(clippy::expect_used, reason = "A test cannot go on without it.")]
-fn measured() -> ProfilerShell {
+pub(crate) fn measured() -> ProfilerShell {
     let computer = FakeMemoryProfiler::new();
     computer.add_program(30, "Shop", FakeHeapRuntime::telling(&FakeHeapStep::small_heap()));
     let events = [FakeTraceEvent::collection(10, 1, 2), FakeTraceEvent::collection_end(15, 1), FakeTraceEvent::heap_sizes(16, SIZES)];
@@ -47,7 +47,7 @@ fn graph(shell: &ProfilerShell, pointer: &str) -> Value {
 }
 
 /// Returns the start and the end of the stretch in view.
-fn stretch(shell: &ProfilerShell) -> (u64, u64) {
+pub(crate) fn stretch(shell: &ProfilerShell) -> (u64, u64) {
     let end = |name: &str| graph(shell, &format!("/stretch/{name}")).as_u64().unwrap_or_default();
     (end("start"), end("end"))
 }

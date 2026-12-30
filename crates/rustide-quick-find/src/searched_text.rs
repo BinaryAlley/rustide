@@ -192,7 +192,7 @@ impl SearchedText {
                 let destination = open_document(app, path).and_then(|entry| entry.destination(app));
                 FileAccess::needs_of(app, path, destination.as_ref())
             }
-            Self::ToolWindow(id) => ToolWindowText::of_tool_window(app, *id).and_then(|text| text.permission(app)).into(),
+            Self::ToolWindow(id) => ToolWindowText::of_tool_window(app, *id).map_or_default(|text| text.needs(app)),
         }
     }
 }

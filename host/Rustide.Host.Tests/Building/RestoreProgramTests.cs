@@ -33,6 +33,26 @@ public sealed class RestoreProgramTests
         Assert.False(Directory.Exists(packages.Solution.PathOf("Shop.Core/bin")), "a project was built");
     }
 
+    /// <summary>Covers NUGET-100: a restore of some projects leaves the others as they are.</summary>
+    [Fact]
+    public async Task Restore_WhenOnlySomeProjectsAreNamed_ShouldLeaveTheOthersAlone()
+    {
+        // Arrange
+        using PackageSolution packages = new("Shop.Core", "Shop.Web");
+        packages.WriteLibrary("Shop.Core");
+        string named = packages.WriteLibrary("Shop.Web");
+        using BuildProgram program = packages.StartProgram();
+
+        // Act
+        BuildReport report = await program.BuildAsync(BuildProgram.RequestFor(packages.Solution, RestoreChoice.Only) with { ProjectPaths = [named] });
+
+        // Assert
+        Assert.Equal(("succeeded", 0U, 0U, 0U), CountsOf(report));
+        Assert.True(File.Exists(packages.ResultOf("Shop.Web")), "the named project was not restored");
+        Assert.False(File.Exists(packages.ResultOf("Shop.Core")), "another project was restored");
+        Assert.False(Directory.Exists(packages.Solution.PathOf("Shop.Web/bin")), "a project was built");
+    }
+
     /// <summary>Covers RESTORE-031: without a restore, a build uses what is there and brings nothing.</summary>
     [Fact]
     public async Task Build_WhenTheRestoreIsLeftOut_ShouldUseOnlyThePackagesThatAreThere()

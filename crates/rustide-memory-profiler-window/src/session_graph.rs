@@ -23,7 +23,7 @@ const NO_GRAPH: &str = "The snapshot comes from a file, so there is no program w
 const NO_HEAP: &str = "Only the private bytes of the process are known so far, because its runtime has not told the sizes of its heap.";
 
 /// Why a command for a session does nothing without one.
-const NO_SESSION: &str = "There is no session.";
+pub(crate) const NO_SESSION: &str = "There is no session.";
 
 impl MemoryAnalysis {
     /// Returns the task and the handle that measure the program of `memory`, unless there is none that can be asked (MEMPROF-023).
@@ -105,9 +105,9 @@ impl MemoryAnalysis {
         self.session.as_ref()?.memory.request_problem().map(|text| sentence(&text))
     }
 
-    /// Returns whether the page of the session is shown (MEMPROF-017).
+    /// Returns whether the page of the session is shown (MEMPROF-017), and not the views of the allocations in its place.
     pub(crate) fn is_page_shown(&self) -> bool {
-        self.session.is_some() && self.trail.present_id().is_none()
+        self.session.is_some() && self.trail.present_id().is_none() && !self.are_allocations_shown()
     }
 
     /// Checks that there is a session whose page can be shown.
@@ -119,13 +119,16 @@ impl MemoryAnalysis {
         self.session.as_ref().map(drop).ok_or_else(|| NO_SESSION.to_owned())
     }
 
-    /// Shows the page of the session (MEMPROF-017).
+    /// Shows the page of the session (MEMPROF-017). The question about its allocations ends when the views show it (MEMPROF-090).
     ///
     /// # Errors
     ///
     /// Returns that there is no session.
     pub(crate) fn show_session(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_session()?;
+        if self.allocations().is_some_and(|shown| shown.is_open) {
+            self.release_allocations(context);
+        }
         self.trail.show_page();
         self.follow_trail(context);
         Ok(())
@@ -202,7 +205,7 @@ pub(crate) fn graph_time(snapshot: &MemorySnapshot) -> Option<SessionTime> {
 }
 
 /// Returns whether something can be done as state, with the reason why not.
-fn refusal_state(check: Result<(), String>) -> Value {
+pub(crate) fn refusal_state(check: Result<(), String>) -> Value {
     json!({ "isEnabled": check.is_ok(), "reason": check.err() })
 }
 

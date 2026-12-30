@@ -143,7 +143,7 @@ impl RestoringShell {
     /// Returns what the language host finds in the project `name`, with packages that a restore brings.
     pub(crate) fn evaluation(&self, name: &str) -> ProjectEvaluationOutcome {
         let inputs = vec![self.project_path(name).to_string_lossy().into_owned()];
-        evaluated(Some(RestoreFiles { folder: self.results_folder(name).to_string_lossy().into_owned(), inputs }))
+        evaluated(Some(RestoreFiles { folder: self.results_folder(name).to_string_lossy().into_owned(), inputs, central_versions_file: None }))
     }
 
     /// Reports the project `name` as evaluated, with `restore` as what a restore reads and writes.

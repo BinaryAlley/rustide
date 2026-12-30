@@ -6,6 +6,7 @@ use std::{
 };
 
 use gpui::{App, Task};
+use rustide_commands::ReadingNeeds;
 use rustide_host_protocol::{BuildDiagnostic, BuildOutputNotification, BuildSeverity};
 use rustide_user_interface::{ErrorListService, ErrorListSource, OutputService, RegistrationError};
 use rustide_workspace::{EarlierEntries, EntryProject, ErrorListEntry, FilePlace, OutputEntry, OutputLineKind, OutputMessage, OutputText, Severity};
@@ -37,8 +38,9 @@ impl ChangeReport {
         Ok(Self { output, entries: Arc::new(entries) })
     }
 
-    /// Shows the output, and writes `text` to it as what now begins.
-    pub(crate) fn begin(&self, text: String, app: &mut App) {
+    /// Shows the output, and writes `text` to it as what now begins. An agent needs `needs` to read the output from now on.
+    pub(crate) fn begin(&self, text: String, needs: ReadingNeeds, app: &mut App) {
+        OutputService::withhold(app, NAME, needs);
         if !OutputService::choose(app, NAME) {
             tracing::debug!("the output of the package changes is gone");
         }

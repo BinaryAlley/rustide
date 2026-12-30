@@ -26,6 +26,10 @@ name = "integration"
 path = "tests/integration/main.rs"
 
 [[example]]
+name = "ask_about_allocations"
+path = "../../perf/allocations/ask_about_allocations.rs"
+
+[[example]]
 name = "follow_objects"
 path = "../../perf/following/follow_objects.rs"
 

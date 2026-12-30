@@ -9,7 +9,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, ReadingNeeds};
 use rustide_host_protocol::{DeprecationReason, PackageDetails, PackageLicense};
 use rustide_user_interface::{
-    ActiveTheme, ListScrollBar, MenuChoice, MenuPopup, MenuPopupEvent, TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_box,
+    ActiveTheme, ListScrollBar, MenuChoice, MenuPopup, MenuPopupEvent, SettingsRegistry, TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_box,
     dialog_text_field_style, group_digits, icon, moving_line, to_color, to_pixels,
 };
 
@@ -18,14 +18,16 @@ use crate::{
     installed_packages::InstalledEntry,
     package_list_view::alternative_link,
     package_page::DetailsPage,
-    package_selection::{Loaded, PackageSelection},
+    package_selection::{Loaded, PackageSelection, VersionChoice},
     package_text_view::PackageTextView,
     packages_commands::{CHOOSE_VERSION, SHOW_DETAILS, TOGGLE_OPTIONS},
     packages_permission::ASK_PACKAGE_SOURCES,
-    packages_view_commands::{INSTALL, TOGGLE_PREVIEW, UNINSTALL, UPDATE},
+    packages_view_commands::{INSTALL, SHOW_PREVIEW, TOGGLE_PREVIEW, UNINSTALL, UPDATE},
     packages_window::PackagesWindow,
+    project_table_view::ProjectTableView,
     shown_pictures::ShownPictures,
     shown_row::{RowChange, change_of, installed_list, obstacle_text, weakness_text},
+    solution_packages::version_count,
     view_parts::{action_link, bold, change_button, icon_button_when, labelled_check_box, line, on_click, run, web_link, with_argument},
 };
 
@@ -43,6 +45,8 @@ pub(crate) struct PackageDetailsView {
     version_list: Option<(Entity<MenuPopup>, Subscription)>,
     /// The README or the license.
     text: Entity<PackageTextView>,
+    /// The table of the projects in the window of the solution.
+    projects: Entity<ProjectTableView>,
     /// How far the page Package Details is scrolled.
     scroll: ScrollHandle,
     /// Its scroll bar.
@@ -51,8 +55,8 @@ pub(crate) struct PackageDetailsView {
     pictures: ShownPictures,
     /// The keyboard focus of the buttons Uninstall and Install or Update.
     button_focus: [FocusHandle; 2],
-    /// The subscriptions to the window and to the box with the version.
-    _subscriptions: [Subscription; 2],
+    /// The subscriptions to the window, to the box with the version and to the settings.
+    _subscriptions: [Subscription; 3],
 }
 
 impl PackageDetailsView {
@@ -78,6 +82,7 @@ impl PackageDetailsView {
                 }
                 TextFieldEvent::Changed => {}
             }),
+            context.observe_global::<SettingsRegistry>(|_, observer_context| observer_context.notify()),
         ];
         let text = context.new(|text_context| PackageTextView::new(text_context));
         let mut view = Self {
@@ -87,6 +92,7 @@ impl PackageDetailsView {
             version_box: ToolbarButtonBounds::default(),
             version_list: None,
             text,
+            projects: context.new(|table_context| ProjectTableView::new(shown, table_context)),
             scroll: ScrollHandle::new(),
             bar: ListScrollBar::default(),
             pictures: ShownPictures::default(),
@@ -105,7 +111,7 @@ impl PackageDetailsView {
     /// Shows the version and the text as they are now.
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
         let shown = self.shown.clone();
-        let version = shown.read(context).selection().and_then(|selection| selection.chosen_version.clone()).unwrap_or_default();
+        let version = shown.read(context).selection().and_then(PackageSelection::chosen_text).unwrap_or_default().to_owned();
         if self.filled_version != version {
             self.version_field.update(context, |field, field_context| field.set_text(&version, field_context));
             self.filled_version = version;
@@ -125,22 +131,18 @@ impl PackageDetailsView {
         context.notify();
     }
 
-    /// Opens the list of the versions below their box, with the latest ones above a line (NUGET-022).
+    /// Opens the list of the versions below their box, with what the project has and the latest ones above a line (NUGET-022).
     fn open_versions(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some(selection) = self.shown.read(context).selection() else { return };
-        let choice = |label: String, version: &str, is_checked| MenuChoice {
-            label: harmless_line(&label),
-            is_checked,
+        let choice = |entry: VersionChoice| MenuChoice {
+            label: harmless_line(&entry.label),
+            is_checked: entry.is_marked,
             command: CHOOSE_VERSION,
-            arguments: with_argument("version", version),
+            arguments: with_argument("version", &entry.version),
         };
-        let stable = selection.latest_stable_version().map(|version| choice(format!("Latest stable {version}"), version, false));
-        let prerelease = selection.latest_prerelease_version().map(|version| choice(format!("Latest prerelease {version}"), version, false));
-        let latest: Vec<MenuChoice> = [stable, prerelease].into_iter().flatten().collect();
-        let line_above = Some(latest.len()).filter(|count| *count > 0);
-        let chosen = selection.chosen_version.as_deref();
-        let all = selection.versions.iter().map(|version| choice(version.version.clone(), &version.version, chosen == Some(version.version.as_str())));
-        let choices: Vec<MenuChoice> = latest.into_iter().chain(all).collect();
+        let (first, all) = (selection.first_choices(), selection.all_choices());
+        let line_above = Some(first.len()).filter(|count| *count > 0 && !all.is_empty());
+        let choices: Vec<MenuChoice> = first.into_iter().chain(all).map(choice).collect();
         if choices.is_empty() {
             return;
         }
@@ -211,7 +213,7 @@ impl PackageDetailsView {
                 .border_1()
                 .border_color(to_color(theme.colors.dialog_text_box_border))
                 .child(harmless_line(version));
-            let can_uninstall = matches!(change, RowChange::UninstallOrUpdate | RowChange::Uninstall);
+            let can_uninstall = change == RowChange::UninstallOrUpdate;
             let button =
                 can_uninstall.then(|| change_button(("Uninstall", "packages-uninstall"), (UNINSTALL, package.clone()), true, uninstall_focus, context));
             row("Installed:").child(shown).children(button)
@@ -223,7 +225,7 @@ impl PackageDetailsView {
             RowChange::UninstallOrUpdate => {
                 Some(change_button(("Update", "packages-update"), (UPDATE, with_version), selection.is_other_version_chosen(), change_focus, context))
             }
-            RowChange::Uninstall | RowChange::None => None,
+            RowChange::None => None,
         };
         let obstacle =
             entry.and_then(InstalledEntry::obstacle).map(|obstacle| div().debug_selector(|| "packages-obstacle".to_owned()).child(obstacle_text(obstacle)));
@@ -235,6 +237,49 @@ impl PackageDetailsView {
             .children(installed)
             .child(row("Version:").child(self.render_version_box(window, context)).children(button))
             .children(obstacle)
+            .children(trouble)
+            .into_any_element()
+    }
+
+    /// Draws the table of the projects, and below it the version in use and the chosen one with the buttons for the checked projects (NUGET-023, NUGET-096).
+    fn render_solution_versions(&self, selection: &PackageSelection, window: &Window, context: &Context<'_, Self>) -> AnyElement {
+        let theme = ActiveTheme::of(context);
+        let metrics = &theme.metrics;
+        let shown = self.shown.read(context);
+        let uses = shown.solution_packages().map_or_default(|packages| packages.uses_of(&selection.name));
+        let installed = match version_count(uses) {
+            0 => "Not installed".into(),
+            1 => harmless_line(selection.installed_version.as_deref().unwrap_or_default()),
+            _ => "Several versions".into(),
+        };
+        let possible = shown.possible_changes();
+        let [uninstall_focus, install_focus] = &self.button_focus;
+        let package = with_argument("package", &selection.name);
+        let with_version = package.with("version", selection.chosen_version.as_deref().unwrap_or_default());
+        let uninstall_action = (UNINSTALL, with_argument("package", &selection.name));
+        let uninstall = change_button(("Uninstall", "packages-uninstall"), uninstall_action, possible.can_uninstall, uninstall_focus, context);
+        let install = change_button(("Install", "packages-install"), (INSTALL, with_version), possible.can_install, install_focus, context);
+        let row = |label: &'static str| {
+            let label = bold(label).flex_none().w(to_pixels(metrics.packages_label_width));
+            div().flex().items_center().gap(to_pixels(metrics.packages_control_gap)).child(label)
+        };
+        let in_use = div()
+            .debug_selector(|| "packages-installed-version".to_owned())
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .px(px(metrics.dialog_text_box_text_inset.get()))
+            .border_1()
+            .border_color(to_color(theme.colors.dialog_text_box_border))
+            .child(installed);
+        let trouble = selection.versions_trouble.as_ref().map(|trouble| div().line_clamp(3).child(harmless_line(&trouble.to_string())));
+        div()
+            .flex()
+            .flex_col()
+            .gap(to_pixels(metrics.packages_control_gap))
+            .child(self.projects.clone())
+            .child(row("Installed:").child(in_use).child(uninstall))
+            .child(row("Version:").child(self.render_version_box(window, context)).child(install))
             .children(trouble)
             .into_any_element()
     }
@@ -255,7 +300,9 @@ impl PackageDetailsView {
         let arrow = if is_open { "chevron-up" } else { "chevron-down" };
         let heading = div().id("packages-options").debug_selector(|| "packages-options".to_owned()).flex().items_center().gap(gap);
         let heading = heading.on_click(on_click((TOGGLE_OPTIONS, CommandArguments::default()))).child(icon(arrow, window)).child(bold("Options"));
-        let preview = || labelled_check_box("packages-preview", ("Show preview window", false), (TOGGLE_PREVIEW, CommandArguments::default()), window, context);
+        let is_shown = SettingsRegistry::get(context, &SHOW_PREVIEW);
+        let preview =
+            || labelled_check_box("packages-preview", ("Show preview window", is_shown), (TOGGLE_PREVIEW, CommandArguments::default()), window, context);
         div().flex().flex_col().gap(gap).child(heading).children(is_open.then(preview)).into_any_element()
     }
 
@@ -335,6 +382,8 @@ impl Render for PackageDetailsView {
         let heading = self.render_heading(window, context);
         let whole = div().id("packages-details").debug_selector(|| "packages-details".to_owned()).size_full().overflow_hidden();
         let Some(selection) = self.shown.read(context).selection() else { return whole };
+        let is_solution = self.shown.read(context).is_solution();
+        let versions = if is_solution { self.render_solution_versions(selection, window, context) } else { self.render_versions(selection, window, context) };
         whole
             .px(inset)
             .pt(to_pixels(theme.metrics.packages_control_gap))
@@ -342,7 +391,7 @@ impl Render for PackageDetailsView {
             .flex_col()
             .gap(to_pixels(theme.metrics.packages_control_gap))
             .children(heading)
-            .child(self.render_versions(selection, window, context))
+            .child(versions)
             .child(line(context))
             .child(self.render_options(window, context))
             .child(line(context))

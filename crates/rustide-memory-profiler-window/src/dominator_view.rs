@@ -15,7 +15,7 @@ use rustide_user_interface::{
 
 use crate::{
     command_link::command_link,
-    dominator_chart::{ChartForm, ChartPart, ChartShape, ChartSpot, DominatorChart},
+    dominator_chart::{ChartForm, ChartPart, ChartShape, ChartSpot},
     dominator_rows::DominatorRows,
     memory_analysis::MemoryAnalysis,
     profiler_commands::{SELECT_ROW, run_later},
@@ -149,7 +149,7 @@ impl DominatorView {
                     hover_context.notify();
                 }
             }))
-            .child(render_parts(rows.chart(), selected, (form, Rc::clone(&self.bounds), context.weak_entity()), theme))
+            .child(render_parts((rows.chart().parts(), level_count), selected, (form, Rc::clone(&self.bounds), context.weak_entity()), theme))
             .child(label);
         let page = div().size_full().flex().flex_col().child(tool_window_toolbar(buttons.map(ToolbarItem::Button).into(), context));
         page.child(div().flex_1().min_h_0().flex().flex_col().p(to_pixels(theme.metrics.list_cell_inset)).child(drawing)).child(line).into_any_element()
@@ -167,7 +167,7 @@ impl DominatorView {
 }
 
 /// Returns the shape of the chart in `form` that fills `bounds`.
-fn chart_shape(bounds: Bounds<Pixels>, form: ChartForm, theme: &Theme) -> ChartShape {
+pub(crate) fn chart_shape(bounds: Bounds<Pixels>, form: ChartForm, theme: &Theme) -> ChartShape {
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     ChartShape { form, width, height, bar_height: theme.metrics.memory_profiler_box_height.get() }
 }
@@ -178,17 +178,17 @@ fn part_color(part: &ChartPart, theme: &Theme) -> ThemeColor {
     part.color.and_then(|place| colors.memory_profiler_chart.get(place).copied()).unwrap_or(colors.memory_profiler_chart_rest)
 }
 
-/// Returns the drawing of all parts of `chart` in the form of `drawn`, with a line around the row `selected`. Where it was drawn goes into the cell of `drawn`.
-fn render_parts(
-    chart: &DominatorChart,
+/// Returns the drawing of `parts` of a chart with `level_count` levels in the form of `drawn`, with a line around the row `selected`. Where it was drawn goes
+/// into the cell of `drawn`.
+pub(crate) fn render_parts<V: 'static>(
+    (parts, level_count): (&[ChartPart], usize),
     selected: Option<u32>,
-    drawn: (ChartForm, Rc<Cell<Bounds<Pixels>>>, WeakEntity<DominatorView>),
+    drawn: (ChartForm, Rc<Cell<Bounds<Pixels>>>, WeakEntity<V>),
     theme: &Theme,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement + use<V> {
     let (form, bounds_cell, view) = drawn;
-    let level_count = chart.level_count();
     let is_selected = move |part: &ChartPart| part.row.is_some() && part.row == selected;
-    let parts: Vec<(ChartPart, ThemeColor, bool)> = chart.parts().iter().map(|part| (*part, part_color(part, theme), is_selected(part))).collect();
+    let parts: Vec<(ChartPart, ThemeColor, bool)> = parts.iter().map(|part| (*part, part_color(part, theme), is_selected(part))).collect();
     let (gap_color, line_color) = (to_color(theme.colors.tool_window_background), to_color(theme.colors.text_primary));
     let gap = px(theme.metrics.memory_profiler_ring_gap.get() / 2.0);
     let line = px(theme.metrics.memory_profiler_ring_gap.get());

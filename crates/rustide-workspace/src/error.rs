@@ -329,6 +329,30 @@ pub enum MemorySessionError {
     /// The program is asked to do something already.
     #[error("the program is still collecting its garbage")]
     Collecting,
+    /// The allocations are being recorded already (MEMPROF-097).
+    #[error("the allocations of the program are being recorded already")]
+    Recording,
+    /// Nobody records the allocations.
+    #[error("the allocations of the program are not being recorded")]
+    NotRecording,
+    /// There is no room for more allocations.
+    #[error("the record of the allocations is full: {limit}")]
+    RecordFull {
+        /// The limit that was reached.
+        limit: rustide_heap_snapshot::AllocationLimit,
+    },
+    /// The snapshot comes from a file, so its time is none of the session.
+    #[error("the snapshot comes from a file, so nobody has recorded what was allocated before it")]
+    NotOfSession,
+    /// The present comparison is not a finished one of the two snapshots.
+    #[error("the two snapshots have to be compared before it is known what was collected between them")]
+    NotCompared,
+    /// Nobody knows which objects came between the two snapshots (MEMPROF-043).
+    #[error("it is not known what was collected: {error}")]
+    Unfollowed {
+        /// Why not.
+        error: UnfollowedError,
+    },
     /// The session has no such snapshot.
     #[error("there is no such snapshot")]
     UnknownSnapshot,
@@ -1350,7 +1374,7 @@ impl ItemPlanError {
     }
 }
 
-/// Why the references to packages in a project file could not be changed (NUGET-057). The texts are the ones the user sees.
+/// Why the references to packages in a project file, or the versions in a central file, could not be changed (NUGET-057). The texts are the ones the user sees.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PackageReferencesError {
     /// The text is not that of a project file.
@@ -1378,24 +1402,16 @@ pub enum PackageReferencesError {
         package: String,
     },
     /// The reference counts only under a condition.
-    #[error("{} references {package} under a condition, so it has to be changed there by hand.", name_of(path))]
+    #[error("{} names {package} under a condition, so it has to be changed there by hand.", name_of(path))]
     Conditional {
         /// The project file.
         path: PathBuf,
         /// The name of the package.
         package: String,
     },
-    /// There are several entries for the package, or its version is not written in the reference itself.
-    #[error("{} references {package} in several entries or without a version of its own, so it has to be changed there by hand.", name_of(path))]
+    /// There are several entries for the package, or its version is not written where it is changed.
+    #[error("{} names {package} in several entries or without a version of its own, so it has to be changed there by hand.", name_of(path))]
     NotSimple {
-        /// The project file.
-        path: PathBuf,
-        /// The name of the package.
-        package: String,
-    },
-    /// The reference allows several versions.
-    #[error("{} allows several versions of {package}, so the version has to be changed there by hand.", name_of(path))]
-    VersionRange {
         /// The project file.
         path: PathBuf,
         /// The name of the package.

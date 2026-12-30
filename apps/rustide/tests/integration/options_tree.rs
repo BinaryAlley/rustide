@@ -800,7 +800,7 @@ fn options_settings_when_read_should_say_what_each_setting_allows() {
     }
 }
 
-/// Covers MENUBAR-033, MENUBAR-034, OPTIONS-001, NOTDONE-001 and NOTDONE-002.
+/// Covers MENUBAR-033, MENUBAR-034, OPTIONS-001, NOTDONE-001 and NOTDONE-002: besides Options only the menu of the NuGet packages has a row that works.
 #[test]
 fn menus_state_when_read_should_list_every_row_of_the_tools_menu_in_order() {
     // Arrange
@@ -815,9 +815,12 @@ fn menus_state_when_read_should_list_every_row_of_the_tools_menu_in_order() {
     let shown: Vec<(&str, &str, Option<&str>)> =
         rows.iter().map(|row| (text(row, "kind"), text(row, "label"), row.get("shortcut").and_then(Value::as_str))).collect();
     assert_eq!(shown, TOOLS_ROWS);
-    let working: Vec<(&str, Option<&Value>)> =
-        rows.iter().filter(|row| row.get("isImplemented") == Some(&json!(true))).map(|row| (text(row, "command"), row.get("isEnabled"))).collect();
-    assert_eq!(working, [("tools.options", Some(&json!(true)))]);
+    let working: Vec<(&str, &str, Option<&Value>)> = rows
+        .iter()
+        .filter(|row| row.get("isImplemented") == Some(&json!(true)))
+        .map(|row| (text(row, "label"), text(row, "command"), row.get("isEnabled")))
+        .collect();
+    assert_eq!(working, [("NuGet Package Manager", "", None), ("Options...", "tools.options", Some(&json!(true)))]);
     assert_eq!(tools.get("isImplemented"), Some(&json!(true)), "the menu's title is not red any more");
     let options = shell.context.read(|app| {
         let commands = CommandDispatcher::commands(app);

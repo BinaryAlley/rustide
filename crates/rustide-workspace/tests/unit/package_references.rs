@@ -4,7 +4,7 @@ use std::{path::Path, slice};
 
 use rustide_host_protocol::{PackageChange, PackageIdentity};
 
-use crate::{PackageReferences, PackageReferencesError};
+use crate::{ChangedPackageFiles, PackageFileNote, PackageReferences, PackageReferencesError};
 
 /// The project file of these tests.
 const PROJECT: &str = if cfg!(windows) { r"C:\Shop\Shop.csproj" } else { "/shop/Shop.csproj" };
@@ -56,7 +56,7 @@ fn uninstall(name: &str) -> PackageChange {
 
 /// Returns `text`, which is that of a project file, after `changes`.
 fn changed(text: &str, changes: &[PackageChange]) -> Result<String, PackageReferencesError> {
-    PackageReferences::parse(Path::new(PROJECT), text)?.with_changes(changes)
+    Ok(PackageReferences::parse(Path::new(PROJECT), text)?.with_changes(changes)?.project_text)
 }
 
 /// Returns a project whose only group is `group`.
@@ -220,7 +220,7 @@ fn with_changes_when_the_reference_has_a_condition_should_refuse_to_update_and_t
     }
 }
 
-/// Covers NUGET-057: a version that is a property, `VersionOverride`, an `Update` entry, and a package that is referenced twice.
+/// Covers NUGET-057: a version that is a property, `VersionOverride` without central versions, an `Update` entry, and a package that is referenced twice.
 #[test]
 fn with_changes_when_the_reference_is_no_simple_case_should_refuse_to_update_and_to_uninstall() {
     let simple = r#"<PackageReference Include="Alpha" Version="1.0.0" />"#;
@@ -245,21 +245,31 @@ fn with_changes_when_the_reference_is_no_simple_case_should_refuse_to_update_and
     }
 }
 
-/// Covers NUGET-057: a range and a floating version are not updated, but uninstalled.
+/// Covers NUGET-057: one plain version takes the place of a range or a floating version, and that is told.
 #[test]
-fn with_changes_when_the_version_is_a_range_should_only_uninstall() {
+fn with_changes_when_the_version_is_a_range_should_replace_it_by_one_version() {
     for version in ["[1.0,2.0)", "1.*", "[1.0.0]"] {
         // Arrange
         let text = WITH_REFERENCES.replace("1.0.0", version);
+        let references = PackageReferences::parse(Path::new(PROJECT), &text).expect("the text is that of a project");
 
         // Act
-        let updated = changed(&text, &[update("Alpha", "1.2.0")]);
-        let uninstalled = changed(&text, &[uninstall("Alpha")]);
+        let result = references.with_changes(&[update("Alpha", "1.2.0")]);
 
         // Assert
-        assert!(matches!(updated, Err(PackageReferencesError::VersionRange { .. })), "unexpected result for {version}: {updated:?}");
-        assert!(uninstalled.is_ok_and(|without| !without.contains("Alpha")));
+        let note = PackageFileNote::RangeReplaced { package: "Alpha".to_owned(), range: version.to_owned(), version: "1.2.0".to_owned() };
+        assert_eq!(result, Ok(ChangedPackageFiles { project_text: WITH_REFERENCES.replace("1.0.0", "1.2.0"), central_text: None, notes: vec![note] }));
     }
+}
+
+/// Covers NUGET-057: a range does not stand against uninstalling.
+#[test]
+fn with_changes_when_a_package_with_a_range_goes_should_take_its_reference_out() {
+    // Act
+    let result = changed(&WITH_REFERENCES.replace("1.0.0", "[1.0,2.0)"), &[uninstall("Alpha")]);
+
+    // Assert
+    assert!(result.is_ok_and(|without| !without.contains("Alpha")));
 }
 
 /// Covers NUGET-057: the reference is in an imported file.
@@ -315,5 +325,184 @@ fn parse_when_the_text_is_no_project_should_return_what_is_wrong() {
 
         // Assert
         assert!(matches!(result, Err(PackageReferencesError::NotAProject { .. })), "unexpected result for {text:?}: {result:?}");
+    }
+}
+
+/// The central file of these tests.
+const CENTRAL: &str = if cfg!(windows) { r"C:\Shop\Directory.Packages.props" } else { "/shop/Directory.Packages.props" };
+
+/// A central file with the versions of two packages.
+const CENTRAL_VERSIONS: &str = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Alpha" Version="1.0.0" />
+    <PackageVersion Include="Gamma" Version="3.0.0" />
+  </ItemGroup>
+</Project>
+"#;
+
+/// Returns the project of [`WITH_REFERENCES`] without versions.
+fn central_project() -> String {
+    WITH_REFERENCES.replace(" Version=\"1.0.0\"", "").replace(" Version=\"3.0.0\"", "")
+}
+
+/// Returns `project` and `central` after `changes`.
+fn changed_centrally(project: &str, central: &str, changes: &[PackageChange]) -> Result<ChangedPackageFiles, PackageReferencesError> {
+    PackageReferences::parse(Path::new(PROJECT), project)?.with_central_versions(Path::new(CENTRAL), central)?.with_changes(changes)
+}
+
+/// Covers NUGET-057: an update changes the central file alone.
+#[test]
+fn with_changes_when_the_version_is_central_should_update_it_there() {
+    // Act
+    let result = changed_centrally(&central_project(), CENTRAL_VERSIONS, &[update("alpha", "1.2.0")]);
+
+    // Assert
+    let note = PackageFileNote::CentralVersionChanged { package: "alpha".to_owned(), former: Some("1.0.0".to_owned()), version: "1.2.0".to_owned() };
+    let central_text = Some(CENTRAL_VERSIONS.replace("1.0.0", "1.2.0"));
+    assert_eq!(result, Ok(ChangedPackageFiles { project_text: central_project(), central_text, notes: vec![note] }));
+}
+
+/// Covers NUGET-057: a range in the central file is replaced like one in a project.
+#[test]
+fn with_changes_when_the_central_version_is_a_range_should_replace_it_and_tell_both() {
+    // Act
+    let result = changed_centrally(&central_project(), &CENTRAL_VERSIONS.replace("1.0.0", "1.*"), &[update("Alpha", "1.2.0")]);
+
+    // Assert
+    let result = result.expect("a range is a simple case");
+    assert_eq!(result.central_text, Some(CENTRAL_VERSIONS.replace("1.0.0", "1.2.0")));
+    assert!(matches!(result.notes.as_slice(), [PackageFileNote::RangeReplaced { .. }, PackageFileNote::CentralVersionChanged { .. }]), "{:?}", result.notes);
+}
+
+/// Covers NUGET-054 and NUGET-057: a new package gets its version there and a reference without one here, each in the order of the names.
+#[test]
+fn with_changes_when_the_central_file_does_not_name_a_new_package_should_add_it_to_both_files() {
+    // Act
+    let result = changed_centrally(&central_project(), CENTRAL_VERSIONS, &[install("Beta", "2.0.0")]).expect("the package can be installed");
+
+    // Assert
+    let gamma = "    <PackageReference Include=\"Gamma\"";
+    assert_eq!(result.project_text, central_project().replace(gamma, &format!("    <PackageReference Include=\"Beta\" />\n{gamma}")));
+    let central_gamma = "    <PackageVersion Include=\"Gamma\"";
+    let expected = CENTRAL_VERSIONS.replace(central_gamma, &format!("    <PackageVersion Include=\"Beta\" Version=\"2.0.0\" />\n{central_gamma}"));
+    assert_eq!(result.central_text, Some(expected));
+    assert_eq!(result.notes, [PackageFileNote::CentralVersionChanged { package: "Beta".to_owned(), former: None, version: "2.0.0".to_owned() }]);
+}
+
+/// Covers NUGET-057: a version that is in the central file already stays, whichever was chosen.
+#[test]
+fn with_changes_when_the_central_file_names_a_new_package_should_add_the_reference_alone() {
+    // Act
+    let result = changed_centrally(WITHOUT_REFERENCES, CENTRAL_VERSIONS, &[install("Alpha", "2.0.0")]).expect("the package can be installed");
+
+    // Assert
+    assert!(result.project_text.contains("<PackageReference Include=\"Alpha\" />"), "unexpected reference: {}", result.project_text);
+    assert_eq!(result.central_text, None);
+    let note = PackageFileNote::CentralVersionKept { package: "Alpha".to_owned(), version: "1.0.0".to_owned(), chosen: "2.0.0".to_owned() };
+    assert_eq!(result.notes, [note]);
+}
+
+/// Covers NUGET-057: the central version stays when a project does not need it any more.
+#[test]
+fn with_changes_when_a_package_with_a_central_version_goes_should_leave_the_central_file() {
+    // Act
+    let result = changed_centrally(&central_project(), CENTRAL_VERSIONS, &[uninstall("Gamma")]).expect("the package can be uninstalled");
+
+    // Assert
+    assert!(!result.project_text.contains("Gamma"), "the reference is left: {}", result.project_text);
+    assert_eq!((result.central_text, result.notes), (None, Vec::new()));
+}
+
+/// Covers NUGET-057: a version of its own is changed in the project, however it is written, and nothing central.
+#[test]
+fn with_changes_when_the_project_overrides_the_version_should_change_it_in_the_project() {
+    let ways = [
+        "<PackageReference Include=\"Alpha\" VersionOverride=\"1.1.0\" />",
+        "<PackageReference Include=\"Alpha\"><VersionOverride>1.1.0</VersionOverride></PackageReference>",
+    ];
+    for way in ways {
+        // Arrange
+        let project = project_with(&format!("<ItemGroup>{way}</ItemGroup>"));
+
+        // Act
+        let result = changed_centrally(&project, CENTRAL_VERSIONS, &[update("Alpha", "1.2.0")]);
+
+        // Assert
+        assert_eq!(result, Ok(ChangedPackageFiles { project_text: project.replace("1.1.0", "1.2.0"), central_text: None, notes: Vec::new() }));
+    }
+}
+
+/// Covers NUGET-057: what is no simple case in the central file or the project is refused, and the message names the file.
+#[test]
+fn with_changes_when_the_central_entry_is_no_simple_case_should_refuse_and_name_the_file() {
+    let entry = "<PackageVersion Include=\"Alpha\" Version=\"1.0.0\" />";
+    let central_cases = [
+        ("a property", CENTRAL_VERSIONS.replace("1.0.0", "$(AlphaVersion)")),
+        ("a condition", CENTRAL_VERSIONS.replace(entry, &entry.replace(" />", " Condition=\"'$(OS)' == 'Unix'\" />"))),
+        ("two entries", CENTRAL_VERSIONS.replace(entry, &format!("{entry}{entry}"))),
+        ("no version", CENTRAL_VERSIONS.replace(entry, "<PackageVersion Include=\"Alpha\" />")),
+    ];
+    for (case, central) in central_cases {
+        for (project, change) in [(central_project(), update("Alpha", "1.2.0")), (WITHOUT_REFERENCES.to_owned(), install("Alpha", "1.2.0"))] {
+            // Act
+            let result = changed_centrally(&project, &central, &[change]);
+
+            // Assert
+            let error = result.expect_err(case);
+            assert!(error.to_string().contains("Directory.Packages.props"), "{case}: unexpected text: {error}");
+        }
+    }
+}
+
+/// Covers NUGET-057: a central version that an imported file has, and a reference with a version that central versions forbid.
+#[test]
+fn with_changes_when_the_version_is_somewhere_else_should_refuse() {
+    // Act
+    let imported = changed_centrally(&central_project().replace("Alpha", "Omega"), CENTRAL_VERSIONS, &[update("Omega", "1.2.0")]);
+    let both = changed_centrally(WITH_REFERENCES, CENTRAL_VERSIONS, &[update("Alpha", "1.2.0")]);
+
+    // Assert
+    assert_eq!(imported, Err(PackageReferencesError::NotNamed { path: CENTRAL.into(), package: "Omega".to_owned() }));
+    assert_eq!(both, Err(PackageReferencesError::NotSimple { path: PROJECT.into(), package: "Alpha".to_owned() }));
+}
+
+/// What a source has said goes into neither of the files but as a name and a version.
+#[test]
+fn with_changes_when_the_versions_are_central_and_the_package_is_hostile_should_refuse() {
+    for change in [install("Beta\" /><Exec Command=\"x", "1.0.0"), install("Beta", "$(X)"), update("Alpha", "1.0.0\" Condition=\"x"), install("Alpha", "1.*")] {
+        // Act
+        let result = changed_centrally(WITHOUT_REFERENCES, CENTRAL_VERSIONS, slice::from_ref(&change));
+
+        // Assert
+        assert!(result.is_err(), "unexpected result for {change:?}: {result:?}");
+    }
+}
+
+/// Covers NUGET-057: a central file that cannot be read is named.
+#[test]
+fn with_central_versions_when_the_text_is_no_project_should_name_the_file() {
+    // Arrange
+    let references = PackageReferences::parse(Path::new(PROJECT), WITH_REFERENCES).expect("the text is that of a project");
+
+    // Act
+    let result = references.with_central_versions(Path::new(CENTRAL), "not xml");
+
+    // Assert
+    assert!(matches!(&result, Err(PackageReferencesError::NotAProject { path, .. }) if path == Path::new(CENTRAL)), "unexpected result: {result:?}");
+}
+
+/// Covers NUGET-022 and NUGET-057: what counts as one version.
+#[test]
+fn is_plain_version_when_called_should_tell_one_version_from_a_range() {
+    let cases = [("1.0.0", true), ("2.0.0-rc.1+build", true), ("[1.0.0]", false), ("[1.0,2.0)", false), ("1.*", false), ("$(Version)", false), ("", false)];
+    for (version, expected) in cases {
+        // Act
+        let is_plain = PackageReferences::is_plain_version(version);
+
+        // Assert
+        assert_eq!(is_plain, expected, "{version}");
     }
 }

@@ -36,6 +36,32 @@ fn named_when_a_reference_has_a_range_should_have_no_identity_for_it() {
     assert_eq!((known, packages.is_restored()), (vec![true, false, false], false));
 }
 
+/// Covers NUGET-022: a range is told as the project has it, and one in a central file as NuGet writes it. One version is no range, however it is written.
+#[test]
+fn range_when_the_project_or_the_central_file_names_one_should_be_told() {
+    let cases = [
+        ("a plain version", Some("1.0.0"), Some("[1.0.0, )"), None),
+        ("a range", Some("[1.0,2.0)"), Some("[1.0.0, 2.0.0)"), Some("[1.0,2.0)")),
+        ("a floating version", Some("1.*"), Some("[1.*, )"), Some("1.*")),
+        ("a central version", None, Some("[1.0.0, )"), None),
+        ("a central range", None, Some("[1.0.0, 2.0.0)"), Some("[1.0.0, 2.0.0)")),
+        ("a central floating version", None, Some("[1.*, )"), Some("1.*")),
+        ("nothing", None, None, None),
+    ];
+    for (case, named, restored, expected) in cases {
+        // Arrange
+        let level = InstalledPackageLevel::TopLevel { version_range: restored.map(str::to_owned), obstacle: None };
+        let packages = InstalledPackages::restored(vec![InstalledPackage { level, ..package("Alpha", false, None) }], 0);
+        let references = [PackageReference { name: "alpha".to_owned(), version: named.map(str::to_owned) }];
+
+        // Act
+        let range = packages.find("Alpha").and_then(|entry| entry.range(&references));
+
+        // Assert
+        assert_eq!(range.as_deref(), expected, "case: {case}");
+    }
+}
+
 /// Covers NUGET-036: only a package that the project names has an update, and not one that the SDK brings.
 #[test]
 fn update_of_when_the_package_is_not_the_projects_own_should_be_none() {

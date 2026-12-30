@@ -17,6 +17,9 @@ pub const RESTORE_PACKAGES: CommandId = CommandId::new("packages.restore");
 /// such as the Solution Explorer, run it for the project that they know.
 pub const MANAGE_PACKAGES: CommandId = CommandId::new("packages.manage");
 
+/// Opens the NuGet window of the whole solution (NUGET-093). It comes with the same feature.
+pub const MANAGE_SOLUTION_PACKAGES: CommandId = CommandId::new("packages.manage-solution");
+
 /// What remembers that whoever is behind what runs right now wants the packages restored, and returns whether it does. It does so only while a restore or a
 /// build runs, and only for somebody who may restore. It then restores them once after that has ended (RESTORE-045).
 pub type RestoreReminder = Rc<dyn Fn(&mut App) -> bool>;

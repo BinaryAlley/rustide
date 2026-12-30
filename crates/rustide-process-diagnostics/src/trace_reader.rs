@@ -115,7 +115,7 @@ impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceReader<Source> {
             }
             TraceObject::Events(block) => self.clock.map_or(Ok(Vec::new()), |clock| self.events_in(&block, clock)),
             TraceObject::Descriptions(block) => self.take_descriptions(&block).map(|()| Vec::new()),
-            TraceObject::Stacks | TraceObject::SequencePoint(_) => Ok(Vec::new()),
+            TraceObject::Stacks(_) | TraceObject::SequencePoint(_) => Ok(Vec::new()),
         }
     }
 

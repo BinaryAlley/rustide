@@ -510,6 +510,7 @@ text a semicolon stands for a separator.
 
   | Item | On | What it runs |
   |---|---|---|
+  | Manage NuGet Packages for Solution... | the solution | `packages.manage-solution` (NUGET-093) |
   | Rebuild Solution, Clean Solution | the solution | `build.rebuild-solution`, `build.clean-solution` (BUILD-013, BUILD-014) |
   | Build, Rebuild, Clean, Pack | a project | `build.build-project`, `build.rebuild-project`, `build.clean-project`, `build.pack` with `projects`, the path of the project file (BUILD-015, BUILD-019) |
   | Build, Rebuild | a solution folder | the same with the paths of all projects in it, at any depth (BUILD-006) |
@@ -572,7 +573,7 @@ them. From the menus above, those are:
 - Builds: Batch Build..., Build Dependencies ▸, Project Dependencies..., Project Build Order....
 - Code analysis and language services: Analyze and Code Cleanup ▸, Code Cleanup ▸, Sync Namespaces, Remove Unused
   References....
-- Package management: Manage NuGet Packages for Solution.... Update... works (SECTX-045). Restore NuGet
+- Package management: Manage NuGet Packages for Solution... and Update... work (SECTX-045). Restore NuGet
   Packages works (`specs/packages/restore-on-open.md`, RESTORE-022), and so does Manage NuGet Packages... of a project
   (`specs/packages/nuget-window.md`, NUGET-001), which is disabled while no feature is installed that has the window.
 - Testing: Debug Tests. Run Tests and Show in Test Explorer work (SECTX-045).

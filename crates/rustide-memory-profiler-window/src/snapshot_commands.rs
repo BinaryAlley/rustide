@@ -57,7 +57,7 @@ pub(crate) const OPEN_TYPE: CommandId = CommandId::new("memory-profiler.open-typ
 pub(crate) const OPEN_COMPARED: CommandId = CommandId::new("memory-profiler.open-compared");
 /// Shows what holds an object (MEMPROF-055).
 pub(crate) const OPEN_OBJECT: CommandId = CommandId::new("memory-profiler.open-object");
-/// Goes to the declaration of a type (MEMPROF-052).
+/// Goes to the declaration of a type or a method (MEMPROF-052, MEMPROF-093).
 pub(crate) const GO_TO_SOURCE: CommandId = CommandId::new("memory-profiler.go-to-source");
 /// The view Types.
 pub(crate) const SHOW_TYPES: CommandId = CommandId::new("memory-profiler.show-types");
@@ -144,8 +144,10 @@ const COMPARED_PARAMETERS: &[CommandParameter] = &[
 ];
 
 /// The input of [`GO_TO_SOURCE`].
-const SOURCE_PARAMETERS: &[CommandParameter] =
-    &[parameter("row", "The name of the row in the table of types, as the state memory-profiler.rows has it. Without it, it is the selected one.")];
+const SOURCE_PARAMETERS: &[CommandParameter] = &[parameter(
+    "row",
+    "The name of the row in the table of types, as the state memory-profiler.rows has it, or while allocations are shown of a type or a method, as the state memory-profiler.allocations has it. Without it, it is the selected one.",
+)];
 
 /// The input of [`OPEN_OBJECT`].
 const OBJECT_PARAMETERS: &[CommandParameter] =

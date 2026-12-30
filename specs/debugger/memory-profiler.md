@@ -497,8 +497,9 @@ Each stage is useful by itself.
 
   Details (decisions, 2026-12-29): the first three need a snapshot with contents (MEMPROF-106); one without says in one line how
   to get such a snapshot. They are looked for after the figures of the rings, in the background and with a percentage. The list
-  beside each has the columns Wasted, or Retained, and Count, or Elements; what it does not name is a line with how many more
-  there are. A text is shown in quotation marks with its first 100 characters. An array counts elements, not bytes, as zero,
+  beside each has the columns Wasted, or Retained, and Count, or Elements, as wide as those of the rings; what it does not name
+  is a line with how many more there are. Where there is no room for two rings side by side, the list stands below the sentence
+  (decision, 2026-12-30). A text is shown in quotation marks with its first 100 characters. An array counts elements, not bytes, as zero,
   because small numbers have zeros in them too. A handler is a delegate, and what it points to is the object in its field
   `_target`; an object counts when no root holds it and everything else that refers to it is there only because of it, and a
   delegate itself never counts. Memory that the dump did not have reads as zeros. The commands are
@@ -584,12 +585,31 @@ Each stage is useful by itself.
 
 - **MEMPROF-090** (stage 5) — **Opening it** (documented P18): dragging over the graph selects a stretch, over which a link says
   how much was allocated in it; or for all that was allocated up to a snapshot, or between two that are compared. It needs
-  no snapshot and works while the program runs.
+  no snapshot and works while the program runs. Details (decisions, 2026-12-30):
+  - Below the graph stands a line with Record Allocations, which ends the recording while it goes on, and what there is: how
+    many samples, that a limit was reached, why the recording has ended, how many events are missing, or, before the first
+    recording, what it is good for and that it costs time.
+  - Once something was recorded, dragging over the graph selects a stretch, and what is beside it is covered. With Shift, and
+    before anything was recorded, it moves the time as MEMPROF-018 says; the strip always does that. A click takes the
+    selection back. The command is `memory-profiler.select-stretch` with `start` and `end`, or without them to take it back.
+  - Above the graph, over the stretch, stands "About 1.24 MB allocated" as a link, which shows the views of MEMPROF-092 at once,
+    because the answer is there already. While it is worked out, when nothing was recorded in the stretch, or when it fails, a
+    text without a link says so.
+  - The menu of a tile has Allocations Until This, and Snapshot Comparison has Allocations Between.
+  - The views take the place of the page of the session. Back to the Session, and the block of the session in the trail, lead
+    back and end the question. Going to another block keeps it, and the way back leads to it again.
+  - Above the views stand the time they are about, the sum with "about", and, where it is so, that nothing or only a part of
+    the time was recorded, and that events are missing.
 - **MEMPROF-091** (stage 5) — **The numbers are estimates from samples**, and the view says so with "about" (decision). The
   runtime tells about one allocation in each 100 KB (N2). The runtime of .NET 10 can choose them at random (N3 in its
   version for .NET 10), so that sums can be worked out with a known error (N11). A number from fewer than 10 samples gets
   a sign that it is rough, since its error is about half of it (N11). The product shows no number of objects for samples
   (documented P18), nor does Rustide.
+  Of the older kind of sample (N3, event 10) each stands for the bytes that the event itself says were allocated since the
+  one before. One that was chosen at random (event 303) stands for its size divided by the chance that an object of that
+  size is chosen, which gives a sum that is right on average (N11). Rustide asks for both. As soon as a runtime tells
+  the second kind, only that counts, and what came of the first kind before is taken back, so that nothing counts twice
+  (decision, 2026-12-30).
 - **MEMPROF-092** (stage 5) — **Four views** (documented and pictures P18):
   - Types: a table with Type and Bytes; at the right, for the selected type, the callers as a tree that begins with the
     method that allocated.
@@ -599,16 +619,60 @@ Each stage is useful by itself.
     also as a chart of bars (documented P10), in which a double-click makes a call the whole width.
   - Parts: the same by type, namespace or assembly of the methods, with rings of the five largest types and methods and a
     merged tree. Del takes a part out of the numbers and puts it back.
+
+  Details (decisions, 2026-12-30): a click on a row says at once what is about it, and the first row that has allocated something
+  is selected from the beginning. For the parts, what stands beside them is about everything until one is selected. In the call
+  tree the types that the selected call has allocated itself stand below the tree, because its rows need the width; the border can
+  be dragged with `memory-profiler.move-view-splitter` as in the other views. The tree can begin with each thread, with all threads
+  together, or with the methods that allocated. Opening a row opens those below it too as long as there is only one, because
+  there is nothing to choose. Left and Right close and open rows. A size from fewer than 10 samples has the sign "~", and
+  the tooltip of a size says the exact number, from how many samples it comes, and that it is rough. The menu of a row has
+  the same type, method or part in the other views. Bars shows the calls below each other, each as wide as its share, and those
+  that are too small as one gray bar. A click selects one, whose types then stand below, a double-click gives it the whole width,
+  and a click on the uppermost one goes back to everything. Bars that are deeper than the view are reached by scrolling, and only
+  what is in view is drawn. What the views show of one type, method or part is named above them, with a link to everything.
 - **MEMPROF-093** (stage 5) — **A method** goes to its source with a double-click in a list, when it is of the solution
-  (decision), and by its context menu to the same method in the other views (documented P18).
+  (decision), and by its context menu to the same method in the other views (documented P18). Details (decisions, 2026-12-30): it
+  is found by its type as in MEMPROF-052 and then by its name; of several with the name the first is opened, and the status bar
+  says how many there are. What the compiler has made of a method leads to that method: the state of an asynchronous one, a
+  function inside of one, and the accessors of a property. Where no member has the name, as for a constructor that nobody has
+  written, the type is opened. A type in a list goes to its source in the same way, and both have Go to Source in their menus. In
+  a tree a double-click opens and closes the row.
 - **MEMPROF-094** (stage 5) — **Which code created an object**: Call Tree and Callers of a set and Created At of an object
   (documented P10) know only objects that were samples and were followed since (MEMPROF-044). The others are counted in a
   row "Not recorded" (decision); the product has such rows for what came before the session and for what it skipped
   (documented P10).
 - **MEMPROF-095** (stage 5) — **Allocated and collected between two snapshots** by type, with the callers below (documented and
-  picture P18). Collected is what was allocated less the new objects of MEMPROF-043 (decision).
+  picture P18). Collected is what was allocated less the new objects of MEMPROF-043 (decision). The allocated bytes are an
+  estimate and those of the new objects are exact, so the difference is never told as less than nothing. A type of which no
+  sample was taken is not in the table. Without MEMPROF-043 there is no such table, and a line says why (decision, 2026-12-30).
 - **MEMPROF-096** (no stage) — **Exact numbers of all allocations** (documented P18) are left out: they need a native component
   inside of the program from its start, and slow it down a lot (documented P18 for the cost). See open question 1.
+- **MEMPROF-097** (stage 5) — **Recording** (decision, 2026-12-30). The samples come in a stream of their own, with the keywords
+  0x1 and 0x80000000000 and the level 5 (N3), and a buffer of 64 MB. A full one drops events: the program never waits for
+  Rustide. Rustide keeps the time, the type, the bytes, the thread and the calls of each sample.
+  - It begins with the session when the setting `memory-profiler.record-allocations` is on, and at any time with
+    `memory-profiler.record-allocations`. It ends with `memory-profiler.stop-recording-allocations`, when Rustide lets go of
+    the program, and when that ends. What was recorded stays, and recording again adds to it.
+  - It holds at most 4 million samples, 4 million different places in the calls, 1 million types, 1 million methods and
+    256 calls of one stack, of which the ones nearest to the allocation are kept. At a limit other than the last the
+    recording ends and says which one it was.
+  - How many events are missing by their numbers is counted and told, because then the estimates are too low.
+  - A question about a time in which nothing was recorded says so.
+- **MEMPROF-098** (stage 5) — **The names of the methods** (decision, 2026-12-30) come in a second stream, with the keywords 0x8,
+  0x10 and 0x20 and the level 5 (N3), which tells each method that is compiled from then on. When such a stream is stopped,
+  the runtime tells all methods that it has, if it was asked to (N5, N7). So Rustide stops it at once after the start, which
+  names what was there before Rustide attached, and opens another one. It does the same again when samples have calls whose
+  methods are not known, 2 seconds after the last time, and after twice as long each further time up to 30 seconds.
+  A method that nobody names is "unknown method" and counts as one. Each compiled form of a method is the same method.
+  Of the file of an assembly only its name is kept, never its folder.
+- **MEMPROF-099** (stage 5) — **What can be asked** (decision, 2026-12-30). A question is about a stretch of time, about all until a
+  snapshot, or about what is between two, by the times at which these were taken. The answers for the views of MEMPROF-092 are:
+  the types; the methods that allocated; the types or the methods of one type, method or part; the calls from the start of
+  each thread downwards; the callers of a type, a method or a part, which begin with the method that allocated; the merged calls
+  of a part, without the threads; and the parts by type, namespace or assembly. Own bytes are what a method allocated itself. Each row
+  has its bytes and its number of samples, and the largest is first. The part of an allocation is that of the method that
+  allocated. The parts that were taken out stay in the list, marked. An answer is worked out in the background, tells how far it is, and can be canceled.
 
 ### Files
 
@@ -831,6 +895,23 @@ Each stage is useful by itself.
   and once a second its counters, about 25 small events.
   Until it is measured, `memory-profiler.follow-objects` is off at first, and its description says why. `perf/README.md` says
   how to measure it.
+  `memory-profiler.record-allocations` (MEMPROF-097) was measured on 2026-12-30 with programs of our own on .NET 11, the only
+  runtime in `tools/`; .NET 10 and older ones were not tried:
+  - A program that does nothing but allocate, about 7 GB a second, made 26,300 rounds a second without and 13,200 with
+    recording (the middle ones of 35 runs of 4 seconds each), so it took twice as long. No event was missing.
+  - One that allocates about 300 MB a second and works in between made 1,170 rounds without and 1,140 with recording (three
+    runs of 8 seconds each), which is less than the runs differ among themselves.
+  - In 3 of about 145 recorded runs the first program made about a tenth of the usual rounds; in none of 38 runs without
+    recording. The cause is not known.
+
+  So it stays off at first (decision, 2026-12-30). The sums were right: of arrays from 100 bytes to 200,000 bytes, each kind
+  allocated alike, the estimates were within 5 % of what the program had counted. When Rustide did not read for 12 seconds,
+  events were missing, and all of them were counted.
+- **MEMPROF-133** (stage 5) — **Allocations** (decision, 2026-12-30): a question about 1 million samples is a target of 0.5 s, and it tells
+  its progress. Recording does nothing on the UI thread. Measured on 2026-12-30 with 520,000 made samples that nearly all came
+  another way, so that the limit of the places in the calls was reached: 1.4 s to put them together, 2 ms for a list, and 4 s
+  and 6 s for the 4 million rows of the calls and the callers. The target is missed there. Real programs come the same few ways
+  again and again: those of the first program of MEMPROF-132 came 19 ways.
 
 ### Automation
 
@@ -852,6 +933,17 @@ Each stage is useful by itself.
   `memory-profiler.snapshot-on-condition`, `memory-profiler.set-condition`, `memory-profiler.cancel-condition`,
   `memory-profiler.start-condition` and `memory-profiler.stop-condition`. Times
   are milliseconds since the session began.
+  From stage 5 on (decision, 2026-12-30): `memory-profiler.record-allocations`, `memory-profiler.stop-recording-allocations`,
+  `memory-profiler.show-allocations` with `start` and `end`, with `snapshot`, or with `before` and `after`;
+  `memory-profiler.select-stretch` with `start` and `end` or nothing (MEMPROF-090);
+  `memory-profiler.select-allocation-row` and `memory-profiler.toggle-allocation-row` with `number`, the place of a row in the
+  answer, and `list`, which is `main` or `beside`; `memory-profiler.toggle-allocation-bars`, and
+  `memory-profiler.set-allocation-middle` with `number`, or without it for everything;
+  `memory-profiler.show-allocations-by` with `view` (`types`, `methods`, `calls`, `merged-calls`, `callers`, `parts` or
+  `collected`), for all but the last two with `of`, and for `parts` with `kind` (`type`, `namespace` or `assembly`);
+  `memory-profiler.toggle-allocation-part` with `row`; and `memory-profiler.close-allocations`, which also cancels. `of` and
+  `row` are the field `row` of a row in the state, such as `method-12`, because several methods can have the same name. It counts
+  until `memory-profiler.show-allocations` is run again.
 - **MEMPROF-141** (stage 1) — **State** (decision): the session, the snapshots with their progress and why one failed, the
   two chosen snapshots with the pieces of their bars and the line below them, the
   comparison (whether it is one object by object, why not, and then the bytes that survived, are new and are dead), the subject and its view, and the rows of the present table in parts
@@ -861,6 +953,10 @@ Each stage is useful by itself.
   The page of the session has a state of its own in parts, `memory-profiler.graph` (decision, 2026-12-29): the stretch in
   view, the present sizes and those at the pointer, the findings, the condition, and the sizes over the time, one row for a point
   of the graph as it is drawn, so that an agent gets as many as the picture has and not all that were measured.
+  The allocations have one too, `memory-profiler.allocations` (decision, 2026-12-30): whether they are recorded and why not, in
+  which stretches they were, how many samples there are and how many events are missing, the question with its answer or how
+  far that is, and the rows in parts. In a tree each row says which rows are directly below it. Each number is told exactly as it was worked out, with its samples and whether it is rough.
+  The question also has the first hundred rows in view with the selected one, and the same for what stands beside them.
 - **MEMPROF-142** (stage 1) — **What an agent does with a program** (DIAGTOOLS-147, DEBUGRUN-073; decision, 2026-12-25) needs
   **Run Programs**: to attach, start, detach, collect, take or cancel a snapshot, set a condition and end a program.
   Deleting a snapshot, closing a document whose snapshots go with it, and replacing a file need **Delete Files**. The
@@ -871,7 +967,7 @@ Each stage is useful by itself.
 - **MEMPROF-143** (stage 1) — **What an agent reads** (decision, 2026-12-25): the names of the running programs, and the types,
   objects, numbers, sizes, addresses and paths of a snapshot, are what programs hold, and tell what a person works on.
   They need **Read Program Output**.
-  - Without it both states of MEMPROF-141, `debug.memory-profiler` and `memory-profiler.rows`, have the one field
+  - Without it the states of MEMPROF-141, such as `debug.memory-profiler` and `memory-profiler.rows`, have the one field
     `withheld`, which says so and names the permission. It is the same text whatever is open, listed, taken or searched for,
     also without a document, and in every part that is asked for.
   - Nothing else tells it either: no other state, no question, no message of a command and not the status bar. The tab of
@@ -903,7 +999,7 @@ Each stage is useful by itself.
   | Commands | For an agent |
   |---|---|
   | `debug.memory-profiler`, `memory-profiler.refresh-programs`, `memory-profiler.move-splitter`, the commands for columns (MEMPROF-007) | harmless: they give away nothing |
-  | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.take-snapshot-with-contents`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot`, `memory-profiler.collect-garbage`, `memory-profiler.snapshot-on-condition`, `memory-profiler.set-condition`, `memory-profiler.cancel-condition`, `memory-profiler.start-condition`, `memory-profiler.stop-condition`, `memory-profiler.end-program` and the answer "End Program" to its question | Run Programs |
+  | `memory-profiler.attach`, `memory-profiler.detach`, `memory-profiler.take-snapshot`, `memory-profiler.take-snapshot-with-contents`, `memory-profiler.cancel-snapshot`, `diagnostic-tools.take-snapshot`, `memory-profiler.collect-garbage`, `memory-profiler.snapshot-on-condition`, `memory-profiler.set-condition`, `memory-profiler.cancel-condition`, `memory-profiler.start-condition`, `memory-profiler.stop-condition`, `memory-profiler.end-program` and the answer "End Program" to its question, `memory-profiler.record-allocations`, `memory-profiler.stop-recording-allocations` | Run Programs |
   | `memory-profiler.delete-snapshot`; the answer "Delete" to its question; the answer that closes a document with its snapshots | Delete Files; before exiting also Exit Rustide |
   | `memory-profiler.work-out-retained-sizes` | not possible, user only |
   | `memory-profiler.save-snapshot` for a snapshot with contents | Read Program Output and Read Program Memory |

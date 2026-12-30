@@ -7,7 +7,10 @@ use rustide_process_diagnostics::fixtures::FakeHeapStep;
 use rustide_user_interface::StatusMessage;
 use rustide_workspace::fixtures::SolutionOnDisk;
 
-use crate::profiler_shell::{ProfilerShell, profiling};
+use crate::{
+    allocations::{ask, ask_for_everything, recorded, row_of},
+    profiler_shell::{ProfilerShell, profiling},
+};
 
 /// The declaration of the type `Order`, whose array is the largest object of the small heap, and of others.
 const ORDERS: &str = "namespace Shop;\n\nclass PreOrder {\n}\n\nclass Order {\n}\n";
@@ -154,4 +157,29 @@ fn run_when_a_file_is_missing_should_look_in_the_others() {
 #[expect(clippy::expect_used, reason = "a test cannot go on when its files are not as it wants them")]
 fn remove(path: &Path) {
     fs::remove_file(path).expect("the file can be deleted");
+}
+
+/// Covers MEMPROF-093: a method of the allocations leads to its declaration, and one that is not of the solution opens nothing.
+#[test]
+fn run_when_a_method_of_the_allocations_is_asked_for_should_open_its_declaration() {
+    // Arrange
+    let mut solution = SolutionOnDisk::new();
+    solution.add_project("Shop", &["Shop/Cart.cs"]);
+    solution.write("Shop/Cart.cs", "namespace Shop.Orders;\n\nclass Cart {\n    int count;\n    void Fill() {\n    }\n}\n");
+    let shell = recorded();
+    shell.open_solution(&solution);
+    ask_for_everything(&shell);
+    ask(&shell, "memory-profiler.show-allocations-by", &[("view", "methods")]);
+    let [filling, reading] = ["Shop.Orders.Cart.Fill", "Store.Reader.Read"].map(|name| row_of(&shell, name));
+
+    // Act
+    shell.run("memory-profiler.go-to-source", &[("row", &reading)]);
+    shell.wait_until(|waiting| !status(waiting).is_empty());
+    let not_found = (front(&shell), status(&shell));
+    let outcome = shell.run("memory-profiler.go-to-source", &[("row", &filling)]);
+    shell.wait_until(|waiting| front(waiting).is_some());
+
+    // Assert
+    assert!(not_found.0.is_none() && not_found.1.contains("Store.Reader.Read"), "{not_found:?}");
+    assert_eq!((outcome, front(&shell)), (CommandOutcome::Completed, Some(("Cart.cs".to_owned(), 4))));
 }

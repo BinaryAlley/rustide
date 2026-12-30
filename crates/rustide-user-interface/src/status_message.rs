@@ -209,7 +209,7 @@ impl StatusMessage {
     }
 
     /// Does what [`Self::set_standing_text`] does for a text that tells something of what an agent reads only with `needs`, such as how many matches there are
-    /// in a sensitive output ([`crate::ToolWindowText::permission`]). While a permission of these is off, the state tells an agent that it is withheld. It does
+    /// in a sensitive output ([`crate::ToolWindowText::needs`]). While a permission of these is off, the state tells an agent that it is withheld. It does
     /// so in the same words when `standing` is `None`, because that there is no number tells something as well, such as that a text is no expression.
     pub fn set_standing_text_about(app: &mut App, standing: Option<SharedString>, needs: impl Into<ReadingNeeds>) {
         let message = Self::current(app);

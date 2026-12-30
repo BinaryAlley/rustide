@@ -17,6 +17,7 @@ use rustide_workspace::{
 };
 
 use crate::{
+    allocation_table::AllocationTable,
     analysis_views::comparison_block,
     background_work::BackgroundWork,
     condition_form::ConditionForm,
@@ -27,6 +28,7 @@ use crate::{
     profiled_session::{ProfiledSession, SessionConnection, SessionOrigin, sentence},
     profiler_view::ProfilerView,
     program_list::ProgramList,
+    recording_setting::apply_recording,
     shown_table::ShownTable,
     storage_settings::apply_storage,
     table_content::TableContent,
@@ -93,6 +95,8 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) menu: Option<TableMenu>,
     /// The selection while no table is in view.
     pub(crate) no_selection: ListSelection<TableRows>,
+    /// The selection while no allocations are in view.
+    pub(crate) no_allocation_choice: ListSelection<AllocationTable>,
     /// The number of the rows that were worked out last.
     pub(crate) last_revision: u64,
     /// The trail's part of the width that it shares with the view beside it (MEMPROF-003).
@@ -103,6 +107,8 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) chart_share: f32,
     /// The part of the width of Similar Retention that the groups have (MEMPROF-075).
     pub(crate) groups_share: f32,
+    /// The part of the room that the list of the allocations has (MEMPROF-092).
+    pub(crate) allocations_share: f32,
 }
 
 /// The document and its session.
@@ -136,11 +142,13 @@ impl MemoryAnalysis {
             notice: None,
             menu: None,
             no_selection: ListSelection::default(),
+            no_allocation_choice: ListSelection::default(),
             last_revision: 0,
             snapshots_share: metrics.memory_profiler_snapshots_fraction,
             chart_form: ChartForm::default(),
             chart_share: metrics.memory_profiler_chart_fraction,
             groups_share: metrics.memory_profiler_groups_fraction,
+            allocations_share: metrics.memory_profiler_chart_fraction,
         };
         analysis.list_kept(context);
         analysis
@@ -149,6 +157,7 @@ impl MemoryAnalysis {
     /// Lets go of all tables, because the document was closed or began something else.
     pub(crate) fn release_tables(&mut self, app: &mut App) {
         self.opening = None;
+        self.release_allocations(app);
         self.close_condition_form(app);
         for block in mem::take(&mut self.trail).into_blocks() {
             block.release(app);
@@ -226,6 +235,7 @@ impl MemoryAnalysis {
     /// Begins the session with `program`, which came to it by `origin` and whose time is that of `clock`.
     pub(crate) fn begin_session(&mut self, program: ProfiledProgram, origin: SessionOrigin, clock: &SessionClock, context: &mut Context<'_, Self>) {
         let watching = (origin == SessionOrigin::Attached).then(|| self.watch(program.clone(), context));
+        apply_recording(&self.profiler, context);
         let memory = self.profiler.begin_session(program, clock);
         self.follow_memory(memory, origin, watching, context);
     }
@@ -242,7 +252,7 @@ impl MemoryAnalysis {
         });
         let measuring = Self::measure(&memory, context);
         let graph = measuring.is_some().then(MemoryGraph::new);
-        self.session = Some(ProfiledSession { memory, origin, _news: news, watching, graph, measuring, condition: None });
+        self.session = Some(ProfiledSession { memory, origin, _news: news, watching, graph, measuring, condition: None, allocations: None });
         self.programs = None;
         self.release_tables(context);
         context.notify();

@@ -27,6 +27,9 @@ use crate::{
 /// The note about licenses (NUGET-009).
 const LICENSE_NOTE: &str = "Each package comes with a license from its owner. Rustide is not responsible for packages of others, and gives no license to them.";
 
+/// How many projects whose packages are not known are named above the list, so that the list keeps its room.
+const MOST_PROJECT_TROUBLES: usize = 3;
+
 /// Draws the list, only the rows that are in view.
 pub(crate) struct PackageListView {
     /// The window whose list it is.
@@ -236,7 +239,7 @@ impl PackageListView {
             return None;
         }
         let host_trouble = match shown.host().read(context).sources() {
-            Some(Err(trouble)) if shown.page() != PackagePage::Installed => Some(trouble),
+            Some(Err(trouble)) if !shown.page().is_local() => Some(trouble),
             Some(_) | None => None,
         };
         let list_trouble = shown.installed().and_then(|known| known.as_ref().err()).filter(|_| shown.page() != PackagePage::Browse);
@@ -317,11 +320,14 @@ impl PackageListView {
     fn render_troubles(&self, window: &Window, context: &App) -> Vec<AnyElement> {
         let shown = self.shown.read(context);
         let gap = to_pixels(ActiveTheme::of(context).metrics.packages_control_gap);
+        let of_projects = shown.project_troubles().iter().take(MOST_PROJECT_TROUBLES).map(|project| (project.name.clone(), project.trouble.to_string()));
         let troubles: Vec<(String, String)> = match shown.page() {
             PackagePage::Browse => {
                 shown.search_results().map_or_default(|search| search.troubles().map(|(source, trouble)| (source.to_owned(), trouble.to_string())).collect())
             }
-            PackagePage::Installed | PackagePage::Updates => shown.news_troubles().map(|(source, trouble)| (source.to_owned(), trouble.to_string())).collect(),
+            PackagePage::Installed | PackagePage::Updates | PackagePage::Consolidate => {
+                of_projects.chain(shown.news_troubles().map(|(source, trouble)| (source.to_owned(), trouble.to_string()))).collect()
+            }
         };
         let row = |(place, (source, trouble)): (usize, (String, String))| {
             let text = harmless_line(&format!("{source}: {trouble}"));
@@ -519,7 +525,6 @@ fn render_versions(said: &ShownRow<'_>, (row, group, is_selected): (usize, &str,
             (Some(install), None)
         }
         RowChange::UninstallOrUpdate => (Some(uninstall()), said.update.map(update_to)),
-        RowChange::Uninstall => (Some(uninstall()), None),
         RowChange::None => (None, None),
     };
     let version_line = |version: &str, mark: Option<gpui::Div>, change: Option<AnyElement>| {

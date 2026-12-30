@@ -2,6 +2,7 @@
 
 mod driven_events;
 mod driven_heap_snapshot;
+mod fake_allocation_trace;
 mod fake_heap_runtime;
 mod fake_heap_trace;
 mod fake_trace;
@@ -9,6 +10,7 @@ mod measured_process;
 
 pub use driven_events::DrivenEvents;
 pub use driven_heap_snapshot::DrivenHeapSnapshot;
+pub use fake_allocation_trace::FakeAllocationTrace;
 pub use fake_heap_runtime::{FakeHeapRequest, FakeHeapRuntime};
 pub use fake_heap_trace::{FakeHeapStep, FakeHeapTrace};
 pub use fake_trace::{FakeTrace, FakeTraceEvent, NumberedTraceEvent};

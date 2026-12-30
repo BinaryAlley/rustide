@@ -19,7 +19,7 @@ Clean Solution [works] [dimmed]
 Analyze and Code Cleanup >
 Batch Build...
 build.configuration-manager
-Manage NuGet Packages for Solution...
+Manage NuGet Packages for Solution... [works] [dimmed]
 Restore NuGet Packages
 ---
 Run Tests [works] [dimmed]

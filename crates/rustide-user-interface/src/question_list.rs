@@ -154,7 +154,7 @@ fn render_row((question, index): (QuestionId, usize), item: &QuestionItem, width
         .items_center()
         .gap(px(metrics.question_detail_gap.get()))
         .overflow_hidden()
-        .child(div().whitespace_nowrap().flex_none().child(shown.text))
+        .child(div().whitespace_nowrap().flex_none().font_weight(item.emphasis.weight()).text_size(px(item.emphasis.size(theme))).child(shown.text))
         .children(detail);
     if !shown.is_cut {
         return row.into_any_element();

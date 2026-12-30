@@ -8,7 +8,8 @@ use rustide_commands::{CommandOrigin, ReadingNeeds};
 use super::UndoService;
 use crate::{CommandDispatcher, DocumentWell, READ_PROGRAM_OUTPUT, StatePart, TextField, TextFieldStyle, UndoDirection, text_field_in_use::TextFieldInUse};
 
-/// The service with a text field in use in which `count` characters were typed, and how often its observers were told something since.
+/// The service with a text field in use in which something was typed `count` times, several characters at once so that each time is
+/// a step of its own (UNDOREDO-012), and how often its observers were told something since.
 fn service_with_steps(count: usize, context: &TestAppContext) -> (Entity<UndoService>, Entity<TextField>, Rc<Cell<usize>>) {
     let style = TextFieldStyle { caret: white(), caret_width: px(1.0), selection: white() };
     let notifications = Rc::new(Cell::new(0));
@@ -21,7 +22,7 @@ fn service_with_steps(count: usize, context: &TestAppContext) -> (Entity<UndoSer
         (service, field)
     });
     for _ in 0..count {
-        context.update(|app| field.update(app, |typed, field_context| typed.type_text("a", field_context)));
+        context.update(|app| field.update(app, |typed, field_context| typed.type_text("ab", field_context)));
     }
     context.update(|app| app.observe(&service, move |_, _| counter.set(counter.get() + 1)).detach());
     (service, field, notifications)
@@ -37,7 +38,7 @@ fn observe_when_steps_are_added_should_notify_only_when_undo_or_redo_becomes_ena
 
     // Act
     for _ in 0..3 {
-        context.update(|app| field.update(app, |typed, field_context| typed.type_text("a", field_context)));
+        context.update(|app| field.update(app, |typed, field_context| typed.type_text("ab", field_context)));
         seen.push(notifications.get());
     }
     for _ in 0..3 {
@@ -117,7 +118,7 @@ fn open_list_when_the_steps_change_or_the_other_list_opens_should_close_the_list
     context.update(|app| UndoService::take_steps(UndoDirection::Undo, 1, None, app)).expect("there is a step");
     let undo_list = (open(UndoDirection::Undo), open_lists());
     let redo_list = (open(UndoDirection::Redo), open_lists());
-    context.update(|app| field.update(app, |typed, field_context| typed.type_text("a", field_context)));
+    context.update(|app| field.update(app, |typed, field_context| typed.type_text("ab", field_context)));
 
     // Assert
     assert_eq!(empty, Err("There is nothing to redo.".to_owned()));

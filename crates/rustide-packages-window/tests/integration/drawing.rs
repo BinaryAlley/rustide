@@ -3,7 +3,7 @@
 use gpui::{AppContext as _, Bounds, Modifiers, Pixels, VisualTestContext, px, size};
 use rustide_commands::{CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::MessageToHost;
-use rustide_user_interface::{CommandDispatcher, DockingService, MainWindow, is_options_page_implemented};
+use rustide_user_interface::{CommandDispatcher, DockingService, MainWindow, Setting, SettingsRegistry, is_options_page_implemented};
 
 use crate::{
     packages_shell::{PackagesShell, failure_of},
@@ -157,6 +157,26 @@ fn render_when_a_command_is_not_implemented_should_mark_its_button() {
     assert!(part(&mut window, "packages-cover").is_none(), "nothing is being changed");
 }
 
+/// Covers NUGET-025 and NUGET-034: the check box in the options switches the preview on and off.
+#[test]
+fn click_when_the_preview_is_wanted_should_change_its_setting() {
+    // Arrange
+    let (shell, mut window) = drawn(ShopHost::default()).expect("the window opens");
+    let setting = Setting { name: "packages.show-preview", default: false, description: "" };
+    let is_on = || shell.context.read(|app| SettingsRegistry::get(app, &setting));
+    click(&shell, &mut window, "packages-row-1");
+    click(&shell, &mut window, "packages-options");
+    let before = is_on();
+
+    // Act
+    click(&shell, &mut window, "packages-preview");
+    let clicked = is_on();
+    click(&shell, &mut window, "packages-preview");
+
+    // Assert
+    assert_eq!([before, clicked, is_on()], [false, true, false]);
+}
+
 /// Covers NUGET-005 and AGENTS.md rule 30: the gear is marked exactly as long as its page of the options window does nothing.
 #[test]
 fn render_when_the_options_page_does_nothing_should_mark_the_gear() {
@@ -272,4 +292,33 @@ fn open_link_when_an_agent_has_no_permission_should_refuse() {
 
     // Assert
     assert!(!matches!(outcome, CommandOutcome::Completed), "{outcome:?}");
+}
+
+/// Covers NUGET-093, NUGET-095 and NUGET-096: the window of the solution has a fourth page and the table, whose rows check their project. The rows of the list
+/// have no buttons.
+#[test]
+fn render_when_the_window_of_the_solution_is_open_should_draw_the_table_of_projects() {
+    // Arrange
+    let (shell, mut window) = drawn(ShopHost::default()).expect("the window opens");
+    let is_drawn_for_a_project = ["packages-page-consolidate", "packages-projects"].map(|selector| part(&mut window, selector).is_some());
+    shell.run("packages.manage-solution", &[]);
+    shell.settle();
+    shell.run("packages.select-package", &[("package", "Alpha")]);
+    draw(&shell, &mut window);
+
+    // Act
+    click(&shell, &mut window, "packages-project-1");
+    let after_a_row = shell.state("/checkedProjectCount");
+    click(&shell, &mut window, "packages-all-projects");
+    let after_the_heading = shell.state("/checkedProjectCount");
+
+    // Assert
+    assert_eq!(is_drawn_for_a_project, [false, false]);
+    assert_eq!(after_a_row, 1);
+    assert!(after_the_heading.as_u64() > Some(1), "{after_the_heading}");
+    let parts = ["packages-projects", "packages-project-0", "packages-installed-version", "packages-uninstall", "packages-page-consolidate"];
+    let [table, first, installed, uninstall, page] = parts.map(|selector| part(&mut window, selector).expect(selector));
+    assert!(page.bottom() < table.top() && first.top() > table.top() && first.bottom() < table.bottom());
+    assert!(table.bottom() < installed.top() && installed.right() < uninstall.left());
+    assert!(part(&mut window, "packages-row-1-uninstall").is_none());
 }

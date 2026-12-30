@@ -90,6 +90,8 @@ impl FakeTrace {
     pub const EXCEPTION_KIND: u32 = 11;
     /// The number of the kind of event with the sizes of the heap.
     pub const HEAP_SIZES_KIND: u32 = 13;
+    /// The number of the stack of calls that the first event of each block of [`Self::with_events`] names, and with it all events of the block.
+    pub const STACK_ID: u32 = 5;
     /// The number of the thread that the first event of each block names, and with it all events of the block.
     pub const THREAD_ID: u64 = 1_234;
 

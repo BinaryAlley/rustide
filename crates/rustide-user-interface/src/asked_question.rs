@@ -5,7 +5,7 @@ use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_text::disguises;
 use serde_json::{Value, json};
 
-use crate::{Question, QuestionAnswer, QuestionError, QuestionId, QuestionItem, QuestionKind, StatePart, question_kind::FEWEST_ANSWERS};
+use crate::{Question, QuestionAnswer, QuestionError, QuestionId, QuestionItem, QuestionKind, QuestionLook, StatePart, question_kind::FEWEST_ANSWERS};
 
 /// The most answers of a question, which is how many buttons stand side by side (QUESTION-014).
 const MOST_ANSWERS: usize = 4;
@@ -32,6 +32,8 @@ pub(crate) struct AskedQuestion {
     pub(crate) note: Option<SharedString>,
     /// The answers with their labels, in the order of the kind.
     pub(crate) answers: Vec<(QuestionAnswer, SharedString)>,
+    /// How its dialog looks, when it is not one of the usual ones.
+    pub(crate) look: Option<QuestionLook>,
 }
 
 impl AskedQuestion {
@@ -54,6 +56,7 @@ impl AskedQuestion {
             items,
             note: question.note.as_ref().map(on_lines),
             answers,
+            look: None,
         })
     }
 
@@ -80,7 +83,7 @@ impl AskedQuestion {
             })
             .collect();
         let items = part.read_items(self.items.iter().skip(part.start()).map(|item| item.state(app)));
-        json!({
+        let mut state = json!({
             "id": self.id.get(),
             "kind": self.kind.id,
             "title": self.title.as_ref(),
@@ -97,7 +100,12 @@ impl AskedQuestion {
             "itemCount": self.items.len(),
             "firstItem": part.start(),
             "comparison": comparison,
-        })
+        });
+        // Hardly any question has a check box, so the others do not name it.
+        if let (Some(check_box), Some(fields)) = (self.look.and_then(|look| look.check_box), state.as_object_mut()) {
+            fields.insert("checkBox".to_owned(), check_box.state(app));
+        }
+        state
     }
 }
 

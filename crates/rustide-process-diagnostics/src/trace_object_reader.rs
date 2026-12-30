@@ -87,7 +87,7 @@ impl<Source: FnMut(&mut [u8]) -> Result<usize, TraceEnd>> TraceObjectReader<Sour
         match name.as_slice() {
             b"EventBlock" => Ok(TraceObject::Events(block)),
             b"MetadataBlock" => Ok(TraceObject::Descriptions(block)),
-            b"StackBlock" => Ok(TraceObject::Stacks),
+            b"StackBlock" => Ok(TraceObject::Stacks(block)),
             b"SPBlock" => Ok(TraceObject::SequencePoint(block)),
             _ => Err(TraceEnd::Unreadable("it has an unknown object")),
         }

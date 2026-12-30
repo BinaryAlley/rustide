@@ -4,6 +4,7 @@ use std::{fmt, rc::Rc};
 
 use async_channel::{Receiver, Sender};
 use gpui::Context;
+use rustide_commands::Guarded;
 use rustide_user_interface::PackageTurns;
 
 /// Why there is nothing to cancel.
@@ -15,7 +16,7 @@ pub(crate) struct PackageChangeRun {
     /// What it does now, or `None` once it has ended.
     step: Option<ChangeStep>,
     /// How it ended, with the message for whoever wanted it.
-    end: Option<(ChangeResult, String)>,
+    end: Option<(ChangeResult, Guarded<String>)>,
     /// Closed when the change is to be cancelled.
     cancelling: Sender<()>,
     /// What restores the packages.
@@ -27,17 +28,19 @@ pub(crate) struct PackageChangeRun {
 pub(crate) enum ChangeStep {
     /// It waits for a build, a restore or another change.
     Waiting,
-    /// It looks at the project file, and restores packages that are out of date.
+    /// It works out what changes in each project, looks at the project files, and restores packages that are out of date.
     Preparing,
     /// The host works out what it leads to.
     TryingOut,
+    /// It waits until somebody has read the preview.
+    Previewing,
     /// It waits until somebody has read the licenses.
     AskingAboutLicenses,
-    /// It writes the project file.
+    /// It writes the project file and the central one.
     Writing,
     /// The packages are restored with it.
     Restoring,
-    /// The project file gets its former text back, and the packages are restored with that.
+    /// The files get their former texts back, and the packages are restored with that.
     TakingBack,
 }
 
@@ -65,7 +68,7 @@ impl PackageChangeRun {
     }
 
     /// Returns how it ended with the message, or `None` while it runs.
-    pub(crate) const fn end(&self) -> Option<&(ChangeResult, String)> {
+    pub(crate) const fn end(&self) -> Option<&(ChangeResult, Guarded<String>)> {
         self.end.as_ref()
     }
 
@@ -76,7 +79,7 @@ impl PackageChangeRun {
     }
 
     /// Notes that it has ended as `result` says, with `message`.
-    pub(crate) fn finish(&mut self, result: ChangeResult, message: String, context: &mut Context<'_, Self>) {
+    pub(crate) fn finish(&mut self, result: ChangeResult, message: Guarded<String>, context: &mut Context<'_, Self>) {
         self.step = None;
         self.end = Some((result, message));
         context.notify();
@@ -102,7 +105,7 @@ impl PackageChangeRun {
     /// Cancels it when its file is not written yet, because its window was closed (NUGET-090).
     pub(crate) fn leave(&mut self, context: &mut Context<'_, Self>) {
         let is_before_writing = match self.step {
-            Some(ChangeStep::Waiting | ChangeStep::Preparing | ChangeStep::TryingOut | ChangeStep::AskingAboutLicenses) => true,
+            Some(ChangeStep::Waiting | ChangeStep::Preparing | ChangeStep::TryingOut | ChangeStep::Previewing | ChangeStep::AskingAboutLicenses) => true,
             Some(ChangeStep::Writing | ChangeStep::Restoring | ChangeStep::TakingBack) | None => false,
         };
         if is_before_writing && let Err(reason) = self.cancel(context) {
@@ -124,6 +127,7 @@ impl ChangeStep {
             Self::Waiting => "waiting",
             Self::Preparing => "preparing",
             Self::TryingOut => "trying-out",
+            Self::Previewing => "previewing",
             Self::AskingAboutLicenses => "asking-about-licenses",
             Self::Writing => "writing",
             Self::Restoring => "restoring",
