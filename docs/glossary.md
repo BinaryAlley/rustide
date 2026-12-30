@@ -400,6 +400,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`FileOperations`). It runs in the background, one at a time, and can be stopped between two items.
 - **Project model**: what the kind of a project decides about operations on its files (`ProjectModel`): whether an item
   can be added, and which files would have to be written for that (`ProjectChange`).
+- **Container project**: a project whose file ends with `.dcproj` (`ProjectKind::Container`). It names the files with which
+  a container engine runs several containers together, and it is no C# project.
 - **Item pattern**: an entry of a project file that names files by a pattern, such as `**/*.cs` (`ItemPattern`). A
   project whose patterns take a new file contains it without a change to the project file.
 - **New file contents**: what a language puts in a new file (`LanguageSupport::new_file_contents`), from the file's name
