@@ -59,8 +59,8 @@ registered as not implemented and red (NOTDONE-001).
 | 9 | Rename projects | rename a project and the solution | 4, 8 |
 | 10 | Later | the requirements marked so, each with what it waits for | |
 
-Of stage 4, renaming and deleting are built: the entries of the project files follow. Stage 5 is built, except
-`solution-explorer.copy-to`, the option of FILEOP-126 and the entries of empty folders in project files that name each file. Of stage 6, deleting several items is
+Of stage 4, renaming and deleting are built: the entries of the project files follow. Stages 5 and 7 are built, except
+the option of FILEOP-126 and the entries of empty folders in project files that name each file. Of stage 6, deleting several items is
 built, and of stage 8 Remove on links. Adding a file or a folder still does not write a project file. Such an operation (FILEOP-091) does not run, and the status bar says "This would change Sample.Library.csproj, which Rustide cannot do yet." (AGENTS.md rule 30).
 
 ## Requirements
@@ -566,9 +566,17 @@ operations must look and work the same.
 
 - **FILEOP-150** (stage 7) — **Starting.** Pressing the button on an item and moving the pointer by 4 px starts a drag
   (decision). The pointer shows what dropping would do: move, copy, link, or not possible (public documentation).
+  - **In detail** (decision, 2026-12-30). All selected items are dragged when the button was pressed on one of them, and otherwise that one alone. A
+    press on one of several selected rows, or with Ctrl or Shift on a selected row, changes the selection only when the button is released without a
+    drag, so that several items can be dragged and the keys of FILEOP-152 can be held from the beginning.
+  - **The pointer** is the arrow alone for a move, with a small box beside it for a copy, which has a plus, and for a link, which has the arrow of
+    linked files. Where nothing is possible it is the sign for that.
 - **FILEOP-151** (stage 7) — **Where it goes.** The folder or project under the pointer is the target and is marked
   (THEMEDARK-281; observed); over a file it is the file's folder (inferred). Resting on a collapsed node for one second
   expands it, and near the tree's upper or lower edge the tree scrolls (inferred).
+  - **In detail** (decision, 2026-12-30). A row is marked only where a drop does something. Near means within the height of a row of the edge, inside
+    of the tree or beyond it, and the tree goes on scrolling, 20 rows a second, while the pointer rests there. What was expanded stays expanded,
+    also when nothing is dropped.
 - **FILEOP-152** (stage 7) — **Move or copy** (public documentation: the modifier keys change the outcome, without
   saying which does what; the rest is inferred): inside one project it moves, into another project it copies. Ctrl
   copies, Shift moves, and Ctrl+Shift makes a link in the target project. Observed by the pointer inside one project,
@@ -576,11 +584,21 @@ operations must look and work the same.
   pressed and released while dragging. Observed with a drop without a key: in the same project the file is moved, its
   new folder opens and it is selected there; into another project it is copied, and the original stays selected; neither
   asks.
+  - **In detail** (decision, 2026-12-30). Ctrl is Cmd on macOS, as in FILEOP-144. Several items without a key move when all of them are in the project
+    of the target, and otherwise all are copied. What has come is selected in every case, as after pasting (FILEOP-127). A link that is moved changes
+    its entry only, and one that is copied brings the file itself, as with Cut and Copy (FILEOP-120). Folders cannot be linked, and neither can
+    files in the folder of the target project (FILEOP-036), so Ctrl+Shift does nothing there.
 - **FILEOP-153** (stage 7) — **Files from the file manager** dropped on a project or folder are copied there (public
   documentation that they can be dragged), as by FILEOP-035; with Shift they are moved.
+  - **In detail** (decision, 2026-12-30). Folders come too, with everything in them, as by pasting (FILEOP-124). Ctrl copies, and Ctrl+Shift makes
+    links, as in FILEOP-152. The file manager draws the pointer, which always shows a copy, since the toolkit cannot tell it anything else. On Linux
+    no system tells which keys are held while another program drags, so files are always copied there.
 - **FILEOP-154** (stage 7) — Esc, or dropping where nothing is possible, changes nothing. A drop does what cut or copy
   and paste would do, questions included. Dropping on the folder the item is in does nothing; with Ctrl it makes a copy
   as FILEOP-123 says (inferred).
+  - **In detail** (decision, 2026-12-30). A drop runs `solution-explorer.move-to`, `solution-explorer.copy-to` or `solution-explorer.link-to`
+    (FILEOP-210). While an operation on files runs, nothing can be dropped (FILEOP-004). Several items of which only some are in the folder can be
+    moved there, and those stay as they are. The clipboard and what was cut are left alone, but for what is moved (FILEOP-121).
 - **FILEOP-155** (stage 8) — Solution folders, projects and solution items are dragged onto solution folders or the
   solution, which changes only the solution file (inferred). It needs stage 7. Dragging files out of Rustide into other
   programs, and onto the editor to open them, is stage 10.
@@ -702,7 +720,7 @@ operations must look and work the same.
   | `solution-explorer.cut`, `solution-explorer.copy` | `node`, `nodes` | FILEOP-007 | harmless: nothing changes on disk | 5 |
   | `solution-explorer.cancel-cut`, as Esc does (FILEOP-121) | | something is cut | harmless | 5 |
   | `solution-explorer.paste` | `node` | FILEOP-122 | Rename and Move Files, whatever is on the clipboard, and Read the Clipboard; Open Solutions too for a file that the build reads | 5 |
-  | `solution-explorer.copy-to`: copies without the clipboard | `node`, `nodes`, `target` | the target takes files | harmless | 5 |
+  | `solution-explorer.copy-to`: copies without the clipboard | `node`, `nodes`, `paths`, `target` | the target takes files | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 5 |
   | `solution-explorer.add-existing-item` | `node`, `paths`; with `paths` no picker opens | the node takes files | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 5 |
   | `solution-explorer.add-existing-item-as-link` | `node`, `paths` | a project or folder | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 5 |
   | `solution-explorer.select-nodes` | `nodes`; an empty list selects nothing | always | harmless | 6 |
@@ -710,12 +728,16 @@ operations must look and work the same.
   | `solution-explorer.select-all` | | a solution is open | harmless | 6 |
   | `solution-explorer.open`, `solution-explorer.copy-full-path` | `node`, `nodes` | SECTX-046 | harmless | 6 |
   | `solution-explorer.compare-selected` | `node`, `nodes` | something is installed that compares files | harmless | 6 |
-  | `solution-explorer.move-to`, `solution-explorer.link-to`: what a drop does, with `copy-to` | `node`, `nodes`, `target` | FILEOP-152 | the first Rename and Move Files, the second harmless | 7 |
+  | `solution-explorer.move-to`, `solution-explorer.link-to`: what a drop does, with `copy-to` | `node`, `nodes`, `paths`, `target` | FILEOP-152 | the first Rename and Move Files; both Open Solutions in the cases of MCPOPTIONS-061 | 7 |
   | `solution-explorer.add-solution-folder` | `node`, `name` | the solution or a solution folder | harmless | 8 |
   | `solution-explorer.remove` | `node`, `nodes` | FILEOP-007 | Delete Files | 8 |
   | `solution-explorer.exclude-from-project`, `solution-explorer.include-in-project` | `node`, `nodes` | a file or folder of a project; an excluded one | Rename and Move Files | 10 |
 
   Remove needs its permission also for items that ask no question, so that one command has one rule (decision).
+
+  **`copy-to`, `move-to` and `link-to`** (decision, 2026-12-30). `target` is the key of a project, a folder or a file, which stands for its folder, and
+  has to be given. `paths` stands in the place of `node` and `nodes` and names files and folders by their full paths, as files from the file manager
+  come (FILEOP-153). The kinds of their operations (FILEOP-213) are `copy-to`, `move-to` and `link-to`.
 - **FILEOP-211** (stage 1) — **Why these permissions** (ADR 0006; decision). Making something new is harmless: it
   replaces nothing, and what was there stays. The exception is MCPOPTIONS-061: after an item was added its project is
   evaluated again, which must not happen for an agent that has written what the build reads. Renaming, moving and taking out of a project lose no contents, but Rustide
@@ -758,7 +780,8 @@ operations must look and work the same.
 - **FILEOP-214** (stages 1, 3, 5 and 6) — **State** (AGENTS.md rule 61). `solution-explorer.new-item` holds the open
   dialog: folder, name, message, whether Add is enabled. `solution-explorer.tree` holds the name being edited with its
   node, text and message (stage 3; for an agent all three are null when the item lies outside of the folders it may use,
-  as in FILEOP-217), and for each row whether it is cut (stage 5) and whether it is selected (stage 6);
+  as in FILEOP-217), and for each row whether it is cut (stage 5) and whether it is selected (stage 6); `drag` holds what a person drags over the tree,
+  or null: how many items, the key of the target, and what a drop does, `move`, `copy` or `link`, both null where nothing is possible (stage 7);
   `selectedRow` (LONGSTATE-022) is then the one the keyboard is at.
 - **FILEOP-215** (stage 2) — **The kinds of question** (QUESTION-050) and what their answers need from an agent; Cancel
   is in all of them and harmless:
