@@ -1341,6 +1341,19 @@ captured item. Single-pixel samples as above.
     2026-12-17):* sometimes one word, sometimes several words (EDITOR-069). Still open: what ends an undo step. Please
     type five words without pausing, press Ctrl+Z once and say what was taken back; then type five words with a pause
     of about two seconds after each, and do the same.
+    **Observed 2026-12-30** (captures in `plan/inspiration/observer-2026-12-30/`): the whole run, unless something else than
+    typing came in between.
+    - `one two three` typed without a pause goes with one Ctrl+Z, in a text file and in a C# comment
+      (2026-12-30-04-38-38.png, 2026-12-30-04-38-39.png, 2026-12-30-04-40-00.png, 2026-12-30-04-40-01.png). With pauses of 2.2
+      seconds between the words it is the same (2026-12-30-04-38-49.png, 2026-12-30-04-38-50.png).
+    - Enter is a step of its own (2026-12-30-04-38-51.png), and so is **each** Backspace, also of two in a row; typing after
+      them begins a new step (2026-12-30-04-39-04.png to 2026-12-30-04-39-13.png). Moving the caret to the left and back
+      ends a step as well (2026-12-30-04-40-25.png, 2026-12-30-04-40-27.png).
+    - **In C# code the completion list ends steps**, which explains the "sometimes one word": of `public int Count = 12 + 34;`
+      the first Ctrl+Z took back all from `Count` on, and four more were needed for `public int`: probably the space, then
+      the word that the space had completed, for each of the two (2026-12-30-04-40-06.png to 2026-12-30-04-40-12.png).
+    - *Differs from EDITOR-069*, by which a space, a sign or Enter after a word ends the step, so that one Ctrl+Z takes
+      back one word.
 14. After copying a whole line with nothing selected (EDITOR-071), where does Ctrl+V put it when the caret is in the
     middle of another line? *Answered (operator, 2026-12-17):* above the caret's line (EDITOR-071).
 15. After pressing Ctrl+M, is there any sign in the status bar that the editor waits for the second key? *Partly
@@ -1481,3 +1494,19 @@ captured item. Single-pixel samples as above.
       Captures 2026-12-29-23-08-08.png (before), 2026-12-29-23-08-37.png, 2026-12-29-23-08-38.png,
       2026-12-29-23-08-59.png (more lines), 2026-12-29-23-09-04.png, 2026-12-29-23-09-16.png and
       2026-12-29-23-09-27.png.
+    - **Observed 2026-12-30: several brackets and signs side by side**, with the caret at the end of the line, pressed once and
+      once more (captures in `plan/inspiration/observer-2026-12-30/`). In plain text and in a C# comment they are one run, as
+      decided above. **In C# code each bracket and sign of the language goes by itself.**
+
+      | Before | Plain text or comment, once | C# code, once | C# code, twice |
+      |---|---|---|---|
+      | `Run()\|` | `Run\|` | `Run(\|` | `Run\|` |
+      | `list[0]\|` | `list[0\|` | `list[0\|` | `list[\|` |
+      | `{}\|` | nothing left | `{\|` | nothing left |
+      | `Run();\|` | `Run\|` | `Run()\|` | `Run(\|` |
+      | `a += ++b\|` | not tried | `a += ++\|` | `a += \|` |
+
+      So an operator of two signs such as `++` goes as one. *Differs from EDITOR-065* for C# code. Captures
+      2026-12-30-04-39-18.png and 2026-12-30-04-39-26.png (text), 2026-12-30-04-40-52.png, 2026-12-30-04-41-08.png and
+      2026-12-30-04-41-25.png (C#, with comments). **Ctrl+Delete** does the same: before `()` and `();` it deleted only
+      the `(` in C# code, and all of the signs in a comment (2026-12-30-04-42-15.png).

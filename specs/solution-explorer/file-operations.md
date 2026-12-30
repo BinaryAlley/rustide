@@ -457,6 +457,25 @@ operations must look and work the same.
   the project and leaves it on disk; **Include In Project** brings it back (public documentation). In an SDK-style
   project the first writes an entry that takes the file out of the pattern's result. Both come with Show All Files
   (SETOOL-008), without which an excluded file could not be found again.
+- **FILEOP-220** (stage 10) — **What Exclude From Project writes** in an SDK-style project (observed 2026-12-30):
+
+  | Excluded | Entry |
+  |---|---|
+  | a file of the pattern | `Remove` with its path, in the kind the pattern gives it: `<Compile Remove="Fruit\Pear.cs" />`, `<None Remove="words.txt" />` |
+  | a folder with files | three entries in one group, for `Compile`, `EmbeddedResource` and `None`, each with `Remove="Plants\**"` |
+  | a file that an entry includes, in an excluded folder | that entry goes. If the folder then has no file in the project, a folder entry `<Folder Include="Plants\" />` keeps it in the tree |
+  | a folder that only a folder entry keeps | the folder entry goes |
+
+  Each kind has an item group of its own. The groups with `Remove` stand directly after the first property group, those with
+  `Include` after them. Nobody is asked, and nothing happens on the disk but the change of the project file.
+- **FILEOP-221** (stage 10) — **What Include In Project writes** in an SDK-style project (observed 2026-12-30): for a file or
+  folder that an entry of its own takes out, that entry goes, and an item group that is then empty goes too, so the project file is
+  as it was before. For a file in an excluded folder an entry includes it (`<Compile Include="Plants\Fern.cs" />`), the
+  folder's entries stay, and the folder counts as part of the project again while its other files do not. An empty folder gets
+  `<Folder Include="Empty\" />`.
+- **FILEOP-222** (stage 10) — **Afterwards.** With Show All Files on, the row stays, selected, and changes its icon. With it
+  off, the row goes and the next sibling is selected. An open document of an excluded file stays open, as a file that belongs to no
+  project (observed 2026-12-30).
 
 ### Cut, copy and paste
 
@@ -963,3 +982,33 @@ Observed 2026-12-25 beside the questions above:
       letters.
     - Esc closed the field in every case and nothing was renamed.
     - The light colors confirm what THEMEDARK-283 says of the product; Rustide follows its dark theme there on purpose.
+19. What do Exclude From Project and Include In Project write, and what do they leave behind (FILEOP-096)?
+    **Observed 2026-12-30** (captures in `plan/inspiration/observer-2026-12-30/`; a library of the .NET SDK without entries of
+    its own, the project file read after every step): FILEOP-220 to FILEOP-222.
+    - A C# file out (2026-12-30-04-30-15.png) and in again (2026-12-30-04-30-39.png); a folder with two C# files and a text
+      file out (2026-12-30-04-30-57.png), one of its files in (2026-12-30-04-31-22.png) and out (2026-12-30-04-31-38.png), the
+      folder out (2026-12-30-04-31-47.png) and in (2026-12-30-04-32-01.png); an empty folder in (2026-12-30-04-32-18.png); a text
+      file out (2026-12-30-04-32-29.png); a C# file out with Show All Files off (2026-12-30-04-32-51.png).
+    - The project file is written only with Save All, as in question 15: six seconds after including a file it was still the
+      old one. Rustide does not wait for Save All with the solution file (FILEOP-162); default: the same here.
+    - A project that lists its files was not tried.
+20. Which of the inferred parts of FILEOP-054 and FILEOP-150 to FILEOP-154 are so?
+    **Observed 2026-12-30** (the same sample, one project at a time expanded; captures in
+    `plan/inspiration/observer-2026-12-30/`):
+    - **After deleting the last file of a folder** the folder is selected (2026-12-30-04-36-42.png), as FILEOP-054 infers. It
+      stays in the tree, without a chevron.
+    - **Over a file** the file's own row is marked, not that of its folder (2026-12-30-04-35-34.png). Dropped there, the
+      dragged file goes into the folder of that file, as FILEOP-151 infers (2026-12-30-04-36-11.png). *Differs from FILEOP-151*
+      only in what is marked.
+    - **Resting on a collapsed folder** did not expand it, neither with the pointer still for four seconds nor with small
+      movements for three more (2026-12-30-04-35-13.png, 2026-12-30-04-35-32.png). *Differs from FILEOP-151.*
+    - **At the lower edge** the tree scrolls while the pointer rests on the last visible rows, by itself and fast, more than 17
+      rows in a second and a half (2026-12-30-04-37-58.png). Over the horizontal scroll bar below them it moved by one row and
+      stood still (2026-12-30-04-37-36.png). At the upper edge it scrolled back up (2026-12-30-04-37-43.png).
+    - **Over Dependencies** nothing is marked and the pointer shows that a drop is not possible (2026-12-30-04-35-44.png).
+      Esc ends the drag at once, although the button is still down, and nothing is changed, as FILEOP-154 says.
+    - **Dropped on a file of the same folder** a dialog with the red error mark says that the file cannot be moved, since it
+      is in that folder already (2026-12-30-04-36-47.png). *Differs from FILEOP-154*, by which nothing happens.
+    - The moved file's namespace was changed to that of its new folder without a question; a box with a progress bar named the
+      file meanwhile (2026-12-30-04-36-11.png).
+    - FILEOP-050 to FILEOP-053 have nothing inferred any more, and the keys of FILEOP-152 are answered under question 13.
