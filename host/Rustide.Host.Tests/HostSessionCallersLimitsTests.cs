@@ -45,7 +45,7 @@ public sealed class HostSessionCallersLimitsTests(CallersSolution solution) : IC
     [InlineData("a use through another method", "namespace App { class Checks { [Obsolete] void Runs() { Shelf.Twice(); } } }")]
     [InlineData("a property", "namespace App { class Checks { [Obsolete] int Runs => new Shelf(1).Fill(); } }")]
     [InlineData("a field", "namespace App { class Checks { [Obsolete] int _runs = new Shelf(1).Fill(); } }")]
-    [InlineData("a member of the same name", "namespace App { class Other { public int Fill() => 1; } class Checks { [Obsolete] void Runs() { new Other().Fill(); } } }")]
+    [InlineData("a member of the same name", "namespace App { class Other { public long Fill() => 1; } class Checks { [Obsolete] void Runs() { new Other().Fill(); } } }")]
     [InlineData("a comment and a text", "namespace App { class Checks { [Obsolete] string Runs() { /* new Shelf(1).Fill(); */ return \"new Shelf(1).Fill()\"; } } }")]
     public async Task RunAsync_WhenNothingCanBeATestOfTheMember_ShouldListNone(string testCase, string code)
     {
