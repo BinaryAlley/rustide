@@ -551,9 +551,9 @@ impl TestRunService {
         let (solution_path, configuration, platform) = target?;
         // The tests were chosen before the build, and a project can have been unloaded since; the last run can have had tests of one too.
         let projects = match projects {
-            Some(mut chosen) => {
-                chosen.retain(|project| !self.unloaded.contains(Path::new(&project.project_path)));
-                Some(chosen)
+            Some(mut wanted) => {
+                wanted.retain(|project| !self.unloaded.contains(Path::new(&project.project_path)));
+                Some(wanted)
             }
             None => self.solution.read(context).session().and_then(loaded_beside_unloaded).map(|loaded| loaded.into_iter().map(all_tests_of).collect()),
         };
@@ -945,8 +945,8 @@ impl TestRunService {
                 }
             }
         }
-        let session = self.solution.read(context).session();
-        let is_read = |project: &PathBuf| !matches!(session.and_then(|open| open.project_state(project)), Some(ProjectState::Loading));
+        let current = self.solution.read(context).session();
+        let is_read = |project: &PathBuf| !matches!(current.and_then(|open| open.project_state(project)), Some(ProjectState::Loading));
         if self.active.is_none() && !self.loaded_again.is_empty() && self.loaded_again.iter().all(is_read) {
             self.loaded_again.clear();
             if !is_opened_by_agent {

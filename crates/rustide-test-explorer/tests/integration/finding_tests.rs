@@ -1,7 +1,7 @@
 //! Integration tests for finding the tests of a solution with a host of their own (TESTEXP-010, TESTEXP-114, TESTEXP-121 to TESTEXP-123, TESTEXP-126 and
 //! TESTEXP-127). A fake host plays the process: what it is asked and what the list shows of what it says.
 
-use std::sync::Arc;
+use std::{slice, sync::Arc};
 
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{DiscoverTestsResponse, MessageFromHost, TestOutputSeverity, TestRequestOutcome};
@@ -61,15 +61,20 @@ fn unload_projects_when_a_project_has_tests_should_forget_them_and_leave_it_out_
     // Arrange
     let mut shell = TestExplorerShell::new().expect("the shell can be set up");
     let library = SampleSolutionLoad::new().project_path("Sample.Library");
-    let mut tests = sample_tests();
-    for test in tests.iter_mut().filter(|test| test.name.starts_with("Counts")) {
-        test.project_path.clone_from(&library);
+    let (of_library, others): (Vec<_>, Vec<_>) = sample_tests().into_iter().partition(|test| test.name.starts_with("Counts"));
+    let MessageFromHost::TestsDiscoveredNotification(mut found_in_library) = discovered(&of_library, true) else { panic!("these are tests that were found") };
+    found_in_library.project_path = library.to_string_lossy().into_owned();
+    shell.open_solution();
+    let (mut process, _request) = shell.next_host();
+    let messages = [discovered(&others, true), MessageFromHost::TestsDiscoveredNotification(found_in_library), finding_ended()];
+    for message in &messages {
+        process.send(message).expect("the host is listened to");
     }
-    shell.open_solution_with(&tests);
+    assert!(shell.wait_until(|waiting| waiting.run_state("isFinding") == json!(false)), "{}", shell.state(RUN_STATE));
     let before = shell.names();
 
     // Act
-    shell.context.update(|app| shell.solution.update(app, |service, context| service.unload_projects(&[library.clone()], context)));
+    shell.context.update(|app| shell.solution.update(app, |service, context| service.unload_projects(slice::from_ref(&library), context)));
     let has_forgotten = shell.wait_until(|waiting| !waiting.names().iter().any(|name| name.starts_with("Counts")));
     let after = shell.names();
     shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: true, rebuilt_project_paths: Arc::default() });
