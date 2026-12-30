@@ -76,10 +76,7 @@ impl ImmediateWindow {
             .on_mouse_down(MouseButton::Right, context.listener(Self::press_text_for_menu))
             .on_scroll(context.listener(Self::turn_wheel))
             .children(rows);
-        // The scroll bars keep their presses to themselves, but these give the window the focus like all others in it (SCROLLBAR-014).
-        let take_focus = context.listener(|this, _, focused_window, press_context| focused_window.focus(&this.focus_handle, press_context));
-        let area = div().relative().size_full().bg(to_color(frame.theme.colors.scroll_bar_track)).capture_any_mouse_down(take_focus);
-        area.child(text).children(bars).children(drag).into_any_element()
+        div().relative().size_full().bg(to_color(frame.theme.colors.scroll_bar_track)).child(text).children(bars).children(drag).into_any_element()
     }
 }
 

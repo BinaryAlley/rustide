@@ -1,6 +1,6 @@
 //! The scroll bars of the sheet (IMMEDIATE-002).
 
-use gpui::{App, Axis, Context, Div, Entity};
+use gpui::{App, Axis, Context, Div, Entity, InteractiveElement as _};
 use rustide_theme::Theme;
 use rustide_user_interface::{ScrollBarSizes, ScrollExtent, ScrollMovement, ScrollSource, TextGeometry};
 
@@ -38,6 +38,10 @@ impl ImmediateWindow {
         let source = ScrolledSheet { service: self.service.clone(), geometry: *geometry };
         let vertical = self.vertical_bar.render(&source, "immediate-vertical-bar", |shown: &mut Self| &mut shown.vertical_bar, theme, context);
         let horizontal = self.horizontal_bar.render(&source, "immediate-horizontal-bar", |shown: &mut Self| &mut shown.horizontal_bar, theme, context);
-        [geometry.place_scroll_bar(Axis::Vertical, vertical, sizes), geometry.place_scroll_bar(Axis::Horizontal, horizontal, sizes)]
+        // The bars keep their presses to themselves, but these give the window the focus like all others in it (SCROLLBAR-014).
+        [(Axis::Vertical, vertical), (Axis::Horizontal, horizontal)].map(|(axis, bar)| {
+            let take_focus = context.listener(|this, _, window, press_context| window.focus(&this.focus_handle, press_context));
+            geometry.place_scroll_bar(axis, bar, sizes).capture_any_mouse_down(take_focus)
+        })
     }
 }

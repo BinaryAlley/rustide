@@ -89,8 +89,6 @@ impl OutputWindow {
             .relative()
             .size_full()
             .bg(to_color(frame.theme.colors.scroll_bar_track))
-            // The scroll bars keep their presses to themselves, but these give the window the focus like all others in it (SCROLLBAR-014).
-            .capture_any_mouse_down(context.listener(|this, _, focused_window, press_context| focused_window.focus(&this.focus_handle, press_context)))
             .child(text)
             .children(bars)
             .children(bar_marks)
