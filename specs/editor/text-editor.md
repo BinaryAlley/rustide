@@ -533,7 +533,10 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   `editor.show-line-endings` (EDITOR-048), all on by default (OPTEDITOR-001). An item shows while the context and its own
   setting are on. Two more belong to the context and show only while they have something to tell: how much is selected
   (SELCOUNT-001), left of the caret position, and that typing overwrites (OVERWRITE-030), right of it. The bar itself,
-  the zoom box and the horizontal scroll bar always stay, and the scroll bar gets the room of the items that are gone, also when it is decided whether it fits in the bar (EDITOR-039; decision).
+  the zoom box and the horizontal scroll bar always stay whatever these settings say, and the scroll bar gets the room of the items that are gone, also when it is decided whether it fits in the bar (EDITOR-039; decision).
+  *Revised (operator, 2026-12-30):* right of all this, at the bar's right end, is the button that splits the editor side by
+  side (SPLIT-027). Its width counts when it is decided whether the scroll bar fits in the bar. Which items a bar leaves
+  out that is too narrow for them is in SPLIT-037.
 - **EDITOR-042** — The zoom box is a 60 px wide editable drop-down at the bar's left end, with a 1 px border and a fill
   lighter than the bar (THEMEDARK-060). It shows the current zoom as a number, a space and "%" (for example "90 %"),
   2 px from its left edge, and a small downward arrow 2 px from its right edge (capture). The user can type a zoom

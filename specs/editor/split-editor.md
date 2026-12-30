@@ -12,7 +12,7 @@ dated 2026-10-15, "Window: global shortcuts")
 
 ## Summary
 
-A text editor can be split into two panes, one above the other, that show the same document. A user reaches for it to
+A text editor can be split into two panes, one above the other or side by side, that show the same document. A user reaches for it to
 read one place of a long file while writing at another: each pane scrolls on its own and has its own caret and its own
 zoom, and what is typed in one pane shows in the other at once. The split is made with the button at the right end of the navigation bar
 ([../shell/document-well.md](../shell/document-well.md), DOCWELL-022) or with Window > Split, and taken back with
@@ -189,6 +189,76 @@ repeated here.
   none of which names a pane: an agent zooms the other pane by giving it the focus first (SPLIT-014), as it does to
   type there.
 
+### Side by side
+
+The operator asked for this on 2026-12-30: today's button makes an upper and a lower pane, and the horizontal scroll bar
+shall have the same button to make a left and a right one. No capture shows such a split, so all details are decisions,
+taken from the rules above by turning them a quarter clockwise. What is not said here is as it is for an upper and a lower
+pane.
+
+- **SPLIT-026** — **Two directions** (operator, 2026-12-30). An editor is split either `stacked`, into an upper and a lower
+  pane, or `side-by-side`, into a left and a right pane. SPLIT-005 to SPLIT-025 hold for both, with left for upper and
+  right for lower, except where SPLIT-028 to SPLIT-033 say otherwise.
+- **SPLIT-027** — **The button for a left and a right pane** (operator, 2026-12-30: the same icon on the horizontal bar;
+  decision for the place). It is at the right end of the bottom bar, in the row of the horizontal scroll bar and right of
+  everything else there, under the vertical scroll bar and as wide as that. It has the glyph of the split button, turned by
+  a quarter, and looks as that button does. It is there while the editor is one pane, also when all lines fit and there is
+  no horizontal scroll bar (EDITOR-136), and also where that has a row of its own (EDITOR-039), so that nothing comes and
+  goes while the user types. It does not depend on the navigation bar. An editor that cannot be split has none: a peek view
+  (PEEK-025), a side of a comparison, a preview and a text inside the tab of another feature. Its tooltip is "Split the
+  editor into a left and a right pane: drag to the left, or double-click for two equal halves."
+- **SPLIT-028** — **What the button does.** A double click makes two panes of the same width: both sides have the same bars,
+  and the navigation bar takes nothing from either. Dragged by 4 px to the left or the right, the button splits the editor,
+  and the divider follows the pointer until the button is released. A drag that ends where one of the panes has no width left
+  leaves one pane, and a press without a drag does nothing, as in SPLIT-003.
+- **SPLIT-029** — **What a split side by side makes.** The new pane is the right one, the one at the button, as the upper one
+  is with the other button: so a drag from the right edge lets the new pane grow and never squeezes the editor to nothing
+  first. It starts as SPLIT-005 says: at the lines that the editor showed, with its caret at the start of the topmost one and
+  not scrolled sideways, at the zoom of the editor (SPLIT-023). The editor as it was becomes the left pane, with its scroll
+  position, its carets, its peek view (PEEK-024) and the keyboard focus. Only where the column of its caret would go out of
+  view does it scroll to the right, as SPLIT-031 says.
+- **SPLIT-030** — **Layout.** The navigation bar is there once, across both panes. Below it are the left pane, the divider and
+  the right pane, each pane over the full height with its margins, its vertical scroll bar with both arrows, its
+  horizontal scroll bar and its bottom bar. The divider is 6 px wide and as high as the panes, bottom bars included, in the
+  frame background. The place of the split button in the navigation bar stays empty, so that the boxes there do not move.
+- **SPLIT-031** — **The divider** is dragged sideways, with the left-and-right resize shape over it, all the way from the left
+  edge to the right edge of the editor. A pane that gets narrower keeps the column of its caret in view, if it was in view:
+  it scrolls to the right so that this column is its last one. When it gets wider again it scrolls back, as far as it
+  had been scrolled for that reason and as the caret allows, unless it was scrolled in another way meanwhile. Otherwise a drag
+  to and fro would leave the beginnings of the lines out of view. The same holds for the pane that stays when the split
+  is removed.
+- **SPLIT-032** — **A drag that ends at the left or the right edge removes the split**, and the pane with the focus stays, as
+  in SPLIT-017.
+- **SPLIT-033** — **One split at a time.** An editor has at most two panes. While it is split either way neither button is
+  shown, and `window.split-editor` fails whatever direction it is given. Remove Split makes it one pane again; then
+  it can be split the other way.
+- **SPLIT-034** — **Window menu.** Below "Split" stands "Split Side by Side", with the turned glyph. It splits the active
+  editor in two halves of the same width and can be chosen when "Split" can. While the editor is split, either way, "Remove Split"
+  stands in the place of both.
+- **SPLIT-035** — **Commands.** `window.split-editor` has the optional argument `direction`: `stacked`, which it is when left
+  out, or `side-by-side`. `share` is the part that the upper or the left pane gets of the height or the width that both
+  panes have together, here and in `window.move-split`. `keep` of `window.remove-split`, and `pane` of `editor.move-selection`
+  (TEXTDRAG-040), are `left` or `right` in an editor that is split side by side; there `upper` and `lower` are refused, and
+  the other way round. Who calls the commands without `direction` gets what they gave before.
+- **SPLIT-036** — **State.** `split` has `direction`, `stacked` or `side-by-side`. Side by side it has `leftShare` in the place
+  of `upperShare`, the panes are called `left` and `right` in `focusedPane`, in `panes`, which has the left one first, and
+  in the `pane` of a peek view (PEEK-026).
+- **SPLIT-037** — **A narrow bottom bar.** In a pane, or an editor, that is too narrow for everything in the bottom bar, whole
+  items are left out and nothing overlaps. In this order they go: how much is selected (SELCOUNT-003), that typing
+  overwrites (OVERWRITE-030), the file health indicator, the line endings, the indentation, the zoom box. What comes and
+  goes gives way first, so that selecting hides nothing else; then what both panes tell alike. The caret position stays to the last, and is cut
+  off at its right end where even that has no room. The split button always stays. The horizontal scroll bar moves to its own
+  row before any of this, unless the setting keeps it in the bar (EDITOR-039).
+- **SPLIT-038** — **What stays within its pane.** The peek view, the sticky lines, the box in the upper right corner (Quick
+  Find), which gets narrower with its pane, and the margins are drawn inside their pane only. The completion list and the list
+  of the clipboard history begin at the word as before, and move to the left as far as it takes to end at the right edge of
+  the pane's text, but not beyond its left edge: a list that is wider than the pane sticks out over the other one, moved
+  only as far as the window needs. Other boxes at the caret or the pointer are kept in the window, as with an upper and a
+  lower pane.
+- **SPLIT-039** — **Speed.** For each frame, a split side by side costs what a stacked one does: each pane lays out and paints
+  the rows and columns in its own view, and nothing in it depends on the length of the document. A keystroke changes the
+  one text once; the other pane only follows it (SPLIT-012).
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -244,7 +314,7 @@ split made by dragging; the capture does not show a split in half.
 
 ## Out of scope
 
-- Splitting side by side, more than two panes, and Window > New Window (a second tab for the same document).
+- More than two panes, and Window > New Window (a second tab for the same document).
 - The box about the symbol under the pointer (SYMINFO) over the pane without the focus: it shows over the pane with
   the focus only, until that pane is clicked.
 - Keeping the split when a solution is closed and opened again.
@@ -424,3 +494,7 @@ y 93 to 114 of the captures, the text begins at y 115 and the editor ends at y 9
     *Differs from SPLIT-017*, in which a drag to the top always leaves the lower pane and a drag to the bottom the
     upper one, and in which the split goes as soon as a pane would be lower than the least height; *and from
     SPLIT-016* (the least height, as in answer 12).
+15. Is there a split side by side with a button at the horizontal scroll bar in the product, and if so, where is the button,
+    which side is the new pane, and what does the navigation bar show at its right end? Not observed; SPLIT-027 to
+    SPLIT-030 are decisions.
+16. Which items does the bottom bar of a narrow editor leave out first? Not observed; SPLIT-037 is a decision.

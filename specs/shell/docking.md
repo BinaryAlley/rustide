@@ -484,8 +484,9 @@ questions.
   - The state `shell.docking` names the arrangement in force as `arrangement`, which is empty for the usual one.
 - **DOCK-037** — **The Window menu** (observed 2026-12-23, answer 15) has these groups of rows, from top to bottom, with
   a separator between them. What it holds depends on where the user works when it opens:
-  1. "New Window"; "Split", or "Remove Split" while the editor is split (SPLIT-004, SPLIT-018). The user works in a tool
-     window, or no document is open: both cannot be chosen;
+  1. "New Window"; "Split" and "Split Side by Side", or "Remove Split" while the editor is split (SPLIT-004, SPLIT-018,
+     SPLIT-034). The user works in a tool
+     window, or no document is open: none of them can be chosen;
   2. the rows that move the window:
      - in a tool window: "Float", "Dock", "Dock as Tabbed Document", "Auto Hide" and "Close" with "Shift+Esc". They act on
        that window and can be chosen as in its window position menu (DOCK-021). Where that menu has the row of DOCK-071,

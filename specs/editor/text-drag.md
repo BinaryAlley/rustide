@@ -96,7 +96,7 @@ Each requirement names its source: **documented** or **decision**.
   (AGENTS.md rule 22). `path` is the document the text comes from; without it that is the text with the keyboard, the
   peek view included. `offset` is the place in the target, in bytes. `toPath` is another open document that gets the text;
   without it the text stays in the same document. `copy` is `true` or `false`, which is what it is when left out. `pane`,
-  `upper` or `lower`, is the pane of a split target that gets it, by default the one with the focus. A target behind another
+  `upper` or `lower`, or `left` or `right` in one split side by side (SPLIT-035), is the pane of a split target that gets it, by default the one with the focus. A target behind another
   document gets the text there and does not come to the front (decision). The command works whatever the setting says.
 - **TEXTDRAG-041** — The command fails with a message, and changes nothing, when nothing is selected, when the place is in
   the selection (TEXTDRAG-022), past the end of the text or not a number, when another argument has a value that it cannot

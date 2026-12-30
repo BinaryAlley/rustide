@@ -305,7 +305,8 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   extends over the neighbouring tool window (observed).
 - **COMPLETION-101** — Horizontal position: the list's left outer edge is at the left edge of the word's first
   character, so the icons stand under the word's start and the item names begin 22 px to its right (observed: word
-  start and list edge both at the same pixel column, after a `.` and on an empty word).
+  start and list edge both at the same pixel column, after a `.` and on an empty word). In an editor that is split side
+  by side it moves to the left to stay in its pane (SPLIT-038).
 - **COMPLETION-102** — Vertical position: the list opens below the caret's line, its top outer edge 4 px below the
   bottom edge of the caret line box (observed). When it does not fit between the line and the bottom of the editor,
   it opens above the line instead, its bottom outer edge directly against the top edge of the caret line box (observed
