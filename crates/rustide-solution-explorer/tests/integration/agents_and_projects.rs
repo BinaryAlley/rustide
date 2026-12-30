@@ -1,28 +1,18 @@
-//! Integration tests for what an agent may do with projects and links that lie at the edge of its folders (specs/solution-explorer/context-menus.md,
-//! SECTX-060; specs/solution-explorer/file-operations.md, FILEOP-212 and FILEOP-217).
+//! Integration tests for what an agent may do with projects that lie outside of its folders (specs/solution-explorer/context-menus.md, SECTX-060).
 
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
-use rustide_testkit::link_folder;
 use rustide_user_interface::{
-    CommandDispatcher, OPEN_SOLUTIONS, OUTSIDE_REFUSAL, RENAME_AND_MOVE_FILES, SolutionService,
-    fixtures::{expect_other_threads, switch_agent_permissions_on, switch_mcp},
+    CommandDispatcher, OPEN_SOLUTIONS, OUTSIDE_REFUSAL, SolutionService,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
 };
 use tempfile::TempDir;
 
-use crate::{
-    deletion_limits::Desk,
-    reference_shell::{ReferenceShell, failed_message},
-    selecting_several::SELECT_NODES,
-    showing_all_files::SHOW_ALL_FILES,
-};
+use crate::reference_shell::{ReferenceShell, failed_message};
 
 /// The project in the folder of the solution.
 const LIBRARY: &str = "Sample.Library";
-
-/// A link in the folder of [`LIBRARY`] that leads outside.
-const LINK: &str = "Sample.Library/Detour";
 
 /// Unloads projects.
 const UNLOAD: &str = "solution-explorer.unload-project";
@@ -115,32 +105,4 @@ fn load_projects_with_dependencies_when_an_agent_may_not_use_one_should_leave_it
         // Assert
         assert_eq!((has_begun, unloaded), (Some(is_loaded), Some(!is_loaded)), "{origin:?}");
     }
-}
-
-/// Covers FILEOP-212: an agent may bring in and take out a link in its folders that leads outside, since only the link is concerned.
-#[test]
-fn include_and_exclude_when_an_agent_names_a_link_that_leads_outside_should_change_the_project_file() {
-    // Arrange
-    let desk = Desk::new().expect("the shell can be set up");
-    let files = &desk.shell.files;
-    let place = desk.elsewhere.path().join("Place");
-    fs::create_dir_all(&place).expect("the folder can be made");
-    link_folder(&place, &files.files.path(LINK)).expect("a link can be made");
-    expect_other_threads(&files.shell.context);
-    desk.shell.run(SELECT_NODES, &[("nodes", &desk.keys(&[LIBRARY]))]);
-    desk.shell.run(SHOW_ALL_FILES, &[]);
-    desk.shell.run("solution-explorer.expand-node", &[("node", &desk.keys(&[LIBRARY]))]);
-    let project = files.files.project_path(LIBRARY);
-    let run = |id: &'static str| {
-        let outcome = desk.shell.run_as_an_agent_with(&[RENAME_AND_MOVE_FILES.name], id, &[("nodes", &desk.keys(&[LINK]))]);
-        (format!("{outcome:?}"), files.results().last().cloned(), fs::read_to_string(&project).unwrap_or_default())
-    };
-
-    // Act
-    let included = run("solution-explorer.include-in-project");
-    let excluded = run("solution-explorer.exclude-from-project");
-
-    // Assert
-    assert_eq!((included.1.as_deref(), excluded.1.as_deref()), (Some("succeeded"), Some("succeeded")), "{included:?} {excluded:?}");
-    assert!(included.2.contains("Detour") && included.2 != excluded.2, "{included:?} {excluded:?}");
 }

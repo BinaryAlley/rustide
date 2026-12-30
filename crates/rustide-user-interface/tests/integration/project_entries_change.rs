@@ -11,6 +11,7 @@ use std::{
 
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
+use rustide_testkit::link_folder;
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{
     AgentFolders, CommandDispatcher, FileChangesError, FolderPlace, OUTSIDE_REFUSAL, RENAME_AND_MOVE_FILES, change_project_entries,
@@ -18,6 +19,7 @@ use rustide_user_interface::{
     permission_refusal,
 };
 use rustide_workspace::{SolutionFile, SolutionSession, TransferPlan};
+use tempfile::TempDir;
 
 use crate::{agent_loss::AgentLoss, global_shell::GlobalShell};
 
@@ -242,4 +244,28 @@ fn change_project_entries_when_an_agent_loses_something_before_the_writing_shoul
         }
         assert!(stopped_count > 1, "it was never stopped after the work had begun");
     }
+}
+
+/// Covers FILEOP-212: an item that is a link itself counts where it lies and not where it leads, since only the project file changes.
+#[test]
+fn change_project_entries_when_an_agent_names_a_link_that_leads_outside_should_write_the_project_file() {
+    // Arrange
+    let desk = Desk::new();
+    let elsewhere = TempDir::new().expect("a folder can be made");
+    let plan = desk.plan();
+    fs::remove_file(desk.shell.path("a.txt")).expect("the file can be removed");
+    link_folder(elsewhere.path(), &desk.shell.path("a.txt")).expect("a link can be made");
+    let connection = AgentConnectionId::new(7);
+    desk.shell.context.update(|app| {
+        AgentFolders::give(app, connection, vec![FolderPlace::new(desk.shell.path("")).follow()]);
+        switch_mcp(app, true);
+        switch_agent_permissions_on(app, &[RENAME_AND_MOVE_FILES.name]);
+    });
+
+    // Act
+    let outcome = desk.change(CommandOrigin::Agent(Some(connection)), plan, Arc::default());
+
+    // Assert
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(desk.shell.on_disk("Shop.csproj"), PROJECT_TEXT.replace("    <None Include=\"a.txt\" />\n", ""));
 }
