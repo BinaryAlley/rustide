@@ -47,6 +47,7 @@ mod reference_dialog;
 mod reference_facts;
 mod reference_form;
 mod reference_rows;
+mod remembered_tree;
 mod renaming_work;
 mod replace_question;
 mod search_box;
@@ -62,6 +63,7 @@ mod tree_changes;
 mod tree_following;
 mod tree_keys;
 mod tree_paths;
+mod tree_returning;
 mod typed_word;
 mod visible_rows;
 

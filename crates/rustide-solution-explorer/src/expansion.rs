@@ -35,6 +35,23 @@ impl Expansion {
         }
     }
 
+    /// Returns the nodes that are expanded in a tree that starts collapsed, and none for one that starts expanded.
+    pub(crate) fn expanded_keys(&self) -> Arc<HashSet<NodeKey>> {
+        match self {
+            Self::Only(expanded) => Arc::clone(expanded),
+            Self::AllBut(_) => Arc::default(),
+        }
+    }
+
+    /// Expands the nodes whose keys are `keys` beside those that are expanded already.
+    pub(crate) fn expand_further(&mut self, keys: Arc<HashSet<NodeKey>>) {
+        match self {
+            Self::Only(expanded) if expanded.is_empty() => *expanded = keys,
+            Self::Only(expanded) => Arc::make_mut(expanded).extend(keys.iter().cloned()),
+            Self::AllBut(collapsed) => Arc::make_mut(collapsed).retain(|key| !keys.contains(key)),
+        }
+    }
+
     /// Returns how many nodes this names: the expanded ones of a tree that starts collapsed, and the collapsed ones of a tree that starts expanded.
     pub(crate) fn listed_count(&self) -> usize {
         match self {

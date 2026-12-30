@@ -19,11 +19,11 @@ use rustide_platform::is_same_path;
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, FolderProgram, GroupPlace, ListSelection, MANAGE_PACKAGES, MenuGroup,
     MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast,
-    QuestionService, REOPEN_DOCUMENTS, RegistrationError, RenamedFiles, SelectedKind, SelectionChange, Setting, SettingsRegistry, SolutionEvent,
-    SolutionExplorerProviders, SolutionService, StartupMark, StatePart, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
-    ToolbarButton, ToolbarItem, ToolbarOverflow, TreeDragEvent, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background,
-    menu_rows_state, moving_line, outside_text, overflowing_toolbar, register_column_commands, register_exit_work, register_menu_group, register_options_page,
-    register_tool_window, show_in_preview, tool_window, toolbar_state,
+    QuestionService, REOPEN_DOCUMENTS, RegistrationError, RememberedWindow, RenamedFiles, SelectedKind, SelectionChange, Setting, SettingsRegistry,
+    SolutionEvent, SolutionExplorerProviders, SolutionService, StartupMark, StatePart, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
+    ToolWindowSaving, ToolbarButton, ToolbarItem, ToolbarOverflow, TreeDragEvent, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent,
+    drop_in_background, menu_rows_state, moving_line, outside_text, overflowing_toolbar, register_column_commands, register_exit_work, register_menu_group,
+    register_options_page, register_remembered_window, register_tool_window, show_in_preview, tool_window, toolbar_state,
 };
 use rustide_workspace::{LoadedProject, NodeId, NodeKey, NodeKind, ProjectState, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -67,6 +67,7 @@ use crate::{
     reference_column::{COLUMNS_SETTING, arranged_columns},
     reference_form::ReferenceForm,
     reference_rows::ReferenceRows,
+    remembered_tree::RememberedTree,
     replace_question::REPLACE_FILES,
     search_history::SearchHistoryDirection,
     selecting::{compare_selected, open_files},
@@ -76,6 +77,7 @@ use crate::{
     shown_tree::ShownTree,
     tree_changes::TreeChanges,
     tree_following::TreeFollowing,
+    tree_returning::TreeReturning,
     typed_word::TypedWord,
     visible_rows::VisibleRows,
 };
@@ -94,6 +96,13 @@ const PREVIEWS_SELECTED_FILES: Setting<bool> = Setting {
     description: "Whether selecting a file in the Solution Explorer shows it in the preview tab. It counts only while document-well.open-new-files-as-preview is on.",
 };
 
+/// Whether the tree is as it was when the solution was closed (SOLSTATE-040, SOLSTATE-050, OPTPROJ-001).
+const RESTORES_TREE: Setting<bool> = Setting {
+    name: "solution-explorer.restore-expanded-nodes",
+    default: true,
+    description: "Whether opening a solution also expands and selects the nodes in the Solution Explorer that were expanded and selected when it was closed, and scrolls to the same place. They are remembered either way.",
+};
+
 /// How long Rustide waits for the file that is being written when it exits (EXITING-011).
 const EXIT_PATIENCE: Duration = Duration::from_secs(10);
 
@@ -106,6 +115,10 @@ pub struct SolutionExplorer {
     pub(crate) full_tree: Option<ExplorerTree>,
     /// The rows of the latest snapshot of the solution, while they are built in the background (SETREE-044).
     pub(crate) following: Option<TreeFollowing>,
+    /// What the tree has yet to get back of what it showed when the solution was closed, while the solution loads (SOLSTATE-040).
+    pub(crate) returning: Option<TreeReturning>,
+    /// What the tree gets back once there is one.
+    pub(crate) awaited_place: Option<RememberedTree>,
     /// The search box and what it found.
     pub(crate) search: ExplorerSearch,
     /// What saving the selected node, or the one selected last, saves; `None` while no node of the tree is selected.
@@ -191,6 +204,8 @@ impl SolutionExplorer {
                 solution: solution.clone(),
                 full_tree: None,
                 following: None,
+                returning: None,
+                awaited_place: None,
                 search: ExplorerSearch::new(context),
                 selection_saving: None,
                 several_nodes: OnceCell::new(),
@@ -236,6 +251,7 @@ impl SolutionExplorer {
         Self::register_exit(&explorer, app);
         Self::follow_renames(&explorer, app);
         Self::follow_startup_mark(&explorer, app);
+        Self::register_place(&explorer, app);
         Ok(explorer)
     }
 
@@ -249,6 +265,7 @@ impl SolutionExplorer {
         vec![
             context.observe(solution, |this, changed_solution, context| {
                 this.show_tree(changed_solution.read(context).tree(), context);
+                this.go_on_returning(context);
                 this.follow_references(context);
             }),
             context.subscribe(solution, |this, _, event: &SolutionEvent, context| this.follow_added_project(event, context)),
@@ -295,13 +312,27 @@ impl SolutionExplorer {
         });
     }
 
+    /// Lets what the tree shows come back with the solution (SOLSTATE-040).
+    fn register_place(explorer: &Entity<Self>, app: &mut App) {
+        let (shown, returning) = (explorer.clone(), explorer.clone());
+        let window = RememberedWindow {
+            name: "solution-explorer",
+            setting: Some(&RESTORES_TREE),
+            place: Rc::new(move |place_app| shown.read(place_app).place(place_app)),
+            put_back: Rc::new(move |place, return_app| returning.update(return_app, |this, context| this.put_back(place, context))),
+        };
+        if let Err(error) = register_remembered_window(app, explorer, window) {
+            tracing::warn!(%error, "what the Solution Explorer shows does not come back with a solution");
+        }
+    }
+
     /// Registers the state of the tree with the toolbar and the search box.
     fn register_tree_state(explorer: &Entity<Self>, app: &mut App) {
         let shown = explorer.clone();
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount with whether each is selected and whether its project does not include it, or that it is withheld because it lies outside of the folders of the one who asks, the node selected last, the row that the keys go on from, the name being edited with its node, text and the message why it cannot be used, the context menu of what is selected, whether nodes are still being expanded, what a person drags over the tree with the target and what a drop does there, or null, and whether the rows of a changed solution are still being worked out.",
+            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, the index topRow of the first of its rows that is in view, its visible rows from firstRow on out of rowCount with whether each is selected and whether its project does not include it, or that it is withheld because it lies outside of the folders of the one who asks, the node selected last, the row that the keys go on from, the name being edited with its node, text and the message why it cannot be used, the context menu of what is selected, whether nodes are still being expanded, what a person drags over the tree with the target and what a drop does there, or null, and whether the rows of a changed solution are still being worked out.",
             Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).state(part, reader_app)),
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -347,7 +378,7 @@ impl SolutionExplorer {
 
     /// Registers the settings that the explorer follows.
     fn register_settings(app: &mut App) {
-        for setting in [&SEARCHES_EXTERNAL_ITEMS, &OPENS_PROJECT_FILES, &PREVIEWS_SELECTED_FILES] {
+        for setting in [&SEARCHES_EXTERNAL_ITEMS, &OPENS_PROJECT_FILES, &PREVIEWS_SELECTED_FILES, &RESTORES_TREE] {
             if let Err(name) = SettingsRegistry::register(app, setting) {
                 tracing::warn!(name, "the Solution Explorer's setting is already registered");
             }
@@ -513,6 +544,8 @@ impl SolutionExplorer {
             (None, full_tree) => {
                 let closed = full_tree.take();
                 self.following = None;
+                self.returning = None;
+                self.awaited_place = None;
                 let filtered = self.filtered_tree.take();
                 self.changes = None;
                 self.last_sources = None;
@@ -539,6 +572,9 @@ impl SolutionExplorer {
                 self.refresh_rows(context);
                 self.select_new_item(context);
                 self.refresh_sources(context);
+                if let Some(place) = self.awaited_place.take() {
+                    self.put_back(place, context);
+                }
             }
             (Some(tree), Some(_)) => self.follow_tree(tree, context),
         }
@@ -930,11 +966,13 @@ impl SolutionExplorer {
             return Err("the solution is always expanded".to_owned());
         }
         tree.set_expanded(node_id, is_expanded);
+        self.leave_place_to_user();
         if !is_expanded {
             self.expanding = None;
             self.keep_shown_selected(context);
         }
         self.refresh_rows(context);
+        context.notify();
         Ok(())
     }
 
@@ -958,6 +996,7 @@ impl SolutionExplorer {
             "toolbarOverflow": self.toolbar_overflow.read(app).state(),
             "search": self.search_state(app),
             "rows": rows,
+            "topRow": self.tree_view.read(app).first_row_in_view(app),
             "firstRow": part.start(),
             "rowCount": tree.map_or(0, |shown| shown.rows().row_count()),
             "selectedNode": selected.and_then(|(shown, node_id)| shown.node(node_id)).filter(|node| !self.is_withheld(node, app)).map(|node| node.key().as_str()),
@@ -1005,6 +1044,7 @@ impl SolutionExplorer {
             tree.collapse_all();
             tree.select_shown();
         }
+        self.leave_place_to_user();
         self.expanding = None;
         self.follow_selection(context);
         self.refresh_rows(context);
@@ -1025,9 +1065,11 @@ impl SolutionExplorer {
             return Err(format!("{} has nothing below it", tree.node(node_id).map_or_default(SolutionNode::text)));
         }
         tree.collapse_descendants(node_id);
+        self.leave_place_to_user();
         self.expanding = None;
         self.keep_shown_selected(context);
         self.refresh_rows(context);
+        context.notify();
         Ok(())
     }
 
@@ -1646,8 +1688,8 @@ impl SolutionExplorer {
         register_tool_window(app, docking, SOLUTION_EXPLORER_WINDOW, registered, show)
     }
 
-    /// Registers the page of the options window with the Solution Explorer's settings (OPTIONS-078) and the one for the documents that come back with a
-    /// solution (SOLSTATE-050), after [`Self::create`] and the shell have registered those.
+    /// Registers the page of the options window with the Solution Explorer's settings (OPTIONS-078, SOLSTATE-050) and the one for the documents that come back
+    /// with a solution, after [`Self::create`] and the shell have registered those.
     ///
     /// # Errors
     ///
@@ -1662,10 +1704,10 @@ impl SolutionExplorer {
         };
         let searches_external_items = OptionsSetting::check_box(&SEARCHES_EXTERNAL_ITEMS, "Search within external items").harmless_for_agents();
         let reopens_documents = OptionsSetting::check_box(&REOPEN_DOCUMENTS, "Reopen documents on solution load").harmless_for_agents();
-        register_options_page(
-            app,
-            OptionsPage { entry, contents: vec![OptionsItem::Setting(reopens_documents), OptionsItem::Setting(searches_external_items)] },
-        )
+        let restores_tree =
+            OptionsSetting::check_box(&RESTORES_TREE, "Restore Solution Explorer project hierarchy state on solution load").harmless_for_agents();
+        let contents = [reopens_documents, restores_tree, searches_external_items].map(OptionsItem::Setting).to_vec();
+        register_options_page(app, OptionsPage { entry, contents })
     }
 }
 
@@ -1702,6 +1744,10 @@ impl Render for SolutionExplorer {
                     mouse_window.focus(&focus_handle, mouse_app);
                 }
             })
+            // What the user does here goes first while the tree comes back with the solution (SOLSTATE-041).
+            .capture_any_mouse_down(context.listener(|this, _, _, _| this.leave_place_to_user()))
+            .capture_key_down(context.listener(|this, _, _, _| this.leave_place_to_user()))
+            .on_scroll(context.listener(|this, _, _, _| this.leave_place_to_user()))
             .on_key_down(context.listener(Self::tree_key_down))
             .on_modifiers_changed(context.listener(|this, event: &ModifiersChangedEvent, _, context| {
                 this.tree_view.update(context, |tree_view, tree_context| tree_view.change_drag_keys(event.modifiers, tree_context));

@@ -36,6 +36,7 @@ mod removing_links;
 mod renamed_files;
 mod renaming_field;
 mod renaming_items;
+mod returning_tree;
 mod search_box;
 mod search_history;
 mod search_shell;

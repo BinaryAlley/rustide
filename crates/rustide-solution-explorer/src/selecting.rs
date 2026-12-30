@@ -109,6 +109,7 @@ impl SolutionExplorer {
     /// for several rows closes, since its rows act on what is selected.
     pub(crate) fn show_selection(&mut self, context: &mut Context<'_, Self>) {
         self.new_selection = None;
+        self.leave_selection_to_user();
         self.close_menu_of_several(context);
         // Features act on the project whose row alone is selected (PROJPROP-001).
         SelectedProject::select(context, self.project_at(None).ok());

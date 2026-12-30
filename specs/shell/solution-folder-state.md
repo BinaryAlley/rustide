@@ -175,7 +175,7 @@ project, 2026-12-19).
     stays remembered (SECTX-056).
   - A project is not read earlier only because its node was expanded. What belongs to a project comes back once the project is loaded (decision).
   - Selecting a node this way opens nothing, not in the preview tab either (decision).
-  - It is the whole tree that comes back. A search and the filter for pending changes are off at first, as before (decision).
+  - It is the whole tree that comes back. What was searched for and whether the filter for pending changes was on is not remembered (decision).
 - **SOLSTATE-041** (stage 2) — **The user goes first** (decision, 2026-12-30, as SOLSTATE-026). What the user expands, selects or scrolls to while the
   tree comes back stays. As soon as the user presses a key or a mouse button in the Solution Explorer or turns the wheel there, the tree is not
   scrolled to the remembered row any more. From then on, the row that is the first in view stays the first until the solution is loaded, whatever
@@ -199,8 +199,8 @@ project, 2026-12-19).
   exits, and within ten seconds after something was expanded, collapsed or selected. Scrolling alone is written with the next of these. When an
   agent opened the solution, nothing comes back and nothing is remembered anew until it is closed (SOLSTATE-031). A Rustide without a window does
   neither. Nothing is created for windows that show what they show at first (SOLSTATE-004).
-- **SOLSTATE-046** (stage 2) — **Limits** (decision, 2026-12-30): at most 50,000 expanded nodes with 8 MiB of names, the ones nearest to the root, and 1,000
-  selected ones; in Git Changes 20,000 collapsed folders in each section; 20,000 closed groups in each other window. A file with more than 16 MiB
+- **SOLSTATE-046** (stage 2) — **Limits** (decision, 2026-12-30): at most 50,000 expanded nodes with 8 MiB of names, the ones with the shortest keys, and 1,000
+  selected ones, of more only the one selected last; in Git Changes 20,000 collapsed folders in each section; 20,000 closed groups in each other window. A file with more than 16 MiB
   counts as not there. In what is read, anything that makes no sense is left out. Names in it are only compared with what the solution and the
   repository have: nothing is opened, read or listed because it stands there.
 - **SOLSTATE-047** (stage 2) — **It holds nothing up** (decision, 2026-12-30). What is remembered is read, worked out and written in the background, for 1,000

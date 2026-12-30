@@ -595,6 +595,26 @@ impl ExplorerTree {
         }
     }
 
+    /// Expands the nodes whose keys are `keys` beside those that are expanded already, whether the tree has them yet or not. The rows stay as they are until
+    /// this follows a snapshot.
+    pub(crate) fn expand_further(&mut self, keys: Arc<HashSet<NodeKey>>) {
+        self.changed_meanwhile = ChangedMeanwhile::default();
+        self.expansion.expand_further(keys);
+    }
+
+    /// Selects the node whose key is `key` alone, as it was selected before, and expands nothing for it.
+    pub(crate) fn select_again(&mut self, key: NodeKey) {
+        self.clear_selected();
+        self.selected = Some(key);
+    }
+
+    /// Returns the keys of the selected nodes, with the one selected last at the end. Of more than `limit` it is only that one.
+    pub(crate) fn selected_keys(&self, limit: usize) -> Vec<NodeKey> {
+        let last = self.selected.clone();
+        let several = self.several_shown().filter(|several| several.count() <= limit).map_or_default(|several| several.nodes_in(&self.rows));
+        several.into_iter().filter_map(|node_id| self.key_of(node_id)).filter(|key| last.as_ref() != Some(key)).chain(last.clone()).collect()
+    }
+
     /// Collapses every node except the root (SETOOL-007).
     pub(crate) fn collapse_all(&mut self) {
         self.changed_meanwhile = ChangedMeanwhile::default();
