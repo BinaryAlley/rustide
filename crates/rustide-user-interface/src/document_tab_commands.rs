@@ -15,6 +15,7 @@ use crate::{
     document_commands::{OPTIONAL_DOCUMENT_PARAMETERS, activating, document_path, open_or_activate, with_plain_path},
     document_well::OpenTab,
     document_well_settings::MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS,
+    open_if_allowed,
     saving_before_closing::close_several_or_ask,
 };
 
@@ -53,6 +54,9 @@ pub(crate) const NEW_VERTICAL_DOCUMENT_GROUP: CommandId = CommandId::new("window
 
 /// What an agent is told when the file that would open again is closed to it.
 const CLOSED_TO_AGENT: &str = "The file whose tab was closed last cannot be opened by an agent.";
+
+/// What an agent is told when another tab was closed or restored while it was found out whether the agent may use the file.
+const OTHER_TAB_CLOSED: &str = "Nothing was restored, because another tab was closed or restored meanwhile.";
 
 /// What an agent that may not use the file reads in the status bar when a person copied its path.
 const PATH_COPIED: &str = "Copied the path of a file";
@@ -125,14 +129,28 @@ fn register_restore(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(
     Ok(())
 }
 
-/// Opens the file again whose tab was closed last, where the user was in it.
+/// Opens the file again whose tab was closed last, where the user was in it. Where its path leads only the disk knows, so for an agent that is looked up in the
+/// background first. The file stays the next one while nobody has found that the agent may use it.
 ///
 /// # Errors
 ///
-/// Returns that there is none, that it is closed to the agent that wants it, which leaves it the next one, or that no editor opens it.
+/// Returns that there is none, that it is closed by its name to the agent that wants it, or that no editor opens it.
 fn restore_closed_tab(documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
     let next = documents.read(app).closed_tab().map(|tab| tab.path.clone()).ok_or_else(|| "No tab was closed.".to_owned())?;
     FileAccess::now(app).check(&next, None).map_err(|_| CLOSED_TO_AGENT.to_owned())?;
+    let (well, allowed) = (documents.clone(), next.clone());
+    open_if_allowed(&next, app, move |open_app| open_closed_tab(&well, &allowed, open_app))
+}
+
+/// Opens the file at `allowed` again when it is still the one whose tab was closed last. Another one may be closed to whoever wants this.
+///
+/// # Errors
+///
+/// Returns that another one is the next now, or that no editor opens it.
+fn open_closed_tab(documents: &Entity<DocumentWell>, allowed: &Path, app: &mut App) -> Result<(), String> {
+    if documents.read(app).closed_tab().is_none_or(|tab| tab.path != allowed) {
+        return Err(OTHER_TAB_CLOSED.to_owned());
+    }
     let Some(closed) = documents.update(app, |well, _| well.take_closed_tab()) else { return Ok(()) };
     activating(app, |open_app| {
         open_or_activate(documents, closed.path.clone(), OpenedAs::Ordinary, DocumentFocus::Moves, open_app)?;
