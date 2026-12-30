@@ -1532,7 +1532,7 @@ captured item. Single-pixel samples as above.
     the settings of the operator, whose page for this was not opened; a sample of our own; captures in
     `plan/inspiration/observer-2026-12-30-afternoon/`):
     - **Opened for the first time:** every `#region` is collapsed, a nested one too, which shows when the outer one is
-      expanded. Everything else (types, members, comments, the usings) is expanded (2026-12-30-14-49-29.png,
+      expanded. Everything else (types, members, comments, the usings) is expanded (2026-12-30-14-49-28.png,
       2026-12-30-14-49-39.png).
     - **The tab closed and the file opened again:** the expanded region is expanded, the others and the nested one are
       collapsed (2026-12-30-14-49-51.png). The caret is not remembered: it is in line 1.

@@ -1096,3 +1096,25 @@ there, #256954, are the merge editor's.
    - Differs from COMPARE-074: there, branches are compared from where they parted at first, and the way is a choice.
      The product has only what is called "Direct comparison" there. COMPARE-073 is confirmed, also what "Switch
      Branches" does, but for the title, which has "Comparing Branches - " before the names.
+4. What does the product ask before it undoes a difference, and which tabs are there afterwards (COMPARE-108)?
+   **Observed 2026-12-30** (Visual Studio 2022, main window of 1920 × 1040 px at 100% display scale, dark theme; a file
+   with two differences, opened from Git Changes by a double click; captures in
+   `plan/inspiration/observer-2026-12-30-afternoon/`):
+   - **The question** is a themed box of 350 × 139 px in the middle of the window, titled "Undo change", with one short
+     sentence that asks whether this change shall be undone. It names neither the file nor the lines, and it is the same
+     for a single line. The buttons are "Yes" and "No"; No is the default. There is no box for not asking again, and the
+     question came each time (2026-12-30-15-06-57.png, 2026-12-30-15-07-29.png).
+   - **Esc** changes nothing: text, tabs and pointer are as before, with the preview tab still a preview
+     (2026-12-30-15-07-04.png). The key Y answers Yes.
+   - **The button** without the caret in the difference takes all of it; its tooltip says so in two short sentences, and
+     how to take single lines (2026-12-30-15-06-54.png). With the caret in the difference of one line its neighbor is
+     "Stage Line".
+   - **Tabs after Yes:** the comparison was a preview at the right end of the tabs. It became an ordinary tab at the
+     left, behind the pinned one, still a comparison, with "*" behind its title. No tab of the file itself was opened
+     (2026-12-30-15-07-11.png).
+   - **Nothing is saved:** the file on the disk is unchanged, Git Changes still lists it, also after the last difference
+     is gone. Then the comparison stays open with "0 changes" (2026-12-30-15-07-32.png).
+   - **Ctrl+Z** in the comparison brings the difference back, and the "*" goes. The tab stays an ordinary one
+     (2026-12-30-15-07-13.png).
+   Differs from COMPARE-108: the product's question is shorter, with "Yes" and "No", and names neither file nor lines
+   nor Undo.
