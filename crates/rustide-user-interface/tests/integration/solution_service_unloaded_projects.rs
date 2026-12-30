@@ -1,11 +1,11 @@
 //! Integration tests for [`SolutionService::unload_projects`] and [`SolutionService::load_projects`]: what is known of the projects, what the language host is
 //! asked for, and what is remembered (specs/solution-explorer/context-menus.md, "Unloading and reloading projects").
 
-use std::{path::PathBuf, sync::Arc, thread, time::Duration};
+use std::{path::PathBuf, rc::Rc, slice, sync::Arc, thread, time::Duration};
 
 use gpui::{AppContext as _, Entity, TestAppContext};
 use rustide_commands::CommandOrigin;
-use rustide_host_protocol::MessageToHost;
+use rustide_host_protocol::{MessageToHost, ProjectEvaluationOutcome};
 use rustide_user_interface::{CommandDispatcher, LanguageHost, SolutionService, SolutionState, fixtures::expect_other_threads};
 use rustide_workspace::{
     HostLaunchOptions, ProjectState, RememberedUnloadedProjects,
@@ -94,7 +94,7 @@ fn unload_projects_when_a_project_is_loaded_should_evaluate_nothing_and_leave_it
 fn load_projects_when_a_project_was_unloaded_should_evaluate_it_alone() {
     // Arrange
     let mut context = TestAppContext::single();
-    let files = std::rc::Rc::new(SampleSolutionFolder::new(0).expect("the files can be written"));
+    let files = Rc::new(SampleSolutionFolder::new(0).expect("the files can be written"));
     let fake_host = FakeLanguageHost::default();
     expect_other_threads(&context);
     let service = service_showing(&mut context, &files);
@@ -109,13 +109,47 @@ fn load_projects_when_a_project_was_unloaded_should_evaluate_it_alone() {
     let mut host = ready_host(&fake_host).expect("the first message starts a host");
     let (request_id, projects) = next_evaluation(&mut host).expect("the project is read");
     answer_evaluation_of(&mut host, request_id, &library, files.evaluation(LIBRARY)).expect("the client reads the host's messages");
-    let waited_files = std::rc::Rc::clone(&files);
+    let waited_files = Rc::clone(&files);
     wait_until(&context, &service, move |opened| loaded_project(opened, &waited_files, LIBRARY).is_some());
 
     // Assert
     assert!(has_begun);
     assert_eq!(projects, [library.to_string_lossy().into_owned()]);
     assert_eq!(context.read(|app| service.read(app).session().map(|session| session.unloaded_projects())), Some(Vec::new()));
+}
+
+/// Covers SECTX-051 and SECTX-059: what a project references is loaded as soon as the project was read and says so, and nothing else is read.
+#[test]
+fn load_projects_with_dependencies_when_the_project_references_an_unloaded_one_should_load_that_after_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = Rc::new(SampleSolutionFolder::new(0).expect("the files can be written"));
+    let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
+    let service = service_showing(&mut context, &files);
+    let (application, library) = (files.project_path(APPLICATION), files.project_path(LIBRARY));
+    let both = [application.clone(), library.clone()];
+    service.update(&mut context, |opened, service_context| opened.unload_projects(&both, service_context));
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    let ProjectEvaluationOutcome::Evaluated { mut project } = files.evaluation(APPLICATION) else { panic!("the sample's application can be evaluated") };
+    project.project_references = vec![library.to_string_lossy().into_owned()];
+
+    // Act
+    service.update(&mut context, |opened, service_context| opened.load_projects_with_dependencies(slice::from_ref(&application), service_context));
+    context.run_until_parked();
+    let mut host = ready_host(&fake_host).expect("the first message starts a host");
+    let (first_id, first) = next_evaluation(&mut host).expect("the project is read");
+    answer_evaluation_of(&mut host, first_id, &application, ProjectEvaluationOutcome::Evaluated { project }).expect("the client reads the host's messages");
+    let waited_files = Rc::clone(&files);
+    wait_until(&context, &service, move |opened| loaded_project(opened, &waited_files, APPLICATION).is_some());
+    context.run_until_parked();
+    let (second_id, second) = next_evaluation(&mut host).expect("the referenced project is read");
+    answer_evaluation_of(&mut host, second_id, &library, files.evaluation(LIBRARY)).expect("the client reads the host's messages");
+    let waited_files = Rc::clone(&files);
+    wait_until(&context, &service, move |opened| loaded_project(opened, &waited_files, LIBRARY).is_some());
+
+    // Assert
+    assert_eq!((first, second), (vec![application.to_string_lossy().into_owned()], vec![library.to_string_lossy().into_owned()]));
 }
 
 /// Covers SECTX-050: without a language host nothing can read the project, so it has failed. A project that is loaded stays as it is.

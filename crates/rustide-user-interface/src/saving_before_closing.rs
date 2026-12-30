@@ -17,6 +17,7 @@ use crate::{
     document_commands::show_failed_saves,
     exiting::exit_rustide,
     options_window::OptionsWindow,
+    project_loading::ChangedLoading,
     saving_as::document_of,
     saving_documents::{SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_CLOSING_SOLUTION, SAVE_OVER_CHANGES_BEFORE_EXIT, save_documents},
 };
@@ -79,6 +80,18 @@ const SAVE_CHANGES_BEFORE_CLOSING_SOLUTION: QuestionKind = QuestionKind {
     user_only: None,
 };
 
+/// Whether they are saved before projects are unloaded or loaded again, for which an agent needs Open Solutions, whoever wanted it (SECTX-057, SECTX-060).
+const SAVE_CHANGES_BEFORE_UNLOADING: QuestionKind = QuestionKind {
+    id: "documents.save-changes-before-unloading",
+    description: "Whether documents with unsaved changes are saved before their projects are unloaded or loaded again.",
+    answers: &[
+        QuestionAnswer { permissions: &[&OPEN_SOLUTIONS], ..SAVE },
+        QuestionAnswer { permissions: &[&DISCARD_UNSAVED_WORK, &OPEN_SOLUTIONS], ..DO_NOT_SAVE },
+        CANCEL,
+    ],
+    user_only: None,
+};
+
 /// The answer that goes on and loses what documents keep nowhere else (MEMPROF-142).
 pub(crate) const LOSE_CONTENTS: QuestionAnswer = QuestionAnswer { id: "close", permissions: &[&DELETE_FILES], is_default: false, is_way_out: false };
 
@@ -116,6 +129,8 @@ enum Left {
     Document(EntityId),
     /// The solution, with all documents.
     Solution(ClosingSolution),
+    /// The documents of projects that are unloaded or loaded again.
+    Projects(ChangedLoading),
     /// Rustide.
     Rustide,
 }
@@ -175,7 +190,7 @@ impl Unsaved {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandError> {
-    let of_unsaved_changes = [SAVE_CHANGES, SAVE_CHANGES_BEFORE_CLOSING_SOLUTION, SAVE_CHANGES_BEFORE_EXIT, CHANGED_ON_DISK];
+    let of_unsaved_changes = [SAVE_CHANGES, SAVE_CHANGES_BEFORE_CLOSING_SOLUTION, SAVE_CHANGES_BEFORE_UNLOADING, SAVE_CHANGES_BEFORE_EXIT, CHANGED_ON_DISK];
     let of_other_versions = [SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_CLOSING_SOLUTION, SAVE_OVER_CHANGES_BEFORE_EXIT];
     of_unsaved_changes
         .into_iter()
@@ -256,16 +271,22 @@ impl Leaving {
         Self { documents, left: Left::Solution(closing), origin: CommandDispatcher::origin(app) }
     }
 
+    /// Returns the leaving of the documents that close with `changed`, for whoever wants it now.
+    pub(crate) fn of_projects(documents: Entity<DocumentWell>, changed: ChangedLoading, app: &App) -> Self {
+        Self { documents, left: Left::Projects(changed), origin: CommandDispatcher::origin(app) }
+    }
+
     /// Returns whether any document closes with the solution.
     pub(crate) fn has_files(&self, app: &App) -> bool {
         self.documents.read(app).documents().into_iter().any(|entry| entry.closes_with_solution(app))
     }
 
-    /// Returns the documents that go, in tab order: the one that closes, those that close with the solution, or all when Rustide exits.
+    /// Returns the documents that go, in tab order: the one that closes, those that close with the solution or the projects, or all when Rustide exits.
     fn documents_that_go<'app>(&self, app: &'app App) -> impl Iterator<Item = &'app DocumentEntry> {
         self.documents.read(app).documents().into_iter().filter(|entry| match &self.left {
             Left::Document(view) => entry.view().entity_id() == *view,
             Left::Solution(_) => entry.closes_with_solution(app),
+            Left::Projects(changed) => changed.closes(entry, app),
             Left::Rustide => true,
         })
     }
@@ -281,7 +302,7 @@ impl Leaving {
         let documents = self.documents_that_go(app).filter(|entry| entry.is_dirty(app)).cloned().collect();
         let files = match &self.left {
             Left::Solution(_) | Left::Rustide => changed_files(app),
-            Left::Document(_) => Vec::new(),
+            Left::Document(_) | Left::Projects(_) => Vec::new(),
         };
         Unsaved { documents, files }
     }
@@ -312,6 +333,9 @@ impl Leaving {
         }
         QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
         unsaved.check_access(app)?;
+        if let Left::Projects(changed) = &self.left {
+            changed.check_unsaved(&unsaved.documents, app)?;
+        }
         let question = self.question_about_unsaved(&unsaved, app);
         let (asked, checked) = (unsaved.paths(), self.clone());
         let check = move |_: &'static str, check_app: &mut App| checked.check_may_go_on(check_app);
@@ -324,14 +348,16 @@ impl Leaving {
         let kind = match &self.left {
             Left::Document(_) => SAVE_CHANGES,
             Left::Solution(_) => SAVE_CHANGES_BEFORE_CLOSING_SOLUTION,
+            Left::Projects(_) => SAVE_CHANGES_BEFORE_UNLOADING,
             Left::Rustide => SAVE_CHANGES_BEFORE_EXIT,
         };
+        let items = if let Left::Projects(changed) = &self.left { changed.items(&unsaved.documents, app) } else { unsaved.items(app) };
         Question {
             kind: kind.id,
             origin: self.origin,
             title: "Rustide".into(),
             text: "Do you want to save the changes to these items?".into(),
-            items: unsaved.items(app),
+            items,
             note: None,
             labels: vec![(SAVE.id, "Save".into()), (DO_NOT_SAVE.id, "Don't Save".into()), (CANCEL.id, "Cancel".into())],
         }
@@ -342,6 +368,10 @@ impl Leaving {
         let (kind, title, label) = match &self.left {
             Left::Document(_) => (LOSE_BEFORE_CLOSING, "Close Document", "Close"),
             Left::Solution(_) => (LOSE_BEFORE_CLOSING_SOLUTION, "Close Solution", "Close"),
+            Left::Projects(changed) => {
+                let (title, label) = changed.labels();
+                (LOSE_BEFORE_CLOSING, title, label)
+            }
             Left::Rustide => (LOSE_BEFORE_EXIT, "Exit Rustide", "Exit"),
         };
         Question {
@@ -364,6 +394,7 @@ impl Leaving {
     fn check_may_go_on(&self, app: &App) -> Result<(), String> {
         match &self.left {
             Left::Solution(closing) => closing.check_may_go_on(app),
+            Left::Projects(_) => ChangedLoading::check_may_go_on(app),
             Left::Document(_) | Left::Rustide => Ok(()),
         }
     }
@@ -372,6 +403,7 @@ impl Leaving {
     fn is_still_there(&self, app: &App) -> bool {
         match &self.left {
             Left::Solution(closing) => closing.is_still_open(app),
+            Left::Projects(changed) => changed.is_still_open(app),
             Left::Document(_) | Left::Rustide => true,
         }
     }
@@ -430,6 +462,7 @@ impl Leaving {
         let purpose = match &self.left {
             Left::Document(_) => SavePurpose::SAVING,
             Left::Solution(closing) => closing.save_purpose(),
+            Left::Projects(_) => SavePurpose::before(|check_app| ChangedLoading::check_may_go_on(check_app)),
             Left::Rustide => SavePurpose::EXITING,
         };
         let (has_files, documents) = (!unsaved.files.is_empty(), unsaved.documents.clone());
@@ -468,11 +501,11 @@ impl Leaving {
     pub(crate) fn leave_at_once(&self, app: &mut App) -> Result<(), String> {
         match &self.left {
             Left::Solution(closing) => closing.leave(&self.documents, app),
-            Left::Document(_) | Left::Rustide => self.leave(app),
+            Left::Document(_) | Left::Projects(_) | Left::Rustide => self.leave(app),
         }
     }
 
-    /// Closes the document or the solution, or exits Rustide.
+    /// Closes the document or the solution, unloads or loads the projects, or exits Rustide.
     ///
     /// # Errors
     ///
@@ -490,6 +523,15 @@ impl Leaving {
                 if !closing.look_first(move |found_app| leaving.leave_if_still(&expected, &losses, found_app), app) {
                     closing.leave(&self.documents, app)?;
                 }
+            }
+            Left::Projects(changed) => {
+                let closed: Vec<PathBuf> = self.documents_that_go(app).map(|entry| entry.path().to_path_buf()).collect();
+                for path in closed {
+                    if let Err(error) = self.documents.update(app, |well, context| well.close(&path, context)) {
+                        tracing::debug!(%error, "the document of a project was closed already");
+                    }
+                }
+                changed.carry_out(app);
             }
             Left::Rustide => {
                 // The permission or MCP may have been switched off while the documents were saved (EXITING-020, MCPOPTIONS-041).

@@ -24,6 +24,7 @@ mod item_renaming;
 mod item_transferring;
 mod link_removal;
 mod link_removal_work;
+mod loading_commands;
 mod menu_facts;
 mod name_field;
 mod new_item_dialog;

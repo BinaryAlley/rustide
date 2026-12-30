@@ -491,6 +491,7 @@ text a semicolon stands for a separator.
   |---|---|---|
   | `solution-explorer.load-all-projects` | Load All Projects | Open Solutions |
   | `solution-explorer.unload-projects-in-solution-folder` | Unload Projects in Solution Folder | Open Solutions |
+  | `solution-explorer.reload-projects-in-solution-folder` | Reload Projects in Solution Folder | Open Solutions |
   | `solution-explorer.reload-project-with-dependencies` | Reload Project with Dependencies | Open Solutions |
   | `solution-explorer.start-new-instance` | Start New Instance | Run Programs |
   | `solution-explorer.start-without-debugging` | Start Without Debugging | Run Programs |
@@ -536,7 +537,8 @@ All of this was observed on 2026-12-30 with three projects of our own; the captu
 - **SECTX-057** — **Its documents.** All open documents of the project's files are closed. If some have unsaved edits, a
   question comes first, with a list of only these files below the names of the solution, the solution folder and the project,
   and the buttons Save (the default), Don't Save and Cancel. Don't Save loses the edits. Cancel, or Esc, unloads nothing and
-  leaves the documents as they are. Documents of other projects stay open.
+  leaves the documents as they are. Documents of other projects stay open, and so does one that a project which stays loaded
+  has too (decision, 2026-12-30). The question is `documents.save-changes-before-unloading`.
 - **SECTX-048** — **Building.** An unloaded project is not built and not counted in the summary, not as skipped either. A
   project that references it is built against the files that the last build of the unloaded one left. Where there are none, the
   build fails with the compiler's errors for the missing file and the names in it. Its reference stays under Dependencies >
@@ -548,7 +550,11 @@ All of this was observed on 2026-12-30 with three projects of our own; the captu
   selected. Its documents are not opened again. If its project file is open with unsaved edits, the question of SECTX-057 comes
   first, for that file alone; the document of the project file is closed by reloading.
 - **SECTX-051** — **Reload Project with Dependencies** also loads the unloaded projects that the project references. **Load
-  Direct Dependencies**, on a project that is loaded, loads those that it references itself.
+  Direct Dependencies**, on a project that is loaded, loads those that it references itself. The first goes on with what the
+  loaded projects reference in turn, as soon as that is known (decision, 2026-12-30).
+@end@@@ specs\solution-explorer\context-menus.md
+Those of SECTX-045 work; the others are not implemented yet:
+Those of SECTX-045 and SECTX-050 to SECTX-056 work; the others are not implemented yet:
 - **SECTX-052** — **Edit Project File** on an unloaded project opens its file in the editor as text, as for a loaded one. The
   project stays unloaded.
 - **SECTX-053** — **On a solution folder** the two items are Reload Project and Unload Project. Each is replaced by an enabled

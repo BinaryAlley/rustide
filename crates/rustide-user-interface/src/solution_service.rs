@@ -12,7 +12,7 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, SharedString, Task, WeakEntity};
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{ProjectEvaluationOutcome, ProjectItem};
-use rustide_platform::{SaveRecovery, is_same_path};
+use rustide_platform::{SaveRecovery, is_same_path, normalize_lexically};
 use rustide_workspace::{
     ChangedFiles, EntryRemoval, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, FileNestingChoice, HostLaunchOptions,
     LanguageHostClient, LoadedProject, OutsideChange, PendingEvaluation, ProjectRevision, ProjectState, RecoveredSave, SolutionFile, SolutionLoad,
@@ -142,6 +142,8 @@ pub struct SolutionService {
     unloaded_at_opening: Vec<PathBuf>,
     /// Remembers which projects are unloaded, once a solution was opened.
     unloaded_memory: Option<UnloadedProjectMemory>,
+    /// The projects that are being loaded and whose unloaded references are loaded after them, each with whoever wanted that (SECTX-051).
+    awaited_dependencies: HashMap<PathBuf, CommandOrigin>,
 }
 
 impl EventEmitter<SolutionEvent> for SolutionService {}
@@ -194,6 +196,7 @@ impl SolutionService {
             file_nesting: Vec::new(),
             unloaded_at_opening: Vec::new(),
             unloaded_memory: None,
+            awaited_dependencies: HashMap::new(),
         }
     }
 
@@ -234,6 +237,7 @@ impl SolutionService {
         for project in projects {
             // An answer that is still to come is about nothing any more.
             self.readings.remove(project);
+            self.awaited_dependencies.remove(project);
             self.put_off_projects.remove(project);
             self.changed_projects.remove(project);
             if let Some(untold) = &mut self.untold_projects {
@@ -263,6 +267,54 @@ impl SolutionService {
         }
         self.follow_unloaded(context);
         true
+    }
+
+    /// Loads `projects` as [`Self::load_projects`] does, and the projects that they reference and that are not loaded, and so on (SECTX-051). What a project
+    /// references is known once it is loaded, so the rest follows then, on behalf of whoever this happens for. Returns whether anything is loaded now.
+    pub fn load_projects_with_dependencies(&mut self, projects: &[PathBuf], context: &mut Context<'_, Self>) -> bool {
+        let Some(session) = &self.session else { return false };
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        let (mut waiting, mut missing, mut awaited) = (projects.to_vec(), Vec::new(), Vec::new());
+        while let Some(project) = waiting.pop() {
+            let Some(state) = session.project_state(&project) else { continue };
+            if !seen.insert(project.clone()) {
+                continue;
+            }
+            if state.is_not_loaded() {
+                missing.push(project.clone());
+                awaited.push(project);
+            } else if let Some(loaded) = state.last_evaluated() {
+                waiting.extend(referenced_projects(loaded));
+            } else {
+                awaited.push(project);
+            }
+        }
+        let is_begun = self.load_projects(&missing, context);
+        let origin = CommandDispatcher::origin(context);
+        for project in awaited {
+            if matches!(self.session.as_ref().and_then(|open| open.project_state(&project)), Some(ProjectState::Loading)) {
+                self.awaited_dependencies.insert(project, origin);
+            }
+        }
+        is_begun
+    }
+
+    /// Returns the projects that the loaded project at `project` references itself and that the user has unloaded or that could not be loaded (SECTX-051).
+    pub fn missing_dependencies(&self, project: &Path) -> Vec<PathBuf> {
+        let Some(session) = &self.session else { return Vec::new() };
+        let Some(loaded) = session.project_state(project).and_then(ProjectState::last_evaluated) else { return Vec::new() };
+        referenced_projects(loaded).filter(|referenced| session.project_state(referenced).is_some_and(ProjectState::is_not_loaded)).collect()
+    }
+
+    /// Loads what the project at `project`, which was read now, references and is not loaded, when somebody waits for that (SECTX-051).
+    fn load_awaited_dependencies(&mut self, project: &Path, context: &mut Context<'_, Self>) {
+        let Some(origin) = self.awaited_dependencies.remove(project) else { return };
+        let (service, project) = (context.entity(), project.to_path_buf());
+        context.defer(move |app| {
+            CommandDispatcher::run_for(app, origin, |origin_app| {
+                service.update(origin_app, |this, update_context| this.load_projects_with_dependencies(&[project], update_context));
+            });
+        });
     }
 
     /// Takes in that other projects are unloaded than before: that is remembered, the tree follows, and the language services load the solution again.
@@ -660,6 +712,7 @@ impl SolutionService {
         self.load_failure = None;
         self.unread_workspace = None;
         self.unloaded_at_opening.clear();
+        self.awaited_dependencies.clear();
         self.configuration = None;
         self.platform = None;
         self.opener = CommandOrigin::Rustide;
@@ -1135,6 +1188,7 @@ impl SolutionService {
                     self.catch_up(context);
                     context.notify();
                 }
+                self.load_awaited_dependencies(project, context);
             }
             Ok(ProjectEvaluationOutcome::Failed { message }) => self.mark_unreadable(project, message, context),
             Err(WorkspaceError::NotCleared(_)) => self.put_off_reading(project, context),
@@ -1308,6 +1362,11 @@ impl SolutionService {
             drop_in_background(replaced, context);
         }
     }
+}
+
+/// Returns the files of the projects that `project` references.
+fn referenced_projects(project: &LoadedProject) -> impl Iterator<Item = PathBuf> {
+    project.project_references.iter().map(|reference| normalize_lexically(Path::new(reference)))
 }
 
 /// Returns what the status bar says when the project at `project`, which has changed, cannot be evaluated because of `message` (OUTSIDE-072).

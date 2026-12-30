@@ -1,6 +1,7 @@
 //! The behavior test of the Solution Explorer's context menus through MCP, against a real workbench (specs/solution-explorer/context-menus.md): an agent reads
 //! the rows that a person sees (AGENTS.md rules 61 and 62).
 
+use rustide_user_interface::{OPEN_SOLUTIONS, fixtures::switch_agent_permissions_on};
 use rustide_workspace::fixtures::SampleSolutionFolder;
 use serde_json::{Value, json};
 
@@ -68,6 +69,31 @@ fn serve_mcp_when_an_agent_selects_several_projects_should_read_the_menu_of_both
     assert_eq!(chosen.filter_map(|row| row.get("key").and_then(Value::as_str)).collect::<Vec<_>>(), keys);
     let first_label = state.pointer("/contextMenu/0/label").and_then(Value::as_str);
     assert_eq!(first_label, Some("Build Selection"));
+}
+
+/// Covers SECTX-056 and SECTX-060 through MCP: an agent unloads a project only once a person has turned Open Solutions on, and reads that it is unloaded.
+#[test]
+fn serve_mcp_when_an_agent_unloads_a_project_should_need_open_solutions() {
+    // Arrange
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let session = FilesSession::with_files(&files).expect("the session can be set up");
+    let unloading = json!({ "node": node(&files, "Sample.Library", "") });
+    let is_unloaded = || {
+        let rows = session.state("state_solution-explorer_tree").get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+        rows.iter().any(|row| row.get("text") == Some(&json!("Sample.Library (unloaded)")))
+    };
+
+    // Act
+    let refused = session.call("command_solution-explorer_unload-project", &unloading);
+    let after_refusal = is_unloaded();
+    session.context.update(|app| switch_agent_permissions_on(app, &[OPEN_SOLUTIONS.name]));
+    let allowed = session.call("command_solution-explorer_unload-project", &unloading);
+
+    // Assert
+    assert!(refused.1 && refused.0.contains("Open Solutions"), "{refused:?}");
+    assert!(!after_refusal, "nothing was unloaded without the permission");
+    assert!(!allowed.1, "{allowed:?}");
+    assert!(is_unloaded(), "the state shows the unloaded project");
 }
 
 /// Covers SECTX-025 and SECTX-030 through MCP: the state has the rows of the drawn menu and none that is left out, and says which do nothing yet.

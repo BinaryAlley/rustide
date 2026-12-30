@@ -55,6 +55,7 @@ use crate::{
     item_dragging::ItemDragging,
     item_pasting::{limit_bringing, register_bringing},
     item_transferring::{limit_transferring, register_transferring},
+    loading_commands::register_loading,
     menu_facts::MenuFacts,
     name_field::{NameField, name_field_handler},
     new_item_form::NewItemForm,
@@ -1324,6 +1325,7 @@ type ExplorerCheck = fn(&SolutionExplorer, &App) -> Result<(), String>;
 /// Registers `command`, acting on `explorer`.
 fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: &mut App) -> Result<(), CommandError> {
     let registered = register_forwarded(&command, explorer, app).or_else(|| register_bringing(&command, explorer, app));
+    let registered = registered.or_else(|| register_loading(&command, explorer, app));
     if let Some(outcome) = registered.or_else(|| register_transferring(&command, explorer, app)) {
         return outcome;
     }

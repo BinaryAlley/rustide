@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, fmt};
 
-use rustide_workspace::{NodeId, SolutionNode};
+use rustide_workspace::NodeId;
 
 use crate::{expansion::Expansion, open_children::OpenChildren, shown_tree::ShownTree};
 
@@ -209,12 +209,11 @@ fn expanded_nodes(tree: &ShownTree, expansion: &Expansion) -> Vec<NodeId> {
     let has_children = |node_id: &NodeId| !tree.children(*node_id).is_empty();
     match expansion {
         Expansion::Only(keys) => {
-            let found = keys.iter().filter_map(|key| tree.solution_tree().find(key));
-            found.filter(|node_id| *node_id != root && tree.contains(*node_id) && has_children(node_id)).chain([root]).collect()
+            let found = keys.iter().filter_map(|key| tree.node_of_expansion(key));
+            found.filter(|node_id| *node_id != root && has_children(node_id)).chain([root]).collect()
         }
         Expansion::AllBut(_) => {
-            let is_expanded =
-                |node_id: NodeId| node_id == root || tree.solution_tree().node(node_id).map(SolutionNode::key).is_some_and(|key| expansion.is_expanded(key));
+            let is_expanded = |node_id: NodeId| node_id == root || tree.expansion_key(node_id).is_some_and(|key| expansion.is_expanded(key));
             let mut expanded = Vec::new();
             let mut pending = vec![root];
             while let Some(node_id) = pending.pop() {

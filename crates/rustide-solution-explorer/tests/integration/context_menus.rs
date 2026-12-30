@@ -85,8 +85,8 @@ Paste (Ctrl+V) [works] [dimmed]
 Remove (Del) [works] [dimmed]
 Rename (F2)
 ---
-Reload Project [dimmed]
-Unload Project [dimmed]
+Reload Project [works] [dimmed]
+Unload Project [works] [dimmed]
 Hide Folder
 Unhide Folders [dimmed]
 ---
@@ -150,8 +150,8 @@ Cut (Ctrl+X) [works] [dimmed]
 Remove (Del) [works] [dimmed]
 Rename (F2)
 ---
-Unload Project
-Load Direct Dependencies
+Unload Project [works]
+Load Direct Dependencies [works]
 Load Entire Dependency Tree
 ---
 Copy Full Path [works]
@@ -162,8 +162,8 @@ Properties (Alt+Enter)";
 
 /// The menu of an expanded project that failed to load (SECTX-031).
 const FAILED_PROJECT: &str = "\
-Reload Project
-Reload Project with Dependencies
+Reload Project [works]
+Reload Project with Dependencies [works]
 ---
 Collapse All Descendants (Ctrl+Left Arrow) [works]
 Scope to This
@@ -396,8 +396,8 @@ fn state_when_the_solution_is_selected_should_have_the_rows_of_its_menu() {
     // Arrange
     let with_tests = expanded_shell(SampleSolutionLoad::new(), |_| {}).expect("the shell can be set up");
     let without_tests = expanded_shell(SampleSolutionLoad::new(), |load| load.fail_project("Sample.Library.Tests")).expect("the shell can be set up");
-    let resolving = ("Add Solution Settings\n---\n", "Add Solution Settings\n---\nResolve Errors\n---\n");
-    let with_load_all = changed(SOLUTION, &[(TESTS, ""), resolving, ("Save As Solution Filter\n", "Save As Solution Filter\nLoad All Projects\n")]);
+    let resolving = ("Add Solution Settings\n---\n", "Add Solution Settings\n---\nResolve Errors [works]\n---\n");
+    let with_load_all = changed(SOLUTION, &[(TESTS, ""), resolving, ("Save As Solution Filter\n", "Save As Solution Filter\nLoad All Projects [works]\n")]);
 
     // Act and Assert
     assert_menus(&[
@@ -419,7 +419,7 @@ fn state_when_a_solution_folder_is_selected_should_offer_to_build_and_unload_onl
         SOLUTION_FOLDER,
         &[
             ("Build [works] [dimmed]\nRebuild [works] [dimmed]\n", "Build [works]\nRebuild [works]\n"),
-            ("Unload Project [dimmed]\n", "Unload Projects in Solution Folder\n"),
+            ("Unload Project [works] [dimmed]\n", "Unload Projects in Solution Folder [works]\n"),
         ],
     );
     let cases =

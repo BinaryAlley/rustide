@@ -352,6 +352,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Build text**: what the status bar says of the running or last build. While one runs it comes back within a second after a
   message of another feature; after the end the next message replaces it.
 - **Cancel limit**: how long a cancelled build gets to end by itself before it is ended by force.
+- **Unloaded project** (`ProjectState::Unloaded`): one that the user has taken out of the session without taking it out of
+  the solution. It is not read, built or searched until it is loaded again. A **failed project** is one that should be loaded
+  and could not be; neither of the two is loaded.
 - **Startup item**: what Start and Start Without Debugging start, shown by the button of that name in the debug toolbar.
   It is one project, the **startup project** (`StartupCandidate`), or a launch profile. The **startup choice**
   (`StartupChoice`) says which: the project of the current selection, a single project, or a profile.

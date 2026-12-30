@@ -105,8 +105,8 @@ Remove (Del) [works] [dimmed]
 ---
 Configure Startup Projects...
 ---
-Unload Project
-Load Direct Dependencies
+Unload Project [works]
+Load Direct Dependencies [works]
 Load Entire Dependency Tree
 ---
 Properties (Alt+Enter)";
