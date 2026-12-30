@@ -19,6 +19,7 @@ fn kinds_with_menus() -> Vec<NodeKind> {
         NodeKind::Project(ProjectKind::CSharp),
         NodeKind::Project(ProjectKind::Web),
         NodeKind::Project(ProjectKind::Test),
+        NodeKind::Project(ProjectKind::Container),
         NodeKind::Project(ProjectKind::Other),
         NodeKind::FailedProject,
         NodeKind::Dependencies,
@@ -380,5 +381,48 @@ fn context_menu_when_it_can_add_to_the_solution_should_not_begin_a_new_one() {
 
         // Assert
         assert!(ids.contains(&command_id("add-new-project")) && !ids.contains(&CommandId::new("file.new-project")), "case: {kind:?}: {ids:?}");
+    }
+}
+
+/// Covers SECTX-061: the menu of a container project has nothing that is for C# projects only, though the solution has tests, and it opens the project file.
+#[test]
+fn context_menu_when_node_is_a_container_project_should_have_nothing_for_csharp_projects() {
+    // Arrange
+    let container = NodeKind::Project(ProjectKind::Container);
+    let cases = [("loaded", NodeOwner::OlderProject), ("loading", NodeOwner::Project)];
+    let expected = [
+        "build",
+        "rebuild",
+        "clean",
+        "collapse-all-descendants",
+        "scope-to-this",
+        "new-view",
+        "edit-project-file",
+        "Build Dependencies",
+        "Add",
+        "configure-startup-projects",
+        "Git",
+        "cut",
+        "remove",
+        "rename-in-solution",
+        "unload-project",
+        "load-direct-dependencies",
+        "load-entire-dependency-tree",
+        "copy-full-path",
+        "open-folder-in-file-explorer",
+        "open-in-terminal",
+        "properties",
+    ];
+
+    for (case, owner) in cases {
+        // Act
+        let items = context_menu(MenuFacts { owner, has_tests: true, ..MenuFacts::new(container, true) });
+
+        // Assert
+        let names: Vec<String> = row_names(&items).into_iter().filter(|name| name != "paste").collect();
+        assert_eq!(names, expected, "case: {case}");
+        let added = MenuItem::command_ids(&items);
+        let unwanted = ["add-project-reference", "add-class", "manage-packages", "set-as-startup-project", "run-tests"].map(command_id);
+        assert!(!unwanted.iter().any(|id| added.contains(id)), "case: {case}");
     }
 }

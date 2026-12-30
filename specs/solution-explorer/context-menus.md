@@ -252,7 +252,7 @@ text a semicolon stands for a separator.
   (decision, 2026-12-30, from SETREE-047): without Analyze and Code Cleanup ▸, the group of Run Tests, Manage NuGet
   Packages..., Set as Startup Project and Debug ▸. It has Edit Project File. Its **Add ▸** has New Item..., Existing Item...,
   Existing Item as Link..., New Folder and the row for an editor configuration, with nothing for references or classes. The
-  menu is the same while the project is still loading, since its file name says what kind it is.
+  menu is the same while the project is still loading, but for Paste (SECTX-004), since its file name says what kind it is.
 - **SECTX-031** — **A project that failed to load** (observed 2026-12-23, except for Edit Project File):
 
   ```

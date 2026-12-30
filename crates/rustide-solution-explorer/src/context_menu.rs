@@ -69,6 +69,10 @@ const ADD_TO_PROJECT: Row = Submenu(
     ],
 );
 
+/// What can be added to a container project: no references and no classes (SECTX-061).
+const ADD_TO_CONTAINER_PROJECT: Row =
+    Submenu("Add", &[Run("add-new-item"), Run("add-existing-item"), Run("add-existing-item-as-link"), Run("add-new-folder"), Line, Run("add-editor-config")]);
+
 /// What can be added to a folder of a project (FILEOP-200).
 const ADD_TO_FOLDER: Row = Submenu(
     "Add",
@@ -108,6 +112,25 @@ const COLLAPSE_GROUP: &[Row] = &[Run("collapse-all-descendants"), Run("scope-to-
 /// The rows of a node without children in place of [`COLLAPSE_GROUP`].
 const SCOPE_GROUP: &[Row] = &[Run("scope-to-this"), Run("new-view")];
 
+/// The submenu of a project for the order in which projects are built.
+const BUILD_DEPENDENCIES: Row = Submenu("Build Dependencies", &[Run("project-dependencies"), Run("project-build-order")]);
+
+/// The rows with which the menu of a project ends, after Paste (SECTX-012).
+const PROJECT_END: &[Row] = &[
+    Dimmed("remove"),
+    Run("rename-in-solution"),
+    Line,
+    Run("unload-project"),
+    Run("load-direct-dependencies"),
+    Run("load-entire-dependency-tree"),
+    Line,
+    Run("copy-full-path"),
+    Run("open-folder-in-file-explorer"),
+    Run("open-in-terminal"),
+    Line,
+    Run("properties"),
+];
+
 /// The rows for tests (SECTX-026).
 const TESTS: &[Row] = &[Run("run-tests"), Run("debug-tests")];
 
@@ -116,6 +139,7 @@ pub(crate) fn context_menu(facts: MenuFacts) -> Vec<MenuItem> {
     let rows = match facts.kind {
         NodeKind::Solution => solution_menu(facts),
         NodeKind::SolutionFolder => solution_folder_menu(facts),
+        NodeKind::Project(ProjectKind::Container) => container_project_menu(facts),
         NodeKind::Project(project_kind) => project_menu(project_kind, facts),
         NodeKind::FailedProject => failed_project_menu(facts),
         NodeKind::UnloadedProject => [failed_project_menu(facts), vec![Line, Run("copy-full-path"), Run("open-folder-in-file-explorer")]].concat(),
@@ -236,7 +260,7 @@ fn project_menu(kind: ProjectKind, facts: MenuFacts) -> Vec<Row> {
     let is_newer = facts.owner != NodeOwner::OlderProject;
     let view: &[Row] = match kind {
         ProjectKind::Web => &[Submenu("View", &[Run("view-in-browser")])],
-        ProjectKind::CSharp | ProjectKind::Test | ProjectKind::Other => &[],
+        ProjectKind::CSharp | ProjectKind::Test | ProjectKind::Container | ProjectKind::Other => &[],
     };
     [
         &[Run("build"), Run("rebuild"), Run("clean")],
@@ -248,7 +272,7 @@ fn project_menu(kind: ProjectKind, facts: MenuFacts) -> Vec<Row> {
         &[Line],
         COLLAPSE_GROUP,
         rows_if(is_newer, &[Submenu("File Nesting", &[Run("add-project-file-nesting")]), Line, Run("edit-project-file")]),
-        &[Line, Submenu("Build Dependencies", &[Run("project-dependencies"), Run("project-build-order")]), Line, ADD_TO_PROJECT, Run("manage-packages")],
+        &[Line, BUILD_DEPENDENCIES, Line, ADD_TO_PROJECT, Run("manage-packages")],
         rows_if(is_newer, &[Run("manage-user-secrets"), Run("remove-unused-references"), Run("sync-namespaces")]),
         &[
             Line,
@@ -261,20 +285,20 @@ fn project_menu(kind: ProjectKind, facts: MenuFacts) -> Vec<Row> {
             Run("cut"),
         ],
         paste_rows(facts),
-        &[
-            Dimmed("remove"),
-            Run("rename-in-solution"),
-            Line,
-            Run("unload-project"),
-            Run("load-direct-dependencies"),
-            Run("load-entire-dependency-tree"),
-            Line,
-            Run("copy-full-path"),
-            Run("open-folder-in-file-explorer"),
-            Run("open-in-terminal"),
-            Line,
-            Run("properties"),
-        ],
+        PROJECT_END,
+    ]
+    .concat()
+}
+
+/// The menu of a container project that did not fail to load: that of another project without what is for C# projects only (SECTX-061).
+fn container_project_menu(facts: MenuFacts) -> Vec<Row> {
+    [
+        &[Run("build"), Run("rebuild"), Run("clean"), Line],
+        COLLAPSE_GROUP,
+        &[Line, Run("edit-project-file"), Line, BUILD_DEPENDENCIES, Line, ADD_TO_CONTAINER_PROJECT, Line],
+        &[Run("configure-startup-projects"), Line, GIT, Line, Run("cut")],
+        paste_rows(facts),
+        PROJECT_END,
     ]
     .concat()
 }
