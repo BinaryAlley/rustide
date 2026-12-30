@@ -107,7 +107,7 @@ impl Search {
             None if is_changed_since(&self.path, self.coverage.tested_at) => return None,
             None => self.current.clone(),
         };
-        let measured = self.coverage.results.file_at(&self.path).map(|file| self.coverage.results.lines_of(file)).unwrap_or_default();
+        let measured = self.coverage.results.file_at(&self.path).map_or_default(|file| self.coverage.results.lines_of(file));
         let marked = MarkedLines::new(&measured, &tested, &self.current);
         Some((tested, marked))
     }
@@ -220,17 +220,14 @@ impl CoverageMarks {
     fn take_lines(&mut self, view: EntityId, version: TextVersion, found: Option<(TextSnapshot, MarkedLines)>, context: &mut Context<'_, Self>) {
         let Some(document) = self.marked.get_mut(&view) else { return };
         document.working = None;
-        let changed_path = match found {
-            Some((tested, marked)) => {
-                document.tested = TestedText::Known(tested);
-                document.marked = Some(Arc::new(marked));
-                None
-            }
-            None => {
-                document.tested = TestedText::Changed(version);
-                document.marked = None;
-                Some(document.path.clone())
-            }
+        let changed_path = if let Some((tested, marked)) = found {
+            document.tested = TestedText::Known(tested);
+            document.marked = Some(Arc::new(marked));
+            None
+        } else {
+            document.tested = TestedText::Changed(version);
+            document.marked = None;
+            Some(document.path.clone())
         };
         show(document, context);
         let now = document.surface.text_snapshot(context);

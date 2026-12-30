@@ -106,7 +106,7 @@ fn prepare_file(service: &Entity<CoverageService>, app: &mut App) -> Task<()> {
 /// Returns the state of the hotspots that `view` lists, with the part `part` of them.
 fn hotspots_state(view: &Entity<CoverageView>, part: StatePart, app: &App) -> Value {
     let view = view.read(app);
-    let hotspots = view.told(app).map(|known| known.views.hotspots).unwrap_or_default();
+    let hotspots = view.told(app).map_or_default(|known| known.views.hotspots);
     let (choices, limits) = (view.hotspot_choices(), view.hotspot_choices().limits);
     let items = hotspots.hotspots().iter().skip(part.start()).map(|hotspot| hotspot_state(hotspot, limits));
     json!({

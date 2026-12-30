@@ -28,7 +28,7 @@ pub(crate) const METHOD: &str = "method";
 const CYCLOMATIC_COMPLEXITY: &str = "cyclomatic-complexity";
 /// The column with the crap score.
 const CRAP_SCORE: &str = "crap-score";
-/// The column with the NPath complexity.
+/// The column with the `NPath` complexity.
 const NPATH_COMPLEXITY: &str = "npath-complexity";
 
 /// How much of each measure a method may have before it is listed (COVERAGE-071).
@@ -38,7 +38,7 @@ pub(crate) struct HotspotLimits {
     pub(crate) cyclomatic: u32,
     /// The crap score.
     pub(crate) crap: u32,
-    /// The NPath complexity.
+    /// The `NPath` complexity.
     pub(crate) npath: u32,
 }
 

@@ -51,7 +51,7 @@ fn best_lines_when_assemblies_share_a_file_should_take_the_better_of_each_line()
 #[test]
 fn tooltip_when_a_line_has_branches_should_say_how_many_were_taken() {
     // Arrange
-    let tooltip = |shown: MemberLine| lines_of_members(vec![shown]).first().map(CoverageLine::tooltip).unwrap_or_default();
+    let tooltip = |shown: MemberLine| lines_of_members(vec![shown]).first().map_or_default(CoverageLine::tooltip);
 
     // Act
     let (partial, covered, uncovered) = (tooltip(member(1, 3, 1, 2)), tooltip(member(1, 1, 0, 0)), tooltip(member(1, 0, 0, 2)));

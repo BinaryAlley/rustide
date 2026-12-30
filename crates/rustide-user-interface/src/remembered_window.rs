@@ -47,8 +47,11 @@ pub struct RememberedWindow<Place: RememberedPlace> {
     /// Returns what the window shows.
     pub place: Rc<dyn Fn(&App) -> Place>,
     /// Puts back what the window showed.
-    pub put_back: Rc<dyn Fn(Place, &mut App)>,
+    pub put_back: PlaceTaker<Place>,
 }
+
+/// Puts back what a window showed.
+pub type PlaceTaker<Place> = Rc<dyn Fn(Place, &mut App)>;
 
 /// Works out what is written about a place that was taken, for the solution at a path.
 pub(crate) type PlaceWriter = Box<dyn FnOnce(&Path) -> Option<Value> + Send>;
@@ -71,7 +74,7 @@ pub(crate) struct RegisteredWindow {
     /// Reads what was written.
     pub(crate) reader: PlaceReader,
     /// Puts back what was read, or what a window shows at first.
-    put_back: Rc<dyn Fn(Option<ReadPlace>, &mut App)>,
+    put_back: PlaceTaker<Option<ReadPlace>>,
 }
 
 impl<Place: RememberedPlace> fmt::Debug for RememberedWindow<Place> {

@@ -67,7 +67,7 @@ impl RememberedPlace for ChangesPlace {
         let is = |index: usize, field: &str| section(index, field).and_then(Value::as_bool);
         let arrangement = ChangesArrangement {
             collapsed: array::from_fn(|index| {
-                let listed = section(index, "collapsed").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+                let listed = section(index, "collapsed").and_then(Value::as_array).map_or_default(Vec::as_slice);
                 Arc::new(listed.iter().take(MOST_COLLAPSED).filter_map(Value::as_str).filter_map(RepositoryPath::from_text).collect())
             }),
             are_roots_collapsed: array::from_fn(|index| is(index, "isRepositoryCollapsed").unwrap_or_default()),

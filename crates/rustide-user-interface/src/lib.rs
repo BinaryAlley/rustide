@@ -754,7 +754,7 @@ pub use recovery_page::register_recovery_page;
 pub use recovery_service::RecoveryService;
 pub use recovery_settings::KEEP_UNSAVED_WORK;
 pub use recycle_bin_in_use::RecycleBinInUse;
-pub use remembered_window::{RememberedPlace, RememberedWindow};
+pub use remembered_window::{PlaceTaker, RememberedPlace, RememberedWindow};
 pub use remembered_windows::{RememberedWindows, register_remembered_window};
 pub use renamed_files::RenamedFiles;
 pub use replacing_solution::SolutionReplacement;

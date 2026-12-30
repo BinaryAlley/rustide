@@ -145,7 +145,7 @@ impl RememberedRegions {
     /// files then, the one goes that changed the longest ago.
     pub fn change(&mut self, path: &Path, change: impl FnOnce(&mut RegionsOfFile) -> bool) -> bool {
         let position = self.files.iter().position(|(known, _)| is_same_path(known, path));
-        let mut regions = position.and_then(|index| self.files.get(index)).map(|(_, regions)| Arc::clone(regions)).unwrap_or_default();
+        let mut regions = position.and_then(|index| self.files.get(index)).map_or_default(|(_, regions)| Arc::clone(regions));
         if !change(Arc::make_mut(&mut regions)) {
             return false;
         }

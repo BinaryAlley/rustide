@@ -105,7 +105,7 @@ pub(crate) fn summary_content(metrics: &ThemeMetrics) -> ColumnListContent<Summa
             ListColumn { id: "value", heading: "", width: ColumnWidth::Rest, has_tooltip: false },
         ],
         cells: |rows, position| {
-            rows.rows().get(position).map(|(counted, value)| vec![ListCell::text(&format!("{counted}:")).bold(), ListCell::text(value)]).unwrap_or_default()
+            rows.rows().get(position).map_or_default(|(counted, value)| vec![ListCell::text(&format!("{counted}:")).bold(), ListCell::text(value)])
         },
         full_text: |_, _, _| None,
     }

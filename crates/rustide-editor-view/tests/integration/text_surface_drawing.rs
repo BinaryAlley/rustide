@@ -340,7 +340,7 @@ fn set_mark_words_when_a_mark_ends_in_view_should_draw_them_behind_the_text_of_i
     // Act
     shell.mark(&WITH_ICON, slice::from_ref(&(4..18)));
     shell.update(|surface, app| {
-        surface.set_mark_words(&WITH_ICON, Some(MarkWords { after_line: Some("late".into()), icon_tooltip: None, bar_tooltip: None }), app)
+        surface.set_mark_words(&WITH_ICON, Some(MarkWords { after_line: Some("late".into()), icon_tooltip: None, bar_tooltip: None }), app);
     });
     let after = look(&shell);
     let selectors = ["editor-line-note-1", "editor-line-note-2", "editor-line-note-3", "editor-line-note-4"];

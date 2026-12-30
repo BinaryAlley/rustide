@@ -105,7 +105,7 @@ const CYCLOMATIC_LIMIT: Setting<u32> = Setting {
 const CRAP_LIMIT: Setting<u32> =
     Setting { name: "code-coverage.crap-score-limit", default: 15, description: "Methods with a crap score above this are risk hotspots." };
 
-/// Above which NPath complexity a method is a hotspot (COVERAGE-071).
+/// Above which `NPath` complexity a method is a hotspot (COVERAGE-071).
 const NPATH_LIMIT: Setting<u32> =
     Setting { name: "code-coverage.npath-complexity-limit", default: 200, description: "Methods with an NPath complexity above this are risk hotspots." };
 

@@ -266,7 +266,7 @@ pub(crate) fn list_link(id: &'static str, label: &'static str, command: CommandI
     }
     link.text_color(to_color(theme.colors.link_text))
         .cursor_pointer()
-        .hover(|style| style.underline())
+        .hover(gpui::Styled::underline)
         .on_click(move |_, _, click_app| run_later(command, CommandArguments::default(), click_app))
         .into_any_element()
 }

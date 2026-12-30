@@ -3,12 +3,12 @@
 
 use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor::{BraceStructureProvider, EditorModel};
 use rustide_editor_view::EditorView;
 use rustide_language::SymbolRelation;
 use rustide_text::{ByteOffset, ComparedSide, LineIndex, TextPosition};
-use rustide_user_interface::{CommandDispatcher, CommandOrigin, DocumentEntry, RenamedFiles, SolutionService, SolutionState};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, RenamedFiles, SolutionService, SolutionState};
 use rustide_workspace::{DocumentPlace, PlacedSelection, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 

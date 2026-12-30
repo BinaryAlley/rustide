@@ -125,6 +125,6 @@ impl TestRuns {
 
     /// Returns the features that take part.
     fn participants(app: &App) -> Vec<TestRunParticipant> {
-        app.try_global::<MainTestRuns>().map(|runs| runs.0.clone()).unwrap_or_default()
+        app.try_global::<MainTestRuns>().map_or_default(|runs| runs.0.clone())
     }
 }

@@ -61,7 +61,7 @@ fn open_when_the_project_is_a_container_project_should_say_that_it_has_no_page()
         assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("River.Stack is a container project")), "{outcome:?}");
     }
     assert_eq!((before, is_enabled(&shell)), ([true, true], [false, false]));
-    assert!(shell.titles().is_empty());
+    assert_eq!(shell.titles(), [] as [std::string::String; 0]);
 }
 
 /// Covers PROJPROP-001: Alt+Enter in the Solution Explorer opens the page of the selected project, and nothing for another row.

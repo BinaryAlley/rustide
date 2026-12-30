@@ -87,7 +87,7 @@ impl RememberedDocumentGroup {
 
     /// Returns the group that `value` holds for the solution in `solution_folder`. Everything can be missing.
     fn from_json(value: &Value, solution_folder: &Path) -> Self {
-        let list = |field: &str| value.get(field).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let list = |field: &str| value.get(field).and_then(Value::as_array).map_or_default(Vec::as_slice);
         Self {
             is_below: value.get(IS_BELOW).and_then(Value::as_bool).unwrap_or_default(),
             share: value.get(SHARE).and_then(Value::as_f64).map_or(1.0, share_from),

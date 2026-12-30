@@ -321,7 +321,7 @@ fn box_when_an_agent_asks_should_leave_out_what_it_may_not_read() {
     // Act
     let (told, shown, run) = shell.context.update(|app| {
         CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), BTreeSet::new(), |agent_app| {
-            let parts = HintParts::of(agent_app).map(|registered| (registered.parts_of)(&member_of_all(), agent_app)).unwrap_or_default();
+            let parts = HintParts::of(agent_app).map_or_default(|registered| (registered.parts_of)(&member_of_all(), agent_app));
             let run = CommandDispatcher::run(CommandId::new("test-box.run-all"), &CommandArguments::default(), agent_app);
             (parts, StateRegistry::read(agent_app, BOX).unwrap_or_default(), run)
         })

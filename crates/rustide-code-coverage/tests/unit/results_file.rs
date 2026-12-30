@@ -62,7 +62,7 @@ fn read_results_when_the_results_are_damaged_should_say_so() {
 
     // Assert
     for (outcome, text) in outcomes.iter().zip(damaged) {
-        assert!(outcome.is_err(), "{:.80}", text);
+        assert!(outcome.is_err(), "{text:.80}");
     }
 }
 

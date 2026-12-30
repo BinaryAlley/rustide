@@ -312,7 +312,7 @@ impl TestBoxService {
 
     /// Returns the tests that the box shows.
     pub(crate) fn box_tests(&self) -> BoxTests {
-        self.open.as_ref().map(|open| open.tests.clone()).unwrap_or_default()
+        self.open.as_ref().map_or_default(|open| open.tests.clone())
     }
 
     /// Returns which of them is selected.

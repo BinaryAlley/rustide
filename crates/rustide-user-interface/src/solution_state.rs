@@ -3,9 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Global};
+use rustide_commands::CommandOrigin;
 use rustide_workspace::SolutionStateFolder;
 
-use crate::{CommandOrigin, Evaluations, settings_registry::close_to_agents};
+use crate::{Evaluations, settings_registry::close_to_agents};
 
 /// What Rustide remembers about the open solution, in the hidden folder `.rt` beside it (specs/shell/solution-folder-state.md, ADR 0007).
 ///

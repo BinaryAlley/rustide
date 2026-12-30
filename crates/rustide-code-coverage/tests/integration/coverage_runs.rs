@@ -101,7 +101,7 @@ fn run_when_coverage_is_off_should_have_no_collector_and_keep_the_results() {
 
     // Assert
     let state = shell.state(RESULTS);
-    assert!(collectors.is_empty());
+    assert_eq!(collectors, [] as [rustide_host_protocol::TestCollector; 0]);
     assert_eq!((&state["isEnabled"], &state["classCount"], &state["noCoverageReason"]), (&json!(false), &json!(1), &json!(null)));
 }
 

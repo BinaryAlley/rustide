@@ -181,8 +181,7 @@ impl CoverageWindow {
             caret_width: to_pixels(theme.metrics.editor_caret_width),
             selection: to_color(theme.colors.search_box_selection_fill),
         };
-        let [class_field, hotspot_field] =
-            [style.clone(), style].map(|look| context.new(|field_context| TextField::new("", look, field_context).keeping_focus()));
+        let [class_field, hotspot_field] = [style, style].map(|look| context.new(|field_context| TextField::new("", look, field_context).keeping_focus()));
         let outputs = OutputService::global(context);
         let mut subscriptions = vec![
             context.observe(view, |this, _, observer_context| this.refresh(observer_context)),
@@ -213,7 +212,7 @@ impl CoverageWindow {
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
         let view = self.view.read(context);
         let (rows, hotspots, sorting) = (view.table().rows.clone(), view.hotspots().clone(), view.choices().sorting);
-        let summary = view.run().map(|run| SummaryRows::new(run, view.table().totals)).unwrap_or_default();
+        let summary = view.run().map_or_default(|run| SummaryRows::new(run, view.table().totals));
         let messages = [ShownView::Coverage, ShownView::RiskHotspots].map(|shown| table_message(view, shown).map(SharedString::from));
         let filters = [view.choices().filter.clone(), view.hotspot_choices().filter.clone()];
         let [class_message, hotspot_message] = messages;

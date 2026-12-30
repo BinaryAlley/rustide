@@ -98,7 +98,7 @@ fn scroll_arrow_when_pressed_without_the_focus_should_scroll_by_a_line_and_take_
     let (mut shell, _output) = OutputWindowShell::with_lines(numbered(1_000)).expect("the shell can be set up");
     let view = shell.view.clone();
     let (caret, before) = (shell.caret(), shell.number("firstVisibleLine").expect("the state says which line is first"));
-    shell.window.update(|window, app| window.blur(app));
+    shell.window.update(gpui::Window::blur);
 
     // Act
     shell.click("output-vertical-scroll-arrow-up");

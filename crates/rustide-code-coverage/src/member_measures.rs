@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 pub(crate) struct MemberMeasures {
     /// The cyclomatic complexity: the number of independent ways through the member.
     pub(crate) cyclomatic: u32,
-    /// The NPath complexity: the number of all ways, or the greatest number that fits.
+    /// The `NPath` complexity: the number of all ways, or the greatest number that fits.
     pub(crate) npath: u32,
 }
 

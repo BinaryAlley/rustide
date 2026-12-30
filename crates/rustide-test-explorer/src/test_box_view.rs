@@ -194,7 +194,7 @@ fn link(selector: &'static str, label: &'static str, command: CommandId, app: &A
     element
         .text_color(to_color(color))
         .cursor_pointer()
-        .hover(|style| style.underline())
+        .hover(gpui::Styled::underline)
         .on_click(move |_, _, click_app| run_later(command, CommandArguments::default(), click_app))
         .into_any_element()
 }

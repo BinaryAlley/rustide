@@ -918,6 +918,7 @@ internal sealed class LanguageWorkspace : IDisposable
         await Task.Yield();
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new ParameterInfoOutcome.Described(
                 await CallDescriptions.DescribeAsync(roslynDocument, (int)position, typedCharacter, cancellationToken).ConfigureAwait(false));
         }

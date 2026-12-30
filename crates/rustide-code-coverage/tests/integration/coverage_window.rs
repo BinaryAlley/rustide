@@ -236,7 +236,7 @@ fn set_view_when_the_summary_is_chosen_should_have_its_rows() {
     let state = shell.state(WINDOW);
     let value = |name: &str| {
         let rows = state.pointer("/content/rows").and_then(Value::as_array).into_iter().flatten();
-        rows.filter(|row| row["name"] == name).filter_map(|row| row["value"].as_str()).next().map(str::to_owned)
+        rows.filter(|row| row["name"] == name).find_map(|row| row["value"].as_str()).map(str::to_owned)
     };
     let values = ["Tests", "Classes", "Line coverage"].map(value);
     assert_eq!(values.each_ref().map(Option::as_deref), [Some("1"), Some("3"), Some("50% (2 of 4)")]);

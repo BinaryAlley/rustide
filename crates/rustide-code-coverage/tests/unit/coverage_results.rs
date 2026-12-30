@@ -73,6 +73,6 @@ fn namespace_when_a_class_is_inside_another_one_should_be_that_of_the_outer_one(
     let results = CoverageResults::new(collected, vec![unchanged()]);
 
     // Assert
-    let namespaces: Vec<&str> = results.assemblies().iter().flat_map(|assembly| &assembly.classes).map(|class| class.namespace()).collect();
+    let namespaces: Vec<&str> = results.assemblies().iter().flat_map(|assembly| &assembly.classes).map(super::ClassCoverage::namespace).collect();
     assert_eq!(namespaces, ["", "Shop.Core", "Shop.Core"]);
 }

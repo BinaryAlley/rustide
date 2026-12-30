@@ -243,7 +243,7 @@ fn kept_assemblies(folder: &Path) -> Result<Vec<KeptAssembly>, String> {
 fn common_folder(assemblies: &[KeptAssembly]) -> PathBuf {
     let files = assemblies.iter().flat_map(|kept| [&kept.assembly, &kept.symbols]).flatten();
     let mut folders = files.filter_map(|(path, _)| path.parent());
-    let first = folders.next().map(Path::to_path_buf).unwrap_or_default();
+    let first = folders.next().map_or_default(Path::to_path_buf);
     folders.fold(first, |common, folder| {
         let shared = common.components().zip(folder.components()).take_while(|(one, other)| one == other);
         shared.map(|(part, _)| part).collect()

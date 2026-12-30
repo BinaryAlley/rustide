@@ -180,9 +180,9 @@ pub fn register_remembered_window<Shown: 'static, Place: RememberedPlace>(
         return Err(RegistrationError::DuplicateRememberedWindow { name: window.name });
     }
     registry.windows.push(RegisteredWindow::new(window));
-    let changed = |_, app: &mut App| {
-        if let Some(service) = RememberedWindows::main(app) {
-            service.update(app, |this, context| this.write_soon(context));
+    let changed = |_, changed_app: &mut App| {
+        if let Some(service) = RememberedWindows::main(changed_app) {
+            service.update(changed_app, |this, context| this.write_soon(context));
         }
     };
     app.observe(shown, changed).detach();

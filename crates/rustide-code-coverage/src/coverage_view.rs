@@ -315,7 +315,7 @@ impl CoverageView {
         let looking = context.background_spawn(async move {
             access.check_on_disk(&read_path)?;
             // When the file cannot be read, its document says why.
-            let text = open_text.map_or_else(|| read_closed_file(&read_path, detection).map(|file| file.text).unwrap_or_default(), |text| text.to_text());
+            let text = open_text.map_or_else(|| read_closed_file(&read_path, detection).map_or_default(|file| file.text), |text| text.to_text());
             Ok::<SourcePosition, String>(class_place(&text, &name, first_line))
         });
         let documents = self.documents.clone();

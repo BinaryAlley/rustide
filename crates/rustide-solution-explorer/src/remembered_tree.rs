@@ -64,7 +64,7 @@ impl RememberedPlace for RememberedTree {
     fn from_value(value: &Value, solution_path: &Path) -> Self {
         let form = KeyForm::new(solution_path);
         let read = |written: &Value| written.as_str().and_then(|text| form.read(text));
-        let listed = |name: &str| value.get(name).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let listed = |name: &str| value.get(name).and_then(Value::as_array).map_or_default(Vec::as_slice);
         Self {
             expanded: Arc::new(listed("expanded").iter().take(MOST_EXPANDED).filter_map(read).collect()),
             selected: listed("selected").iter().take(MOST_SELECTED).filter_map(read).collect(),

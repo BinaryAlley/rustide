@@ -31,7 +31,7 @@ impl CoverageScope {
                 Some(ProjectState::Loaded(project) | ProjectState::Outdated { project, .. }) => project,
                 Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Unloaded) | None => continue,
             };
-            let folder = path.parent().map(parts_of).unwrap_or_default();
+            let folder = path.parent().map_or_default(parts_of);
             if !folder.is_empty() && !scope.folders.iter().any(|known| folder.starts_with(known)) {
                 scope.folders.push(folder);
             }

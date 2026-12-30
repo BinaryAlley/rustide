@@ -268,7 +268,7 @@ fn member_lines(member: &CollectedMember, file: Option<&CoveredFile>) -> Box<[Me
     let lines = member.lines.iter().filter(|(line, _)| **line <= last);
     lines
         .map(|(line, hits)| {
-            let branches = member.branches.get(line).map(Vec::as_slice).unwrap_or_default();
+            let branches = member.branches.get(line).map_or_default(Vec::as_slice);
             let count = |wanted: usize| u16::try_from(wanted).unwrap_or(u16::MAX);
             let taken = branches.iter().filter(|is_taken| **is_taken).count();
             // Of more branches than can be counted, none may look taken that was not.

@@ -36,7 +36,7 @@ fn from_value_when_it_makes_no_sense_should_leave_that_out() {
     let limited = read(json!({ "closed": many }));
 
     // Assert
-    assert!(nonsense.iter().all(|names| names.is_empty()), "{nonsense:?}");
+    assert!(nonsense.iter().all(std::collections::BTreeSet::is_empty), "{nonsense:?}");
     assert_eq!(mixed, ["Later".to_owned()].into());
     assert_eq!(limited.len(), 20_000);
 }

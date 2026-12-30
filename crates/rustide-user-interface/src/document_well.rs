@@ -1182,7 +1182,7 @@ impl DocumentWell {
 
     /// Returns the paths of the tabs of `group` that did not fit in its tab strip when it was last drawn, in tab order.
     pub(crate) fn hidden_in(&self, group: DocumentGroupId) -> &[PathBuf] {
-        self.drawn.get(&group).map(|drawn| drawn.hidden.as_slice()).unwrap_or_default()
+        self.drawn.get(&group).map_or_default(|drawn| drawn.hidden.as_slice())
     }
 
     /// Returns the paths of all tabs that did not fit in their tab strips when these were last drawn, group after group.
@@ -1317,7 +1317,7 @@ impl DocumentWell {
             "isOverflowHintShown": self.is_overflow_hint_shown(),
             "tabList": {
                 "isOpen": self.is_tab_list_open(),
-                "entries": self.tab_list_entries(self.tab_list.unwrap_or(DocumentArea::Group(self.focused_group())), app).into_iter().map(|tab| json!({
+                "entries": self.tab_list_entries(self.tab_list.unwrap_or_else(|| DocumentArea::Group(self.focused_group())), app).into_iter().map(|tab| json!({
                     "path": tab.entry.path().to_string_lossy(),
                     "title": tab.entry.title(app).as_ref(),
                     "isDirty": tab.entry.shows_unsaved_text(app),
@@ -1440,7 +1440,7 @@ impl DocumentWell {
 
     /// Returns the rows of tabs as the tab strip of `group` last drew them, each with the paths of its tabs.
     pub(crate) fn drawn_rows_in(&self, group: DocumentGroupId) -> &[Vec<PathBuf>] {
-        self.drawn.get(&group).map(|drawn| drawn.rows.as_slice()).unwrap_or_default()
+        self.drawn.get(&group).map_or_default(|drawn| drawn.rows.as_slice())
     }
 
     /// Makes the document at `path` the active one, and asks the view to focus it unless the focus stays.

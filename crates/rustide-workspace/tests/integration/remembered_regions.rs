@@ -3,28 +3,28 @@
 use std::{env, path::Path};
 
 use rustide_editor::{RegionName, RegionPlace};
-use rustide_workspace::{MOST_FILES_WITH_REGIONS, MOST_REGIONS_IN_FILE, RegionChoice, RememberedRegions, fixtures::SolutionOnDisk};
+use rustide_workspace::{MOST_FILES_WITH_REGIONS, MOST_REGIONS_IN_FILE, RegionChoice, RememberedRegions, SolutionStateError, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
 /// Returns the place of the block `name`, the first one with that name in the file.
-fn place(name: &str) -> RegionPlace {
-    RegionPlace::try_new(vec![RegionName::new(name, 1)]).expect("a place with one name makes sense")
+fn place(name: &str) -> Option<RegionPlace> {
+    RegionPlace::try_new(vec![RegionName::new(name, 1)])
 }
 
 /// Remembers in `regions` that the user has expanded the block `name` of the file at `path`.
 fn expand(regions: &mut RememberedRegions, path: &Path, name: &str) {
-    assert!(regions.change(path, |of_file| of_file.insert(place(name), RegionChoice::Expanded)), "{name} is new");
+    assert!(regions.change(path, |of_file| place(name).is_some_and(|place| of_file.insert(place, RegionChoice::Expanded))), "{name} is new");
 }
 
 /// Returns whether `regions` has the block `name` of the file at `path` as expanded.
 fn is_expanded(regions: &RememberedRegions, path: &Path, name: &str) -> bool {
-    regions.of_file(path).is_some_and(|of_file| of_file.has(&place(name), RegionChoice::Expanded))
+    regions.of_file(path).zip(place(name)).is_some_and(|(of_file, place)| of_file.has(&place, RegionChoice::Expanded))
 }
 
 /// Puts `files` as the list of files into `regions.json` of `solution`.
-fn put_list(solution: &SolutionOnDisk, files: &Value) {
+fn put_list(solution: &SolutionOnDisk, files: &Value) -> Result<(), SolutionStateError> {
     let content = json!({ "kind": "regions", "format": 1, "files": files });
-    solution.state_folder().write(&SolutionOnDisk::state_name("regions.json"), content.to_string().as_bytes()).expect("the folder is writable");
+    solution.state_folder().write(&SolutionOnDisk::state_name("regions.json"), content.to_string().as_bytes())
 }
 
 /// Covers SOLSTATE-019: both choices in files inside the solution's folder and outside of it are read again as they were.
@@ -57,7 +57,7 @@ fn write_when_the_last_choice_is_gone_should_forget_the_earlier_ones() {
     regions.write(&folder).expect("the folder is writable");
 
     // Act
-    let has_changed = regions.change(&path, |of_file| of_file.remove(&place("Fields"), RegionChoice::Expanded));
+    let has_changed = regions.change(&path, |of_file| of_file.remove(&place("Fields").expect("the name makes a place"), RegionChoice::Expanded));
     let written = regions.write(&folder);
 
     // Assert
@@ -81,7 +81,7 @@ fn read_when_entries_make_no_sense_should_leave_them_out() {
         { "path": "Order.cs", "expanded": blocks },
         { "path": "Order.cs", "expanded": [[["Second", 1]]] },
     ]);
-    put_list(&solution, &files);
+    put_list(&solution, &files).expect("the folder is writable");
 
     // Act
     let read = RememberedRegions::read(&solution.state_folder());
@@ -102,7 +102,8 @@ fn change_when_there_is_too_much_should_keep_to_the_limits() {
 
     // Act
     regions.change(&first, |of_file| {
-        (0..=MOST_REGIONS_IN_FILE).fold(false, |has, index| of_file.insert(place(&index.to_string()), RegionChoice::Expanded) || has)
+        (0..=MOST_REGIONS_IN_FILE).filter_map(|index| place(&index.to_string())).filter(|place| of_file.insert(place.clone(), RegionChoice::Expanded)).count()
+            > 0
     });
     let last_two = [MOST_REGIONS_IN_FILE - 1, MOST_REGIONS_IN_FILE].map(|index| is_expanded(&regions, &first, &index.to_string()));
     for index in 0..MOST_FILES_WITH_REGIONS {
@@ -123,7 +124,11 @@ fn write_when_it_would_be_too_long_should_leave_out_what_changed_the_longest_ago
     let long = "x".repeat(190);
     for file in 0..8 {
         regions.change(&solution.path(&format!("File{file}.cs")), |of_file| {
-            (0..MOST_REGIONS_IN_FILE).fold(false, |has, index| of_file.insert(place(&format!("{index}{long}")), RegionChoice::Expanded) || has)
+            (0..MOST_REGIONS_IN_FILE)
+                .filter_map(|index| place(&format!("{index}{long}")))
+                .filter(|place| of_file.insert(place.clone(), RegionChoice::Expanded))
+                .count()
+                > 0
         });
     }
 

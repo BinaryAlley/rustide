@@ -88,8 +88,8 @@ fn set_hint_callers_when_the_text_changes_afterwards_should_keep_them() {
     model.insert_text("\n").expect("the text can be edited");
     let moved = callers_above(&model, 3);
     find(&mut model);
-    let at = name(&model);
-    model.set_hint_callers(at, None, 2);
+    let moved_name = name(&model);
+    model.set_hint_callers(moved_name, None, 2);
     let after_failure = callers_above(&model, 3);
     count(&mut model, "Fill", 0);
 

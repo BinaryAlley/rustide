@@ -116,7 +116,7 @@ impl EditorView {
     /// Returns the parts that a feature has for `hint` of `model`.
     pub(crate) fn parts_of_hint(&self, model: &EditorModel, hint: &ReferenceHint, app: &App) -> Vec<HintPart> {
         let Some(parts) = HintParts::of(app) else { return Vec::new() };
-        self.member_of_hint(model, hint).map(|member| (parts.parts_of)(&member, app)).unwrap_or_default()
+        self.member_of_hint(model, hint).map_or_default(|member| (parts.parts_of)(&member, app))
     }
 
     /// Adds the parts of features to the hints of `frame`.

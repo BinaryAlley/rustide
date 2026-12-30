@@ -61,7 +61,7 @@ impl ListRows for LogRows {
 pub(crate) fn log_content() -> ColumnListContent<LogRows> {
     ColumnListContent {
         columns: vec![ListColumn { id: "text", heading: "", width: ColumnWidth::Rest, has_tooltip: false }],
-        cells: |rows, position| rows.text(position).map(|text| vec![ListCell::long_text(text)]).unwrap_or_default(),
+        cells: |rows, position| rows.text(position).map_or_default(|text| vec![ListCell::long_text(text)]),
         full_text: |_, _, _| None,
     }
 }

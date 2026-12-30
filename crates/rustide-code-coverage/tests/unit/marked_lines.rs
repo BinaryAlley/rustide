@@ -48,7 +48,7 @@ fn line_when_the_version_is_another_one_should_know_nothing() {
     let (short, whole) = (MarkedLines::new(&measured(), &text, &text), MarkedLines::new(&measured(), &tested, &tested));
 
     // Assert
-    assert!(short.lines().is_empty());
+    assert_eq!(short.lines(), []);
     assert!(whole.line(LineIndex::new(2), TextVersion::new(1)).is_some());
     assert!(whole.line(LineIndex::new(2), TextVersion::new(2)).is_none());
 }

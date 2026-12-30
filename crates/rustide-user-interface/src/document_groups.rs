@@ -41,7 +41,7 @@ impl DocumentGroups {
 
     /// Returns the first group.
     pub(crate) fn first(&self) -> DocumentGroupId {
-        self.groups.first().map(|group| group.id).unwrap_or_default()
+        self.groups.first().map_or_default(|group| group.id)
     }
 
     /// Returns the group at `index` in their order.

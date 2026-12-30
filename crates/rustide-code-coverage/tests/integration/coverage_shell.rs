@@ -136,6 +136,6 @@ impl CoverageShell {
     pub(crate) fn lines(&self) -> Vec<(u64, String)> {
         let state = self.state("code-coverage.file");
         let line = |entry: &Value| Some((entry.get("line")?.as_u64()?, entry.get("kind")?.as_str()?.to_owned()));
-        state.get("lines").and_then(Value::as_array).map(|lines| lines.iter().filter_map(line).collect()).unwrap_or_default()
+        state.get("lines").and_then(Value::as_array).map_or_default(|lines| lines.iter().filter_map(line).collect())
     }
 }

@@ -129,7 +129,7 @@ impl ReferenceCounting {
 
     /// Takes over the projects that the feature with parts names now. Other ones make a new state for the callers.
     fn follow_projects(app: &mut App) {
-        let projects = HintParts::of(app).map(|parts| (parts.caller_projects)(app)).unwrap_or_default();
+        let projects = HintParts::of(app).map_or_default(|parts| (parts.caller_projects)(app));
         let counting = app.default_global::<Self>();
         if counting.projects != projects {
             counting.projects = projects;
