@@ -572,7 +572,7 @@ All of this was observed on 2026-12-30 with three projects of our own; the captu
   that only need its path, such as the references dialog (REFS-068) and the configurations. It is not evaluated, its tests are not run and
   not looked for, its packages are neither shown nor changed nor restored for its own sake, and it cannot be started or be the startup project.
   The language services know no code of it; what others use of it comes from its built file (SECTX-048). A command that names it refuses and
-  says that the project is unloaded. The state `shell.solution` gives its state as `unloaded`.
+  says that the project is unloaded. The state `workspace.solution` gives its state as `unloaded`.
 - **SECTX-059** — **Speed** (decision, 2026-12-30). Unloading a project evaluates no other project again, and reloading evaluates only those
   that are loaded by it. Only the language services load the solution again, in the background, and what they know stays in use until then.
 - **SECTX-060** — **For an agent** (decision, 2026-12-30). Every command that unloads or loads a project needs Open Solutions, since loading runs

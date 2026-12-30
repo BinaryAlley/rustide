@@ -91,12 +91,12 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   - It has no status glyph (observed 2026-12-23).
   - Neither row's text says why the project failed to load (observed 2026-12-23). The row below the project has the reason
     as its tooltip, below the row, also when its text shows as a whole (operator, 2026-12-24; in the product neither row has
-    a tooltip, observed 2026-12-23). It is the `message` that the state `shell.solution` has for the project.
+    a tooltip, observed 2026-12-23). It is the `message` that the state `workspace.solution` has for the project.
   - The reason comes from the tool that failed, so the tooltip shows it as text from outside: each of its lines on one line,
     without the empty ones, at most 20 lines of 160 characters, with "..." where something is left out. A tab becomes a
     space, and a character that could disguise the text, such as one that changes the direction of writing, shows as the
     replacement character (decision). The state `solution-explorer.tree` gives the row the same text as `tooltip`; the whole
-    message is in `shell.solution`.
+    message is in `workspace.solution`.
   - *Revised (observed 2026-12-30):* below a project that the user unloaded, the row says in our own words that the project
     file was unloaded: "The project file is unloaded.", and has no tooltip. Such a project is collapsed when it is
     unloaded (SECTX-056). Below one that failed to load the row stays as it is.
