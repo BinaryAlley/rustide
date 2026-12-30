@@ -713,7 +713,7 @@ impl SolutionExplorer {
         RowDetails {
             status: self.node_status(node, app),
             is_bold: is_started(node, StartupMark::now(app)),
-            is_cut: self.is_cut(node.key()),
+            is_cut: self.is_cut(node.key()) && node.path().is_some_and(|path| FileAccess::now(app).check(path, None).is_ok()),
             tooltip: self.failure_reason(tree, node, app),
         }
     }

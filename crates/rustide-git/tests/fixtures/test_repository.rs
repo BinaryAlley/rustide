@@ -8,6 +8,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+use rustide_platform::fixtures::recycle_bin_in;
 use tempfile::TempDir;
 
 use crate::GitProgram;
@@ -172,8 +173,9 @@ impl TestRepository {
         self.with_variables(GitProgram::new(path))
     }
 
-    /// Returns `program` with the variables of this repository.
+    /// Returns `program` with the variables of this repository, and with a recycle bin beside it, so that no test puts anything into that of the computer.
     fn with_variables(&self, program: GitProgram) -> GitProgram {
+        let program = program.with_recycle_bin(recycle_bin_in(&self.root().join("trash"), None));
         self.variables().into_iter().fold(program, |changed, (name, value)| changed.with_variable(name, value))
     }
 

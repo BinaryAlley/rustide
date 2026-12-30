@@ -2,7 +2,7 @@
 //! with the entries of the project files that name them (FILEOP-091, FILEOP-098).
 
 use std::{
-    io,
+    fs, io,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -28,6 +28,9 @@ use crate::{
     items_rename::{check_saved, new_project_file, not_renamed},
     several_files_change::wait_for_unknown_documents,
 };
+
+/// Why an item counts as not taken that the recycle bin says it has taken (FILEOP-053).
+const STILL_THERE: &str = "it is still where it was";
 
 /// What the person or agent who wants a deletion has agreed to in the question before it.
 #[derive(Debug, Clone, Default)]
@@ -155,7 +158,7 @@ impl ItemsDeletion {
         let items = Arc::clone(&self.items);
         let checking = async move {
             let refused = |refusal| FileChangesError::Refused { refusal };
-            items.found().try_for_each(|item| access.check_on_disk(item.path())).map_err(refused)?;
+            items.found().try_for_each(|item| access.check_itself_on_disk(item.path())).map_err(refused)?;
             let folders_of_agent = access.with_followed_folders();
             let on_disk = |change: &ProjectFileChange| {
                 let destination = folders_of_agent.follow_in_folders(change.path()).map_err(refused)?;
@@ -238,7 +241,7 @@ impl ItemsDeletion {
             }
             let mut is_item_gone = true;
             for (position, item) in group.iter().enumerate() {
-                match self.delete_one(item, app).await {
+                match self.delete_one(item, !deleted.gone.is_empty(), app).await {
                     Ok(()) => deleted.gone.push(item.path().to_path_buf()),
                     Err(error) => {
                         deleted.gone.extend(self.missing_of(item, app).await);
@@ -257,14 +260,16 @@ impl ItemsDeletion {
     }
 
     /// Deletes what is at the path of `item`, unless it is not what the question was about, and closes its documents. What is gone already counts as deleted
-    /// (FILEOP-182).
+    /// (FILEOP-182). Once something `has_begun` to go, a permission that is taken away ends nothing any more (MCPOPTIONS-041).
     ///
     /// # Errors
     ///
     /// Returns why it stayed.
-    async fn delete_one(&self, item: &FoundItem, app: &mut AsyncApp) -> Result<(), DeletionError> {
+    async fn delete_one(&self, item: &FoundItem, has_begun: bool, app: &mut AsyncApp) -> Result<(), DeletionError> {
         app.update(|check_app| {
-            self.check_may_delete(check_app).map_err(|_| DeletionError::NotAllowed)?;
+            if !has_begun {
+                self.check_may_delete(check_app).map_err(|_| DeletionError::NotAllowed)?;
+            }
             if self.unknown_edits(item, check_app).is_some() { Err(DeletionError::Unsaved) } else { Ok(()) }
         })?;
         let mut outcome = self.try_to_delete(item, app).await;
@@ -387,7 +392,7 @@ pub(crate) fn delete_on_disk(item: &FoundItem, bin: &RecycleBin, is_for_good: bo
         return Err(DeletionError::Changed);
     }
     if item.has_bin() {
-        return bin.take(item.path()).map(drop).map_err(|error| match error {
+        let taken = bin.take(item.path()).map_err(|error| match error {
             RecycleBinError::Missing | RecycleBinError::TooLarge => DeletionError::NotTaken { reason: error.to_string() },
             RecycleBinError::Failed(cause) => match failed(&cause) {
                 DeletionError::Failed { reason: reason @ (FailureReason::Unknown | FailureReason::PathTooLong | FailureReason::NoSpace) } => {
@@ -396,11 +401,18 @@ pub(crate) fn delete_on_disk(item: &FoundItem, bin: &RecycleBin, is_for_good: bo
                 other => other,
             },
         });
+        // The entry of a file goes from its project only when the file is really gone, whatever the bin says.
+        return taken.and_then(|_| if is_there(item.path()) { Err(DeletionError::NotTaken { reason: STILL_THERE.to_owned() }) } else { Ok(()) });
     }
     if !is_for_good {
         return Err(DeletionError::NotTaken { reason: RecycleBinError::Missing.to_string() });
     }
     bin.delete_for_good(item.path()).map_err(|error| failed(&error))
+}
+
+/// Returns whether anything is at `path`, also a link that leads nowhere.
+fn is_there(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
 }
 
 /// Closes the documents of `item`, which is gone, without a question, since the one before the deletion has said it (FILEOP-054).

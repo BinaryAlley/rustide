@@ -2,13 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, ReadingNeeds};
 use rustide_platform::{PathSet, RecycleBin};
 use rustide_user_interface::{
     DELETE_FILES, DISCARD_UNSAVED_WORK, FilesToTransfer, FoundEntry, FoundItem, Question, QuestionAnswer, QuestionItem, QuestionKind,
 };
 
-use crate::reference_change::file_name;
+use crate::{file_operations::OUTSIDE_ITEM, reference_change::file_name};
 
 /// The answer after which the files that are there are replaced.
 const REPLACE: QuestionAnswer = QuestionAnswer { id: "replace", permissions: &[&DELETE_FILES], is_default: false, is_way_out: false };
@@ -81,21 +81,23 @@ impl ReplaceQuestion {
     /// Returns the files that would be replaced, those with unsaved edits first.
     fn list(&self) -> Vec<QuestionItem> {
         let unsaved: PathSet = self.unsaved.iter().cloned().collect();
-        let (first, others): (Vec<&FoundItem>, Vec<&FoundItem>) = self.files.replaced().partition(|item| unsaved.contains(item.path()));
-        let of = |items: Vec<&FoundItem>, is_unsaved: bool| items.into_iter().map(|item| self.item(item, is_unsaved)).collect::<Vec<_>>();
+        let (first, others): (Vec<_>, Vec<_>) = self.files.replacements().partition(|(_, item)| unsaved.contains(item.path()));
+        let of = |items: Vec<(&Path, &FoundItem)>, is_unsaved: bool| items.into_iter().map(|(from, item)| self.item(from, item, is_unsaved)).collect::<Vec<_>>();
         let mut list = of(first, true);
         list.extend(of(others, false));
         list
     }
 
-    /// Returns the row for `item`: its name, then its folder and what is special about it.
-    fn item(&self, item: &FoundItem, is_unsaved: bool) -> QuestionItem {
+    /// Returns the row for `item`, which the file at `from` replaces: its name, then its folder and what is special about it.
+    fn item(&self, from: &Path, item: &FoundItem, is_unsaved: bool) -> QuestionItem {
         let path = item.path();
         let folder = path.parent().unwrap_or_else(|| Path::new(""));
         let folder = folder.strip_prefix(&self.solution_folder).unwrap_or(folder).to_string_lossy().into_owned();
         let is_protected = item.files().any(FoundEntry::is_write_protected);
         let marks = [(is_unsaved, "unsaved edits"), (is_protected, "write-protected")].into_iter().filter(|(has_mark, _)| *has_mark);
         let details: Vec<String> = [folder].into_iter().filter(|text| !text.is_empty()).chain(marks.map(|(_, mark)| mark.to_owned())).collect();
-        QuestionItem::new(file_name(path)).with_detail(details.join(", ")).with_path(path.to_path_buf())
+        // Both files have the same name, so an agent reads it only when it may use both (FILEOP-217).
+        let needs = ReadingNeeds::of_files([from.to_path_buf(), path.to_path_buf()]);
+        QuestionItem::new(file_name(path)).with_detail(details.join(", ")).with_path(path.to_path_buf()).guarded(needs, OUTSIDE_ITEM)
     }
 }

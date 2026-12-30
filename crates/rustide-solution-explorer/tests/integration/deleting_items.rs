@@ -10,7 +10,12 @@ use rustide_user_interface::{CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WO
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::{file_shell::FileShell, reference_shell::ReferenceShell, selecting_several::SELECT_NODE};
+use crate::{
+    deletion_limits::{ANSWER_QUESTION, CUSTOMER as LIMITS_CUSTOMER, Desk as LimitsDesk, LINKED, LISTING as LISTING_PROJECT, SECRET_FILE},
+    file_shell::FileShell,
+    reference_shell::{REMOVE, ReferenceShell},
+    selecting_several::SELECT_NODE,
+};
 
 /// The command that deletes.
 const DELETE: &str = "solution-explorer.delete";
@@ -432,4 +437,58 @@ fn delete_question_when_registered_should_name_what_its_answers_need() {
     let needs: Vec<(&str, Vec<&str>)> =
         kind.answers.iter().map(|answer| (answer.id, answer.permissions.iter().map(|permission| permission.name).collect())).collect();
     assert_eq!(needs, [("delete", vec![DELETE_FILES.name]), ("delete-unsaved", vec![DELETE_FILES.name, DISCARD_UNSAVED_WORK.name]), ("cancel", vec![])]);
+}
+
+/// Covers FILEOP-056 and FILEOP-212: an agent may delete a link in its folders that leads out of them. What it leads to stays, and no state tells where that is.
+#[test]
+fn delete_when_an_agent_deletes_a_link_that_leads_outside_should_take_the_link_alone() {
+    // Arrange
+    let desk = LimitsDesk::new().expect("the shell can be set up");
+    desk.shell.run_as_an_agent_with(&[DELETE_FILES.name], DELETE, &[("nodes", &desk.keys(&[LINKED]))]);
+    let asked = desk.shell.state_for_an_agent("shell.question").to_string();
+
+    // Act
+    desk.shell.run_as_an_agent_with(&[DELETE_FILES.name], ANSWER_QUESTION, &[("question", &desk.number()), ("answer", "delete")]);
+
+    // Assert
+    assert_eq!(desk.shell.files.results(), ["succeeded"], "{}", desk.shell.failure());
+    assert!(fs::symlink_metadata(desk.shell.files.files.path(LINKED)).is_err(), "the link is gone");
+    assert!(desk.elsewhere.path().join("Behind").join("Behind.cs").exists());
+    let outside = desk.elsewhere.path().file_name().expect("the folder has a name").to_string_lossy().into_owned();
+    let told = format!("{asked}{}", desk.shell.state_for_an_agent("solution-explorer.file-operations"));
+    assert!(asked.contains("Linked") && !told.contains(&outside), "{told}");
+}
+
+/// Covers FILEOP-170 and FILEOP-212: an agent may take the link of a project in its folders to a file outside out of the project. The file stays.
+#[test]
+fn remove_when_the_link_of_a_project_leads_outside_should_let_an_agent_take_the_entry_out() {
+    // Arrange
+    let desk = LimitsDesk::new().expect("the shell can be set up");
+    desk.shell.files.shell.run_on("solution-explorer.expand-node", LISTING_PROJECT);
+    let link = desk.shell.files.shell.key("Outward.cs");
+
+    // Act
+    desk.shell.run_as_an_agent_with(&[DELETE_FILES.name], REMOVE, &[("node", &link)]);
+
+    // Assert
+    assert_eq!(desk.shell.files.results(), ["succeeded"], "{}", desk.shell.failure());
+    assert!(!desk.shell.text(LISTING_PROJECT).contains("Outward.cs"));
+    assert!(desk.elsewhere.path().join("Outward.cs").exists());
+}
+
+/// Covers FILEOP-217: in the place of a question about files that an agent may not use, it reads that there is one about such files.
+#[test]
+fn delete_when_a_person_is_asked_about_files_outside_should_tell_an_agent_that_there_is_a_question() {
+    // Arrange
+    let desk = LimitsDesk::new().expect("the shell can be set up");
+
+    // Act
+    desk.shell.run(DELETE, &[("nodes", &desk.keys(&[LIMITS_CUSTOMER, SECRET_FILE]))]);
+
+    // Assert
+    let told = desk.shell.state_for_an_agent("shell.question");
+    assert!(told["question"].as_str().is_some_and(|text| text.contains("outside the folders AI agents may use")), "{told}");
+    assert_eq!(told["note"], Value::Null, "{told}");
+    let names: Vec<&str> = told["items"].as_array().into_iter().flatten().filter_map(|item| item["text"].as_str()).collect();
+    assert_eq!(names, ["Customer.cs", "an item outside the folders AI agents may use"], "{told}");
 }

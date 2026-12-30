@@ -156,6 +156,11 @@ impl FilesToTransfer {
         self.steps.iter().filter_map(TransferStep::replaced)
     }
 
+    /// Returns the files that would be replaced, each after the path of the one that comes.
+    pub fn replacements(&self) -> impl Iterator<Item = (&Path, &FoundItem)> {
+        self.steps.iter().filter_map(|step| step.replaced().map(|replaced| (step.original(), replaced)))
+    }
+
     /// Returns whether nothing has to be done.
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty() && self.wanted.links.is_empty()
@@ -164,7 +169,13 @@ impl FilesToTransfer {
     /// Returns every path that is read, written or removed, except those of the project files.
     pub fn paths(&self) -> Vec<PathBuf> {
         let links = self.wanted.links.iter().map(|link| link.path.clone());
-        self.steps.iter().flat_map(TransferStep::paths).chain(links).collect()
+        self.brought_paths().chain(links).collect()
+    }
+
+    /// Returns every path that something is copied or moved from or to. A link is none of them, since it does not let the build read its file
+    /// (MCPOPTIONS-061).
+    pub fn brought_paths(&self) -> impl Iterator<Item = PathBuf> {
+        self.steps.iter().flat_map(TransferStep::paths)
     }
 
     /// Returns whether `other` replaces the same files, with the same on the disk and the same recycle bins, so that an answer about these holds for it too.

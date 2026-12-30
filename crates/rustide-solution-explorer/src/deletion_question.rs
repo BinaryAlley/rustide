@@ -2,11 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, ReadingNeeds};
 use rustide_platform::{PathSet, RecycleBin};
 use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, FoundEntry, FoundItem, ItemsToDelete, Question, QuestionAnswer, QuestionItem, QuestionKind};
 
-use crate::reference_change::file_name;
+use crate::{file_operations::OUTSIDE_ITEM, reference_change::file_name};
 
 /// The answer after which the items are deleted.
 const DELETE: QuestionAnswer = QuestionAnswer { id: "delete", permissions: &[&DELETE_FILES], is_default: false, is_way_out: false };
@@ -134,7 +134,9 @@ impl DeletionQuestion {
         let folder = path.parent().unwrap_or(path);
         let folder = folder.strip_prefix(&self.solution_folder).unwrap_or(folder).to_string_lossy();
         let details: Vec<&str> = [folder.as_ref()].into_iter().filter(|text| !text.is_empty()).chain(marks.iter().copied()).collect();
-        QuestionItem::new(file_name(path)).with_detail(details.join(", ")).with_path(path.to_path_buf())
+        // An agent reads neither name nor folder of what it may not use (FILEOP-217).
+        let needs = ReadingNeeds::of_files([path.to_path_buf()]);
+        QuestionItem::new(file_name(path)).with_detail(details.join(", ")).with_path(path.to_path_buf()).guarded(needs, OUTSIDE_ITEM)
     }
 
     /// Returns what else follows from the deletion.

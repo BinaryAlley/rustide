@@ -1,6 +1,7 @@
 //! The [`FileAccess`] type.
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -257,6 +258,26 @@ impl FileAccess {
     /// Returns why it may not, as the sentence that the agent gets.
     pub fn check_on_disk(&self, path: &Path) -> Result<(), String> {
         if self.is_unrestricted() { Ok(()) } else { self.follow(path).map(drop) }
+    }
+
+    /// Checks whether what lies at `path` may be deleted, as [`FileAccess::check_on_disk`] does it, but a link counts for itself: it may go when it lies in a
+    /// usable folder, wherever it leads, since what it leads to is not touched (FILEOP-212). This reads the disk when there is something to check, so it
+    /// belongs on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it may not, as the sentence that the agent gets.
+    pub fn check_itself_on_disk(&self, path: &Path) -> Result<(), String> {
+        if self.is_unrestricted() {
+            return Ok(());
+        }
+        // The disk is asked about nothing that may not be used by its name.
+        self.check(path, None)?;
+        let is_link = fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink());
+        match path.parent() {
+            Some(folder) if is_link => self.follow(folder).map(drop),
+            Some(_) | None => self.follow(path).map(drop),
+        }
     }
 }
 

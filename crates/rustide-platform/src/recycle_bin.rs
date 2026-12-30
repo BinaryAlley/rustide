@@ -50,6 +50,9 @@ enum BinPlace {
     /// In one folder, whatever drive an item is on.
     #[cfg(any(test, feature = "fixtures"))]
     Folder(TrashFolder),
+    /// Nowhere, but it says that it takes everything.
+    #[cfg(any(test, feature = "fixtures"))]
+    Pretended,
 }
 
 impl RecycleBin {
@@ -71,6 +74,12 @@ impl RecycleBin {
     #[cfg(any(test, feature = "fixtures"))]
     pub(crate) fn in_folder(folder: &Path, largest_item: Option<u64>) -> Self {
         Self { place: BinPlace::Folder(TrashFolder::new(folder.to_path_buf(), None).with_largest_item(largest_item)) }
+    }
+
+    /// Returns a bin that says that it has taken an item, and leaves it where it is.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub(crate) const fn that_only_says_so() -> Self {
+        Self { place: BinPlace::Pretended }
     }
 
     /// Returns a bin with the folder `home` for everything that is not below one of `drives`, which count as drives.
@@ -106,6 +115,8 @@ impl RecycleBin {
             BinPlace::TrashFolders(folders) => folders.serves(item),
             #[cfg(any(test, feature = "fixtures"))]
             BinPlace::Folder(folder) => Ok(folder.can_be_made()),
+            #[cfg(any(test, feature = "fixtures"))]
+            BinPlace::Pretended => Ok(true),
         }
     }
 
@@ -125,6 +136,8 @@ impl RecycleBin {
             BinPlace::TrashFolders(folders) => folders.take(item),
             #[cfg(any(test, feature = "fixtures"))]
             BinPlace::Folder(folder) => folder.take(item),
+            #[cfg(any(test, feature = "fixtures"))]
+            BinPlace::Pretended => Ok(item.to_path_buf()),
         }
     }
 

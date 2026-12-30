@@ -45,7 +45,8 @@ impl SolutionExplorer {
         self.check_can_operate(context)?;
         let links = self.links_of(arguments, context)?;
         let access = FileAccess::now(context);
-        links.iter().try_for_each(|link| access.check(&link.project_path, None).and_then(|()| access.check(&link.path, None)))?;
+        // Only the entry goes, so where the file lies does not matter (FILEOP-212).
+        links.iter().try_for_each(|link| access.check(&link.project_path, None))?;
         Ok(self.start_removing_links(links, context))
     }
 

@@ -74,6 +74,9 @@ built, and of stage 8 Remove on links. Adding a file or a folder still does not 
 - **FILEOP-002** (stage 1) — **All or nothing for one item.** If a later step fails, the earlier ones are taken back: a
   renamed file gets its old name again when the project file cannot be written (decision). With several items see
   FILEOP-143.
+  - **Files that were copied or moved** (decision, 2026-12-30). Whether the project file can be written is looked at before
+    the first file is touched; if it cannot, nothing is copied or moved. If writing it fails at the very end all the same, the
+    files stay where they came, nothing is deleted, and the failure says that the project's entries were not written.
 - **FILEOP-003** (stage 1) — **Nothing is ever replaced without a question**, also when a file appears at the target
   between the check and the change (decision).
 - **FILEOP-004** (stage 1) — **One operation at a time.** While one runs, the commands of this spec are disabled, and so
@@ -300,6 +303,8 @@ operations must look and work the same.
   - **Refused by the recycle bin.** Rustide asks again (FILEOP-053) when the item is too large for it, or the system gives
     no reason that Rustide has words for. When the item is in use or the user has no permission, it could not be deleted
     for good either, so the status bar says so and nobody is asked. The second question is only about what was refused.
+  - **The bin says yes and the item is still there** (decision, 2026-12-30). Rustide looks after each item whether it is really
+    gone. If it is not, that counts as refused by the recycle bin, and the project keeps its entry.
   - **A file with others tied to it** (FILEOP-055) goes first. When it cannot be deleted, they stay. When one of them cannot
     be, it is told by its own name.
   - **For good, in part.** A folder that has no recycle bin can be deleted in part when something in it is in use. Then the
@@ -500,7 +505,7 @@ operations must look and work the same.
   - **Progress** (decision, 2026-12-30). The operation counts each file and folder on the disk, and each link. Its kinds are `paste`,
     `add-existing-item` and `add-existing-item-as-link`. Its target is the folder.
   - **The clipboard** (decision, 2026-12-30). Rustide looks four times a second whether something else is on it, and reads the
-    files in the background. Paste reads them again.
+    files in the background, only when there is something else. Paste reads them again.
 - **FILEOP-123** (stage 5) — **Copied into its own folder**, a file gets a new name: `Customer - Copy.cs`, then
   `Customer - Copy (2).cs` (observed); a folder the same (inferred). Cut and pasted into its own folder, nothing
   happens.
@@ -514,7 +519,8 @@ operations must look and work the same.
   file is copied first, and the old one is only deleted when the copy is complete (decision). Files tied together move
   and are copied together.
   - **In detail** (decision, 2026-12-30). The copy on the other drive is compared with the original before that is deleted. When
-    the original cannot be deleted, both are there, and the status bar says so. Tied files are those in the same folder; a copy
+    the original cannot be deleted, both are there, and the status bar says so. A copy that is cut short or has other bytes is
+    removed, and the original stays, as does a file that it would have replaced. Tied files are those in the same folder; a copy
     beside them gets a matching name, such as `Customer - Copy.Designer.cs`.
 - **FILEOP-126** (stage 5) — **No question before moving** (capture: "Prompt before moving files to a new location" is
   off; its default is not documented). The option comes with its page of the options window.
@@ -722,13 +728,13 @@ operations must look and work the same.
   | `solution-explorer.paste` | `node` | FILEOP-122 | Rename and Move Files, whatever is on the clipboard, and Read the Clipboard; Open Solutions too for a file that the build reads | 5 |
   | `solution-explorer.copy-to`: copies without the clipboard | `node`, `nodes`, `paths`, `target` | the target takes files | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 5 |
   | `solution-explorer.add-existing-item` | `node`, `paths`; with `paths` no picker opens | the node takes files | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 5 |
-  | `solution-explorer.add-existing-item-as-link` | `node`, `paths` | a project or folder | harmless; Open Solutions in the cases of MCPOPTIONS-061 | 5 |
+  | `solution-explorer.add-existing-item-as-link` | `node`, `paths` | a project or folder | harmless; Open Solutions once an agent has written what the project is made from (MCPOPTIONS-061), but not for the file itself, since a link does not make the build read it | 5 |
   | `solution-explorer.select-nodes` | `nodes`; an empty list selects nothing | always | harmless | 6 |
   | `solution-explorer.select-node` | `node`, `selection`: `only`, which is meant when it is left out, `toggle` as with Ctrl, `range` as with Shift, or `place`, which only moves the place of the keys (FILEOP-144) | always | harmless | 6 |
   | `solution-explorer.select-all` | | a solution is open | harmless | 6 |
   | `solution-explorer.open`, `solution-explorer.copy-full-path` | `node`, `nodes` | SECTX-046 | harmless | 6 |
   | `solution-explorer.compare-selected` | `node`, `nodes` | something is installed that compares files | harmless | 6 |
-  | `solution-explorer.move-to`, `solution-explorer.link-to`: what a drop does, with `copy-to` | `node`, `nodes`, `paths`, `target` | FILEOP-152 | the first Rename and Move Files; both Open Solutions in the cases of MCPOPTIONS-061 | 7 |
+  | `solution-explorer.move-to`, `solution-explorer.link-to`: what a drop does, with `copy-to` | `node`, `nodes`, `paths`, `target` | FILEOP-152 | the first Rename and Move Files; both Open Solutions in the cases of MCPOPTIONS-061, `link-to` as `add-existing-item-as-link` | 7 |
   | `solution-explorer.add-solution-folder` | `node`, `name` | the solution or a solution folder | harmless | 8 |
   | `solution-explorer.remove` | `node`, `nodes` | FILEOP-007 | Delete Files | 8 |
   | `solution-explorer.exclude-from-project`, `solution-explorer.include-in-project` | `node`, `nodes` | a file or folder of a project; an excluded one | Rename and Move Files | 10 |
@@ -755,6 +761,11 @@ operations must look and work the same.
   folder in a repository, because programs put there would run at the user's next commit (decision). What a path shows
   by its name is refused by the command itself. Where a link leads only the disk knows, so then the command says that it
   has started, and the operation ends as failed with the reason, with nothing made or changed (decision, 2026-12-19).
+  - **Links** (decision, 2026-12-30). With Delete Files, an agent may delete a link of the file system that lies in its folders,
+    wherever it leads, and take the link of a project in its folders to a file elsewhere out of that project. Only the link
+    or the entry goes. What it leads to is never touched, and where that is, is not told.
+  - **A permission that is switched off** (decision, 2026-12-30). Before the first item is gone or has come, nothing is deleted,
+    copied or moved. After it, the operation goes on (MCPOPTIONS-041).
 - **FILEOP-213** (stage 1) — An operation goes on after its command has returned. Its result says that it has started,
   and the state `solution-explorer.file-operations` gives its number, kind, target, how far it is, and how it ended:
   succeeded, failed with the reason for each item, or stopped. The last 20 are kept, as in GITBASE-082. The command
@@ -762,7 +773,7 @@ operations must look and work the same.
   current item. It needs no permission. When nothing runs, or that number does not, it is refused and changes nothing.
   Esc in the tree and Cancel in the dialog run the same command while an operation runs; otherwise they do what they
   always do (decision, 2026-12-19).
-- **FILEOP-217** (stage 1) â€” **What a person adds and an agent reads** (decision, 2026-12-26), as REFS-056 has it for references. When
+- **FILEOP-217** (stage 1) — **What a person adds and an agent reads** (decision, 2026-12-26), as REFS-056 has it for references. When
   a file or folder is added outside the agent's folders, `solution-explorer.file-operations` has "a folder outside the folders AI agents
   may use" in the place of the target, and for an item that failed "an item outside the folders AI agents may use" with the reason "The
   item could not be added.", which the status bar says then too. The number, how far it is and the result can be read. The folders are
@@ -774,6 +785,12 @@ operations must look and work the same.
     refused before an operation begins, such as for a name given twice, the status bar tells an agent "The item could not
     be added." or "The references could not be changed." instead of the reason. The same goes for New Folder, for removing
     a reference and for the check box of a project in the dialog of REFS-001.
+  - **Deleting, cutting, copying and pasting** (decision, 2026-12-30). The same holds for these, also when only the source or only
+    the target lies outside. An agent is told neither the name nor the path of a file that it may not use: not in the
+    question, its note and its list, not in the operation, the status bar and the reason of a failure, and not by `isCut` in
+    the tree. In the place of the question it reads "This is a question about files outside the folders AI agents may use.",
+    and in the place of such a file in the list "an item outside the folders AI agents may use". The number, the kind and the
+    answers of the question can be read.
 - **FILEOP-216** (stage 1) — After a list of items that failed or was stopped, what was made is in the tree, but is
   neither opened nor selected. While the New Item dialog is open, adding by name through a command is refused
   (decision, 2026-12-19).
@@ -791,7 +808,7 @@ operations must look and work the same.
   | `solution-explorer.delete` | `delete` | Delete Files |
   | | `delete-unsaved`, the same button when the list has unsaved edits | Delete Files and Discard Unsaved Work |
   | `solution-explorer.replace-files` | `replace`, `replace-unsaved` | the same two |
-  | | `keep-existing` | harmless |
+  | | `keep-existing` | harmless; the other files come only if the agent has what the command needs, else nothing comes |
   | `solution-explorer.save-project-file` | `save` | harmless; Delete Files when a reference is taken away after it (REFS-055) |
   | `solution-explorer.remove` | `remove` | Delete Files |
 

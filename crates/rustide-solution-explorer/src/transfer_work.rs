@@ -13,7 +13,7 @@ use futures_channel::oneshot;
 use gpui::{App, AppContext as _, AsyncApp, Entity, Task, WeakEntity};
 use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, Evaluations, FileAccess, FileChangesError, FilesToTransfer, FoundItem, OPEN_SOLUTIONS, QuestionService,
+    AgentPermissions, CommandDispatcher, Evaluations, FileAccess, FileChangesError, FilesToTransfer, FoundItem, OPEN_SOLUTIONS, PreparedQuestion,
     RecycleBinInUse, SolutionService, SystemEncoding, TransferConsent, TransferOutcome, WantedTransfer, open_document, transfer_items,
 };
 use rustide_workspace::{ProjectFileChange, SolutionSession};
@@ -21,7 +21,7 @@ use rustide_workspace::{ProjectFileChange, SolutionSession};
 use crate::{
     SolutionExplorer,
     deletion_work::MOST_FURTHER_PLANS,
-    project_file_question::{ItemProblem, ProjectFileQuestion, check_may_go_on, unsaved_project_file},
+    project_file_question::{ItemProblem, ProjectFileQuestion, ask_about_files, check_may_go_on, unsaved_project_file},
     replace_question::{KEEP_EXISTING, ReplaceQuestion},
 };
 
@@ -171,7 +171,7 @@ impl TransferWork {
             let project = wanted.project.clone();
             FilesToTransfer::look((&session, detection), wanted, (&access, &bin), &stop).map(|looked| {
                 looked.map(|files| {
-                    let is_read = gate.is_some_and(|known_gate| files.paths().iter().any(|path| known_gate.is_read_by(&project, path)));
+                    let is_read = gate.is_some_and(|known_gate| files.brought_paths().any(|path| known_gate.is_read_by(&project, &path)));
                     (files, if is_read { BuildFiles::Some } else { BuildFiles::None })
                 })
             })
@@ -223,9 +223,10 @@ impl TransferWork {
         let building = app.background_spawn(async move {
             let written = question.files.plan().project_files().iter().map(ProjectFileChange::path).map(Path::to_path_buf);
             let paths: Vec<PathBuf> = question.files.paths().into_iter().chain(written).collect();
-            (question.build(origin), paths)
+            let chosen: Vec<PathBuf> = question.files.items().iter().flat_map(|(from, to)| [from.clone(), to.clone()]).collect();
+            (question.build(origin), paths, chosen)
         });
-        let (question, paths) = building.await;
+        let (question, paths, chosen) = building.await;
         let (sender, reply) = oneshot::channel();
         let needs = self.words.needs;
         let ask = |ask_app: &mut App| {
@@ -234,8 +235,10 @@ impl TransferWork {
                     tracing::debug!("nobody waited for the answer about files that would be replaced");
                 }
             };
-            let check = move |_: &'static str, check_app: &mut App| check_may_go_on(&paths, needs, check_app);
-            QuestionService::ask_with_check(ask_app, question, check, tell).map(drop).map_err(|error| error.to_string())
+            // To keep what is there is harmless. Whether the others come then is checked for whoever has answered, before the first one does (FILEOP-215).
+            let needs_of = move |answer: &str| if answer == KEEP_EXISTING.id { &[] } else { needs };
+            let check = move |answer: &'static str, check_app: &mut App| check_may_go_on(&paths, needs_of(answer), check_app);
+            ask_about_files(PreparedQuestion::new(question, tell).with_check(check), chosen, ask_app)
         };
         app.update(|ask_app| CommandDispatcher::run_for(ask_app, origin, ask)).map_err(ItemProblem::refused)?;
         let Ok((answer, answerer)) = reply.await else { return Err(ItemProblem::Stopped) };

@@ -306,3 +306,29 @@ fn make_by_when_the_original_is_write_protected_should_move_it() {
         assert_eq!(desk.text("to.txt").as_deref(), Some(NEW), "another drive: {is_other_drive}");
     }
 }
+
+/// Covers FILEOP-122 and FILEOP-125: a copy that is cut short or has other bytes is no copy. The original and the file that would be replaced stay, nothing is
+/// left beside them, and nothing goes into the recycle bin.
+#[test]
+fn make_with_when_the_copy_is_not_the_same_should_take_everything_back() {
+    let cut_short = |from: &Path, to: &Path| fs::write(to, &fs::read(from)?[..3]).map(|()| 3);
+    let other_bytes = |from: &Path, to: &Path| fs::write(to, vec![b'x'; fs::read(from)?.len()]).map(|()| 3);
+    let copies: [(&str, &dyn Fn(&Path, &Path) -> io::Result<u64>); 2] = [("cut short", &cut_short), ("other bytes", &other_bytes)];
+    for (name, copy) in copies {
+        for (kind, has_target) in [(TransferKind::Move, false), (TransferKind::Move, true), (TransferKind::Copy, false), (TransferKind::Copy, true)] {
+            // Arrange
+            let desk = Desk::new(has_target);
+            let transfer = desk.transfer(kind, true);
+
+            // Act
+            let outcome = transfer.make_with(other_drive, copy, &desk.bin(), false);
+
+            // Assert
+            let case = format!("{name}, {kind:?}, with a target: {has_target}");
+            assert_eq!(outcome, Err(TransferError::Different), "case: {case}");
+            assert_eq!((desk.text("from.txt").as_deref(), desk.text("to.txt").as_deref()), (Some(NEW), has_target.then_some(OLD)), "case: {case}");
+            assert_eq!(desk.all_texts().len(), desk.names().len(), "case: {case}: nothing is in the bin");
+            assert_eq!(desk.names().len(), if has_target { 2 } else { 1 }, "case: {case}");
+        }
+    }
+}

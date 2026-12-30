@@ -16,13 +16,13 @@ use std::{
 
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
-use rustide_platform::{RecycleBin, fixtures::recycle_bin_in};
+use rustide_platform::{RecycleBin, fixtures::{recycle_bin_in, recycle_bin_that_only_says_so}};
 use rustide_testkit::link_folder;
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{
     AgentFolders, CommandDispatcher, DELETE_FILES, DeletionConsent, DeletionError, DeletionOutcome, DeletionProgress, FileAccess, FileChangesError,
     FolderPlace, ItemsToDelete, OUTSIDE_REFUSAL, RecycleBinInUse, delete_items,
-    fixtures::{switch_agent_permissions_on, switch_mcp},
+    fixtures::{switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
     permission_refusal,
 };
 use rustide_workspace::{DeletionPlan, SolutionFile, SolutionSession};
@@ -617,4 +617,43 @@ fn delete_items_when_the_file_is_no_longer_in_the_folders_of_the_agent_should_de
     // Assert
     assert_eq!(outcome, Err(FileChangesError::Refused { refusal: OUTSIDE_REFUSAL.to_owned() }));
     assert_eq!((desk.are_there(["b.txt"]), desk.binned().len(), desk.shell.on_disk("Shop.csproj")), ([true], 0, PROJECT_TEXT.to_owned()));
+}
+
+/// Covers FILEOP-053 and FILEOP-057: a recycle bin that says that it has taken a file and leaves it has not taken it. The file, its entry in the project file and
+/// its document stay.
+#[test]
+fn delete_items_when_the_bin_only_says_that_it_took_the_file_should_keep_its_entry() {
+    // Arrange
+    let desk = Desk::new(None);
+    desk.shell.context.update(|app| RecycleBinInUse::set(app, recycle_bin_that_only_says_so()));
+
+    // Act
+    let outcome = desk.delete(&["b.txt"]).expect("the file is tried");
+
+    // Assert
+    assert_eq!(outcome.deleted_count, 0);
+    assert!(matches!(outcome.failed.as_slice(), [(path, DeletionError::NotTaken { .. })] if *path == desk.shell.path("b.txt")), "{:?}", outcome.failed);
+    assert_eq!((desk.are_there(["b.txt"]), desk.shell.on_disk("Shop.csproj")), ([true], PROJECT_TEXT.to_owned()));
+}
+
+/// Covers FILEOP-210 and MCPOPTIONS-041: once the first item is gone, the deletion goes on when the permission is switched off.
+#[test]
+fn delete_items_when_the_permission_goes_after_the_first_item_should_go_on() {
+    // Arrange
+    let desk = Desk::new(None);
+    let agent = CommandOrigin::Agent(Some(AgentConnectionId::new(7)));
+    desk.shell.context.update(|app| {
+        AgentFolders::give(app, AgentConnectionId::new(7), vec![FolderPlace::new(desk.shell.path("")).follow()]);
+        switch_mcp(app, true);
+        switch_agent_permissions_on(app, &[DELETE_FILES.name]);
+    });
+    let items = desk.look(agent, &["b.txt", "data"]).expect("the files are in the folder of the agent");
+    let after_first: DeletionProgress = Rc::new(|_, app| switch_agent_permissions_off(app, &[DELETE_FILES.name]));
+
+    // Act
+    let outcome = desk.delete_watched(agent, items, DeletionConsent::default(), (Arc::default(), after_first));
+
+    // Assert
+    assert!(outcome.as_ref().is_ok_and(|ended| ended.deleted_count == 2 && ended.failed.is_empty()), "{outcome:?}");
+    assert_eq!(desk.are_there(["b.txt", "data"]), [false; 2]);
 }

@@ -77,9 +77,11 @@ impl ItemsToDelete {
     ///
     /// Returns that something may not be used, which is asked before anything is told, what cannot be read, or that it was stopped.
     pub fn look(plan: DeletionPlan, access: &FileAccess, bin: &RecycleBin, stop: &AtomicBool) -> Result<Self, FileChangesError> {
-        let paths = plan.items().iter().flat_map(DeletedItem::paths);
-        let written = plan.project_files().iter().map(|change| change.path());
-        paths.chain(written).try_for_each(|path| access.check_on_disk(path)).map_err(|refusal| FileChangesError::Refused { refusal })?;
+        
+
+        let refused = |refusal| FileChangesError::Refused { refusal };
+        plan.items().iter().flat_map(DeletedItem::paths).try_for_each(|path| access.check_itself_on_disk(path)).map_err(refused)?;
+        plan.project_files().iter().try_for_each(|change| access.check_on_disk(change.path())).map_err(refused)?;
         let found_of = |item: &DeletedItem| item.paths().map(|path| FoundItem::look(path, access, bin, stop)).collect::<Result<Vec<_>, _>>();
         let found = plan.items().iter().map(found_of).collect::<Result<_, _>>()?;
         Ok(Self { plan, found })

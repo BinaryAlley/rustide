@@ -9,7 +9,7 @@ use futures_channel::oneshot;
 use gpui::{App, AsyncApp};
 use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, QuestionService, SaveProblem, SavePurpose, open_document, save_documents,
+    AgentPermissions, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, PreparedQuestion, QuestionService, SaveProblem, SavePurpose, TextByReader, open_document, save_documents,
 };
 use rustide_workspace::ProjectFileChange;
 
@@ -17,6 +17,9 @@ use crate::{
     project_references::{SAVE, question_about_unsaved_edits},
     reference_change::file_name,
 };
+
+/// What an agent reads in the place of a question about files that it may not use (FILEOP-217).
+const OUTSIDE_QUESTION: &str = "This is a question about files outside the folders AI agents may use.";
 
 /// The question before an operation on files changes a project file with unsaved edits (FILEOP-094).
 #[derive(Debug)]
@@ -67,7 +70,7 @@ impl ProjectFileQuestion<'_> {
                 }
             };
             let check = move |_: &'static str, check_app: &mut App| check_may_go_on(&checked, needs, check_app);
-            QuestionService::ask_with_check(ask_app, question, check, tell).map(drop).map_err(|error| error.to_string())
+            ask_about_files(PreparedQuestion::new(question, tell).with_check(check), vec![project_file], ask_app)
         };
         app.update(|ask_app| CommandDispatcher::run_for(ask_app, origin, ask)).map_err(ItemProblem::refused)?;
         let Ok((answer, answerer)) = reply.await else { return Err(ItemProblem::Stopped) };
@@ -97,6 +100,17 @@ impl ItemProblem {
 /// Returns the open document of the first project file of `changes` that has unsaved edits.
 pub(crate) fn unsaved_project_file(changes: &[ProjectFileChange], app: &App) -> Option<DocumentEntry> {
     changes.iter().filter_map(|change| open_document(app, change.path())).find(|document| document.is_dirty(app))
+}
+
+/// Asks `prepared`, whose text and note can name the files and folders at `named`. An agent that may not use all of them only reads that there is a question
+/// about such files (FILEOP-217).
+///
+/// # Errors
+///
+/// Returns why nobody was asked.
+pub(crate) fn ask_about_files(prepared: PreparedQuestion, named: Vec<PathBuf>, app: &mut App) -> Result<(), String> {
+    let text = TextByReader::new(prepared.text()).or_without(named, OUTSIDE_QUESTION);
+    QuestionService::ask_prepared(app, prepared.with_text_by_reader(text)).map(drop).map_err(|error| error.to_string())
 }
 
 /// Checks that whoever is responsible now has the permissions `needs` and may use the files and folders at `paths`.

@@ -65,13 +65,28 @@ impl FileTransfer {
     ///
     /// Returns what [`Self::make`] does.
     pub(crate) fn make_by(&self, rename: impl Fn(&Path, &Path) -> io::Result<()>, bin: &RecycleBin, is_for_good: bool) -> Result<(), TransferError> {
+        self.make_with(rename, |from, to| fs::copy(from, to), bin, is_for_good)
+    }
+
+    /// Does what [`Self::make_by`] says, with `copy` to copy a file over an empty one, which returns how many bytes it has copied.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::make`] does.
+    pub(crate) fn make_with(
+        &self,
+        rename: impl Fn(&Path, &Path) -> io::Result<()>,
+        copy: impl Fn(&Path, &Path) -> io::Result<u64>,
+        bin: &RecycleBin,
+        is_for_good: bool,
+    ) -> Result<(), TransferError> {
         self.check_original()?;
         let place = if self.replaced.is_some() { waiting_place(&self.to)? } else { self.to.clone() };
         let arrival = match self.kind {
-            TransferKind::Copy => self.copy_to(&place)?,
+            TransferKind::Copy => self.copy_to(&place, copy)?,
             TransferKind::Move => match rename(self.from.path(), &place) {
                 Ok(()) => Arrival::Renamed,
-                Err(error) if error.kind() == ErrorKind::CrossesDevices => self.copy_to(&place)?,
+                Err(error) if error.kind() == ErrorKind::CrossesDevices => self.copy_to(&place, copy)?,
                 Err(error) => return Err(failed(self.from.path(), &error)),
             },
         };
@@ -103,17 +118,17 @@ impl FileTransfer {
         if now.as_slice() == [self.from.clone()] { Ok(()) } else { Err(TransferError::Changed) }
     }
 
-    /// Copies the original to `place`, where nothing is, and reads the copy again.
+    /// Copies the original with `copy` to `place`, where nothing is, and reads the copy again.
     ///
     /// # Errors
     ///
     /// Returns why there is no copy.
-    fn copy_to(&self, place: &Path) -> Result<Arrival, TransferError> {
+    fn copy_to(&self, place: &Path, copy: impl Fn(&Path, &Path) -> io::Result<u64>) -> Result<Arrival, TransferError> {
         let from = self.from.path();
         // Nothing that has appeared there since is overwritten.
         OpenOptions::new().write(true).create_new(true).open(place).map_err(|error| failed(place, &error))?;
         let copying = || {
-            fs::copy(from, place)?;
+            copy(from, place)?;
             if self.kind == TransferKind::Move && !self.from.is_write_protected() {
                 OpenOptions::new().write(true).open(place)?.sync_all()?;
             }

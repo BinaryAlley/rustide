@@ -77,7 +77,7 @@ impl LinkRemovalWork {
     ///
     /// Returns why the project still links to them.
     async fn remove(&self, project: &Path, links: &[PathBuf], origin: CommandOrigin, app: &mut AsyncApp) -> Result<CommandOrigin, ItemProblem> {
-        let question = ProjectFileQuestion { title: "Remove", paths: links.to_vec(), needs: &[&DELETE_FILES], stop: &self.stop };
+        let question = ProjectFileQuestion { title: "Remove", paths: Vec::new(), needs: &[&DELETE_FILES], stop: &self.stop };
         let mut origin = origin;
         let mut further_plan_count = 0;
         loop {

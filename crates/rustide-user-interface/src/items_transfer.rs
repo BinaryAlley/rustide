@@ -3,7 +3,7 @@
 
 use std::{
     collections::VecDeque,
-    fs,
+    fs::{self, OpenOptions},
     io::ErrorKind,
     path::{Path, PathBuf},
     rc::Rc,
@@ -217,6 +217,7 @@ impl ItemsTransfer {
             // Rustide does not end in the middle of it.
             Ok::<_, FileChangesError>(DocumentEntry::saves(begin_app).begin())
         })?;
+        self.check_writable(project_files, app).await?;
         let mut transferred = self.go_through(app).await;
         self.remove_emptied(&mut transferred, app).await;
         let (plan, not_written) = self.write_entries(&transferred, app).await;
@@ -229,13 +230,39 @@ impl ItemsTransfer {
         Ok(TransferOutcome { arrived, failed, is_stopped })
     }
 
+    /// Checks that each of `project_files` can be written, so that nothing comes whose entries nobody can write (FILEOP-002). One that another program uses is
+    /// tried again for a second (FILEOP-181).
+    ///
+    /// # Errors
+    ///
+    /// Returns which one cannot be written, and why.
+    async fn check_writable(&self, project_files: &[FileOnDisk], app: &AsyncApp) -> Result<(), FileChangesError> {
+        for path in project_files.iter().map(|project| project.file.path().to_path_buf()) {
+            let mut further_try_count = 0;
+            loop {
+                let tried = path.clone();
+                let opening = app.background_spawn(async move { OpenOptions::new().write(true).open(tried).map(drop) });
+                let Err(error) = opening.await else { break };
+                let reason = FailureReason::of(&error);
+                if reason != FailureReason::InUse || further_try_count == FURTHER_TRY_COUNT {
+                    return Err(FileChangesError::File { path, reason: format!("cannot be written, because {reason}") });
+                }
+                further_try_count += 1;
+                app.background_executor().timer(TIME_BETWEEN_TRIES).await;
+            }
+        }
+        Ok(())
+    }
+
     /// Does one step after the other until all were tried or it is stopped.
     async fn go_through(&self, app: &mut AsyncApp) -> Transferred {
         let mut transferred = Transferred { emptied: self.files.emptied.clone(), ..Transferred::default() };
         let mut waiting: VecDeque<TransferStep> = self.files.steps.iter().cloned().collect();
         let (mut done_count, mut total) = (0_usize, waiting.len());
         while let Some(step) = waiting.pop_front() {
-            if self.stop.load(Ordering::Relaxed) || app.update(|check_app| self.check_may_go_on(check_app)).is_err() {
+            // What has begun goes on, also when a permission is taken away meanwhile (MCPOPTIONS-041).
+            let may_begin = !transferred.done.is_empty() || app.update(|check_app| self.check_may_go_on(check_app)).is_ok();
+            if self.stop.load(Ordering::Relaxed) || !may_begin {
                 transferred.is_stopped = true;
                 break;
             }

@@ -11,7 +11,7 @@ autotests = false
 [features]
 # Exposes the `fixtures` module to the integration tests of this crate and others. A feature crate cannot turn it on with a dev-dependency on itself, as other
 # crates do: the layer check takes that for a dependency on a feature crate.
-fixtures = ["dep:rustide-testkit"]
+fixtures = ["dep:rustide-testkit", "rustide-platform/fixtures"]
 # Exposes the UI-thread state-takeover measurement that `cargo xtask perf` uses.
 perf = []
 

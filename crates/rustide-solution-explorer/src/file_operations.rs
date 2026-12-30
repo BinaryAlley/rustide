@@ -25,7 +25,7 @@ const REMEMBERED_COUNT: usize = 20;
 pub(crate) const OUTSIDE_FOLDER: &str = "a folder outside the folders AI agents may use";
 
 /// What an agent reads in the place of an item that it may not use, such as one that could not be added to such a folder.
-const OUTSIDE_ITEM: &str = "an item outside the folders AI agents may use";
+pub(crate) const OUTSIDE_ITEM: &str = "an item outside the folders AI agents may use";
 
 /// What an agent reads in the place of the reason why something was not renamed that it may not use (FILEOP-217).
 pub(crate) const NOT_RENAMED: &str = "The item could not be renamed.";

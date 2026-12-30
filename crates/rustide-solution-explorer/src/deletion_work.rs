@@ -14,14 +14,14 @@ use gpui::{App, AppContext as _, AsyncApp, Entity, Task, WeakEntity};
 use rustide_commands::CommandOrigin;
 use rustide_user_interface::{
     CommandDispatcher, DELETE_FILES, DeletionConsent, DeletionError, DeletionOutcome, FileAccess, FileChangesError, FoundEntry, FoundItem, ItemsToDelete,
-    Question, QuestionService, RecycleBinInUse, SolutionService, SystemEncoding, delete_items,
+    PreparedQuestion, Question, RecycleBinInUse, SolutionService, SystemEncoding, delete_items,
 };
 use rustide_workspace::{DeletionPlan, EntryRemoval, ProjectFileChange, SolutionSession};
 
 use crate::{
     SolutionExplorer,
     deletion_question::DeletionQuestion,
-    project_file_question::{ItemProblem, ProjectFileQuestion, check_may_go_on, unsaved_project_file},
+    project_file_question::{ItemProblem, ProjectFileQuestion, ask_about_files, check_may_go_on, unsaved_project_file},
     reference_change::{file_name, project_name},
 };
 
@@ -189,7 +189,7 @@ impl DeletionWork {
         let (items, is_refused, shown_under, stop) = (round.items.clone(), round.refusal.is_some(), self.shown_under.clone(), Arc::clone(&self.stop));
         let looking = async move {
             // Whoever may not use an item hears nothing of what a project file says about it.
-            items.iter().try_for_each(|(path, _)| access.check_on_disk(path)).map_err(|refusal| FileChangesError::Refused { refusal })?;
+            items.iter().try_for_each(|(path, _)| access.check_itself_on_disk(path)).map_err(|refusal| FileChangesError::Refused { refusal })?;
             let plan = match DeletionPlan::new(&session, &items, detection) {
                 Ok(plan) => plan,
                 Err(error) => return Ok(Err(error)),
@@ -230,7 +230,8 @@ impl DeletionWork {
             let entries = question.items.found().flat_map(FoundItem::entries).map(FoundEntry::path);
             let written = question.items.plan().project_files().iter().map(ProjectFileChange::path);
             let paths: Vec<PathBuf> = entries.chain(written).map(Path::to_path_buf).collect();
-            (question.build(origin), paths)
+            let chosen: Vec<PathBuf> = question.items.found().map(|item| item.path().to_path_buf()).collect();
+            (question.build(origin), (paths, chosen))
         });
         let (question, paths) = building.await;
         let (sender, reply) = oneshot::channel();
@@ -258,19 +259,24 @@ impl DeletionWork {
     }
 }
 
-/// Asks whoever is responsible now `question` about the files and folders at `paths`, and tells `sender` the answer and who gave it.
+/// Asks whoever is responsible now `question` about everything at `paths`, of which `chosen` can be named, and tells `sender` the answer and who gave it.
 ///
 /// # Errors
 ///
 /// Returns why nobody was asked.
-fn ask_whether(question: Question, paths: Vec<PathBuf>, sender: oneshot::Sender<(&'static str, CommandOrigin)>, app: &mut App) -> Result<(), String> {
+fn ask_whether(
+    question: Question,
+    (paths, chosen): (Vec<PathBuf>, Vec<PathBuf>),
+    sender: oneshot::Sender<(&'static str, CommandOrigin)>,
+    app: &mut App,
+) -> Result<(), String> {
     let tell = move |answer: &'static str, answer_app: &mut App| {
         if sender.send((answer, CommandDispatcher::origin(answer_app))).is_err() {
             tracing::debug!("nobody waited for the answer about a deletion");
         }
     };
     let check = move |_: &'static str, check_app: &mut App| check_may_go_on(&paths, &[&DELETE_FILES], check_app);
-    QuestionService::ask_with_check(app, question, check, tell).map(drop).map_err(|error| error.to_string())
+    ask_about_files(PreparedQuestion::new(question, tell).with_check(check), chosen, app)
 }
 
 /// Returns what is said when nothing was done with `name`, one item or several, because of `error` (FILEOP-180).

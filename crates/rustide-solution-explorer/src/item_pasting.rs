@@ -98,15 +98,17 @@ impl SolutionExplorer {
     }
 
     /// Returns what an agent needs to add the existing files that `arguments` name (MCPOPTIONS-061): Open Solutions once it has changed what the project is
-    /// made from, and for a file that the build reads.
-    fn needs_to_add_existing(&self, arguments: &CommandArguments, app: &App) -> Vec<&'static AgentPermission> {
+    /// made from, and for a file that the build reads. A link does not make the build read its file.
+    fn needs_to_add_existing(&self, how: ExistingItem, arguments: &CommandArguments, app: &App) -> Vec<&'static AgentPermission> {
         let Ok((_, place)) = self.place_for_files(arguments.get("node"), app) else { return Vec::new() };
         let project = place.project_path();
         let files = arguments.get("paths").and_then(|list| split_list_argument(list).ok()).unwrap_or_default();
         let new_path = |file: &String| Path::new(file).file_name().map(|name| place.folder().join(name));
-        let is_read = files.iter().any(|file| Evaluations::is_read_by(app, project, Path::new(file)))
-            || files.iter().filter_map(new_path).any(|path| Evaluations::is_read_by(app, project, &path));
-        if is_read { vec![&OPEN_SOLUTIONS] } else { Evaluations::further_needs(app, EvaluationWork::Project(project.to_path_buf())) }
+        let is_read = || {
+            files.iter().any(|file| Evaluations::is_read_by(app, project, Path::new(file)))
+                || files.iter().filter_map(new_path).any(|path| Evaluations::is_read_by(app, project, &path))
+        };
+        if how != ExistingItem::Linked && is_read() { vec![&OPEN_SOLUTIONS] } else { Evaluations::further_needs(app, EvaluationWork::Project(project.to_path_buf())) }
     }
 
     /// Returns the project or folder that files go to: that of the node whose key is `key`, or of the selected one, with the tree. For a file, it is the
@@ -418,9 +420,9 @@ pub(crate) fn limit_bringing(explorer: &Entity<SolutionExplorer>, app: &mut App)
         let is_enabled = if id == PASTE { SolutionExplorer::can_paste_here } else { SolutionExplorer::can_add_existing_here };
         CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| is_enabled(enabled.read(enabled_app), enabled_app)));
     }
-    for id in [ADD_EXISTING_ITEM, ADD_EXISTING_ITEM_AS_LINK] {
+    for (id, how) in [(ADD_EXISTING_ITEM, ExistingItem::Copied), (ADD_EXISTING_ITEM_AS_LINK, ExistingItem::Linked)] {
         let adding = explorer.clone();
-        let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add_existing(arguments, needs_app)));
+        let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add_existing(how, arguments, needs_app)));
         CommandDispatcher::set_agent_needs(app, id, needs);
     }
 }

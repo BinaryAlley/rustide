@@ -34,6 +34,11 @@ impl PreparedQuestion {
         Self { question, answered: Box::new(answered), check: None, comparison: None, text_needs: ReadingNeeds::default(), text_by_reader: None, look: None }
     }
 
+    /// Returns the text of the question, as a person reads it.
+    pub fn text(&self) -> &str {
+        &self.question.text
+    }
+
     /// Returns it with `check` as what the feature says about an answer before the question closes, as with [`crate::QuestionService::ask_with_check`].
     #[must_use]
     pub fn with_check(self, check: impl Fn(&'static str, &mut App) -> Result<(), String> + 'static) -> Self {
@@ -48,9 +53,9 @@ impl PreparedQuestion {
     }
 
     /// Returns it with `text`, which holds the text of the question for a person, as what the state tells each reader in its place, for a text that names
-    /// files.
+    /// files. Whoever reads another text than a person gets no note either, since that can name them too.
     #[must_use]
-    pub(crate) fn with_text_by_reader(self, text: TextByReader) -> Self {
+    pub fn with_text_by_reader(self, text: TextByReader) -> Self {
         Self { text_by_reader: Some(text), ..self }
     }
 

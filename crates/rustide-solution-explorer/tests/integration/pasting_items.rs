@@ -8,6 +8,7 @@ use rustide_commands::{CommandId, CommandOutcome};
 use rustide_platform::{CopiedFiles, fixtures::recycle_bin_in};
 use rustide_user_interface::{
     CommandDispatcher, FileClipboard, FileClipboardInUse, LocalFileClipboard, READ_THE_CLIPBOARD, RENAME_AND_MOVE_FILES, RecycleBinInUse,
+    fixtures::FakeFileClipboard,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -362,4 +363,79 @@ fn add_existing_item_when_an_agent_names_no_file_should_refuse_it() {
     // Assert
     assert!(failed_message(&outcome).contains("paths"), "{outcome:?}");
     assert!(!shell.files.shell.context.did_prompt_for_paths());
+}
+
+/// Covers FILEOP-215: when an agent answers that the files stay which exist, the others come only when it may paste. The question is answered in any case.
+#[test]
+fn answer_question_when_an_agent_keeps_what_exists_should_bring_the_others_only_with_the_permissions() {
+    for (names, are_brought) in [(&[][..], false), (&[RENAME_AND_MOVE_FILES.name, READ_THE_CLIPBOARD.name][..], true)] {
+        // Arrange
+        let shell = ReferenceShell::new(0, &[]).expect("the shell can be set up");
+        let clipboard = Arc::new(LocalFileClipboard::default());
+        let handed_in = Arc::clone(&clipboard);
+        shell.files.shell.context.update(|app| FileClipboardInUse::set(app, handed_in));
+        let paths = ["elsewhere/Customer.cs", "elsewhere/Further.cs"].map(|name| shell.files.files.path(name));
+        fs::create_dir_all(shell.files.files.path("elsewhere")).expect("the folder can be made");
+        for path in &paths {
+            fs::write(path, "new").expect("the file can be written");
+        }
+        clipboard.put(&CopiedFiles { paths: paths.to_vec(), is_cut: false }).expect("the clipboard takes them");
+        shell.run(PASTE, &[("node", &shell.files.key(MODELS))]);
+        let number = question(&shell.files)["id"].to_string();
+        let old = shell.files.text(CUSTOMER);
+
+        // Act
+        shell.run_as_an_agent_with(names, "window.answer-question", &[("question", &number), ("answer", "keep-existing")]);
+
+        // Assert
+        assert_eq!(question(&shell.files), Value::Null, "the permissions {names:?}");
+        assert_eq!(shell.files.path_exists("Sample.Library/Models/Further.cs"), are_brought, "the permissions {names:?}");
+        assert_eq!(shell.files.text(CUSTOMER), old, "the permissions {names:?}");
+    }
+}
+
+/// Covers FILEOP-210 and MCPOPTIONS-061: to link to a file that a build would read needs no permission, because a link does not make the build read it. To bring
+/// a copy of it does.
+#[test]
+fn add_existing_item_as_link_when_an_agent_links_to_a_build_file_should_not_need_open_solutions() {
+    // Arrange
+    let shell = ReferenceShell::new(0, &[]).expect("the shell can be set up");
+    let source = shell.files.files.path("elsewhere/Common.props");
+    fs::create_dir_all(shell.files.files.path("elsewhere")).expect("the folder can be made");
+    fs::write(&source, "<Project />").expect("the file can be written");
+    let (key, paths) = (shell.files.key(LIBRARY), source.to_string_lossy().into_owned());
+    let arguments = [("node", key.as_str()), ("paths", paths.as_str())];
+
+    // Act
+    let copied = shell.run_as_an_agent_with(&[], ADD_EXISTING_ITEM, &arguments);
+    let linked = shell.run_as_an_agent_with(&[], ADD_LINK, &arguments);
+
+    // Assert
+    assert!(failed_message(&copied).contains("Open Solutions"), "{copied:?}");
+    assert!(matches!(linked, CommandOutcome::Started { .. }), "{linked:?}");
+    assert_eq!(shell.files.results(), ["succeeded"], "{}", shell.failure());
+    assert!(shell.text(LIBRARY).contains("Common.props"));
+}
+
+/// Covers FILEOP-122: while nothing else is put on the clipboard, Rustide looks at its mark alone and does not read its files again.
+#[test]
+fn watch_when_the_clipboard_stays_the_same_should_not_read_it_again() {
+    // Arrange
+    let desk = desk().expect("the shell can be set up");
+    let clipboard = Arc::new(FakeFileClipboard::default());
+    let handed_in = Arc::clone(&clipboard);
+    desk.files.shell.context.update(|app| FileClipboardInUse::set(app, handed_in));
+    let path = desk.write("elsewhere/Other.cs", "other");
+    clipboard.put(&CopiedFiles { paths: vec![path], is_cut: false }).expect("the clipboard takes it");
+    desk.wait_a_moment();
+    let read_count = clipboard.read_count();
+
+    // Act
+    for _ in 0..10 {
+        desk.wait_a_moment();
+    }
+
+    // Assert
+    assert!(read_count > 0, "the files were read once");
+    assert_eq!(clipboard.read_count(), read_count);
 }
