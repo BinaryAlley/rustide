@@ -1,5 +1,7 @@
 //! The [`DescendantExpansion`] type, and expanding a node with everything below it in the background (SETREE-036).
 
+use std::sync::Arc;
+
 use gpui::Context;
 use rustide_user_interface::{BackgroundDrop, drop_in_background};
 use rustide_workspace::{NodeId, NodeKey, SolutionNode};
@@ -22,7 +24,7 @@ pub(crate) struct DescendantExpansion {
     /// What is expanded then.
     pub(crate) expansion: Expansion,
     /// The rows then, of the tree that this was worked out for.
-    pub(crate) rows: VisibleRows,
+    pub(crate) rows: Arc<VisibleRows>,
 }
 
 impl DescendantExpansion {
@@ -41,7 +43,7 @@ impl DescendantExpansion {
             }
             pending.extend(children);
         }
-        let rows = VisibleRows::new(tree, &expansion);
+        let rows = Arc::new(VisibleRows::new(tree, &expansion));
         Self { earlier, expansion, rows }
     }
 }
@@ -55,7 +57,7 @@ impl SolutionExplorer {
     pub(crate) fn expand_descendants(&mut self, key: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let node_id = match key {
             Some(key) => self.find_node(key)?,
-            None => self.shown_tree().ok_or_else(no_solution)?.selected().ok_or_else(no_selection)?,
+            None => self.shown_tree().ok_or_else(no_solution)?.only_selected()?,
         };
         let tree = self.shown_tree().ok_or_else(no_solution)?;
         let node = tree.node(node_id).ok_or_else(no_selection)?;

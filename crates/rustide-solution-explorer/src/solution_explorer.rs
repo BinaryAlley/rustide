@@ -1,7 +1,8 @@
 //! The [`SolutionExplorer`] type.
 
 use std::{
-    iter,
+    cell::OnceCell,
+    iter, mem,
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -18,11 +19,11 @@ use rustide_platform::is_same_path;
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MANAGE_PACKAGES, MenuGroup, MenuPopup,
     MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast, QuestionService,
-    REOPEN_DOCUMENTS, RegistrationError, RenamedFiles, SelectedItems, SelectedKind, SelectedProject, Setting, SettingsRegistry, SolutionEvent,
-    SolutionExplorerProviders, SolutionService, StartupMark, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
-    ToolWindowSaving, ToolbarButton, ToolbarItem, ToolbarOverflow, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, copy_to_clipboard,
-    drop_in_background, menu_rows_state, moving_line, outside_text, overflowing_toolbar, register_column_commands, register_exit_work, register_menu_group,
-    register_options_page, register_tool_window, show_in_preview, tool_window, toolbar_state,
+    REOPEN_DOCUMENTS, RegistrationError, RenamedFiles, SelectedKind, SelectionChange, Setting, SettingsRegistry, SolutionEvent, SolutionExplorerProviders,
+    SolutionService, StartupMark, StatePart, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem,
+    ToolbarOverflow, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line, outside_text,
+    overflowing_toolbar, register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window, show_in_preview,
+    tool_window, toolbar_state,
 };
 use rustide_workspace::{LoadedProject, NodeId, NodeKey, NodeKind, ProjectState, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -33,11 +34,11 @@ use crate::{
     explorer_commands::{
         ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
         CANCEL_REFERENCES, CANCEL_RENAME, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, CLOSE_TOOLBAR_OVERFLOW, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE,
-        COMPARE_FILES, COMPARE_WITH, CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, CONFIRM_RENAME, COPY_FULL_PATH,
+        COMPARE_FILES, COMPARE_SELECTED, COMPARE_WITH, CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, CONFIRM_RENAME, COPY_FULL_PATH,
         CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME,
         KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE, RENAME, RENAME_IN_SOLUTION,
-        SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_REFERENCE,
-        SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SET_RENAME_TEXT, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS,
+        SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_ALL, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_NODES,
+        SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SET_RENAME_TEXT, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS,
         SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, TOOLBAR_OVERFLOW, build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands,
         properties_placeholder, restore_packages_placeholder,
     },
@@ -56,7 +57,9 @@ use crate::{
     reference_form::ReferenceForm,
     reference_rows::ReferenceRows,
     search_history::SearchHistoryDirection,
+    selecting::{compare_selected, open_files},
     selection_saving::SelectionSaving,
+    several_nodes::SeveralNodes,
     shown_tree::ShownTree,
     tree_changes::TreeChanges,
     tree_following::TreeFollowing,
@@ -92,8 +95,10 @@ pub struct SolutionExplorer {
     pub(crate) following: Option<TreeFollowing>,
     /// The search box and what it found.
     pub(crate) search: ExplorerSearch,
-    /// What saving the selected node saves; `None` while no node of the tree is selected.
-    selection_saving: Option<SelectionSaving>,
+    /// What saving the selected node, or the one selected last, saves; `None` while no node of the tree is selected.
+    pub(crate) selection_saving: Option<SelectionSaving>,
+    /// What several selected nodes have in common, once something asked for it since the tree or the selection changed last.
+    pub(crate) several_nodes: OnceCell<SeveralNodes>,
     /// The providers of statuses, changed files and Git menu rows (GITLINK-001).
     providers: Entity<SolutionExplorerProviders>,
     /// Whether the pending changes filter is on (GITLINK-024).
@@ -116,6 +121,8 @@ pub struct SolutionExplorer {
     pub(crate) typed_word: Option<TypedWord>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// Whether the open context menu is that of several selected nodes, so that it acts on what is selected (SECTX-028).
+    is_menu_of_several: bool,
     /// A context menu asked for by a right-click, opened at the next render, where a window is at hand: the node, which may have another row by then, and the
     /// pointer's position.
     pending_context_menu: Option<(NodeKey, Point<Pixels>)>,
@@ -158,7 +165,7 @@ impl SolutionExplorer {
         let providers = SolutionExplorerProviders::global(app);
         let explorer = app.new(|context: &mut Context<'_, Self>| {
             let focus_handle = context.focus_handle();
-            let tree_view = context.new(|_| TreeView::new().with_side_scrolling().with_focus_handle(focus_handle.clone()));
+            let tree_view = context.new(|_| TreeView::new().with_side_scrolling().with_several_selected().with_focus_handle(focus_handle.clone()));
             let subscriptions = vec![
                 context.observe(solution, |this, changed_solution, context| {
                     this.show_tree(changed_solution.read(context).tree(), context);
@@ -174,6 +181,7 @@ impl SolutionExplorer {
                 following: None,
                 search: ExplorerSearch::new(context),
                 selection_saving: None,
+                several_nodes: OnceCell::new(),
                 providers: providers.clone(),
                 is_pending_changes_filter_on: false,
                 filtered_tree: None,
@@ -185,6 +193,7 @@ impl SolutionExplorer {
                 expanding: None,
                 typed_word: None,
                 context_menu: None,
+                is_menu_of_several: false,
                 pending_context_menu: None,
                 toolbar_overflow: ToolbarOverflow::create(TOOLBAR_OVERFLOW, CLOSE_TOOLBAR_OVERFLOW, context),
                 file_nesting_list: FileNestingList::default(),
@@ -255,7 +264,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, the name being edited with its node, text and the message why it cannot be used, the selected node's context menu, whether nodes are still being expanded, and whether the rows of a changed solution are still being worked out.",
+            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount with whether each is selected, the node selected last, the row that the keys go on from, the name being edited with its node, text and the message why it cannot be used, the context menu of what is selected, whether nodes are still being expanded, and whether the rows of a changed solution are still being worked out.",
             Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).state(part, reader_app)),
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -366,7 +375,7 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 21] = [
+        let enablements: [(CommandId, ExplorerEnablement); 23] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
             // The same holds for the feature with the NuGet windows.
@@ -375,6 +384,8 @@ impl SolutionExplorer {
             }),
             // The same holds for the feature that shows comparisons.
             (COMPARE_WITH, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, COMPARE_FILES)),
+            (COMPARE_SELECTED, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, COMPARE_FILES)),
+            (SELECT_ALL, |this, _enabled_app| this.full_tree.is_some()),
             (ADD_NEW_PROJECT, |this, enabled_app| this.can_add_project_here(CREATE_PROJECT_IN_SOLUTION, enabled_app)),
             (ADD_EXISTING_PROJECT, |this, enabled_app| this.can_add_project_here(ADD_PROJECT_TO_SOLUTION, enabled_app)),
             (ADD_NEW_ITEM, Self::can_add_item_here),
@@ -674,8 +685,12 @@ impl SolutionExplorer {
         }
     }
 
-    /// Returns the context menu of the node `node_id` of `tree`, with the "Git" submenu filled by what the providers give it (GITLINK-025).
+    /// Returns the context menu of the node `node_id` of `tree`, with the "Git" submenu filled by what the providers give it (GITLINK-025), or that of all
+    /// selected nodes when it is one of several.
     fn context_menu_for(&self, tree: &ExplorerTree, node_id: NodeId, app: &App) -> Vec<MenuItem> {
+        if let Some(items) = self.menu_of_several_with(node_id, app) {
+            return items;
+        }
         let (Some(node), Some(session)) = (tree.node(node_id), self.solution.read(app).session()) else { return Vec::new() };
         let Some(facts) = MenuFacts::of_node(tree, session, node_id, || copied_files(app)) else { return Vec::new() };
         let items = context_menu(facts);
@@ -714,14 +729,16 @@ impl SolutionExplorer {
     /// took that away.
     pub(crate) fn follow_selection(&mut self, context: &mut Context<'_, Self>) {
         self.show_selection_after_nesting();
+        self.several_nodes.take();
         self.selection_saving =
-            self.shown_tree().and_then(|tree| tree.selected().and_then(|node_id| SelectionSaving::new(Arc::clone(tree.solution_tree()), node_id)));
+            self.shown_tree().and_then(|tree| tree.last_selected().and_then(|node_id| SelectionSaving::new(Arc::clone(tree.solution_tree()), node_id)));
         self.follow_selected_reference(context);
         context.notify();
     }
 
     /// Tells the tree control how many rows there are, which one is selected, where to get those it draws and which has the field for a name.
     pub(crate) fn refresh_rows(&mut self, context: &mut Context<'_, Self>) {
+        self.several_nodes.take();
         let row_count = self.shown_tree().map_or(0, |tree| tree.rows().row_count());
         let selected = self.shown_tree().and_then(ExplorerTree::selected_row);
         let explorer = context.entity().downgrade();
@@ -738,27 +755,54 @@ impl SolutionExplorer {
             TreeViewEvent::Selected(index)
             | TreeViewEvent::Toggled(index)
             | TreeViewEvent::Activated(index)
+            | TreeViewEvent::SelectionChanged { index, .. }
             | TreeViewEvent::ContextMenuRequested { index, .. } => index,
             TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) | TreeViewEvent::CheckClicked(_) => return,
         };
         let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.node_at(index).map(|node_id| (tree, node_id))) else { return };
         let toggle = if tree.is_expanded(node_id) { COLLAPSE_NODE } else { EXPAND_NODE };
+        let is_one_of_several = tree.is_several_selected() && tree.is_selected(node_id);
         let commands = match event {
             TreeViewEvent::Selected(_) => vec![SELECT_NODE],
+            TreeViewEvent::SelectionChanged { change, .. } => {
+                self.run_with_selection(node_id, change, context);
+                return;
+            }
             TreeViewEvent::Activated(_) => iter::once(SELECT_NODE).chain(activation_of(tree, node_id, context)).collect(),
             TreeViewEvent::Toggled(_) => vec![SELECT_NODE, toggle],
             TreeViewEvent::ContextMenuRequested { position, .. } => {
                 self.pending_context_menu = tree.node(node_id).map(|node| (node.key().clone(), position));
                 context.notify();
-                vec![SELECT_NODE]
+                // The menu of several rows leaves them selected (SECTX-028).
+                if is_one_of_several { Vec::new() } else { vec![SELECT_NODE] }
             }
             TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) | TreeViewEvent::CheckClicked(_) => return,
         };
         self.run_on_node(commands, node_id, context);
     }
 
-    /// Does what Enter does in the tree to the selected node, the same as a double click on it (SETREE-033).
+    /// Selects the node `node_id` in the way `change` says, by command.
+    fn run_with_selection(&self, node_id: NodeId, change: SelectionChange, context: &mut Context<'_, Self>) {
+        let Some(key) = self.shown_tree().and_then(|tree| tree.node(node_id)).map(|node| node.key().clone()) else { return };
+        let arguments = CommandArguments::default().with("node", key.as_str()).with("selection", change.name());
+        context.defer(move |app| {
+            let outcome = CommandDispatcher::run(SELECT_NODE, &arguments, app);
+            tracing::debug!(?outcome, "tree");
+        });
+    }
+
+    /// Does what Enter does in the tree to the selected node, the same as a double click on it (SETREE-033). Several nodes are opened when all of them are
+    /// files, and otherwise nothing happens (FILEOP-141).
     pub(crate) fn activate_selected(&self, context: &mut Context<'_, Self>) {
+        if self.shown_tree().is_some_and(ExplorerTree::is_several_selected) {
+            if self.kind_selected(context) == SelectedKind::File {
+                context.defer(|app| {
+                    let outcome = CommandDispatcher::run(OPEN, &CommandArguments::default(), app);
+                    tracing::debug!(?outcome, "tree");
+                });
+            }
+            return;
+        }
         let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.selected().map(|node_id| (tree, node_id))) else { return };
         if let Some(command) = activation_of(tree, node_id, context) {
             self.run_on_node(vec![command], node_id, context);
@@ -793,16 +837,18 @@ impl SolutionExplorer {
     /// selection away later.
     pub(crate) fn select_node(&mut self, key: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let node_id = self.find_node(key)?;
-        self.new_selection = None;
         self.shown_tree_mut()?.select(node_id);
-        // Features act on the project whose row is selected (PROJPROP-001).
-        SelectedProject::select(context, self.path_to_open(None, OpenedNode::Project).ok());
-        self.follow_selection(context);
-        self.refresh_rows(context);
-        if let Some(row) = self.shown_tree().and_then(ExplorerTree::selected_row) {
-            self.tree_view.read(context).scroll_to_row(row);
-        }
+        self.show_selection(context);
+        self.scroll_to_keyboard_row(context);
         Ok(())
+    }
+
+    /// Closes the context menu when it is that of several selected nodes, since other ones are selected now.
+    pub(crate) fn close_menu_of_several(&mut self, context: &mut Context<'_, Self>) {
+        if mem::take(&mut self.is_menu_of_several) && self.context_menu.take().is_some() {
+            self.tree_view.update(context, |tree_view, tree_context| tree_view.set_context_row(None, tree_context));
+            context.notify();
+        }
     }
 
     /// Expands the node whose key is `key` when `is_expanded`, or collapses it otherwise. The solution is always expanded (SETREE-011). Collapsing gives up
@@ -819,16 +865,26 @@ impl SolutionExplorer {
         tree.set_expanded(node_id, is_expanded);
         if !is_expanded {
             self.expanding = None;
+            self.keep_shown_selected(context);
         }
         self.refresh_rows(context);
         Ok(())
+    }
+
+    /// Takes the nodes out of a selection of several that have no row any more, since something above them was collapsed (FILEOP-140).
+    fn keep_shown_selected(&mut self, context: &mut Context<'_, Self>) {
+        let Ok(tree) = self.shown_tree_mut() else { return };
+        if tree.is_several_selected() {
+            tree.keep_shown_selected();
+            self.follow_selection(context);
+        }
     }
 
     /// Returns the explorer's state: its toolbar buttons, its search, the visible rows of `part`, the selected node and that node's context menu. The work for
     /// it depends on the number of those rows only (LONGSTATE-030).
     fn state(&self, part: StatePart, app: &App) -> Value {
         let tree = self.shown_tree();
-        let selected = tree.and_then(|shown| shown.selected().map(|node_id| (shown, node_id)));
+        let selected = tree.and_then(|shown| shown.last_selected().map(|node_id| (shown, node_id)));
         let rows = tree.map_or_default(|shown| shown.rows_state(part, |node| self.row_details(shown, node, app)));
         json!({
             "toolbar": toolbar_state(&self.toolbar_items(app), app),
@@ -838,7 +894,7 @@ impl SolutionExplorer {
             "firstRow": part.start(),
             "rowCount": tree.map_or(0, |shown| shown.rows().row_count()),
             "selectedNode": selected.and_then(|(shown, node_id)| shown.node(node_id)).map(|node| node.key().as_str()),
-            "selectedRow": tree.and_then(ExplorerTree::selected_row),
+            "selectedRow": tree.and_then(ExplorerTree::keyboard_row),
             "editedName": self.edited_name_state(app),
             "contextMenu": selected.map(|(shown, node_id)| menu_rows_state(&self.context_menu_for(shown, node_id, app), app)),
             "isContextMenuOpen": self.context_menu.is_some(),
@@ -852,7 +908,10 @@ impl SolutionExplorer {
     fn open_context_menu(&mut self, key: &NodeKey, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.find(key).map(|node_id| (tree, node_id))) else { return };
         let Some(index) = tree.rows().row_of(node_id) else { return };
-        let items = acting_on_node(self.context_menu_for(tree, node_id, context), key, context);
+        let is_of_several = tree.is_several_selected() && tree.is_selected(node_id);
+        let items = self.context_menu_for(tree, node_id, context);
+        // The rows for several nodes act on what is selected, which would be long to name in each of them.
+        let items = if is_of_several { items } else { acting_on_node(items, key, context) };
         if items.is_empty() {
             return;
         }
@@ -860,11 +919,13 @@ impl SolutionExplorer {
         let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, context| match event {
             MenuPopupEvent::Dismissed => {
                 this.context_menu = None;
+                this.is_menu_of_several = false;
                 this.tree_view.update(context, |tree_view, tree_context| tree_view.set_context_row(None, tree_context));
                 context.notify();
             }
         });
         self.context_menu = Some((popup, subscription));
+        self.is_menu_of_several = is_of_several;
         self.tree_view.update(context, |tree_view, tree_context| tree_view.set_context_row(Some(index), tree_context));
         context.notify();
     }
@@ -884,7 +945,7 @@ impl SolutionExplorer {
     /// Returns the node whose key is `key`, or the selected one when `key` is `None`, or why there is none.
     pub(crate) fn node_or_selected(&self, key: Option<&str>) -> Result<NodeId, String> {
         let tree = self.shown_tree().ok_or_else(no_solution)?;
-        key.map_or_else(|| tree.selected().ok_or_else(no_selection), |key| self.find_node(key))
+        key.map_or_else(|| tree.only_selected(), |key| self.find_node(key))
     }
 
     /// Collapses the node whose key is `key`, or the selected one, and every node below it (SECTX-003). A node that has none fails, as its menu may have no
@@ -897,6 +958,7 @@ impl SolutionExplorer {
         }
         tree.collapse_descendants(node_id);
         self.expanding = None;
+        self.keep_shown_selected(context);
         self.refresh_rows(context);
         Ok(())
     }
@@ -930,7 +992,7 @@ impl SolutionExplorer {
         let shown = self.shown_tree().ok_or_else(no_solution)?;
         let node_id = match key {
             Some(key) => self.find_node(key)?,
-            None => shown.selected().ok_or_else(no_selection)?,
+            None => shown.only_selected()?,
         };
         let tree = shown.solution_tree();
         let node = tree.node(node_id).ok_or_else(no_selection)?;
@@ -944,21 +1006,6 @@ impl SolutionExplorer {
         let mut names: Vec<&str> = above.map(SolutionNode::text).collect();
         names.reverse();
         Ok(Some(names.join("/")))
-    }
-
-    /// Copies the full path of the node whose key is `key`, or of the selected one, to the clipboard.
-    fn copy_path(&self, key: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let node_id = self.node_or_selected(key)?;
-        let path = self.shown_tree().and_then(|tree| tree.node(node_id)).and_then(SolutionNode::path).cloned();
-        match path {
-            Some(path) => {
-                let text = path.display().to_string();
-                copy_to_clipboard(ClipboardItem::new_string(text.clone()), context);
-                StatusMessage::set(context, format!("Copied {text}"));
-                Ok(())
-            }
-            None => Err("The node has no path on disk.".to_owned()),
-        }
     }
 
     /// Returns the toolbar's buttons and separators, in the order they are drawn: the buttons of the search history from the first search on, in one group with
@@ -1006,6 +1053,9 @@ impl SolutionExplorer {
     /// Returns whether Show All Files has something to do: nothing is selected, or the solution, or a loaded project or something in one (SETOOL-002,
     /// SETOOL-023).
     fn can_show_all_files(&self, app: &App) -> bool {
+        if let Some(several) = self.several_nodes(app) {
+            return several.common().are_in_loaded_projects;
+        }
         let Some((tree, node)) = self.selected_node() else { return true };
         node.kind() == NodeKind::Solution
             || iter::successors(Some(node), |below| tree.node(below.parent()?)).any(|ancestor| self.loaded_project(ancestor, app).is_some())
@@ -1138,15 +1188,21 @@ fn activation_of(tree: &ExplorerTree, node_id: NodeId, app: &App) -> Option<Comm
     Some(if tree.is_expanded(node_id) { COLLAPSE_NODE } else { EXPAND_NODE })
 }
 
-/// Opens the file of the node that `arguments` name, or of the selected one, in `explorer`, and records the jump from there (NAVHIST-024).
-fn open_node(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, wanted: OpenedNode, app: &mut App) -> Result<(), String> {
-    let path = explorer.read(app).path_to_open(arguments.get("node"), wanted)?;
+/// Opens the project file of the node that `arguments` name, or of the selected one, in `explorer`, and records the jump from there (NAVHIST-024).
+fn open_project_file(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
+    let path = explorer.read(app).project_at(arguments.get("node"))?;
     NavigationService::record_tool_window_activation(app, SOLUTION_EXPLORER_WINDOW);
     match CommandDispatcher::run(OPEN_FILE, &CommandArguments::default().with("path", path.to_string_lossy()), app) {
         CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
         CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
         CommandOutcome::Unknown => Err("no editor is installed to open files".to_owned()),
     }
+}
+
+/// Tells the other features the project of the node that was selected last in `explorer` (ERRORLIST-019).
+fn follow_selected_project(explorer: &Entity<SolutionExplorer>, app: &mut App) {
+    let project = explorer.read(app).selection_saving.as_ref().and_then(SelectionSaving::project);
+    ProjectUsedLast::select(app, project);
 }
 
 /// Shows the selected file of `explorer` in the preview tab while the setting says so (SETOOL-014). Selecting goes on for a file that cannot be shown.
@@ -1285,9 +1341,10 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         COLLAPSE_ALL_DESCENDANTS => {
             Rc::new(move |arguments, app| explorer.update(app, |this, context| this.collapse_descendants(arguments.get("node"), context)))
         }
-        COPY_FULL_PATH => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.copy_path(arguments.get("node"), context))),
-        OPEN => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::File, app)),
-        EDIT_PROJECT_FILE => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::Project, app)),
+        COPY_FULL_PATH => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.copy_paths(arguments, context))),
+        OPEN => Rc::new(move |arguments, app| open_files(&explorer, arguments, app)),
+        COMPARE_SELECTED => Rc::new(move |arguments, app| compare_selected(&explorer, arguments, app)),
+        EDIT_PROJECT_FILE => Rc::new(move |arguments, app| open_project_file(&explorer, arguments, app)),
         MANAGE_PROJECT_PACKAGES => Rc::new(move |arguments, app| manage_packages(&explorer, arguments, app)),
         SET_AS_STARTUP_PROJECT => Rc::new(move |arguments, app| set_as_startup_project(&explorer, arguments, app)),
         COMPARE_WITH => Rc::new(move |arguments, app| compare_with(&explorer, arguments, app)),
@@ -1340,10 +1397,21 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
 fn handler_for_selection(id: CommandId, explorer: Entity<SolutionExplorer>) -> Option<CommandHandler> {
     let handler: CommandHandler = match id {
         SELECT_NODE => Rc::new(move |arguments, app| {
-            explorer.update(app, |this, context| this.select_node(arguments.get("node").unwrap_or_default(), context))?;
-            let project = explorer.read(app).selection_saving.as_ref().and_then(SelectionSaving::project);
-            ProjectUsedLast::select(app, project);
+            if explorer.update(app, |this, context| this.select_by_command(arguments, context))? {
+                follow_selected_project(&explorer, app);
+                preview_selected_file(&explorer, app);
+            }
+            Ok(())
+        }),
+        SELECT_NODES => Rc::new(move |arguments, app| {
+            explorer.update(app, |this, context| this.select_nodes(arguments, context))?;
+            follow_selected_project(&explorer, app);
             preview_selected_file(&explorer, app);
+            Ok(())
+        }),
+        SELECT_ALL => Rc::new(move |_, app| {
+            explorer.update(app, SolutionExplorer::select_all_nodes)?;
+            follow_selected_project(&explorer, app);
             Ok(())
         }),
         PREVIEW_SELECTED_ITEMS => Rc::new(move |_, app| {
@@ -1443,6 +1511,7 @@ const EDIT_COMMANDS: &[(CommandId, CommandId)] = &[
     (CommandId::new("edit.copy"), CommandId::new("solution-explorer.copy")),
     (CommandId::new("edit.paste"), CommandId::new("solution-explorer.paste")),
     (CommandId::new("edit.delete"), CommandId::new("solution-explorer.delete")),
+    (CommandId::new("edit.select-all"), SELECT_ALL),
 ];
 
 /// The same while a project is selected, which is not copied, and is removed from the solution rather than deleted (FILEOP-006, FILEOP-008).
@@ -1450,6 +1519,7 @@ const PROJECT_EDIT_COMMANDS: &[(CommandId, CommandId)] = &[
     (CommandId::new("edit.cut"), CommandId::new("solution-explorer.cut")),
     (CommandId::new("edit.paste"), CommandId::new("solution-explorer.paste")),
     (CommandId::new("edit.delete"), CommandId::new("solution-explorer.remove")),
+    (CommandId::new("edit.select-all"), SELECT_ALL),
 ];
 
 impl SolutionExplorer {
@@ -1479,24 +1549,18 @@ impl SolutionExplorer {
         };
         let (named, covering, checked) = (explorer.clone(), explorer.clone(), explorer.clone());
         let saving = ToolWindowSaving {
-            selected_items: Rc::new(move |reader_app| match &named.read(reader_app).selection_saving {
-                Some(selection) => SelectedItems::One { name: selection.name().clone() },
-                None => SelectedItems::Nothing,
-            }),
-            saves_file: Rc::new(move |path, reader_app| {
-                covering.read(reader_app).selection_saving.as_ref().is_some_and(|selection| selection.saves_file(path))
-            }),
+            selected_items: Rc::new(move |reader_app| named.read(reader_app).items_to_save()),
+            saves_file: Rc::new(move |path, reader_app| covering.read(reader_app).saves_file(path, reader_app)),
         };
         let kind_explorer = explorer.clone();
-        let selected_kind =
-            move |reader_app: &App| kind_explorer.read(reader_app).selection_saving.as_ref().map_or(SelectedKind::Other, SelectionSaving::selected_kind);
+        let selected_kind = move |reader_app: &App| kind_explorer.read(reader_app).kind_selected(reader_app);
         let registered = tool_window(entry, DockSide::Right)
             .with_edit_commands(EDIT_COMMANDS)
             .with_project_edit_commands(PROJECT_EDIT_COMMANDS)
             .with_selected_kind(Rc::new(selected_kind))
             .with_navigation(navigation)
             .with_saving(saving)
-            .with_savable_check(Rc::new(move |reader_app| checked.read(reader_app).selection_saving.as_ref().is_some_and(SelectionSaving::is_savable)));
+            .with_savable_check(Rc::new(move |reader_app| checked.read(reader_app).has_savable_selected(reader_app)));
         register_tool_window(app, docking, SOLUTION_EXPLORER_WINDOW, registered, show)
     }
 

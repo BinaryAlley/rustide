@@ -96,7 +96,7 @@ impl SolutionExplorer {
         let shown = self.shown_tree().ok_or_else(no_solution)?;
         let node_id = match key {
             Some(key) => self.find_node(key)?,
-            None => shown.selected().ok_or_else(no_selection)?,
+            None => shown.only_selected()?,
         };
         let node = shown.node(node_id).ok_or_else(no_selection)?;
         let mut above = iter::successors(Some(node), |below| below.parent().and_then(|parent| shown.node(parent)));
@@ -202,7 +202,7 @@ impl SolutionExplorer {
         let shown = self.shown_tree().ok_or_else(no_solution)?;
         let node_id = match arguments.get("node") {
             Some(key) => self.find_node(key)?,
-            None => shown.selected().ok_or_else(no_selection)?,
+            None => shown.only_selected()?,
         };
         let node = shown.node(node_id).ok_or_else(no_selection)?;
         if node.kind() != NodeKind::Dependency(DependencyGroupKind::Projects) {

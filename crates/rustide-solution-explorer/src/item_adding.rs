@@ -28,7 +28,6 @@ use crate::{
     new_item_dialog::NewItemDialog,
     new_item_form::{NewItemForm, parse_items},
     new_item_place::NewItemPlace,
-    solution_explorer::no_selection,
     tree_paths::{file_in, file_of_a_project, folders_below, names_in, path_at_or_above},
 };
 
@@ -119,7 +118,7 @@ impl SolutionExplorer {
         let shown = self.shown_tree().ok_or_else(|| NO_SOLUTION.to_owned())?;
         let node_id = match key {
             Some(key) => self.find_node(key)?,
-            None => shown.selected().ok_or_else(no_selection)?,
+            None => shown.only_selected()?,
         };
         Ok((shown.solution_tree(), node_id))
     }

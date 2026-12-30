@@ -1,12 +1,13 @@
 //! The context menu of each kind of node (SECTX-003 to SECTX-044).
 
-use rustide_commands::{CommandId, MenuItem};
+use rustide_commands::{CommandId, MenuCommandRow, MenuItem};
 use rustide_user_interface::RESTORE_PACKAGES;
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 
 use crate::{
     explorer_commands::{BUILD_SOLUTION, command_id},
     menu_facts::{MenuFacts, NodeContents, NodeOwner},
+    several_nodes::{CommonFacts, CommonKind, CommonRemoval},
 };
 
 /// One row of a menu as written in the spec: a command, a disabled command, a submenu or a separator.
@@ -16,6 +17,8 @@ enum Row {
     Run(&'static str),
     /// A command of another feature.
     RunOther(CommandId),
+    /// A command of the Solution Explorer, by identifier suffix, with a label of the row's own.
+    RunLabeled(&'static str, &'static str),
     /// A disabled command, by identifier suffix.
     Dimmed(&'static str),
     /// A submenu with this label and these rows; none when they are not observed yet or come from a provider.
@@ -24,7 +27,7 @@ enum Row {
     Line,
 }
 
-use Row::{Dimmed, Line, Run, RunOther, Submenu};
+use Row::{Dimmed, Line, Run, RunLabeled, RunOther, Submenu};
 
 /// What can be added to the solution and to a solution folder (FILEOP-200). New Item... comes with the items of solution folders, until then it works elsewhere
 /// only.
@@ -79,6 +82,21 @@ const ADD_TO_FOLDER: Row = Submenu(
     ],
 );
 
+/// What a menu of several folders has in the place of [`ADD_TO_FOLDER`]: the same rows, disabled, since something is added to one folder (FILEOP-141).
+const ADD_TO_SEVERAL_FOLDERS: Row = Submenu(
+    "Add",
+    &[
+        Dimmed("add-new-item"),
+        Dimmed("add-existing-item"),
+        Dimmed("add-existing-item-as-link"),
+        Dimmed("add-new-folder"),
+        Line,
+        Dimmed("add-class"),
+        Line,
+        Dimmed("add-editor-config"),
+    ],
+);
+
 /// The submenu that the providers fill (GITLINK-025).
 const GIT: Row = Submenu("Git", &[]);
 
@@ -124,6 +142,7 @@ fn menu_items(rows: &[Row], is_expanded: bool) -> Vec<MenuItem> {
             Run("collapse-all-descendants") if !is_expanded => MenuItem::DisabledCommand(command_id("collapse-all-descendants")),
             Run(suffix) => MenuItem::Command(command_id(suffix)),
             RunOther(id) => MenuItem::Command(id),
+            RunLabeled(suffix, label) => MenuItem::CommandRow(MenuCommandRow::new(command_id(suffix)).with_label(label)),
             Dimmed(suffix) => MenuItem::DisabledCommand(command_id(suffix)),
             Submenu(label, items) => MenuItem::Submenu { label, items: menu_items(items, is_expanded) },
             Line => MenuItem::Separator,
@@ -332,6 +351,96 @@ fn file_menu(kind: FileKind, facts: MenuFacts) -> Vec<Row> {
         &[Line, Run("copy-full-path"), Run("open-containing-folder"), Line, Run("properties")],
     ]
     .concat()
+}
+
+/// Returns the context menu of several selected nodes, which has what all of them have in common (SECTX-023, SECTX-024, SECTX-042, SECTX-043, SECTX-046).
+pub(crate) fn menu_of_several(common: CommonFacts) -> Vec<MenuItem> {
+    let removal: &[Row] = match common.removal {
+        CommonRemoval::Delete => &[Run("delete")],
+        CommonRemoval::Remove => &[Dimmed("remove")],
+        CommonRemoval::Mixed => &[Dimmed("delete")],
+    };
+    let exclusion = rows_if(common.can_all_be_excluded, &[Run("exclude-from-project")]);
+    // The tests of one project or file can be run, but not yet those of several.
+    let tests = rows_if(common.has_tests, &[Dimmed("run-tests"), Dimmed("debug-tests")]);
+    let rows = match common.kind {
+        CommonKind::Files => files_menu(common, tests, exclusion, removal),
+        CommonKind::Folders => folders_menu(exclusion, removal),
+        CommonKind::FilesAndFolders => [
+            tests,
+            &[Line, Dimmed("compare-with"), Line, GIT, Line],
+            exclusion,
+            &[Line, Run("cut"), Run("copy")],
+            removal,
+            &[Line, Run("copy-full-path"), Run("open-containing-folder"), Line, Run("properties")],
+        ]
+        .concat(),
+        CommonKind::Projects => projects_menu(),
+        CommonKind::FailedProjects => {
+            vec![Run("reload-project"), Run("reload-project-with-dependencies"), Line, Run("cut"), Dimmed("paste"), Dimmed("remove")]
+        }
+        CommonKind::SolutionFolders => vec![Run("cut"), Dimmed("paste"), Dimmed("remove"), Line, Run("properties")],
+        CommonKind::References => vec![Dimmed("remove"), Line, Run("properties")],
+        CommonKind::Changeable => vec![GIT, Line, Run("properties")],
+        CommonKind::WithProperties => vec![Run("properties")],
+        CommonKind::Different => Vec::new(),
+    };
+    MenuItem::without_stray_separators(menu_items(&rows, false))
+}
+
+/// The menu of several files (SECTX-023), with the rows for `tests`, for the `exclusion` from their project and for their `removal`.
+fn files_menu(common: CommonFacts, tests: &[Row], exclusion: &[Row], removal: &[Row]) -> Vec<Row> {
+    let comparison: &[Row] = if common.are_two { &[Run("compare-selected")] } else { &[Dimmed("compare-selected")] };
+    [
+        &[Run("open"), Run("open-with"), Line, Submenu("Code Cleanup", &[]), Line],
+        tests,
+        &[Line, Dimmed("collapse-all-descendants"), Dimmed("new-view"), Line],
+        comparison,
+        &[Line, GIT, Line],
+        exclusion,
+        &[Line, Run("cut"), Run("copy")],
+        removal,
+        &[Dimmed("rename"), Line, Run("copy-full-path"), Run("open-containing-folder"), Line, Run("properties")],
+    ]
+    .concat()
+}
+
+/// The menu of several folders of projects (SECTX-043), with the rows for the `exclusion` from their project and for their `removal`.
+fn folders_menu(exclusion: &[Row], removal: &[Row]) -> Vec<Row> {
+    [
+        &[ADD_TO_SEVERAL_FOLDERS, Line, Dimmed("collapse-all-descendants"), Dimmed("new-view"), Line, GIT, Line],
+        exclusion,
+        &[Line, Run("cut"), Run("copy")],
+        removal,
+        &[Dimmed("rename"), Line, Run("copy-full-path"), Run("open-folder-in-file-explorer"), Line, Run("properties")],
+    ]
+    .concat()
+}
+
+/// The menu of several projects (SECTX-042).
+fn projects_menu() -> Vec<Row> {
+    vec![
+        RunLabeled("build", "Build Selection"),
+        RunLabeled("rebuild", "Rebuild Selection"),
+        RunLabeled("clean", "Clean Selection"),
+        Line,
+        Run("project-dependencies"),
+        Run("project-build-order"),
+        Line,
+        GIT,
+        Line,
+        Run("cut"),
+        Dimmed("copy"),
+        Dimmed("remove"),
+        Line,
+        Run("configure-startup-projects"),
+        Line,
+        Run("unload-project"),
+        Run("load-direct-dependencies"),
+        Run("load-entire-dependency-tree"),
+        Line,
+        Run("properties"),
+    ]
 }
 
 #[cfg(test)]

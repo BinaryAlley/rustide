@@ -86,7 +86,7 @@ impl MenuFacts {
 }
 
 /// Returns the project that `node` stands for as it was evaluated last, if it ever was.
-fn loaded_project<'session>(session: &'session SolutionSession, node: &SolutionNode) -> Option<&'session LoadedProject> {
+pub(crate) fn loaded_project<'session>(session: &'session SolutionSession, node: &SolutionNode) -> Option<&'session LoadedProject> {
     session.project_state(node.path()?)?.last_evaluated().map(Arc::as_ref)
 }
 

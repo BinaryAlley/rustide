@@ -148,7 +148,7 @@ impl SolutionExplorer {
     /// Returns the node with the key `key`, or the selected one, with its tree.
     pub(crate) fn node_to_rename(&self, key: Option<&str>) -> Result<(&SolutionTree, NodeId), String> {
         let shown = self.shown_tree().ok_or_else(|| NO_SOLUTION.to_owned())?;
-        let node_id = key.map_or_else(|| shown.selected().ok_or_else(no_selection), |known| self.find_node(known))?;
+        let node_id = key.map_or_else(|| shown.only_selected(), |known| self.find_node(known))?;
         Ok((shown.solution_tree(), node_id))
     }
 

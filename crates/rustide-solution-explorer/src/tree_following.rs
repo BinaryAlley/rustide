@@ -91,7 +91,7 @@ impl SolutionExplorer {
     fn show_followed(
         &mut self,
         tree: Arc<SolutionTree>,
-        show: impl FnOnce(&mut ExplorerTree, Arc<SolutionTree>) -> VisibleRows,
+        show: impl FnOnce(&mut ExplorerTree, Arc<SolutionTree>) -> Arc<VisibleRows>,
         context: &mut Context<'_, Self>,
     ) {
         let has_selected_row = self.shown_tree().and_then(ExplorerTree::selected_row).is_some();

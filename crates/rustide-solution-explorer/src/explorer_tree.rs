@@ -3,7 +3,7 @@
 use std::{collections::HashSet, iter, mem, ops::Range, path::Path, sync::Arc};
 
 use gpui::SharedString;
-use rustide_user_interface::{RowExpansion, StatePart, TreeRow, TreeStatus};
+use rustide_user_interface::{RowExpansion, SelectionChange, StatePart, TreeRow, TreeRowMark, TreeStatus};
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SearchedTree, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
 
@@ -11,7 +11,9 @@ use crate::{
     expansion::Expansion,
     filtered_tree::FilteredTree,
     node_icon::{LINKED_FILE_ARROW, node_icon},
+    node_selection::NodeSelection,
     shown_tree::ShownTree,
+    solution_explorer::no_selection,
     tree_paths::keys_at,
     visible_rows::{VisibleNode, VisibleRows},
 };
@@ -20,12 +22,18 @@ use crate::{
 /// that what is done in the results changes nothing in the full tree (SESEARCH-051).
 #[derive(Debug)]
 pub(crate) struct ExplorerTree {
-    /// The visible rows.
-    rows: VisibleRows,
+    /// The visible rows, which a selection of several shares.
+    rows: Arc<VisibleRows>,
     /// The expanded nodes.
     expansion: Expansion,
-    /// The key of the selected node, which stays while the node's project is not loaded (OUTSIDE-062).
+    /// The key of the selected node, which stays while the node's project is not loaded (OUTSIDE-062). Of several it is the one selected last.
     selected: Option<NodeKey>,
+    /// All selected nodes, while there are several (FILEOP-140).
+    several: Option<NodeSelection>,
+    /// Whether the tree has at least two of them. Otherwise only the node selected last counts.
+    shows_several: bool,
+    /// The key of the node that the keys go on from, while that is not the one in [`Self::selected`].
+    keyboard_place: Option<NodeKey>,
     /// The key that the selected node gets, because it or a folder above it was renamed in Rustide, until a later snapshot has it.
     renamed_to: Option<NodeKey>,
     /// What is expanded and collapsed while something is worked out for this tree elsewhere.
@@ -71,12 +79,26 @@ impl ExplorerTree {
     pub(crate) fn full(tree: Arc<SolutionTree>) -> Self {
         let expansion = Expansion::none();
         let rows = VisibleRows::new(ShownTree::Full(tree), &expansion);
-        Self { rows, expansion, selected: None, renamed_to: None, changed_meanwhile: ChangedMeanwhile::default() }
+        Self::with_rows(rows, expansion)
     }
 
     /// Creates the results of a search from `rows`, which were built with every node expanded.
     pub(crate) fn results(rows: VisibleRows) -> Self {
-        Self { rows, expansion: Expansion::all(), selected: None, renamed_to: None, changed_meanwhile: ChangedMeanwhile::default() }
+        Self::with_rows(rows, Expansion::all())
+    }
+
+    /// Creates a tree that shows `rows`, which were built with `expansion` expanded, with nothing selected.
+    fn with_rows(rows: VisibleRows, expansion: Expansion) -> Self {
+        Self {
+            rows: Arc::new(rows),
+            expansion,
+            selected: None,
+            several: None,
+            shows_several: false,
+            keyboard_place: None,
+            renamed_to: None,
+            changed_meanwhile: ChangedMeanwhile::default(),
+        }
     }
 
     /// Returns the snapshot of the solution that the nodes belong to.
@@ -98,7 +120,7 @@ impl ExplorerTree {
     }
 
     /// Returns the visible rows.
-    pub(crate) const fn rows(&self) -> &VisibleRows {
+    pub(crate) fn rows(&self) -> &VisibleRows {
         &self.rows
     }
 
@@ -109,11 +131,16 @@ impl ExplorerTree {
 
     /// Shows the full tree `tree`, a later snapshot, keeping what is expanded and selected, or selecting what is beside a selected node that is gone. Returns
     /// the rows it replaces, for the caller to drop.
-    pub(crate) fn follow(&mut self, tree: Arc<SolutionTree>) -> VisibleRows {
+    pub(crate) fn follow(&mut self, tree: Arc<SolutionTree>) -> Arc<VisibleRows> {
         self.changed_meanwhile = ChangedMeanwhile::default();
-        let replaced = mem::replace(&mut self.rows, VisibleRows::new(ShownTree::Full(tree), &self.expansion));
+        let replaced = mem::replace(&mut self.rows, Arc::new(VisibleRows::new(ShownTree::Full(tree), &self.expansion)));
         self.select_beside_gone(&replaced);
         replaced
+    }
+
+    /// Notes how many of several selected nodes this tree has. Those of a project that is being loaded again are remembered until they are back.
+    fn count_several_left(&mut self) {
+        self.shows_several = self.several.as_ref().is_some_and(|several| several.has_several_in(&self.rows));
     }
 
     /// Notes that the file or folder at `old` was renamed to `new` in Rustide, so that it and everything below it stays selected and expanded as it is
@@ -143,8 +170,10 @@ impl ExplorerTree {
 
     /// Selects what was beside the selected node in `before`, the rows shown until now, when that node is known to be gone: the file itself if it was renamed
     /// in Rustide (RENAME-037, FILEOP-080), its next sibling that is left, else the previous one, else its parent, and beside the parent when that is gone too.
-    /// Nothing is expanded for it. A node of a project that is not loaded now is only remembered (OUTSIDE-062, OUTSIDE-064).
+    /// Nothing is expanded for it. A node of a project that is not loaded now is only remembered (OUTSIDE-062, OUTSIDE-064). Of several selected nodes those
+    /// that are left stay selected, and nothing is selected beside one that is gone.
     pub(crate) fn select_beside_gone(&mut self, before: &VisibleRows) {
+        self.count_several_left();
         let tree = before.tree();
         let Some(key) = self.selected.as_ref().filter(|key| self.find(key).is_none()) else { return };
         let Some(gone) = tree.solution_tree().find(key).filter(|node_id| tree.contains(*node_id)) else { return };
@@ -153,6 +182,10 @@ impl ExplorerTree {
         }
         if let Some(renamed) = self.key_of_renamed() {
             self.selected = Some(renamed);
+            return;
+        }
+        if let Some(left) = self.several.as_ref().and_then(|several| several.nodes_in(&self.rows).first().copied()) {
+            self.selected = self.key_of(left);
             return;
         }
         let beside = iter::successors(Some(gone), |node_id| tree.parent(*node_id)).find_map(|node_id| self.key_beside(tree, node_id));
@@ -209,8 +242,8 @@ impl ExplorerTree {
 
     /// Shows `rows`, those of a later snapshot built with what [`Self::begin_following`] returned, with what was expanded and collapsed since. Returns the rows
     /// they replace, for the caller to drop.
-    pub(crate) fn finish_following(&mut self, rows: VisibleRows) -> VisibleRows {
-        let replaced = mem::replace(&mut self.rows, rows);
+    pub(crate) fn finish_following(&mut self, rows: VisibleRows) -> Arc<VisibleRows> {
+        let replaced = mem::replace(&mut self.rows, Arc::new(rows));
         let ChangedMeanwhile { keys, following_from, .. } = mem::take(&mut self.changed_meanwhile);
         self.apply_expansion_of(following_from.and_then(|start| keys.get(start..)).unwrap_or_default());
         self.select_beside_gone(&replaced);
@@ -219,10 +252,10 @@ impl ExplorerTree {
 
     /// Shows `rows`, which were built with `expansion` expanded while the user may have gone on expanding and collapsing nodes. Returns the rows they replace,
     /// for the caller to drop.
-    pub(crate) fn replace_rows(&mut self, rows: VisibleRows, expansion: &Expansion) -> VisibleRows {
-        let replaced = mem::replace(&mut self.rows, rows);
+    pub(crate) fn replace_rows(&mut self, rows: VisibleRows, expansion: &Expansion) -> Arc<VisibleRows> {
+        let replaced = mem::replace(&mut self.rows, Arc::new(rows));
         let changed = self.expansion.changes_since(expansion).unwrap_or_else(|| {
-            self.rows.collapse_all();
+            Arc::make_mut(&mut self.rows).collapse_all();
             self.expansion.changes_since(&Expansion::none()).unwrap_or_default()
         });
         self.apply_expansion_of(&changed);
@@ -233,15 +266,15 @@ impl ExplorerTree {
     fn apply_expansion_of(&mut self, keys: &[NodeKey]) {
         for key in keys {
             if let Some(node_id) = self.find(key) {
-                self.rows.set_expanded(node_id, self.expansion.is_expanded(key));
+                Arc::make_mut(&mut self.rows).set_expanded(node_id, self.expansion.is_expanded(key));
             }
         }
     }
 
     /// Shows `rows` of the same tree, which were built with `expansion` expanded. Returns what was expanded and shown before, for the caller to drop.
-    pub(crate) fn replace(&mut self, expansion: Expansion, rows: VisibleRows) -> (Expansion, VisibleRows) {
+    pub(crate) fn replace(&mut self, expansion: Expansion, rows: impl Into<Arc<VisibleRows>>) -> (Expansion, Arc<VisibleRows>) {
         self.changed_meanwhile = ChangedMeanwhile::default();
-        (mem::replace(&mut self.expansion, expansion), mem::replace(&mut self.rows, rows))
+        (mem::replace(&mut self.expansion, expansion), mem::replace(&mut self.rows, rows.into()))
     }
 
     /// Returns the node whose key is `key`, visible or inside a collapsed node, if the tree has one.
@@ -259,9 +292,56 @@ impl ExplorerTree {
         self.rows.rows_from(index).next().map(|row| row.node_id)
     }
 
-    /// Returns the selected node, or `None` when none is selected or the tree no longer has it.
+    /// Returns the selected node, or `None` when none or several are selected or the tree no longer has it.
     pub(crate) fn selected(&self) -> Option<NodeId> {
+        if self.is_several_selected() { None } else { self.last_selected() }
+    }
+
+    /// Returns the selected node, for a command that acts on one.
+    ///
+    /// # Errors
+    ///
+    /// Returns that no node or several are selected.
+    pub(crate) fn only_selected(&self) -> Result<NodeId, String> {
+        if self.is_several_selected() {
+            return Err("several nodes are selected, and this acts on one".to_owned());
+        }
+        self.last_selected().ok_or_else(no_selection)
+    }
+
+    /// Returns the selected node, or the one selected last when there are several.
+    pub(crate) fn last_selected(&self) -> Option<NodeId> {
         self.selected.as_ref().and_then(|key| self.find(key))
+    }
+
+    /// Returns whether several nodes are selected.
+    pub(crate) const fn is_several_selected(&self) -> bool {
+        self.shows_several
+    }
+
+    /// Returns the several nodes that are selected, or `None` unless the tree has at least two of them.
+    fn several_shown(&self) -> Option<&NodeSelection> {
+        self.several.as_ref().filter(|_| self.shows_several)
+    }
+
+    /// Returns the nodes that are selected, from the top down. While there are several, only those that the tree still has and shows count.
+    pub(crate) fn selected_nodes(&self) -> Vec<NodeId> {
+        self.several_shown().map_or_else(|| self.last_selected().into_iter().collect(), |several| several.nodes_in(&self.rows))
+    }
+
+    /// Returns whether the node `node_id` is selected, alone or with others.
+    pub(crate) fn is_selected(&self, node_id: NodeId) -> bool {
+        self.several_shown().map_or_else(|| self.last_selected() == Some(node_id), |several| several.contains(self.solution_tree(), node_id))
+    }
+
+    /// Returns the node that the keys go on from: the one selected last, unless Ctrl took the place of the keys elsewhere.
+    pub(crate) fn keyboard_node(&self) -> Option<NodeId> {
+        self.keyboard_place.as_ref().and_then(|key| self.find(key)).or_else(|| self.last_selected())
+    }
+
+    /// Returns the row that the keys go on from, or `None` when that node is not visible.
+    pub(crate) fn keyboard_row(&self) -> Option<usize> {
+        self.keyboard_node().and_then(|node_id| self.rows.row_of(node_id))
     }
 
     /// Returns the key of the node selected last, whether the tree still has it or not.
@@ -269,9 +349,9 @@ impl ExplorerTree {
         self.selected.as_ref()
     }
 
-    /// Returns the row of the selected node, or `None` when it is not visible.
+    /// Returns the row of the selected node, or of the one selected last, or `None` when it is not visible.
     pub(crate) fn selected_row(&self) -> Option<usize> {
-        self.selected().and_then(|node_id| self.rows.row_of(node_id))
+        self.last_selected().and_then(|node_id| self.rows.row_of(node_id))
     }
 
     /// Returns the row that Down Arrow, when `is_down`, or Up Arrow goes to from the selected one: the next one, or the last or first again (SETREE-033).
@@ -300,7 +380,7 @@ impl ExplorerTree {
 
     /// Returns the row that the keys go on from: that of the selected node, or of the collapsed node it is inside of.
     fn key_row(&self) -> Option<usize> {
-        let mut start = self.selected();
+        let mut start = self.keyboard_node();
         while let Some(node_id) = start {
             if let Some(row) = self.rows.row_of(node_id) {
                 return Some(row);
@@ -314,7 +394,7 @@ impl ExplorerTree {
     /// Left collapses it, or goes to its parent when it is collapsed or has no children. `None` when there is nothing to do, as always for the solution, which
     /// stays expanded (SETREE-034).
     pub(crate) fn arrow_step(&self, is_right: bool) -> Option<ArrowStep> {
-        let selected = self.selected()?;
+        let selected = self.keyboard_node()?;
         let parent = self.rows.tree().parent(selected)?;
         let first_child = self.rows.tree().children(selected).first().copied();
         match (first_child, self.is_expanded(selected)) {
@@ -329,18 +409,105 @@ impl ExplorerTree {
     /// Selects nothing.
     pub(crate) fn clear_selected(&mut self) {
         self.selected = None;
+        self.several = None;
+        self.shows_several = false;
+        self.keyboard_place = None;
         self.renamed_to = None;
     }
 
-    /// Selects the node `node_id`, expanding its ancestors so that it is visible.
+    /// Selects the node `node_id` alone, expanding its ancestors so that it is visible.
     pub(crate) fn select(&mut self, node_id: NodeId) {
+        self.show_node(node_id);
+        self.clear_selected();
+        self.selected = self.key_of(node_id);
+    }
+
+    /// Expands the ancestors of the node `node_id`, so that it is visible.
+    fn show_node(&mut self, node_id: NodeId) {
         let mut ancestor = self.rows.tree().parent(node_id);
         while let Some(parent) = ancestor {
-            self.set_expanded(parent, true);
+            if !self.rows.is_expanded(parent) {
+                self.set_expanded(parent, true);
+            }
             ancestor = self.rows.tree().parent(parent);
         }
-        self.selected = self.key_of(node_id);
-        self.renamed_to = None;
+    }
+
+    /// Selects the node `node_id` in the way `change` says, expanding its ancestors so that it is visible (FILEOP-140). When it is taken out of the selection,
+    /// the keys go on from it, and the selected node nearest to it, first below and then above, counts as the one selected last.
+    pub(crate) fn change_selection(&mut self, node_id: NodeId, change: SelectionChange) {
+        if change == SelectionChange::Only {
+            self.select(node_id);
+            return;
+        }
+        self.show_node(node_id);
+        let last = self.last_selected();
+        let mut nodes = match self.several.take() {
+            Some(mut nodes) => {
+                nodes.follow(&self.rows, last);
+                nodes
+            }
+            None => NodeSelection::new(&self.rows, last),
+        };
+        nodes.change(&self.rows, node_id, change);
+        self.set_selection(nodes, node_id);
+    }
+
+    /// Selects every visible row. The node selected last stays that one.
+    pub(crate) fn select_all(&mut self) {
+        let Some(place) = self.key_row().and_then(|row| self.node_at(row)).or_else(|| self.node_at(0)) else { return };
+        let mut nodes = NodeSelection::new(&self.rows, [place]);
+        nodes.select_all(&self.rows);
+        self.set_selection(nodes, place);
+    }
+
+    /// Selects `nodes` and no others, expanding their ancestors so that they are visible. The last one counts as the one selected last.
+    pub(crate) fn select_nodes(&mut self, nodes: &[NodeId]) {
+        let Some(last) = nodes.last() else {
+            self.clear_selected();
+            return;
+        };
+        for node_id in nodes {
+            self.show_node(*node_id);
+        }
+        let selection = NodeSelection::new(&self.rows, nodes.iter().copied());
+        self.set_selection(selection, *last);
+    }
+
+    /// Has the keys go on from the node `node_id`, and leaves the selection as it is. Its ancestors are expanded so that it is visible.
+    pub(crate) fn set_keyboard_place(&mut self, node_id: NodeId) {
+        self.show_node(node_id);
+        self.keyboard_place = self.key_of(node_id).filter(|key| self.selected.as_ref() != Some(key));
+    }
+
+    /// Takes the nodes that have no row any more out of a selection of several, since something above them was collapsed. When none is left, the one selected
+    /// last stays selected, as a single one does.
+    pub(crate) fn keep_shown_selected(&mut self) {
+        let Some(nodes) = self.several.take() else { return };
+        self.shows_several = false;
+        let kept = nodes.kept_in(&self.rows, self.last_selected());
+        let last = self.last_selected().filter(|node_id| kept.contains(self.solution_tree(), *node_id));
+        if let Some(last) = last.or_else(|| kept.nodes_in(&self.rows).first().copied()) {
+            self.set_selection(kept, last);
+        }
+    }
+
+    /// Has `nodes` selected, after `place` was selected or taken out of them.
+    fn set_selection(&mut self, nodes: NodeSelection, place: NodeId) {
+        let last = if nodes.contains(self.solution_tree(), place) { Some(place) } else { self.nearest_in(&nodes, place) };
+        self.clear_selected();
+        self.selected = last.and_then(|node_id| self.key_of(node_id));
+        self.keyboard_place = self.key_of(place).filter(|_| last != Some(place));
+        self.several = Some(nodes).filter(|selected| selected.count() > 1);
+        self.shows_several = self.several.is_some();
+    }
+
+    /// Returns the node of `nodes` in the first row below that of the node `place`, or else in the last one above it.
+    fn nearest_in(&self, nodes: &NodeSelection, place: NodeId) -> Option<NodeId> {
+        let row = self.rows.row_of(place)?;
+        let is_selected = |node_id: &NodeId| nodes.contains(self.solution_tree(), *node_id);
+        let below = self.rows.rows_from(row.saturating_add(1)).map(|shown| shown.node_id).find(is_selected);
+        below.or_else(|| self.rows.rows_from(0).take(row).map(|shown| shown.node_id).filter(is_selected).last())
     }
 
     /// Returns whether the node `node_id` has children in this tree. In the results of a search only those that match or lead to a match count (SESEARCH-041).
@@ -363,7 +530,7 @@ impl ExplorerTree {
     pub(crate) fn set_expanded(&mut self, node_id: NodeId, is_expanded: bool) {
         if let Some(key) = self.key_of(node_id) {
             self.expansion.set_expanded(&key, is_expanded);
-            self.rows.set_expanded(node_id, is_expanded);
+            Arc::make_mut(&mut self.rows).set_expanded(node_id, is_expanded);
             self.changed_meanwhile.note(key);
         }
     }
@@ -372,13 +539,18 @@ impl ExplorerTree {
     pub(crate) fn collapse_all(&mut self) {
         self.changed_meanwhile = ChangedMeanwhile::default();
         self.expansion = Expansion::none();
-        self.rows.collapse_all();
+        Arc::make_mut(&mut self.rows).collapse_all();
     }
 
-    /// Selects the nearest node above the selected one that has a row, when the selected one has none (SETOOL-007).
+    /// Selects the nearest node above the selected one that has a row, when the selected one has none (SETOOL-007). Of several those that have a row stay.
     pub(crate) fn select_shown(&mut self) {
+        self.keep_shown_selected();
+        if self.is_several_selected() {
+            return;
+        }
         if let Some(node_id) = self.key_row().and_then(|row| self.node_at(row)) {
             self.selected = self.key_of(node_id);
+            self.keyboard_place = None;
         }
     }
 
@@ -420,8 +592,17 @@ impl ExplorerTree {
             is_bold: details.is_bold,
             tooltip: details.tooltip,
             icon_overlay: node.is_linked().then_some(LINKED_FILE_ARROW),
+            mark: self.row_mark(row.node_id, node),
             ..TreeRow::new(row.depth, node.text().to_owned(), node_icon(node.kind()))
         }
+    }
+
+    /// Returns how the row of `node`, the node `node_id`, stands out beside that of the node selected last (FILEOP-140).
+    fn row_mark(&self, node_id: NodeId, node: &SolutionNode) -> Option<TreeRowMark> {
+        if self.is_several_selected() && self.is_selected(node_id) {
+            return Some(TreeRowMark::Selected);
+        }
+        (self.keyboard_place.as_ref() == Some(node.key())).then_some(TreeRowMark::KeyboardPlace)
     }
 
     /// Returns the row `row`, which shows `node` with `details`, as state.
@@ -442,7 +623,7 @@ impl ExplorerTree {
             "kind": format!("{:?}", node.kind()),
             "isLinked": node.is_linked(),
             "expansion": expansion,
-            "isSelected": self.selected.as_ref() == Some(node.key()),
+            "isSelected": self.is_selected(row.node_id),
             "isMatch": highlights.is_some(),
             "highlights": highlight_states,
             "status": details.status.map(TreeStatus::name),

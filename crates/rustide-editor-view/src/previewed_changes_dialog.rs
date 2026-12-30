@@ -117,7 +117,8 @@ impl PreviewedChangesDialog {
             TreeViewEvent::Activated(_)
             | TreeViewEvent::ButtonPressed { .. }
             | TreeViewEvent::ContextMenuRequested { .. }
-            | TreeViewEvent::HeadingClicked(_) => {}
+            | TreeViewEvent::HeadingClicked(_)
+            | TreeViewEvent::SelectionChanged { .. } => {}
         }
     }
 

@@ -64,14 +64,14 @@ const ROWS: [&str; 12] = [
 
 /// The commands that were run, each with the name of the file that it was given, the page, the package, or the names of the project files, which it was given
 /// by their full paths.
-type Runs = Rc<RefCell<Vec<(&'static str, Option<String>)>>>;
+pub(crate) type Runs = Rc<RefCell<Vec<(&'static str, Option<String>)>>>;
 
 /// Registers stand-ins for the commands `ids`, which end as `result` says, and returns what they are run with.
 ///
 /// # Panics
 ///
 /// Panics when one is registered already, which makes the test fail.
-fn register_stand_ins(shell: &SearchShell, ids: &[&'static str], result: &Result<(), String>) -> Runs {
+pub(crate) fn register_stand_ins(shell: &SearchShell, ids: &[&'static str], result: &Result<(), String>) -> Runs {
     let runs = Runs::default();
     for &id in ids {
         let (recorded, end) = (Rc::clone(&runs), result.clone());

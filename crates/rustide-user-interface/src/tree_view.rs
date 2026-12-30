@@ -13,7 +13,8 @@ use rustide_commands::CommandId;
 use rustide_theme::{LogicalPixels, Theme, ThemeColor};
 
 use crate::{
-    ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeNameField, TreeRow, TreeRowButton, TreeRowCheck,
+    ActiveTheme, CommandDispatcher, RowExpansion, SelectionChange, ToolbarButtonBounds, TooltipView, TreeNameField, TreeRow, TreeRowButton, TreeRowCheck,
+    TreeRowMark,
     check_box::{mixed_check_box, outlined_check_box},
     context_menu_key::{is_context_menu_key, show_row_for_menu},
     icon, icon_of_size,
@@ -63,6 +64,14 @@ pub enum TreeViewEvent {
     HeadingClicked(&'static str),
     /// The check box of the row at this index was clicked (QUICKACT-011).
     CheckClicked(usize),
+    /// The row at `index` was clicked with Ctrl or Shift in a tree in which several rows can be selected ([`TreeView::with_several_selected`]). The owner
+    /// changes the selection, and marks the selected rows ([`TreeRow::mark`]).
+    SelectionChanged {
+        /// The row's index.
+        index: usize,
+        /// What the click does with the rows selected before.
+        change: SelectionChange,
+    },
 }
 
 /// A column of a tree that is shown with its rows in columns and the headings above them, as the list view of the Git Changes window is
@@ -235,6 +244,8 @@ pub struct TreeView {
     sorting: Option<(&'static str, bool)>,
     /// The field for the name of a row, while the owner has one edited (FILEOP-070).
     name_field: Option<TreeNameField>,
+    /// Whether clicks with Ctrl and Shift select several rows.
+    selects_several: bool,
 }
 
 impl EventEmitter<TreeViewEvent> for TreeView {}
@@ -275,6 +286,7 @@ impl TreeView {
             are_columns_shown: false,
             sorting: None,
             name_field: None,
+            selects_several: false,
         }
     }
 
@@ -307,6 +319,14 @@ impl TreeView {
     #[must_use]
     pub fn with_focus_handle(mut self, focus_handle: FocusHandle) -> Self {
         self.focus_handle = Some(focus_handle);
+        self
+    }
+
+    /// Returns the view reporting clicks with Ctrl and Shift as [`TreeViewEvent::SelectionChanged`], for an owner that lets the user select several rows
+    /// (FILEOP-140). Other trees take them for ordinary clicks.
+    #[must_use]
+    pub const fn with_several_selected(mut self) -> Self {
+        self.selects_several = true;
         self
     }
 
@@ -525,6 +545,16 @@ impl TreeView {
         context.emit(TreeViewEvent::ContextMenuRequested { index, position: show_row_for_menu(&self.scroll, index, row_height) });
         context.notify();
         true
+    }
+
+    /// Returns what the click `event` on the row at `index` means.
+    fn event_of_click(&self, index: usize, event: &MouseDownEvent, app: &App) -> TreeViewEvent {
+        match (event.modifiers.shift, event.modifiers.secondary(app)) {
+            (true, _) if self.selects_several => TreeViewEvent::SelectionChanged { index, change: SelectionChange::Range },
+            (false, true) if self.selects_several => TreeViewEvent::SelectionChanged { index, change: SelectionChange::Toggle },
+            _ if event.click_count >= 2 => TreeViewEvent::Activated(index),
+            _ => TreeViewEvent::Selected(index),
+        }
     }
 
     /// Reports the row at `index` as the one a key selected, and scrolls it into view, without changing the tree's selection.
@@ -898,7 +928,7 @@ impl RowRenderer<'_> {
             .border_1()
             .border_color(transparent_black())
             .pl(px(ROW_LEFT + depth * indent.get() - 1.0))
-            .when(self.is_edited(index) && self.is_highlighted(index), |edited| edited.child(self.frame_below_the_field(index)))
+            .when(self.is_edited(index) && self.is_highlighted(index, row), |edited| edited.child(self.frame_below_the_field(index)))
             .child(self.chevron_slot(index, row))
             .when(self.marks.has_names_only, |names| names.child(div().w(px(metrics.options_tree_name_gap.get())).flex_none()))
             .when(!self.marks.has_names_only, |with_icon| {
@@ -922,7 +952,7 @@ impl RowRenderer<'_> {
             .when(!row.buttons.is_empty() || row.letter.is_some(), |with_right| with_right.child(self.letter_slot(index, row)));
         let element = self.with_clicks(element, index);
         let element = attach_tooltip(element, row);
-        self.with_look(element, index, is_hovered).into_any_element()
+        self.with_look(element, index, row, is_hovered).into_any_element()
     }
 
     /// Returns the slot of the row's chevron, with the chevron, its not-implemented wash and its click handler when the row has one.
@@ -1165,23 +1195,29 @@ impl RowRenderer<'_> {
         let menu_entity = self.entity.clone();
         element
             .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, click_app| {
-                let tree_event = if event.click_count >= 2 { TreeViewEvent::Activated(index) } else { TreeViewEvent::Selected(index) };
-                click_entity.update(click_app, |_, context| context.emit(tree_event));
+                click_entity.update(click_app, |tree_view, context| {
+                    let tree_event = tree_view.event_of_click(index, event, context);
+                    context.emit(tree_event);
+                });
             })
             .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, menu_app| {
                 menu_entity.update(menu_app, |_, context| context.emit(TreeViewEvent::ContextMenuRequested { index, position: event.position }));
             })
     }
 
-    /// Returns `element` with the look of the selected or context row, or of the row under the pointer when the tree marks it.
-    fn with_look(&self, mut element: Stateful<Div>, index: usize, is_hovered: bool) -> Stateful<Div> {
+    /// Returns `element` with the look of a selected row or the context row, or of the row under the pointer when the tree marks it. The place of the keys,
+    /// when it is not selected, has the frame of a selected row without its fill.
+    fn with_look(&self, mut element: Stateful<Div>, index: usize, row: &TreeRow, is_hovered: bool) -> Stateful<Div> {
         let colors = &self.theme.colors;
-        if self.is_highlighted(index) {
+        if row.mark == Some(TreeRowMark::KeyboardPlace) && self.marks.is_focused {
+            element = element.border_color(to_color(colors.highlight_border));
+        }
+        if self.is_highlighted(index, row) {
             element = element.bg(to_color(colors.highlight_fill));
             if !self.is_edited(index) {
                 element = element.border_color(to_color(colors.highlight_border));
             }
-        } else if self.marks.context_row.is_none() && self.marks.selected == Some(index) {
+        } else if self.marks.context_row.is_none() && self.is_selected(index, row) {
             element = element.bg(to_color(colors.unfocused_selection_fill));
         } else if self.marks.marks_row_under_pointer && is_hovered {
             element = element.bg(to_color(self.marks.colors.hover_fill));
@@ -1194,17 +1230,22 @@ impl RowRenderer<'_> {
         self.marks.name_field.as_ref().is_some_and(|name_field| name_field.row == index)
     }
 
-    /// Returns whether the row at `index` has the frame and the fill of the context row, or of the selected row of a tree with the keyboard, which it keeps
-    /// while the field with its name has the keyboard.
-    fn is_highlighted(&self, index: usize) -> bool {
+    /// Returns whether the row `row` at `index` is selected, alone or with others.
+    fn is_selected(&self, index: usize, row: &TreeRow) -> bool {
+        self.marks.selected == Some(index) || row.mark == Some(TreeRowMark::Selected)
+    }
+
+    /// Returns whether the row `row` at `index` has the frame and the fill of the context row, or of a selected row of a tree with the keyboard, which it keeps
+    /// while the field with its name has the keyboard. While the menu of several selected rows is open, all of them have it (SECTX-028).
+    fn is_highlighted(&self, index: usize, row: &TreeRow) -> bool {
         if self.marks.context_row.is_some() {
-            return self.marks.context_row == Some(index);
+            return self.marks.context_row == Some(index) || row.mark == Some(TreeRowMark::Selected);
         }
         let has_keyboard = || {
             let name_field = self.marks.name_field.as_ref().filter(|name_field| name_field.row == index);
             self.marks.is_focused || name_field.is_some_and(|name_field| name_field.field.focus_handle(self.app).is_focused(self.window))
         };
-        self.marks.selected == Some(index) && has_keyboard()
+        self.is_selected(index, row) && has_keyboard()
     }
 
     /// Returns the frame of the row at `index`, whose name is being edited. It is an element of its own, because the border of the row would be drawn over the

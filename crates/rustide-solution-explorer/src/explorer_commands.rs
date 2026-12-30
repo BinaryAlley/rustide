@@ -62,6 +62,12 @@ pub(crate) const COLLAPSE_ALL_DESCENDANTS: CommandId = CommandId::new("solution-
 pub(crate) const COPY_FULL_PATH: CommandId = CommandId::new("solution-explorer.copy-full-path");
 /// Clicking a row: selects a node.
 pub(crate) const SELECT_NODE: CommandId = CommandId::new("solution-explorer.select-node");
+/// Selects several nodes and no others (FILEOP-210).
+pub(crate) const SELECT_NODES: CommandId = CommandId::new("solution-explorer.select-nodes");
+/// Ctrl+A in the tree, and Edit > Select All: selects every row (FILEOP-140).
+pub(crate) const SELECT_ALL: CommandId = CommandId::new("solution-explorer.select-all");
+/// The menu of two files: compares them with each other (SECTX-023).
+pub(crate) const COMPARE_SELECTED: CommandId = CommandId::new("solution-explorer.compare-selected");
 /// Context menus, double-click and Enter on a file: opens it in its editor.
 pub(crate) const OPEN: CommandId = CommandId::new("solution-explorer.open");
 /// The context menu of a project, and with the setting on double-click and Enter: opens the project file as text (SECTX-012, SETREE-034).
@@ -160,6 +166,46 @@ pub(crate) const OPTIONAL_NODE_PARAMETERS: &[CommandParameter] = &[CommandParame
     description: "The key of the node, as the state solution-explorer.tree lists it; the selected node when left out.",
     kind: ParameterKind::Text,
     is_required: false,
+}];
+
+/// The input of the commands that act on one or several nodes.
+pub(crate) const OPTIONAL_NODES_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "node",
+        description: "The key of one node, as the state solution-explorer.tree lists it; the selected nodes when both this and nodes are left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "nodes",
+        description: "Instead of node, the keys of several nodes with semicolons between them; one with a semicolon in it stands in double quotes.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The input of the command that selects a node, alone or with others.
+const SELECT_NODE_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "node",
+        description: "The key of the node, as the state solution-explorer.tree lists it.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter {
+        name: "selection",
+        description: "only selects the node alone, which is meant when this is left out; toggle adds it to the selected ones or takes it away, as with Ctrl; range selects all rows from the one selected before up to it, as with Shift; place only has the keys go on from it.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The input of the command that selects several nodes.
+const SELECT_NODES_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "nodes",
+    description: "The keys of the nodes, as the state solution-explorer.tree lists them, with semicolons between them; one with a semicolon in it stands in double quotes. None selects nothing.",
+    kind: ParameterKind::Text,
+    is_required: true,
 }];
 
 /// The node that the commands that add something add to.
@@ -290,7 +336,8 @@ const FILE_NESTING_SET_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 
 /// The commands whose shortcuts act on the selected node, so they work only while the Solution Explorer's tree holds the
 /// focus. The others' shortcuts work everywhere.
-const FOCUSED_SHORTCUTS: [&str; 11] = [
+const FOCUSED_SHORTCUTS: [&str; 12] = [
+    "solution-explorer.select-all",
     "solution-explorer.navigate-to-project",
     "solution-explorer.collapse-all-descendants",
     "solution-explorer.cut",
@@ -391,6 +438,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         OPEN,
         EDIT_PROJECT_FILE,
         COMPARE_WITH,
+        COMPARE_SELECTED,
         SELECT_NODE,
         EXPAND_NODE,
         COLLAPSE_NODE,
@@ -436,15 +484,18 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
             .with_shortcut("Ctrl+Left Arrow")
             .with_icon("collapse")
             .with_parameters(OPTIONAL_NODE_PARAMETERS),
-        Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy").with_parameters(OPTIONAL_NODE_PARAMETERS),
-        Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
+        Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy").with_parameters(OPTIONAL_NODES_PARAMETERS),
+        Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODES_PARAMETERS),
         Command::new(EDIT_PROJECT_FILE, "Edit Project File").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(SET_AS_STARTUP_PROJECT, "Set as Startup Project").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(MANAGE_PROJECT_PACKAGES, "Manage NuGet Packages...").with_icon("packages").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(COMPARE_WITH, "Compare With...").with_parameters(OPTIONAL_NODE_PARAMETERS).with_agent_access(AgentAccess::UserOnly {
             reason: "Only the user can run this command, because it asks for a file with the system's file picker.",
         }),
-        Command::new(SELECT_NODE, "Select Node").with_parameters(NODE_PARAMETERS),
+        Command::new(COMPARE_SELECTED, "Compare Selected").with_parameters(OPTIONAL_NODES_PARAMETERS),
+        Command::new(SELECT_NODE, "Select Node").with_parameters(SELECT_NODE_PARAMETERS),
+        Command::new(SELECT_NODES, "Select Nodes").with_parameters(SELECT_NODES_PARAMETERS),
+        Command::new(SELECT_ALL, "Select All").with_shortcut("Ctrl+A"),
         Command::new(EXPAND_NODE, "Expand Node").with_parameters(NODE_PARAMETERS),
         Command::new(COLLAPSE_NODE, "Collapse Node").with_parameters(NODE_PARAMETERS),
         Command::new(EXPAND_ALL_DESCENDANTS, "Expand All Descendants").with_parameters(OPTIONAL_NODE_PARAMETERS),

@@ -579,7 +579,7 @@ impl SolutionExplorer {
     /// Selects the node that was selected when this search was shown before, if the results have it, or else the topmost match (SESEARCH-046, SESEARCH-096).
     /// What the user has selected in the results already stays.
     fn select_result(&mut self) {
-        let Some(results) = self.search.results.as_mut().filter(|results| results.selected().is_none()) else { return };
+        let Some(results) = self.search.results.as_mut().filter(|results| results.last_selected().is_none()) else { return };
         let selected_before = self.search.history.selected().and_then(|key| results.find(key));
         if let Some(node_id) = selected_before.or_else(|| results.searched().and_then(SearchedTree::first_match)) {
             results.select(node_id);

@@ -310,7 +310,7 @@ Properties (Alt+Enter)";
 
 /// Returns `rows` of a menu's state, one line each: the label, the shortcut in brackets, `[works]` when the command is implemented and `[dimmed]` when it is
 /// disabled. A separator is `---`; a submenu ends in ` >`, and its rows follow, indented.
-fn lines_of(rows: &Value) -> Vec<String> {
+pub(crate) fn lines_of(rows: &Value) -> Vec<String> {
     let mut lines = Vec::new();
     for row in rows.as_array().into_iter().flatten() {
         let text = |field: &str| row.get(field).and_then(Value::as_str).unwrap_or_default();

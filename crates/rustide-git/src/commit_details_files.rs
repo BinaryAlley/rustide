@@ -592,7 +592,7 @@ impl CommitDetailsFiles {
                 }
             }
             TreeViewEvent::HeadingClicked(column) => run_later(SORT_COMPARED_FILES, CommandArguments::default().with("column", *column), context),
-            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::CheckClicked(_) => {}
+            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::CheckClicked(_) | TreeViewEvent::SelectionChanged { .. } => {}
         }
     }
 

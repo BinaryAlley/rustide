@@ -2,6 +2,7 @@
 //! packages. Each runs the command of that feature with the file of the node, and is dimmed while no such feature is installed (SECTX-045).
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -13,7 +14,7 @@ use rustide_workspace::{DependencyGroupKind, NodeId, NodeKey, NodeKind, Solution
 
 use crate::{
     SolutionExplorer,
-    explorer_commands::{OPTIONAL_NODE_PARAMETERS, SELECT_NODE},
+    explorer_commands::{OPTIONAL_NODE_PARAMETERS, OPTIONAL_NODES_PARAMETERS, SELECT_NODE},
     solution_explorer::no_selection,
 };
 
@@ -77,6 +78,9 @@ const UNINSTALL_PACKAGE: CommandId = CommandId::new("packages.uninstall");
 
 /// What an agent needs to run something that runs programs the solution names.
 const RUNS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
+
+/// The rows that can act on several nodes at once (SECTX-042).
+const FOR_SEVERAL: [CommandId; 3] = [BUILD, REBUILD, CLEAN];
 
 /// Runs a command of another feature for the node that the arguments name, or else the selected one, and returns the number of the operation that it started,
 /// if any.
@@ -159,7 +163,10 @@ const FORWARDED: [ForwardedCommand; 13] = [
 
 /// Returns the commands of the rows.
 pub(crate) fn forwarded_commands() -> [Command; 13] {
-    FORWARDED.map(|forwarded| forwarded.command.with_parameters(OPTIONAL_NODE_PARAMETERS))
+    FORWARDED.map(|forwarded| {
+        let parameters = if FOR_SEVERAL.contains(&forwarded.command.id) { OPTIONAL_NODES_PARAMETERS } else { OPTIONAL_NODE_PARAMETERS };
+        forwarded.command.with_parameters(parameters)
+    })
 }
 
 /// Registers `command`, acting on `explorer`, when it is one of the rows here. Returns `None` when it is not.
@@ -184,16 +191,28 @@ fn forward(id: CommandId, arguments: &CommandArguments, app: &mut App) -> Result
     }
 }
 
-/// Runs the command `id`, which builds in one way or another, for the project of the node, or for all projects in it when it is a solution folder (BUILD-006).
+/// Runs the command `id`, which builds in one way or another, for the projects of the nodes, or for all projects in one that is a solution folder (BUILD-006),
+/// each project once. All of them are one build.
 fn build_projects(explorer: &Entity<SolutionExplorer>, id: CommandId, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
     let shown = explorer.read(app);
-    let node_id = shown.node_or_selected(arguments.get("node"))?;
+    let nodes = shown.nodes_or_selected(arguments)?;
+    if id == PACK_PROJECTS && nodes.len() > 1 {
+        return Err("Pack acts on one project.".to_owned());
+    }
     let tree = shown.shown_tree().ok_or_else(no_selection)?;
-    let node = tree.node(node_id).ok_or_else(no_selection)?;
-    let projects =
-        if node.kind() == NodeKind::SolutionFolder { projects_in(tree.solution_tree(), node_id) } else { vec![shown.project_at(arguments.get("node"))?] };
-    if projects.is_empty() {
-        return Err(format!("There is no project in {}.", node.text()));
+    let mut known = HashSet::new();
+    let mut projects = Vec::new();
+    for node_id in nodes {
+        let node = tree.node(node_id).ok_or_else(no_selection)?;
+        let of_node = match (node.kind(), node.path()) {
+            (NodeKind::SolutionFolder, _) => projects_in(tree.solution_tree(), node_id),
+            (NodeKind::Project(_) | NodeKind::FailedProject, Some(path)) => vec![path.clone()],
+            _ => return Err(format!("{} is not a project", node.text())),
+        };
+        if of_node.is_empty() {
+            return Err(format!("There is no project in {}.", node.text()));
+        }
+        projects.extend(of_node.into_iter().filter(|path| known.insert(path.clone())));
     }
     let named: Option<Vec<String>> = projects.iter().map(|path| list_argument_item(&path.to_string_lossy())).collect();
     let named = named.ok_or_else(|| "The path of a project has both a semicolon and a double quote, so it cannot be named among others.".to_owned())?;

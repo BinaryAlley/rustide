@@ -44,6 +44,32 @@ const OLDER_FORMAT: [&str; 34] = [
     "properties",
 ];
 
+/// Covers FILEOP-210 and SECTX-042 through MCP: an agent selects several projects and reads which rows are selected and the menu that they have in common.
+#[test]
+fn serve_mcp_when_an_agent_selects_several_projects_should_read_the_menu_of_both() {
+    // Arrange
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let session = FilesSession::with_files(&files).expect("the session can be set up");
+    session.call("command_solution-explorer_select-node", &json!({ "node": node(&files, "Sample.Listing", "") }));
+    let before = session.state("state_solution-explorer_tree");
+    let is_project = |row: &&Value| row.get("kind").and_then(Value::as_str).is_some_and(|kind| kind.starts_with("Project("));
+    let rows = before.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+    let keys: Vec<&str> = rows.iter().filter(is_project).filter_map(|row| row.get("key").and_then(Value::as_str)).take(2).collect();
+
+    // Act
+    let selected = session.call("command_solution-explorer_select-nodes", &json!({ "nodes": keys.join(";") }));
+    let state = session.state("state_solution-explorer_tree");
+
+    // Assert
+    assert_eq!(keys.len(), 2, "the sample has two projects");
+    assert!(!selected.1, "{selected:?}");
+    let shown = state.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+    let chosen = shown.iter().filter(|row| row.get("isSelected") == Some(&json!(true)));
+    assert_eq!(chosen.filter_map(|row| row.get("key").and_then(Value::as_str)).collect::<Vec<_>>(), keys);
+    let first_label = state.pointer("/contextMenu/0/label").and_then(Value::as_str);
+    assert_eq!(first_label, Some("Build Selection"));
+}
+
 /// Covers SECTX-025 and SECTX-030 through MCP: the state has the rows of the drawn menu and none that is left out, and says which do nothing yet.
 #[test]
 fn serve_mcp_when_an_agent_selects_a_project_should_read_the_rows_of_its_context_menu() {

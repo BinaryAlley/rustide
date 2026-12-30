@@ -1056,7 +1056,7 @@ impl GitRepositoryWindow {
             TreeViewEvent::Activated(index) => self.tree_row_activated(*index, context),
             TreeViewEvent::ButtonPressed { index, command } => self.tree_row_button(*index, *command, context),
             TreeViewEvent::ContextMenuRequested { index, position } => self.tree_context_requested(*index, *position, context),
-            TreeViewEvent::HeadingClicked(_) | TreeViewEvent::CheckClicked(_) => {}
+            TreeViewEvent::HeadingClicked(_) | TreeViewEvent::CheckClicked(_) | TreeViewEvent::SelectionChanged { .. } => {}
         }
     }
 

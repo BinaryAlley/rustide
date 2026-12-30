@@ -44,8 +44,10 @@ impl SolutionExplorer {
         let keystroke = &event.keystroke;
         let is_used = if is_context_menu_key(keystroke) {
             self.tree_view.update(context, |tree_view, tree_context| tree_view.key_down(event, tree_context))
+        } else if keystroke.modifiers.modified() {
+            self.press_selecting_key(keystroke, context)
         } else {
-            !keystroke.modifiers.modified() && self.press_key(&keystroke.key, window, context)
+            self.press_key(&keystroke.key, window, context)
         };
         if is_used || typed_text(keystroke).is_some_and(|text| self.type_text(text, &keystroke.key, context)) {
             context.stop_propagation();
@@ -56,14 +58,7 @@ impl SolutionExplorer {
     fn press_key(&mut self, key: &str, window: &mut Window, context: &mut Context<'_, Self>) -> bool {
         match key {
             "enter" => self.activate_selected(context),
-            "up" | "down" => self.select_by_key(self.shown_tree().and_then(|tree| tree.neighbor_of_selected(key == "down")), context),
-            "home" => self.select_by_key(self.shown_tree().and_then(|tree| tree.node_at(0)), context),
-            "end" => self.select_by_key(self.shown_tree().and_then(|tree| tree.node_at(tree.rows().row_count().checked_sub(1)?)), context),
-            "pageup" | "pagedown" => {
-                // One row less than fit, so that the row selected before stays in view (SETREE-035).
-                let page = self.tree_view.read(context).rows_in_view(context).saturating_sub(1).max(1);
-                self.select_by_key(self.shown_tree().and_then(|tree| tree.node_at_distance(page, key == "pagedown")), context);
-            }
+            "up" | "down" | "home" | "end" | "pageup" | "pagedown" => self.select_by_key(self.target_of_key(key, context), context),
             "left" | "right" => {
                 if let Some(step) = self.shown_tree().and_then(|tree| tree.arrow_step(key == "right")) {
                     let (command, node_id) = match step {

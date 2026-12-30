@@ -8,7 +8,9 @@ use gpui::{
 use rustide_commands::{Command, CommandId};
 use rustide_text::ByteOffset;
 use rustide_theme::{LogicalPixels, Theme, ThemeColor};
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, ListScrollBar, RowExpansion, TreeRow, TreeRowButton, TreeView, TreeViewEvent, to_color};
+use rustide_user_interface::{
+    ActiveTheme, CommandDispatcher, ListScrollBar, RowExpansion, SelectionChange, TreeRow, TreeRowButton, TreeView, TreeViewEvent, to_color,
+};
 
 /// Returns `count` rows at alternating depths.
 fn rows(count: usize) -> Vec<TreeRow> {
@@ -51,6 +53,37 @@ fn render_when_rows_are_clicked_should_report_which_row_and_how() {
     assert!(events.contains(&TreeViewEvent::Selected(2)), "events: {events:?}");
     assert!(events.iter().any(|event| matches!(event, TreeViewEvent::ContextMenuRequested { index: 4, .. })), "events: {events:?}");
     assert!(events.contains(&TreeViewEvent::Toggled(0)), "events: {events:?}");
+}
+
+/// Covers FILEOP-140: a click with Shift or Ctrl is told apart only in a tree in which several rows can be selected.
+#[test]
+fn click_when_a_modifier_is_held_should_report_the_change_only_where_several_rows_can_be_selected() {
+    for selects_several in [true, false] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (tree_view, window) = context.add_window_view(|_, _| if selects_several { TreeView::new().with_several_selected() } else { TreeView::new() });
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&events);
+        let control = window.update(|_, app| {
+            app.subscribe(&tree_view, move |_, event: &TreeViewEvent, _| recorded.borrow_mut().push(*event)).detach();
+            tree_view.update(app, |view, view_context| view.set_rows(rows(10), Some(3), view_context));
+            Modifiers::secondary_key(app)
+        });
+        window.run_until_parked();
+
+        // Act
+        window.simulate_click(point(px(120.0), row_middle(2)), control);
+        window.simulate_click(point(px(120.0), row_middle(4)), Modifiers::shift());
+        window.run_until_parked();
+
+        // Assert
+        let of_several = [
+            TreeViewEvent::SelectionChanged { index: 2, change: SelectionChange::Toggle },
+            TreeViewEvent::SelectionChanged { index: 4, change: SelectionChange::Range },
+        ];
+        let expected = if selects_several { of_several } else { [TreeViewEvent::Selected(2), TreeViewEvent::Selected(4)] };
+        assert_eq!(*events.borrow(), expected, "several: {selects_several}");
+    }
 }
 
 #[test]

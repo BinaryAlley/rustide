@@ -566,7 +566,11 @@ impl GitChangesWindow {
                     context.notify();
                 }
             }
-            TreeViewEvent::Toggled(_) | TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) | TreeViewEvent::CheckClicked(_) => {}
+            TreeViewEvent::Toggled(_)
+            | TreeViewEvent::ButtonPressed { .. }
+            | TreeViewEvent::HeadingClicked(_)
+            | TreeViewEvent::CheckClicked(_)
+            | TreeViewEvent::SelectionChanged { .. } => {}
         }
     }
 
@@ -1414,8 +1418,8 @@ impl GitChangesWindow {
             TreeViewEvent::ButtonPressed { index, command } => self.dispatch_row_button(section, index, command, context),
             TreeViewEvent::ContextMenuRequested { index, position } => self.row_context_requested(section, index, position, context),
             TreeViewEvent::HeadingClicked(id) => self.heading_clicked(section, id, context),
-            // Its rows have no check boxes.
-            TreeViewEvent::CheckClicked(_) => {}
+            // Its rows have no check boxes, and one is selected at a time.
+            TreeViewEvent::CheckClicked(_) | TreeViewEvent::SelectionChanged { .. } => {}
         }
     }
 

@@ -189,7 +189,8 @@ impl OptionsDialog {
             TreeViewEvent::ContextMenuRequested { .. }
             | TreeViewEvent::ButtonPressed { .. }
             | TreeViewEvent::HeadingClicked(_)
-            | TreeViewEvent::CheckClicked(_) => return,
+            | TreeViewEvent::CheckClicked(_)
+            | TreeViewEvent::SelectionChanged { .. } => return,
         };
         let Some(id) = self.row_ids.get(index).copied() else { return };
         if !is_toggled {

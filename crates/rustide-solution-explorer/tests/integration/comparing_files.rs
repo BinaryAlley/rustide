@@ -25,7 +25,7 @@ const PARAMETERS: &[CommandParameter] = &[
 ];
 
 /// The left and the right path of each comparison.
-type Compared = Rc<RefCell<Vec<(String, String)>>>;
+pub(crate) type Compared = Rc<RefCell<Vec<(String, String)>>>;
 
 /// Returns the shell with the sample solution loaded and every node of it expanded, and the window.
 fn open_shell() -> Result<(SearchShell, VisualTestContext), String> {
@@ -38,7 +38,7 @@ fn open_shell() -> Result<(SearchShell, VisualTestContext), String> {
 }
 
 /// Registers a stand-in for the command that compares files, which ends as `result` says, and returns what it was run with.
-fn register_comparing(shell: &SearchShell, result: Result<(), String>) -> Compared {
+pub(crate) fn register_comparing(shell: &SearchShell, result: Result<(), String>) -> Compared {
     let compared = Compared::default();
     let recorded = Rc::clone(&compared);
     let registered = shell.context.update(|app| {

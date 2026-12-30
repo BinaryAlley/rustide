@@ -2,6 +2,7 @@
 
 use std::{path::Path, sync::Arc};
 
+use rustide_user_interface::SelectionChange;
 use rustide_workspace::{NodeId, SearchQuery, SearchedTree, SolutionFile, SolutionNode, SolutionSession, SolutionTree, fixtures::SampleSolutionLoad};
 
 use crate::{
@@ -76,6 +77,101 @@ fn neighbor_of_selected_when_a_row_is_selected_should_be_the_next_row_up_to_the_
         // Assert
         assert_eq!(neighbors, [Some(above), Some(below)], "from {selected}");
     }
+}
+
+/// Returns the texts of the selected nodes of `tree`.
+fn selected_texts(tree: &ExplorerTree) -> Vec<String> {
+    tree.selected_nodes().into_iter().filter_map(|node_id| text_of(tree, Some(node_id)).map(str::to_owned)).collect()
+}
+
+/// Returns the sample tree with all of its rows shown and nothing selected.
+fn expanded_tree() -> ExplorerTree {
+    let mut tree = ExplorerTree::full(sample_tree("more.md"));
+    for text in ["src", "tools"] {
+        let folder = node(&tree, text);
+        tree.set_expanded(folder, true);
+    }
+    tree
+}
+
+/// Covers FILEOP-144: when a row is taken away the keys go on from it, and the nearest selected row below it, or else above it, counts as the last one.
+#[test]
+fn change_selection_when_a_row_is_taken_away_should_leave_the_keys_there() {
+    // Arrange
+    let mut tree = expanded_tree();
+    let [more, notes, build] = ["more.md", "notes.md", "build.md"].map(|text| node(&tree, text));
+    let mut results = Vec::new();
+
+    for gone in [notes, build] {
+        tree.select_nodes(&[more, notes, build]);
+
+        // Act
+        tree.change_selection(gone, SelectionChange::Toggle);
+        results.push((selected_texts(&tree), text_of(&tree, tree.last_selected()).map(str::to_owned), tree.keyboard_node() == Some(gone)));
+    }
+
+    // Assert
+    let expected = [
+        (vec!["more.md".to_owned(), "build.md".to_owned()], Some("build.md".to_owned()), true),
+        (vec!["more.md".to_owned(), "notes.md".to_owned()], Some("notes.md".to_owned()), true),
+    ];
+    assert_eq!(results, expected);
+}
+
+/// Covers FILEOP-144: every visible row is selected, and the place of the keys stays.
+#[test]
+fn select_all_when_a_row_is_selected_should_select_all_rows_and_keep_the_place() {
+    // Arrange
+    let mut tree = expanded_tree();
+    let notes = node(&tree, "notes.md");
+    tree.select(notes);
+
+    // Act
+    tree.select_all();
+
+    // Assert
+    assert_eq!(selected_texts(&tree), texts(&tree));
+    assert_eq!(tree.keyboard_node(), Some(notes));
+}
+
+/// Covers FILEOP-144: collapsing takes the rows inside away; the one selected last stays, hidden, when none is left.
+#[test]
+fn keep_shown_selected_when_rows_are_hidden_should_keep_the_shown_ones_or_the_last() {
+    // Arrange
+    let mut tree = expanded_tree();
+    let [source, more, notes, build] = ["src", "more.md", "notes.md", "build.md"].map(|text| node(&tree, text));
+
+    // Act
+    tree.select_nodes(&[build, more, notes]);
+    tree.set_expanded(source, false);
+    tree.keep_shown_selected();
+    let with_one_left = (selected_texts(&tree), tree.is_several_selected());
+    tree.select_nodes(&[more, notes]);
+    tree.set_expanded(source, false);
+    tree.keep_shown_selected();
+
+    // Assert
+    assert_eq!(with_one_left, (vec!["build.md".to_owned()], false));
+    assert!(!tree.is_several_selected());
+    assert_eq!(tree.last_selected(), Some(notes));
+}
+
+/// Covers FILEOP-144: a command that acts on one node has none while several are selected, and has it again when only one of them is left.
+#[test]
+fn only_selected_when_several_nodes_are_selected_should_fail_until_one_is_left() {
+    // Arrange
+    let mut tree = expanded_tree();
+    let nodes = ["more.md", "notes.md"].map(|text| node(&tree, text));
+    tree.select_nodes(&nodes);
+
+    // Act
+    let of_several = tree.only_selected();
+    drop(tree.follow(sample_tree("other.md")));
+    let of_the_one_left = tree.only_selected().map(|node_id| text_of(&tree, Some(node_id)).map(str::to_owned));
+
+    // Assert
+    assert!(of_several.is_err(), "{of_several:?}");
+    assert_eq!(of_the_one_left, Ok(Some("notes.md".to_owned())));
 }
 
 /// Covers SETREE-033: from a node inside a collapsed one the arrow keys go on from that one, and without a selection from the top.

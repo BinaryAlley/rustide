@@ -778,7 +778,7 @@ pub use toolbar_search_box::ToolbarSearchBox;
 pub use tooltip_memory::TooltipMemory;
 pub use tooltip_view::{TooltipShape, TooltipView};
 pub use tree_name_field::TreeNameField;
-pub use tree_row::{RowButtonReveal, RowExpansion, TreeRow, TreeRowCheck};
+pub use tree_row::{RowButtonReveal, RowExpansion, TreeRow, TreeRowCheck, TreeRowMark};
 pub use tree_row_button::TreeRowButton;
 pub use tree_status::TreeStatus;
 pub use tree_view::{TreeColumn, TreeColumns, TreeView, TreeViewEvent};

@@ -91,6 +91,18 @@ pub struct TreeRow {
     pub button_reveal: RowButtonReveal,
     /// What the check box before the icon shows, or `None` for a row without one (QUICKACT-011).
     pub check: Option<TreeRowCheck>,
+    /// How the row stands out in a tree in which several rows can be selected ([`crate::TreeView::with_several_selected`]), or `None` for a row that does not,
+    /// or only as the one that the tree has as its selected row (FILEOP-140).
+    pub mark: Option<TreeRowMark>,
+}
+
+/// How a row stands out while several rows of its tree are selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeRowMark {
+    /// It is one of the selected rows.
+    Selected,
+    /// It is not selected, and the keys go on from it.
+    KeyboardPlace,
 }
 
 impl TreeRow {
@@ -116,6 +128,7 @@ impl TreeRow {
             trailing_icon: None,
             button_reveal: RowButtonReveal::OnPointerOrSelection,
             check: None,
+            mark: None,
         }
     }
 
