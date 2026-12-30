@@ -45,7 +45,7 @@ fn wait_until(window: &mut RepositoryWindow, is_met: impl Fn(&RepositoryWindow) 
     false
 }
 
-/// Returns what the index has as the text of the file.
+/// Returns what the index has as the text of the file, without its last line end, which [`TestRepository::git`] leaves out.
 fn staged(window: &RepositoryWindow) -> String {
     window.repo.git(["show", ":Cart.cs"]).unwrap_or_default()
 }
@@ -69,11 +69,11 @@ fn stage_selected_range_when_the_caret_is_in_an_added_line_should_stage_only_tha
 
     // Act
     let outcome = window.run(STAGE, &[]);
-    let is_staged = wait_until(&mut window, |shown| staged(shown) != committed());
+    let is_staged = wait_until(&mut window, |shown| staged(shown) != committed().trim_end());
 
     // Assert
     assert!(is_staged, "{outcome:?}, {}", window.repository_message());
-    assert_eq!(staged(&window), committed().replace("line 20\n", "line 20\nadded a\n"));
+    assert_eq!(staged(&window), committed().replace("line 20\n", "line 20\nadded a\n").trim_end());
     assert_eq!(fs::read_to_string(window.repo.path(FILE)).unwrap_or_default(), changed(), "the file on disk stays");
 }
 
@@ -89,7 +89,7 @@ fn stage_selected_range_when_several_differences_are_selected_should_stage_all_o
 
     // Act
     let outcome = window.run(STAGE, &[]);
-    let is_staged = wait_until(&mut window, |shown| staged(shown) == changed());
+    let is_staged = wait_until(&mut window, |shown| staged(shown) == changed().trim_end());
 
     // Assert
     assert!(is_first_staged);
@@ -221,7 +221,7 @@ fn revert_selected_range_when_something_changes_while_it_is_asked_should_do_noth
         window.answer("undo");
 
         // Assert
-        let message = window.changes()["message"].to_string();
+        let message = window.repository_message().to_string();
         assert!(message.contains(said) && message.contains("Nothing was reverted"), "{case}: {message}");
         assert_eq!((text(&window), window.question()["kind"].clone()), (before, Value::Null), "{case}");
     }
@@ -268,7 +268,7 @@ fn stage_selected_range_when_the_line_is_not_saved_should_stage_nothing_after_do
 
     // Assert
     assert!(is_asked && is_said, "{}", window.repository_message());
-    assert_eq!(staged(&window), committed());
+    assert_eq!(staged(&window), committed().trim_end());
 }
 
 /// Covers GITLINK-046: where nothing has changed in the lines, neither command can run.

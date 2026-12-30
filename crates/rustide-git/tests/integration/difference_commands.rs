@@ -422,7 +422,7 @@ fn undo_difference_when_something_changes_while_it_is_asked_should_undo_nothing_
         window.answer("undo");
 
         // Assert
-        let message = window.changes()["message"].to_string();
+        let message = window.repository_message().to_string();
         assert!(message.contains(said), "{case}: {message}");
         assert_eq!(window.question()["kind"], Value::Null, "{case}");
         assert_eq!((was_changed, is_changed(&window)), (case == "text", case == "text"), "{case}");

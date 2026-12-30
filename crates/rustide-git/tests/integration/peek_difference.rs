@@ -487,7 +487,8 @@ fn peek_difference_when_the_line_has_a_mark_should_draw_its_bar_beside_the_view(
     }
 }
 
-/// Covers COMPARE-087 and COMPARE-100: the buttons that name lines work with the mouse once the view has the keyboard, which the first press gives it.
+/// Covers COMPARE-087, COMPARE-100 and COMPARE-108: the buttons that name lines work with the mouse once the view has the keyboard, which the first press gives
+/// it, and undoing asks first.
 #[test]
 fn click_when_it_is_on_a_button_of_the_upper_line_should_undo_the_lines() {
     // Arrange
@@ -500,9 +501,12 @@ fn click_when_it_is_on_a_button_of_the_upper_line_should_undo_the_lines() {
 
     // Act
     window.press_at(point(buttons.right() - px(8.0), buttons.center().y), MouseButton::Left, 1);
+    let asked = (window.question()["kind"].clone(), window.git.state("comparison.active")["differenceCount"].clone());
+    window.answer("undo");
 
     // Assert
     assert_eq!(has_keyboard, json!(true));
+    assert_eq!(asked, (json!("git.undo-difference"), json!(3)));
     let shown = window.wait_state("comparison.active", |state| state["differenceCount"] == json!(2));
     assert_eq!(shown["differenceCount"], json!(2));
     assert_eq!(caret_line(&mut window), json!(1), "the caret of the document stays");
@@ -620,7 +624,7 @@ fn next_difference_when_the_view_is_open_should_name_its_lines_in_the_upper_line
     assert!(window.is_drawn("comparison-line-actions"));
 }
 
-/// Covers COMPARE-087 and COMPARE-108: the button "Undo Line 10" asks and then puts the lines of the last commit back, in the document, and the next difference
+/// Covers COMPARE-087 and COMPARE-108: undoing the difference asks and then puts the lines of the last commit back, in the document, and the next difference
 /// is named then.
 #[test]
 fn undo_difference_when_run_in_the_view_should_change_the_document_and_name_the_next_lines() {
@@ -634,7 +638,7 @@ fn undo_difference_when_run_in_the_view_should_change_the_document_and_name_the_
     window.answer("undo");
 
     // Assert
-    assert_eq!(label, json!("Undo Line 10"));
+    assert_eq!(label, json!("Undo Change"), "the line is all of the difference");
     window.wait_state("comparison.active", |state| state["differenceCount"] == json!(2));
     let state = document(&mut window);
     assert!(!state["text"].as_str().unwrap_or_default().contains("line ten"));

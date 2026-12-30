@@ -179,6 +179,8 @@ fn shortcuts_when_they_are_pressed_in_the_editor_should_insert_a_breakpoint_at_t
         // Arrange
         let mut shell = BreakpointsShell::new().expect("the shell can be set up");
         let mut window = shell.open_window();
+        // Gives the editor the keyboard, now that there is a window.
+        shell.open_cart();
         shell.put_caret("total");
         draw(&mut window);
 

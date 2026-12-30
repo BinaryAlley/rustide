@@ -147,6 +147,7 @@ fn expected_rows(is_usable_repository: bool, shows_create_repository: bool) -> V
         rows.push(Row::Command("git.create-repository", "Create Git Repository...", None, Some("create-repository"), true));
     }
     rows.extend([
+        // No repository is known yet, so the feature gives the submenu no rows (NOTDONE-007).
         Row::Submenu("Local Repositories..."),
         Row::Line,
         Row::Command("git.commit-or-stash", "Commit or Stash...", None, None, is_enabled),
@@ -223,7 +224,7 @@ fn icon_of(shell: &GitShell, id: &'static str) -> Option<&'static str> {
 fn is_as_expected(shell: &GitShell, row: &Value, expected: Row) -> bool {
     match expected {
         Row::Line => *row == json!({ "kind": "separator" }),
-        Row::Submenu(label) => row == &json!({ "kind": "submenu", "label": label, "isImplemented": false, "rows": [] }),
+        Row::Submenu(label) => row == &json!({ "kind": "submenu", "label": label, "isEnabled": false, "isImplemented": true, "rows": [] }),
         Row::Command(id, label, shortcut, icon, is_enabled) => {
             let shown = ["kind", "command", "label", "shortcut", "isEnabled", "isImplemented"].map(|name| row.get(name).cloned().unwrap_or(Value::Null));
             let is_implemented = is_implemented_now(id);
