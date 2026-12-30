@@ -75,6 +75,8 @@ pub struct TreeRow {
     pub is_dimmed: bool,
     /// Whether a line is drawn through the text, which is drawn dimmer too (GITCHANGES-048).
     pub is_struck_through: bool,
+    /// Whether the row stands for something that was cut, so that its icon and its status glyph are drawn half see-through (FILEOP-121).
+    pub is_cut: bool,
     /// The tooltip shown below the row while the pointer rests on it (GITCHANGES-051).
     pub tooltip: Option<SharedString>,
     /// Where in the text the dimmer part starts, when only the end is drawn dimmer, such as the kind of a conflict
@@ -121,6 +123,7 @@ impl TreeRow {
             buttons: Vec::new(),
             is_dimmed: false,
             is_struck_through: false,
+            is_cut: false,
             tooltip: None,
             dimmed_suffix_start: None,
             status: None,

@@ -7,7 +7,7 @@ use rustide_workspace::NodeId;
 
 use crate::{
     SolutionExplorer,
-    explorer_commands::{COLLAPSE_NODE, DELETE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, REMOVE, SELECT_NODE, STOP_FILE_OPERATION},
+    explorer_commands::{CANCEL_CUT, COLLAPSE_NODE, DELETE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, REMOVE, SELECT_NODE, STOP_FILE_OPERATION},
     explorer_tree::{ArrowStep, ExplorerTree},
     search_box::run_later,
     typed_word::TypedWord,
@@ -34,7 +34,7 @@ fn typed_text(keystroke: &Keystroke) -> Option<&str> {
 }
 
 impl SolutionExplorer {
-    /// Handles a key pressed in the tree: the keys that go through it, Enter (SETREE-033 to SETREE-036), Esc (FILEOP-004, SESEARCH-023) and letters
+    /// Handles a key pressed in the tree: the keys that go through it, Enter (SETREE-033 to SETREE-036), Esc (FILEOP-004, FILEOP-121, SESEARCH-023) and letters
     /// (SETREE-037). The keys for the context menu are those of the tree control (SECTX-001). The search box is inside the tree's focus, but handles these keys
     /// itself.
     pub(crate) fn tree_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -70,6 +70,7 @@ impl SolutionExplorer {
                 }
             }
             "escape" if self.operations.is_running() => run_later(STOP_FILE_OPERATION, context),
+            "escape" if self.has_cut() => run_later(CANCEL_CUT, context),
             "escape" => return self.escape_from_tree(window, context),
             // The shortcut does nothing while the command is disabled, so this is a reference that cannot go. The command says why (REFS-021).
             "delete" if self.is_reference_selected() => self.run_on_selected(REMOVE, context),

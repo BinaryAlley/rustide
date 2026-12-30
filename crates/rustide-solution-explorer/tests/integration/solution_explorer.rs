@@ -275,14 +275,12 @@ fn move_when_chosen_should_say_that_it_is_not_implemented_and_leave_the_file() {
     let service = loaded_service(&mut context, solution_file.path().to_path_buf());
     let _explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
 
-    for command in ["solution-explorer.cut", "solution-explorer.paste"] {
-        // Act
-        let outcome = context.update(|app| CommandDispatcher::run(CommandId::new(command), &CommandArguments::default(), app));
+    // Act
+    let outcome = context.update(|app| CommandDispatcher::run(CommandId::new("solution-explorer.paste"), &CommandArguments::default(), app));
 
-        // Assert
-        assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{command}: {outcome:?}");
-        assert!(solution_file.path().is_file(), "{command}");
-    }
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{outcome:?}");
+    assert!(solution_file.path().is_file());
 }
 
 /// Covers NOTDONE-001, NOTDONE-002 and NOTDONE-006, and SECTX-006 and BUILD-005 while no feature builds: the row of Build Solution is there with its shortcut.

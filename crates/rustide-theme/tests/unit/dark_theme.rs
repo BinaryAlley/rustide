@@ -1401,6 +1401,16 @@ fn dark_theme_when_called_should_fade_unnecessary_code_nearly_to_the_measured_co
     }
 }
 
+/// Covers THEMEDARK-280: the icon of an item that was cut is drawn at half its opacity.
+#[test]
+fn dark_theme_when_an_item_was_cut_should_draw_its_icon_half_see_through() {
+    // Act
+    let opacity = f64::from(dark_theme().colors.cut_icon_opacity) / 255.0;
+
+    // Assert
+    assert!((opacity - 0.5).abs() < 0.01, "THEMEDARK-280: {opacity}");
+}
+
 /// Covers DIAG-024 and THEMEDARK-590 to THEMEDARK-592: the wavy lines have the colors of their severities.
 #[test]
 fn dark_theme_when_called_should_have_the_colors_of_the_lines_under_diagnostics() {

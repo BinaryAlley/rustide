@@ -144,6 +144,7 @@ const fn dark_colors() -> ThemeColors {
         document_tab_list_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),
         editor_text: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
         faded_text_opacity: 0xAB,
+        cut_icon_opacity: 0x80,
         white_space_mark: ThemeColor::rgb(0x5A, 0x5A, 0x5A),
         character_placeholder: ThemeColor::rgb(0xD7, 0xA6, 0x5A),
         error_line: ThemeColor::rgb(0xFB, 0x3E, 0x37),

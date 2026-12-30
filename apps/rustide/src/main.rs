@@ -18,8 +18,8 @@ use rustide_editor_view::{SystemRichClipboard, use_rich_clipboard};
 use rustide_git::GitServiceOptions;
 use rustide_platform::{DesktopEntry, RecycleBin, configuration_folder, local_state_folder};
 use rustide_user_interface::{
-    AssetFolderSource, FolderPrograms, RecentSolutions, RecycleBinInUse, SettingsRegistry, SolutionState, SystemFolderOpener, SystemWebPageOpener, WebPages,
-    WindowLayout, keep_application_menu_entry,
+    AssetFolderSource, FileClipboardInUse, FolderPrograms, RecentSolutions, RecycleBinInUse, SettingsRegistry, SolutionState, SystemFileClipboard,
+    SystemFolderOpener, SystemWebPageOpener, WebPages, WindowLayout, keep_application_menu_entry,
 };
 
 fn main() {
@@ -37,6 +37,7 @@ fn main() {
         WebPages::use_opener(app, Arc::new(SystemWebPageOpener));
         FolderPrograms::use_opener(app, Arc::new(SystemFolderOpener));
         RecycleBinInUse::set(app, RecycleBin::of_the_system());
+        FileClipboardInUse::set(app, Arc::new(SystemFileClipboard));
         start_desktop_or_exit(app, solution_path, &AutomationEndpoint::default_file(), bounds, git_options);
         keep_application_menu_entry(app, DesktopEntry::of_this_program(&assets_folder()));
     });

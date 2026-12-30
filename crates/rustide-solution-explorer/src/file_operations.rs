@@ -33,7 +33,10 @@ pub(crate) const NOT_RENAMED: &str = "The item could not be renamed.";
 /// The same for something that was not deleted, or not taken out of its project.
 pub(crate) const NOT_DELETED: &str = "The item could not be deleted.";
 
-/// What an agent reads in the place of the reason for that.
+/// The same for something that was not put on the clipboard.
+pub(crate) const NOT_COPIED: &str = "The item could not be copied.";
+
+/// The same for something that was not added.
 pub(crate) const NOT_ADDED: &str = "The item could not be added.";
 
 /// The operations on files that the Solution Explorer ran last and the one that runs: one at a time (FILEOP-004, FILEOP-213).
@@ -88,6 +91,10 @@ pub(crate) enum FileOperationKind {
     Rename,
     /// It deletes files and folders (FILEOP-050).
     Delete,
+    /// It puts files and folders on the clipboard to be copied (FILEOP-120).
+    Copy,
+    /// It puts files and folders on the clipboard to be moved (FILEOP-120).
+    Cut,
     /// It takes files out of a project that only links to them (FILEOP-170).
     RemoveLinks,
     /// It adds references between projects to a project file, and removes some (REFS-013).
@@ -221,6 +228,8 @@ impl FileOperations {
             Some(FileOperation { kind: FileOperationKind::Delete, has_begun: true, .. }) => format!("Deleting {}...", self.progress_text()),
             Some(FileOperation { kind: FileOperationKind::Delete, target, .. }) => format!("Looking at {target}..."),
             Some(FileOperation { kind: FileOperationKind::RemoveLinks, target, .. }) => format!("Removing {target}..."),
+            Some(FileOperation { kind: FileOperationKind::Copy, target, .. }) => format!("Copying {target}..."),
+            Some(FileOperation { kind: FileOperationKind::Cut, target, .. }) => format!("Cutting {target}..."),
             Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder, .. }) | None => {
                 format!("Adding {}...", self.progress_text())
             }
@@ -234,6 +243,8 @@ impl FileOperations {
             Some(FileOperation { kind: FileOperationKind::Rename, .. }) => format!("Renaming {OUTSIDE_ITEM}..."),
             Some(FileOperation { kind: FileOperationKind::Delete, has_begun: false, .. }) => format!("Looking at {OUTSIDE_ITEM}..."),
             Some(FileOperation { kind: FileOperationKind::RemoveLinks, .. }) => format!("Removing {OUTSIDE_ITEM}..."),
+            Some(FileOperation { kind: FileOperationKind::Copy, .. }) => format!("Copying {OUTSIDE_ITEM}..."),
+            Some(FileOperation { kind: FileOperationKind::Cut, .. }) => format!("Cutting {OUTSIDE_ITEM}..."),
             Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder | FileOperationKind::Delete, .. }) | None => {
                 self.long_text()
             }
@@ -298,6 +309,7 @@ impl FileOperation {
             FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder => (true, OUTSIDE_FOLDER, NOT_ADDED),
             FileOperationKind::Rename => (true, OUTSIDE_ITEM, NOT_RENAMED),
             FileOperationKind::Delete | FileOperationKind::RemoveLinks => (true, OUTSIDE_ITEM, NOT_DELETED),
+            FileOperationKind::Copy | FileOperationKind::Cut => (true, OUTSIDE_ITEM, NOT_COPIED),
             FileOperationKind::ChangeProjectReferences => (false, OUTSIDE_PROJECT, NOT_CHANGED),
         };
         let target = if self.target_file.iter().any(|file| is_hidden(&file)) { unnamed_target.to_owned() } else { self.target.clone() };
@@ -327,6 +339,8 @@ impl FileOperation {
                 FileOperationKind::AddNewFolder => "add-new-folder",
                 FileOperationKind::Rename => "rename",
                 FileOperationKind::Delete => "delete",
+                FileOperationKind::Copy => "copy",
+                FileOperationKind::Cut => "cut",
                 FileOperationKind::RemoveLinks => "remove-links",
                 FileOperationKind::ChangeProjectReferences => "change-project-references",
             },

@@ -80,7 +80,7 @@ Collapse All Descendants (Ctrl+Left Arrow) [works]
 Scope to This
 New Solution Explorer View
 ---
-Cut (Ctrl+X)
+Cut (Ctrl+X) [works] [dimmed]
 Paste (Ctrl+V) [dimmed]
 Remove (Del) [works] [dimmed]
 Rename (F2)
@@ -146,7 +146,7 @@ Debug >
 ---
 Git >
 ---
-Cut (Ctrl+X)
+Cut (Ctrl+X) [works] [dimmed]
 Remove (Del) [works] [dimmed]
 Rename (F2)
 ---
@@ -171,7 +171,7 @@ New Solution Explorer View
 ---
 Edit Project File [works]
 ---
-Cut (Ctrl+X)
+Cut (Ctrl+X) [works] [dimmed]
 Paste (Ctrl+V) [dimmed]
 Remove (Del) [works] [dimmed]";
 
@@ -267,8 +267,8 @@ Git >
 ---
 Exclude From Project
 ---
-Cut (Ctrl+X)
-Copy (Ctrl+C)
+Cut (Ctrl+X) [works]
+Copy (Ctrl+C) [works]
 Delete (Del) [works]
 Rename (F2) [works]
 ---
@@ -298,8 +298,8 @@ Git >
 ---
 Exclude From Project
 ---
-Cut (Ctrl+X)
-Copy (Ctrl+C)
+Cut (Ctrl+X) [works]
+Copy (Ctrl+C) [works]
 Delete (Del) [works]
 Rename (F2) [works]
 ---
@@ -448,7 +448,7 @@ fn state_when_a_project_is_selected_should_have_the_rows_of_its_kind() {
             ("File Nesting >\n  Add Project Settings\n", ""),
             ("Edit Project File [works]\n---\n", ""),
             ("Manage User Secrets\nRemove Unused References...\nSync Namespaces\n", ""),
-            ("Cut (Ctrl+X)\n", "Cut (Ctrl+X)\nPaste (Ctrl+V) [dimmed]\n"),
+            ("Cut (Ctrl+X) [works] [dimmed]\n", "Cut (Ctrl+X) [works] [dimmed]\nPaste (Ctrl+V) [dimmed]\n"),
         ],
     );
 
@@ -518,7 +518,7 @@ fn state_when_a_folder_of_a_project_is_selected_should_have_the_rows_of_its_kind
         ("Folder", "Models", FOLDER.to_owned()),
         ("PropertiesFolder", "Properties", format!("Open [works]\n---\n{FOLDER}")),
         ("WebRootFolder", "wwwroot", format!("View in Browser\nBrowse With...\n---\n{FOLDER}")),
-        ("Folder", "Services", changed(FOLDER, &[("Copy (Ctrl+C)\n", "Copy (Ctrl+C)\nPaste (Ctrl+V) [dimmed]\n")])),
+        ("Folder", "Services", changed(FOLDER, &[("Copy (Ctrl+C) [works]\n", "Copy (Ctrl+C) [works]\nPaste (Ctrl+V) [dimmed]\n")])),
     ];
 
     // Act and Assert

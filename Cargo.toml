@@ -78,6 +78,7 @@ md-5 = "0.10"
 memmap2 = "0.9.12"
 notify = "9"
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "FoundationErrors",
     "NSArray",
@@ -153,9 +154,13 @@ tree-sitter = "0.27"
 tree-sitter-c-sharp = "0.25"
 tree-sitter-language = "0.1"
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider"] }
+wayland-client = "0.31"
+wayland-protocols = "0.32"
+wayland-protocols-wlr = "0.3"
 windows = "0.62"
 windows-core = "0.62"
 windows-sys = "0.61"
+x11rb = "0.13"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 # Every crate sets `[lints] workspace = true`. `docs/technical/templates/RustConventions.md` lists what these lints enforce.

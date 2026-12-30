@@ -111,6 +111,12 @@ pub(crate) const CONFIRM_REFERENCES: CommandId = CommandId::new("solution-explor
 pub(crate) const CANCEL_REFERENCES: CommandId = CommandId::new("solution-explorer.cancel-references");
 /// Del and Remove on a reference to a project (REFS-020), on a package (REFS-023) and on files that a project only links to (FILEOP-170).
 pub(crate) const REMOVE: CommandId = CommandId::new("solution-explorer.remove");
+/// Puts files and folders on the clipboard, to be moved (FILEOP-120).
+pub(crate) const CUT: CommandId = CommandId::new("solution-explorer.cut");
+/// Puts files and folders on the clipboard, to be copied (FILEOP-120).
+pub(crate) const COPY: CommandId = CommandId::new("solution-explorer.copy");
+/// Takes back Cut and empties the clipboard, as Esc in the tree does (FILEOP-121).
+pub(crate) const CANCEL_CUT: CommandId = CommandId::new("solution-explorer.cancel-cut");
 /// Context menus and F2: gives a file or folder another name (FILEOP-070, FILEOP-210).
 pub(crate) const RENAME: CommandId = CommandId::new("solution-explorer.rename");
 /// Context menus and F2 on what the solution file names: the solution, its folders and their files, and projects (FILEOP-082).
@@ -356,7 +362,7 @@ const FOCUSED_SHORTCUTS: [&str; 12] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 51] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 49] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -375,8 +381,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 51] = [
     ("solution-explorer.save-as-solution-filter", "Save As Solution Filter", None, None),
     ("solution-explorer.hide-unloaded-projects", "Hide Unloaded Projects", None, None),
     ("solution-explorer.scope-to-this", "Scope to This", None, None),
-    ("solution-explorer.cut", "Cut", Some("Ctrl+X"), Some("cut")),
-    ("solution-explorer.copy", "Copy", Some("Ctrl+C"), Some("copy")),
     ("solution-explorer.rename-in-solution", "Rename", Some("F2"), Some("rename")),
     ("solution-explorer.reload-project", "Reload Project", None, None),
     ("solution-explorer.unload-project", "Unload Project", None, None),
@@ -458,6 +462,9 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         CANCEL_REFERENCES,
         REMOVE,
         DELETE,
+        CUT,
+        COPY,
+        CANCEL_CUT,
         RENAME,
         SET_RENAME_TEXT,
         CONFIRM_RENAME,
@@ -515,6 +522,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
     ];
     commands.extend(folder_commands());
     commands.extend(renaming_commands());
+    commands.extend(copying_commands());
     commands.extend(item_commands());
     commands.extend(project_commands());
     commands.extend(reference_commands());
@@ -546,6 +554,15 @@ fn renaming_commands() -> [Command; 4] {
         Command::new(SET_RENAME_TEXT, "Set New Name").with_parameters(RENAME_TEXT_PARAMETERS),
         Command::new(CONFIRM_RENAME, "Confirm Rename").with_agent_access(renames),
         Command::new(CANCEL_RENAME, "Cancel Rename"),
+    ]
+}
+
+/// Returns the commands that put files and folders on the clipboard (FILEOP-120), and the one that takes Cut back (FILEOP-121).
+const fn copying_commands() -> [Command; 3] {
+    [
+        Command::new(CUT, "Cut").with_shortcut("Ctrl+X").with_icon("cut").with_parameters(OPTIONAL_NODES_PARAMETERS),
+        Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_icon("copy").with_parameters(OPTIONAL_NODES_PARAMETERS),
+        Command::new(CANCEL_CUT, "Cancel Cut"),
     ]
 }
 
@@ -657,7 +674,6 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.add-solution-file-nesting"
         | "solution-explorer.browse-with"
         | "solution-explorer.configure-external-tools"
-        | "solution-explorer.cut"
         | "solution-explorer.exclude-from-project"
         | "solution-explorer.manage-client-side-libraries"
         | "solution-explorer.manage-user-secrets"

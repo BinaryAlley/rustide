@@ -14,6 +14,8 @@ use crate::{CommandDispatcher, SelectedKind, ToolWindowId};
 /// - A tool window is registered with pairs of an Edit menu command, such as `edit.select-all`, and its own command for it
 ///   ([`crate::RegisteredToolWindow::with_edit_commands`]). Cut, Copy, Paste, Duplicate, Delete and Select All ask for them. It can have others for while
 ///   projects, or references to projects, are selected in it ([`crate::RegisteredToolWindow::with_project_edit_commands`]).
+/// - Several pairs can have the same Edit menu command, for when it depends on what is selected which of them can run, such as deleting a file and removing a
+///   link. The first one that is enabled is the one then, and the first one of all while none is.
 /// - While the user works in the tool window, also while the menu is open, the row runs the tool window's command without arguments, and is enabled when that
 ///   command is implemented and enabled. A row that the tool window names no command for is disabled, and never changes the document behind it.
 /// - In a text field inside the tool window the rows act on the text, not on the tool window.
@@ -40,14 +42,20 @@ struct RegisteredEditCommands(BTreeMap<ToolWindowId, EditCommandsBySelection>);
 impl Global for RegisteredEditCommands {}
 
 impl ToolWindowEditCommands {
-    /// Returns the tool window's command for the Edit menu command `edit_command`, if it has one.
+    /// Returns the tool window's command for the Edit menu command `edit_command`, if it has one: the first one when it has several.
     pub fn command_for(self, edit_command: CommandId) -> Option<CommandId> {
         self.commands.iter().find(|(asked, _)| *asked == edit_command).map(|(_, command)| *command)
     }
 
     /// Returns whether the tool window can do `edit_command` right now.
     pub fn is_enabled(self, edit_command: CommandId, app: &App) -> bool {
-        self.command_for(edit_command).is_some_and(|command| CommandDispatcher::is_implemented(app, command) && CommandDispatcher::is_enabled(app, command))
+        self.enabled_command_for(edit_command, app).is_some()
+    }
+
+    /// Returns the first of the tool window's commands for `edit_command` that is implemented and enabled right now.
+    fn enabled_command_for(self, edit_command: CommandId, app: &App) -> Option<CommandId> {
+        let mut commands = self.commands.iter().filter(|(asked, _)| *asked == edit_command).map(|(_, command)| *command);
+        commands.find(|command| CommandDispatcher::is_implemented(app, *command) && CommandDispatcher::is_enabled(app, *command))
     }
 
     /// Runs the tool window's command for `edit_command`.
@@ -56,7 +64,10 @@ impl ToolWindowEditCommands {
     ///
     /// Returns why nothing happened: the tool window has no such command, or it failed.
     pub fn run(self, edit_command: CommandId, app: &mut App) -> Result<(), String> {
-        let command = self.command_for(edit_command).ok_or_else(|| "The tool window in use has no command for this.".to_owned())?;
+        let command = self
+            .enabled_command_for(edit_command, app)
+            .or_else(|| self.command_for(edit_command))
+            .ok_or_else(|| "The tool window in use has no command for this.".to_owned())?;
         match CommandDispatcher::run(command, &CommandArguments::default(), app) {
             CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
             CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),

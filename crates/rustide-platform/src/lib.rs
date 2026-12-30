@@ -4,16 +4,21 @@ mod background_process;
 mod break_key;
 mod caret_blink;
 mod choice_outcome;
+mod clipboard_mark;
 #[cfg(windows)]
 mod component_use;
 mod computer_of_path;
 mod configuration_folder;
 mod connect_to_runtime;
 mod console_window;
+mod copied_files;
 mod desktop_entry;
 mod download;
 mod error;
 mod file_bytes;
+mod file_clipboard;
+#[cfg(any(test, windows, target_os = "linux"))]
+mod file_list_forms;
 mod file_rename;
 mod file_version;
 mod folder_change_reporter;
@@ -86,6 +91,8 @@ mod whole_file;
 mod window_icon;
 mod window_move;
 mod window_move_watch;
+#[cfg(windows)]
+mod windows_clipboard;
 
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
@@ -95,14 +102,17 @@ pub use background_process::hide_console_window;
 pub use break_key::break_key_name;
 pub use caret_blink::caret_blink_interval;
 pub use choice_outcome::ChoiceOutcome;
+pub use clipboard_mark::ClipboardMark;
 pub use computer_of_path::is_on_another_computer;
 pub use configuration_folder::configuration_folder;
 pub use connect_to_runtime::connect_to_runtime;
 pub use console_window::{can_show_console_window, open_console, show_console_window};
+pub use copied_files::CopiedFiles;
 pub use desktop_entry::{AccountKind, DesktopEntry, DesktopEntryChange};
 pub use download::download;
 pub use error::{DesktopEntryError, DownloadError, FolderWatchError};
 pub use file_bytes::FileBytes;
+pub use file_clipboard::{clipboard_mark, empty_clipboard, files_on_clipboard, put_files_on_clipboard};
 pub use file_rename::{is_name_taken, rename_without_replacing};
 pub use file_version::FileVersion;
 pub use folder_change_reporter::FolderChangeReporter;

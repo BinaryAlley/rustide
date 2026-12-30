@@ -515,6 +515,22 @@ fn tree_rows_when_called_should_have_every_text_in_the_regular_weight() {
     assert_eq!(rows.iter().map(|row| row.is_bold).collect::<Vec<_>>(), [false; 5]);
 }
 
+/// Covers FILEOP-121 and FILEOP-214: a row that was cut is drawn so, and its state says it.
+#[test]
+fn tree_rows_when_a_node_was_cut_should_mark_its_row_alone() {
+    // Arrange
+    let tree = ExplorerTree::full(sample_tree("more.md"));
+    let details = |node: &SolutionNode| RowDetails { is_cut: node.text() == "src", ..RowDetails::default() };
+
+    // Act
+    let rows = tree.tree_rows(0..100, details);
+
+    // Assert
+    let cut: Vec<&str> = rows.iter().filter(|row| row.is_cut).map(|row| row.text.as_ref()).collect();
+    assert_eq!(cut, ["src"]);
+    assert!(rows.iter().all(|row| !row.is_dimmed), "the text is as in any row");
+}
+
 /// Covers SETREE-034: what Left and Right Arrow do to each kind of selected node.
 #[test]
 fn arrow_step_when_a_node_is_selected_should_expand_collapse_or_go_to_a_relative() {

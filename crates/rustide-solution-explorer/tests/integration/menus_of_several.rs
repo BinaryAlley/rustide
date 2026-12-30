@@ -32,8 +32,8 @@ Git >
 ---
 Exclude From Project
 ---
-Cut (Ctrl+X)
-Copy (Ctrl+C)
+Cut (Ctrl+X) [works]
+Copy (Ctrl+C) [works]
 Delete (Del) [works]
 Rename (F2) [works] [dimmed]
 ---
@@ -50,8 +50,8 @@ Git >
 ---
 Exclude From Project
 ---
-Cut (Ctrl+X)
-Copy (Ctrl+C)
+Cut (Ctrl+X) [works]
+Copy (Ctrl+C) [works]
 Delete (Del) [works]
 ---
 Copy Full Path [works]
@@ -78,8 +78,8 @@ Git >
 ---
 Exclude From Project
 ---
-Cut (Ctrl+X)
-Copy (Ctrl+C)
+Cut (Ctrl+X) [works]
+Copy (Ctrl+C) [works]
 Delete (Del) [works]
 Rename (F2) [works] [dimmed]
 ---
@@ -99,8 +99,8 @@ Project Build Order...
 ---
 Git >
 ---
-Cut (Ctrl+X)
-Copy (Ctrl+C) [dimmed]
+Cut (Ctrl+X) [works] [dimmed]
+Copy (Ctrl+C) [works] [dimmed]
 Remove (Del) [works] [dimmed]
 ---
 Configure Startup Projects...

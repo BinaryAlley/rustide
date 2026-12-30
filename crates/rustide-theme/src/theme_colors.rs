@@ -232,6 +232,8 @@ pub struct ThemeColors {
     pub editor_text: ThemeColor,
     /// How opaque the text of unnecessary code is, from 0 to 255, whatever its color (THEMEDARK-550).
     pub faded_text_opacity: u8,
+    /// How opaque the icon and the status glyph of an item that was cut are, from 0 to 255 (THEMEDARK-280).
+    pub cut_icon_opacity: u8,
     /// The dots and arrows of visible white space (THEMEDARK-595).
     pub white_space_mark: ThemeColor,
     /// The code of a character that cannot be seen, and the box around it (THEMEDARK-596).

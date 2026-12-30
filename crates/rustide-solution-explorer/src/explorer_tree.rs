@@ -59,6 +59,8 @@ pub(crate) struct RowDetails {
     pub(crate) status: Option<TreeStatus>,
     /// Whether the row's text is bold, because Start starts it (REFS-030, REFS-045).
     pub(crate) is_bold: bool,
+    /// Whether the node was cut (FILEOP-121).
+    pub(crate) is_cut: bool,
     /// The tooltip, which shows also when the row's text is not cut off (SETREE-042).
     pub(crate) tooltip: Option<SharedString>,
 }
@@ -590,6 +592,7 @@ impl ExplorerTree {
             highlights: self.searched().and_then(|searched| searched.highlights(row.node_id)).unwrap_or_default().to_vec(),
             status: details.status,
             is_bold: details.is_bold,
+            is_cut: details.is_cut,
             tooltip: details.tooltip,
             icon_overlay: node.is_linked().then_some(LINKED_FILE_ARROW),
             mark: self.row_mark(row.node_id, node),
@@ -628,6 +631,7 @@ impl ExplorerTree {
             "highlights": highlight_states,
             "status": details.status.map(TreeStatus::name),
             "isBold": details.is_bold,
+            "isCut": details.is_cut,
             "tooltip": details.tooltip.as_deref(),
         })
     }

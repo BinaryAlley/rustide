@@ -32,10 +32,15 @@ rustix = { workspace = true, features = ["fs", "net", "param", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 jiff.workspace = true
+wayland-client.workspace = true
+wayland-protocols = { workspace = true, features = ["client", "staging"] }
+wayland-protocols-wlr = { workspace = true, features = ["client"] }
+x11rb.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc.workspace = true
 objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["NSPasteboard", "NSPasteboardItem"] }
 objc2-foundation.workspace = true
 
 [target.'cfg(windows)'.dependencies]

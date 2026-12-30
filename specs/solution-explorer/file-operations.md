@@ -453,8 +453,16 @@ operations must look and work the same.
   system's clipboard as files, so that the file manager and other windows of Rustide can paste it, and files copied
   there can be pasted here (public documentation: between windows of the product, with the effect on the disk). Nothing
   changes on disk before pasting.
+  - **What goes there** (decision, 2026-12-30). What lies in a copied folder goes with it and is not named again. When one
+    of the files is gone from the disk, or the clipboard does not take them after a few attempts, the clipboard keeps what it
+    has, and the status bar says why. Both are operations of FILEOP-213, of the kinds `copy` and `cut`.
+  - **Where** (decision, 2026-12-30). On Linux the files are on the clipboard only while Rustide runs. macOS has no form that
+    says that files were cut, so other programs there copy them. A program without a window, and one whose clipboard was not
+    handed in, keeps the files to itself.
 - **FILEOP-121** (stage 5) — **A cut item** is drawn dimmed (THEMEDARK-280; observed) until it is pasted, something else
   is put on the clipboard, or Esc is pressed in the tree, which also empties the clipboard (inferred).
+  - **Which rows** (decision, 2026-12-30). Those that were selected, and not what is below a cut folder. While an operation
+    runs, Esc stops that one first (FILEOP-004). Esc never takes away what another program has put on the clipboard since.
 - **FILEOP-122** (stage 5) — **Paste** (Ctrl+V) puts the files into the selected project or folder. The row is enabled
   while the clipboard holds files that can go there (SECTX-004). With a file selected, Ctrl+V pastes into the folder it
   is in, although a file's menu has no Paste (observed). The product asks for each file whether to replace it, with Yes,
@@ -662,6 +670,7 @@ operations must look and work the same.
   | `solution-explorer.rename-in-solution` | | the solution, a solution folder, a file in one or a project is selected | Rename and Move Files | 8 and 9 |
   | `solution-explorer.set-rename-text`, `solution-explorer.confirm-rename`, `solution-explorer.cancel-rename` | `text` for the first | a name is being edited | the second Rename and Move Files, the others harmless | 3 |
   | `solution-explorer.cut`, `solution-explorer.copy` | `node`, `nodes` | FILEOP-007 | harmless: nothing changes on disk | 5 |
+  | `solution-explorer.cancel-cut`, as Esc does (FILEOP-121) | | something is cut | harmless | 5 |
   | `solution-explorer.paste` | `node` | FILEOP-122 | Rename and Move Files, whatever is on the clipboard | 5 |
   | `solution-explorer.copy-to`: copies without the clipboard | `node`, `nodes`, `target` | the target takes files | harmless | 5 |
   | `solution-explorer.add-existing-item` | `node`, `paths`; with `paths` no picker opens | the node takes files | harmless | 5 |

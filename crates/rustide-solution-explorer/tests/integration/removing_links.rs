@@ -31,7 +31,7 @@ const LINKED: [&str; 2] = ["shared/One.cs", "shared/Two.cs"];
 ///
 /// Panics when the files cannot be written, which makes the test fail.
 #[expect(clippy::expect_used, reason = "files that cannot be made must fail the test")]
-fn shell_with_links(project_text: &str) -> FileShell {
+pub(crate) fn shell_with_links(project_text: &str) -> FileShell {
     let files = FileShell::loading(0).expect("the shell can be set up");
     fs::create_dir_all(files.files.path("shared")).expect("the folder can be made");
     for name in LINKED {
@@ -55,7 +55,7 @@ fn shell_with_links(project_text: &str) -> FileShell {
 }
 
 /// Returns the text of the project file that names `names` in the folder `shared`, and `Program.cs`.
-fn project_text(names: &[&str]) -> String {
+pub(crate) fn project_text(names: &[&str]) -> String {
     let links: String = names.iter().map(|name| format!("    <Compile Include=\"..\\shared\\{name}\" />\n")).collect();
     format!("<Project>\n  <ItemGroup>\n    <Compile Include=\"Program.cs\" />\n{links}  </ItemGroup>\n</Project>\n")
 }

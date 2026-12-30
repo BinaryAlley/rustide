@@ -3,6 +3,7 @@
 mod adding_outside;
 mod comparing_files;
 mod context_menus;
+mod copying_items;
 mod deleting_items;
 mod existing_projects;
 mod explorer_search;

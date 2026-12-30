@@ -33,10 +33,10 @@ use crate::{
     deletion_question::DELETE_ITEMS,
     expansion::Expansion,
     explorer_commands::{
-        ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
+        ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_CUT, CANCEL_NEW_ITEM,
         CANCEL_REFERENCES, CANCEL_RENAME, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, CLOSE_TOOLBAR_OVERFLOW, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE,
-        COMPARE_FILES, COMPARE_SELECTED, COMPARE_WITH, CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, CONFIRM_RENAME, COPY_FULL_PATH,
-        CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME,
+        COMPARE_FILES, COMPARE_SELECTED, COMPARE_WITH, CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, CONFIRM_RENAME, COPY, COPY_FULL_PATH,
+        CREATE_PROJECT_IN_SOLUTION, CUT, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME,
         KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN, OPEN_FOLDER, OPEN_IN_TERMINAL, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE,
         RENAME, RENAME_IN_SOLUTION, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_ALL, SELECT_FILE_NESTING_SET,
         SELECT_NODE, SELECT_NODES, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SET_RENAME_TEXT, SHOW_ALL_FILES,
@@ -50,6 +50,7 @@ use crate::{
     filtered_tree::FilteredTree,
     forwarded_commands::register_forwarded,
     item_adding::NewSelection,
+    item_copying::CutItems,
     menu_facts::MenuFacts,
     name_field::{NameField, name_field_handler},
     new_item_form::NewItemForm,
@@ -144,6 +145,8 @@ pub struct SolutionExplorer {
     pub(crate) selected_reference: Option<SelectedReference>,
     /// The operations on files.
     pub(crate) operations: FileOperations,
+    /// What was cut last, until it is pasted or something else is on the clipboard (FILEOP-121).
+    pub(crate) cut: Option<CutItems>,
     /// The item that was added last, until the tree has it and it is selected.
     pub(crate) new_selection: Option<NewSelection>,
     /// The field for the name of a file or folder, while one is edited (FILEOP-070).
@@ -205,6 +208,7 @@ impl SolutionExplorer {
                 reference_selection: ListSelection::default(),
                 selected_reference: None,
                 operations: FileOperations::default(),
+                cut: None,
                 new_selection: None,
                 name_field: None,
                 closed_name_field: None,
@@ -344,7 +348,7 @@ impl SolutionExplorer {
             StateRegistry::register(
                 app,
                 "solution-explorer.file-operations",
-                "The last operations that made, renamed or deleted files and folders, took links out of projects or changed references, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with each item that failed and the reason. When references were changed and the packages could not be restored after it, restoreRefusal says why.",
+                "The last operations that made, copied, cut, renamed or deleted files and folders, took links out of projects or changed references, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with each item that failed and the reason. When references were changed and the packages could not be restored after it, restoreRefusal says why.",
                 Rc::new(move |reader_app| operations_explorer.read(reader_app).operations.to_json_for(&FileAccess::now(reader_app))),
             ),
         ];
@@ -363,7 +367,7 @@ impl SolutionExplorer {
         }
         let checked = explorer.clone();
         CommandDispatcher::set_run_check(app, HOME, Rc::new(move |checked_app| checked.read(checked_app).check_can_go_home(checked_app)));
-        for id in [RENAME, DELETE] {
+        for id in [RENAME, DELETE, CUT, COPY] {
             let changing = explorer.clone();
             CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| changing.read(asked_app).check_can_operate(asked_app)));
         }
@@ -381,7 +385,7 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 23] = [
+        let enablements: [(CommandId, ExplorerEnablement); 26] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
             // The same holds for the feature with the NuGet windows.
@@ -409,6 +413,9 @@ impl SolutionExplorer {
             (CANCEL_RENAME, |this, _enabled_app| this.is_editing_name()),
             // Both have the shortcut Del, and what can be done with a reference or a link is to remove it.
             (DELETE, Self::can_delete_here),
+            (CUT, Self::can_copy_here),
+            (COPY, Self::can_copy_here),
+            (CANCEL_CUT, |this, _enabled_app| this.has_cut()),
             (FILE_NESTING, |this, _enabled_app| this.full_tree.is_some()),
             (FILE_NESTING_LIST, |this, _enabled_app| this.full_tree.is_some()),
             (SELECT_FILE_NESTING_SET, Self::can_choose_file_nesting_set),
@@ -675,7 +682,12 @@ impl SolutionExplorer {
     /// Returns what the row of `node` in `tree` shows that the node does not know: its status glyph, whether it is bold because Start starts it (REFS-030,
     /// REFS-045), and its tooltip.
     fn row_details(&self, tree: &ExplorerTree, node: &SolutionNode, app: &App) -> RowDetails {
-        RowDetails { status: self.node_status(node, app), is_bold: is_started(node, StartupMark::now(app)), tooltip: self.failure_reason(tree, node, app) }
+        RowDetails {
+            status: self.node_status(node, app),
+            is_bold: is_started(node, StartupMark::now(app)),
+            is_cut: self.is_cut(node.key()),
+            tooltip: self.failure_reason(tree, node, app),
+        }
     }
 
     /// Returns why the project above `node` in `tree` could not be loaded, when `node` is the row below such a project (SETREE-042). The tool that failed
@@ -1321,6 +1333,14 @@ fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: 
             command,
             Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.delete(arguments, context))),
         ),
+        CUT | COPY => {
+            let is_cut = command.id == CUT;
+            CommandDispatcher::register_starting(
+                app,
+                command,
+                Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.copy_items(arguments, is_cut, context))),
+            )
+        }
         CONFIRM_RENAME => {
             CommandDispatcher::register_maybe_starting(app, command, Rc::new(move |_, run_app| adding.update(run_app, SolutionExplorer::confirm_rename)))
         }
@@ -1397,6 +1417,7 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
             Rc::new(move |arguments, app| explorer.update(app, |this, context| this.set_new_item_name(arguments.get("name").unwrap_or_default(), context)))
         }
         CANCEL_NEW_ITEM => Rc::new(move |_, app| cancel_new_item(&explorer, app)),
+        CANCEL_CUT => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::cancel_cut)),
         STOP_FILE_OPERATION => Rc::new(move |arguments, app| explorer.read(app).stop_file_operation(arguments.get("number"))),
         TOOLBAR_OVERFLOW => Rc::new(move |_, app| overflow_of(&explorer, app).update(app, ToolbarOverflow::open)),
         CLOSE_TOOLBAR_OVERFLOW => close_overflow(explorer),
@@ -1524,6 +1545,8 @@ const EDIT_COMMANDS: &[(CommandId, CommandId)] = &[
     (CommandId::new("edit.copy"), CommandId::new("solution-explorer.copy")),
     (CommandId::new("edit.paste"), CommandId::new("solution-explorer.paste")),
     (CommandId::new("edit.delete"), CommandId::new("solution-explorer.delete")),
+    // A link is only taken out of its project (FILEOP-008).
+    (CommandId::new("edit.delete"), CommandId::new("solution-explorer.remove")),
     (CommandId::new("edit.select-all"), SELECT_ALL),
 ];
 

@@ -1006,7 +1006,12 @@ impl RowRenderer<'_> {
     fn icon_slot(&self, row: &TreeRow) -> Div {
         let overlay = row.icon_overlay.map(|name| div().absolute().top_0().left_0().child(icon(name, self.window)));
         let slot = div().relative().flex_none().size(to_pixels(self.theme.metrics.icon_size));
-        slot.children(row.icon.map(|name| icon(name, self.window))).children(overlay)
+        slot.children(row.icon.map(|name| icon(name, self.window))).children(overlay).opacity(self.opacity_of_icons(row))
+    }
+
+    /// Returns how opaque the icon and the status glyph of `row` are, from 0 to 1: those of something that was cut are half see-through (THEMEDARK-280).
+    fn opacity_of_icons(&self, row: &TreeRow) -> f32 {
+        if row.is_cut { f32::from(self.theme.colors.cut_icon_opacity) / f32::from(u8::MAX) } else { 1.0 }
     }
 
     /// Returns the slot of the row's status glyph, with the glyph and its tooltip when the row has a status. The slot stays, empty, for every other row
@@ -1020,7 +1025,7 @@ impl RowRenderer<'_> {
         };
         let id_name = self.name.clone();
         let selector_name = self.name.clone();
-        let glyph = icon_of_size(status.icon(), metrics.tree_status_glyph_size, self.window);
+        let glyph = div().opacity(self.opacity_of_icons(row)).child(icon_of_size(status.icon(), metrics.tree_status_glyph_size, self.window));
         let bounds = ToolbarButtonBounds::default();
         let bounds_cell = Rc::clone(&bounds);
         let recorder = canvas(move |drawn, _, _| bounds_cell.set(Some(drawn)), |_, (), _, _| {}).absolute().top_0().left_0().size_full();

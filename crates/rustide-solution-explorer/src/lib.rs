@@ -13,6 +13,7 @@ mod file_operations;
 mod filtered_tree;
 mod forwarded_commands;
 mod item_adding;
+mod item_copying;
 mod item_creation;
 mod item_deletion;
 mod item_renaming;
