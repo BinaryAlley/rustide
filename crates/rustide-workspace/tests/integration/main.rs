@@ -41,6 +41,7 @@ mod real_solution_files;
 mod recent_solutions_file;
 mod recovery_store;
 mod remembered_bookmarks;
+mod remembered_document_groups;
 mod remembered_documents;
 mod remembered_package_choices;
 mod remembered_shown_files;
