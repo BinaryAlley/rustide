@@ -212,6 +212,11 @@ For a session that may use the product, on our own sample solution:
    selection in none, only the caret where it ended (2026-12-30-15-21-23.png and 2026-12-30-15-21-33.png before,
    2026-12-30-15-25-20.png and 2026-12-30-15-25-24.png after).
 2. Does a document come back whose file was deleted meanwhile, and what is said about it?
+   **Observed 2026-12-30** (Visual Studio 2022; the file deleted while the program was closed): its tab comes back at
+   its place among the others, without a tab color, and nothing is said at the start (2026-12-30-15-25-24.png). Only
+   when the tab is chosen its empty area says in the middle that the file of that project could not be opened, with the
+   path and technical details below, which are no example for us. No question, no button; the tab stays until it is
+   closed.
 3. What does the product bring back when the program is closed and started again with the same solution (SOLSTATE-040)?
    **Observed 2026-12-30** (Visual Studio 2022, main window of 1920 × 1040 px at 100% display scale, dark theme; a
    sample of our own with three projects in a Git repository of its own; File > Exit, then started with the solution's
