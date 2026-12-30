@@ -159,9 +159,12 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
 ### The window
 
 - **COVERAGE-050** (stage 2) — A tool window titled "Code Coverage". From top to bottom: the title bar, a toolbar, a row
-  with the views to choose from, and the chosen view: "Coverage", "Summary" and, from stage 5, "Risk Hotspots" (public
-  documentation: pictures). It docks like every tool window (BUILDBASE-001). Before the first run it says in our own
-  words that running tests fills it, and has a link to the Test Explorer (decision).
+  with the views to choose from, and the chosen view: "Coverage", "Summary", from stage 5 "Risk Hotspots", and "Log"
+  (public documentation: pictures; observed 2026-12-30). "Log" shows the lines of the output of COVERAGE-092 and keeps
+  none of its own; its tab has no sign for new lines (decision, 2026-12-30). The window docks like every tool window
+  (BUILDBASE-001). Before the first run the first three views say in our own words that running tests fills them, and have
+  a link to the Test Explorer (decision). When the last run gave no coverage, a line below the views says why, also while
+  the numbers of an earlier run are shown (COVERAGE-003).
 - **COVERAGE-051** (stage 2) — **Its place.** It is a tab of the bottom group in the default layout, between "Error
   List" and "Output" (capture: the order of the auto-hidden tabs; BUILDBASE-002). View > Other Windows > Code Coverage
   shows it (MENUBAR-050). It never comes forward by itself (decision).
@@ -189,25 +192,42 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   | Branch coverage | the same share and bar for branches |
 
   Clicking a heading sorts by the column, inside each group; clicking it again turns the order around (public
-  documentation; as ERRORLIST-016). The headings stay in view while the rows scroll (decision). Where nothing is
-  coverable, the share is empty and not 0% (decision).
+  documentation; as ERRORLIST-016): first upwards, then downwards, then upwards again; there is no third state without
+  an order. It sorts the groups and the classes in each group. At first the table is sorted by name, upwards (observed
+  2026-12-30). The headings stay in view while the rows scroll (decision). Where nothing is coverable, the share is empty
+  and not 0% and the bar is gray (decision; observed). Shares are cut to one decimal and not rounded, so 100% means every
+  line (observed; decision, 2026-12-30). Rows are 27 px high and bars 150 × 13 px (observed). The columns can be moved
+  and made wider or narrower like those of the other lists (LISTCOL-010), which `code-coverage.columns` keeps. A row of a
+  class whose file has changed since the run says so behind its name (COVERAGE-041).
 - **COVERAGE-054** (stage 2) — **Above the table** (public documentation: pictures): "Collapse All" and "Expand All"; a
-  choice of grouping with "None", "By assembly", the first value, and "By namespace" with the number of parts of the
-  name that count; and a filter box. Typing in the box narrows the classes to those whose name contains the text,
-  ignoring case; groups show the numbers of what is left (decision for the last two).
+  choice of grouping; and a filter box. Typing in the box narrows the classes to those whose name with its namespace
+  contains the text, ignoring case; groups without any are gone, and the others show the numbers of what is left
+  (decision, 2026-12-30; in the extension they keep those of the whole group). A cross in the box empties it (observed).
+  The grouping is a drop-down list (decision, 2026-12-30; a slider in the extension) with the steps "No grouping", which
+  has one group "All"; "By assembly", the first value; and "By namespace, level 1", 2 and so on, as many as the longest
+  namespace has parts (observed). With namespaces the assembly stays the outer group, and inside it stands a group for
+  each namespace, cut to so many parts; classes outside of every namespace stand in a group "(no namespace)".
+  Before anybody has folded anything, the groups of assemblies are folded when there is more than one, and all others are
+  unfolded (decision, 2026-12-30). What is folded stays so by its name, also after the next run, until the solution is
+  closed (decision). The total of lines of a group counts a file once, however many of its classes are in it (decision).
 - **COVERAGE-055** (stage 1) — **Menu rows.** The Test menu has "Toggle Coverage Marks", with a check mark while they
   are on, and "Clear Coverage Results" (decision, operator asked, open question 5; MENUBAR-050). The
   extension has both in the Tools menu (capture).
 - **COVERAGE-056** (stage 2) — **Opening.** A double-click or Enter on a class opens its file at the class, with the
-  focus in the editor (public documentation: a link; as ERRORLIST-026). That is a jump (NAVHIST-020). A class in several
-  files opens the one with the most uncovered lines (decision).
+  focus in the editor (public documentation: a link; as ERRORLIST-026; in the extension one click opens the file and does
+  not go to the class). That is a jump (NAVHIST-020). A class in several files opens the one with the most uncovered lines
+  (decision). The place is the name of the class where it is declared, looked for in the text before its first line with
+  results; when it is not found there, it is that line (decision, 2026-12-30: the results do not name the place). Enter or
+  a double-click on a group folds or unfolds it.
 - **COVERAGE-057** (stage 2) — **View "Summary"**: the numbers of assemblies, classes, files, covered, uncovered,
   coverable and total lines, line coverage as share and numbers, covered and total branches, and branch coverage (public
-  documentation: pictures); also when the run was and how many tests it had (decision).
+  documentation: pictures), a share as "22.1% (63 of 284)" (observed); also when the run ended and how many tests it had
+  (decision).
 - **COVERAGE-058** (stage 2) — **What the table leaves out** (capture; public documentation). Groups and classes without
   any coverable line are hidden at first; those with nothing covered, and those fully covered, are shown at first. Each
   has a setting. The Summary counts all of them. While something is hidden, the window says how many classes
-  (AGENTS.md rule 30; decision).
+  (AGENTS.md rule 30; decision). Classes that the filter leaves out are not counted as hidden. A group is there when one
+  of its classes is.
 - **COVERAGE-059** (stage 2) — **Names of classes.** With `code-coverage.types-with-namespace` off, only the class's own
   name is shown (capture: on). When on, `code-coverage.namespace-display` chooses between (public documentation; seen:
   the first): always in full; never; not while grouped by namespace; without the part that the group already shows. Two
@@ -266,9 +286,12 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
 ### Risk hotspots
 
 - **COVERAGE-070** (stage 5) — **View "Risk Hotspots"** lists the methods that go over a limit, the worst first (public
-  documentation). Columns: "Assembly", "Class", "Method" and one for each measure; a choice of assembly, of how many are
-  listed, and a filter box stand above it (public documentation: pictures). A value over its limit is marked (decision).
-  Double-clicking a class or method opens it, as in COVERAGE-056.
+  documentation): by the measure that is over its limit by the greatest factor. Columns: "Assembly", "Class", "Method"
+  and one for each measure; a choice of assembly, of how many are listed (10, 100, the first value, or all), and a filter
+  box for the names of classes and methods stand above it (public documentation: pictures; the numbers are a decision). A
+  value over its limit is marked (decision). When more go over a limit than are listed, the window says how many there are
+  (AGENTS.md rule 30). Double-click or Enter on a method opens its file at its first line with results, as in
+  COVERAGE-056.
 - **COVERAGE-071** (stage 5) — **Measures and limits** (capture for the limits; public documentation). A method is
   listed when one of them is over its limit:
 
@@ -278,20 +301,32 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   | Crap score: high for complex code with few tests; complexity² × (1 − coverage)³ + complexity | `code-coverage.crap-score-limit` | 15 |
   | NPath complexity: the number of all possible ways | `code-coverage.npath-complexity-limit` | 200 |
 
-  A measure that the collector does not give has no column, and its setting says so (AGENTS.md rule 30). The limits only
-  choose what is listed; no run or build fails because of them (decision).
+  Rustide works the measures out itself from the branches that the collector names (decision, 2026-12-30). The branches
+  that begin at the same place of the compiled code are the ways out of one decision. The cyclomatic complexity is one
+  more than the sum of these ways less one each; the NPath complexity is their product, which is an upper estimate, since
+  the collector does not say which decisions exclude each other. Both are of the compiled code, in which the compiler
+  adds decisions of its own, such as for asynchronous methods. The coverage of a method is that of its lines. When the
+  results do not say where branches begin, there are no measures, and the view says so (AGENTS.md rule 30). The limits
+  only choose what is listed; no run or build fails because of them (decision). What the compiler makes of a method is
+  listed under the name of the method: an iterator or asynchronous one by its own name, a lambda expression or a local
+  function by that of the method around it with a note (decision).
 - **COVERAGE-072** (stage 5) — Without any such method the view says so and names the limits (public documentation).
 
 ### Results as files
 
 - **COVERAGE-080** (stage 2) — **Open Results File** opens the combined results in an editor, in the Cobertura format,
   an XML format that other tools read (public documentation). **Open Risk Hotspots File** does the same with the methods
-  of COVERAGE-070 (public documentation; stage 5). Saving one elsewhere is the editor's Save As.
+  of COVERAGE-070, all of them and whatever the window's filter says, in a small XML format of our own (public
+  documentation; stage 5; the format is a decision). Saving one elsewhere is the editor's Save As. The two commands are
+  disabled while there are no results. A file is written in the background when it is asked for, and opened then
+  (decision, 2026-12-30).
 - **COVERAGE-081** (stage 2) — **Where the files are**: in a folder of Rustide's own outside the solution. With a name
   in `code-coverage.results-folder`, they are in a folder of that name in the solution's folder instead, which is
   created when needed (capture: empty; public documentation). The name may not lead out of the solution's folder.
-  Rustide replaces and deletes only files it wrote itself (decision).
-- **COVERAGE-082** (stage 2) — Files of earlier runs are deleted with the next run, so they never pile up (decision).
+  Rustide replaces and deletes only files it wrote itself (decision). The setting waits until the options window has
+  boxes for text (2026-12-30); until then the first sentence holds alone, and its row is not implemented.
+- **COVERAGE-082** (stage 2) — Files of earlier runs are deleted with the next run, so they never pile up (decision);
+  also when the results are cleared or the solution is closed. What stays when Rustide ends is deleted at the next start.
 
 ### Colors and messages
 
@@ -302,8 +337,8 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
 - **COVERAGE-091** (stage 1) — **The status bar** is left to the test run. Only when a run gave no coverage although it
   is on, a text says so (decision).
 - **COVERAGE-092** (stage 1) — **An output "Code Coverage"** (OUTPUT-010) holds what the collectors say and what Rustide
-  did with it, for finding out why something is missing (public documentation; the extension has a view in its window
-  as well, which is left out, AGENTS.md rule 58).
+  did with it, for finding out why something is missing (public documentation). The view "Log" of the window shows the
+  same lines (COVERAGE-050).
 
 ### Speed
 
@@ -356,6 +391,7 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   | `code-coverage.types-with-namespace` | on | yes | COVERAGE-059 |
   | `code-coverage.namespace-display` | always in full | yes | COVERAGE-059 |
   | `code-coverage.show-toolbar` | on | yes | COVERAGE-052 |
+  | `code-coverage.columns` | the order and widths of COVERAGE-053 | yes | COVERAGE-053 |
   | `code-coverage.cyclomatic-complexity-limit` | 30 | yes | COVERAGE-071 |
   | `code-coverage.crap-score-limit` | 15 | yes | COVERAGE-071 |
   | `code-coverage.npath-complexity-limit` | 200 | yes | COVERAGE-071 |
@@ -374,17 +410,24 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   with the numbers of COVERAGE-053, their assembly, namespace and files, and whether a file changed since. Other fields:
   whether coverage is on, whether a run is going on, when the last one was, how many tests it had, why it gave no
   coverage, the summary, and what the window shows: view, grouping, filter, order and how many classes are hidden.
+  A class with a file whose text is closed to an agent is neither listed nor in any number that the agent gets
+  (decision, 2026-12-30), and neither are its methods in the other states of this spec.
 - **COVERAGE-121** (stage 1) — **State `code-coverage.file`**, a long state with a file's `path`, that of the active
   document or the one chosen with `code-coverage.choose-file` (decision, 2026-12-30: a state is read without
   arguments): its coverable lines as
   the document has them now, each with its number, kind, how often it ran, and its branches taken and in total. It works
   for files that are not open (AGENTS.md rule 61). From stage 5, `code-coverage.risk-hotspots`, a long state too, lists
-  the methods of COVERAGE-070.
+  the methods of COVERAGE-070. The state `code-coverage.window` has what the window shows: its toolbar, its views and
+  which is chosen, the controls above the table, and the rows on the screen.
 - **COVERAGE-122** (stage 1) — **Commands**: besides those of COVERAGE-052, `code-coverage.choose-file` with
   an optional `path` for the state of COVERAGE-121 (stage 1), and `code-coverage.set-view`,
   `code-coverage.group-by`, `code-coverage.filter`, `code-coverage.sort`, `code-coverage.collapse-all`,
   `code-coverage.expand-all`, `code-coverage.open-class` and `code-coverage.open-method`, each with the stage of its
-  part, and `view.code-coverage` (AGENTS.md rule 22).
+  part, and `view.code-coverage` (AGENTS.md rule 22). For what the mouse and the keys do there are also
+  `code-coverage.select-row`, `code-coverage.toggle-group`, `code-coverage.move-column` and
+  `code-coverage.set-column-width`, and for the hotspots `code-coverage.select-hotspot`,
+  `code-coverage.choose-hotspots-assembly`, `code-coverage.set-hotspots-count` and `code-coverage.filter-hotspots`. A row
+  is named by its assembly and its class or namespace, as the states write them.
 - **COVERAGE-123** (stage 1) — **Permissions for agents** (ADR 0006; decision). Taking coverage has no command of its
   own: it is part of running tests, and that needs **Run Programs**.
 
@@ -392,7 +435,7 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   |---|---|
   | running tests, in the Test Explorer's spec | Run Programs |
   | `code-coverage.clear`: the results cannot be brought back without running the tests | Discard Unsaved Work |
-  | all others of this spec, and reading the states | harmless; files outside the allowed folders are not opened (BUILDBASE-053) |
+  | all others of this spec, and reading the states | harmless; files outside the allowed folders are not opened (BUILDBASE-053), so an agent does not open the files of COVERAGE-080, which lie outside the solution, and reads the states instead |
 
 ## What the Test Explorer has to deliver
 
@@ -459,6 +502,8 @@ From the published pictures, taken at an unknown scale in the Dark theme. The va
 | Fill of lines | about the same colors, a little transparent | Rustide's colors at 25% | pixels of the fill; the 25% is a decision |
 | Margin bar | 4 px wide, in the middle of a margin about 25 px wide | 4 px wide, the same place in the 17 px margin | pixel run |
 | Scroll bar mark | 7 px wide, about as high | 5 × 3 px | pixel run; the size is a decision |
+| Row of the table | 27 px high (observed 2026-12-30) | the same | pixel run |
+| Bar of a share | 150 × 13 px (observed 2026-12-30) | the same; narrower when its column is | pixel run |
 
 Not everyone can tell red from green: the tooltip, the window and the state always give the kind in words.
 
