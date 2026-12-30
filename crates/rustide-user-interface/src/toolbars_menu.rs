@@ -60,7 +60,12 @@ pub(crate) fn toolbars_menu_rows(app: &App) -> Vec<MenuItem> {
     let view_rows = menus_with_groups(app).into_iter().filter(|menu| menu.label == VIEW).flat_map(|menu| menu.items);
     let mut submenus = view_rows.filter_map(|row| match row {
         MenuItem::Submenu { label: TOOLBARS, items } => Some(items),
-        MenuItem::Submenu { .. } | MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::CommandRow(_) | MenuItem::Separator => None,
+        MenuItem::Submenu { .. }
+        | MenuItem::EmptySubmenu { .. }
+        | MenuItem::Command(_)
+        | MenuItem::DisabledCommand(_)
+        | MenuItem::CommandRow(_)
+        | MenuItem::Separator => None,
     });
     submenus.next().unwrap_or_default()
 }

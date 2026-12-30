@@ -60,7 +60,7 @@ implemented.
   no feature has registered rows is red (NOTDONE-002); one for which a feature has registered them and gives none now, or
   only hidden ones, is dimmed; one with rows follows NOTDONE-002. It holds in every menu whose submenus features fill: the
   menu strip, the context menu of the editor, and the "Git" submenu of the Solution Explorer. In the state such a row has
-  `isEnabled` `false`, `isImplemented` `true` and no `rows`; submenus that open have no `isEnabled`. A dimmed submenu
+  `isEnabled` `false`, `isImplemented` `true` and empty `rows`; submenus that open have no `isEnabled`. A dimmed submenu
   counts as implemented for the menu that it is in.
 
 ## Measurements

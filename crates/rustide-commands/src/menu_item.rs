@@ -19,17 +19,29 @@ pub enum MenuItem {
         /// The submenu's rows.
         items: Vec<Self>,
     },
+    /// The dimmed row of a submenu whose rows a feature gives, which has none for the place where the menu opens (NOTDONE-007). It cannot be opened.
+    /// [`Self::submenu_of_feature`] makes it.
+    EmptySubmenu {
+        /// The row's label.
+        label: &'static str,
+    },
     /// A separator line between groups of rows.
     Separator,
 }
 
 impl MenuItem {
+    /// Returns the row that opens the submenu `label` with `items`, the rows that a feature gives it now. Without any the row is dimmed and not marked as not
+    /// implemented, because the feature is there (NOTDONE-007).
+    pub fn submenu_of_feature(label: &'static str, items: Vec<Self>) -> Self {
+        if items.is_empty() { Self::EmptySubmenu { label } } else { Self::Submenu { label, items } }
+    }
+
     /// Returns the rows of the submenu that the row opens, or `None` when it opens none.
     pub fn submenu_items(&self) -> Option<&[Self]> {
         match self {
             Self::Submenu { items, .. } => Some(items),
             Self::CommandRow(row) if !row.children.is_empty() => Some(&row.children),
-            Self::Command(_) | Self::DisabledCommand(_) | Self::CommandRow(_) | Self::Separator => None,
+            Self::Command(_) | Self::DisabledCommand(_) | Self::CommandRow(_) | Self::EmptySubmenu { .. } | Self::Separator => None,
         }
     }
 
@@ -63,7 +75,7 @@ impl MenuItem {
                     ids.extend(Self::command_ids(&row.children));
                 }
                 Self::Submenu { items: submenu_items, .. } => ids.extend(Self::command_ids(submenu_items)),
-                Self::CommandRow(_) | Self::Separator => {}
+                Self::CommandRow(_) | Self::EmptySubmenu { .. } | Self::Separator => {}
             }
         }
         ids
@@ -74,23 +86,25 @@ impl MenuItem {
     ///
     /// A command row, enabled or dimmed, follows its command. A submenu row is implemented exactly when at least one
     /// command row inside it, at any depth, is: a submenu with none, including an empty one, offers nothing that works.
-    /// A separator and a row that only informs are never marked.
+    /// One whose feature has nothing to offer now is implemented (NOTDONE-007). A separator and a row that only informs are never marked.
     pub fn is_implemented(&self, is_command_implemented: impl Fn(CommandId) -> bool) -> bool {
         match self {
             Self::Command(id) | Self::DisabledCommand(id) => is_command_implemented(*id),
             Self::CommandRow(row) => row.is_information || is_command_implemented(row.command),
             Self::Submenu { items, .. } => Self::contains_implemented_command(items, &is_command_implemented),
-            Self::Separator => true,
+            Self::EmptySubmenu { .. } | Self::Separator => true,
         }
     }
 
     /// Returns whether at least one command row of `items`, at any depth, is implemented, given
-    /// `is_command_implemented`. This is the rule for a submenu row and for a whole menu of the menu strip (NOTDONE-002).
+    /// `is_command_implemented`. This is the rule for a submenu row and for a whole menu of the menu strip (NOTDONE-002). A submenu whose feature has nothing
+    /// to offer now counts as one (NOTDONE-007).
     pub fn contains_implemented_command(items: &[Self], is_command_implemented: &dyn Fn(CommandId) -> bool) -> bool {
         items.iter().any(|item| match item {
             Self::Command(id) | Self::DisabledCommand(id) => is_command_implemented(*id),
             Self::CommandRow(row) => !row.is_information && is_command_implemented(row.command),
             Self::Submenu { items: submenu_items, .. } => Self::contains_implemented_command(submenu_items, is_command_implemented),
+            Self::EmptySubmenu { .. } => true,
             Self::Separator => false,
         })
     }

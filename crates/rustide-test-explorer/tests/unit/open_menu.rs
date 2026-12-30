@@ -9,7 +9,7 @@ fn first_command(rows: &[MenuItem]) -> Option<CommandId> {
     match rows.first()? {
         MenuItem::Command(id) | MenuItem::DisabledCommand(id) => Some(*id),
         MenuItem::CommandRow(row) => Some(row.command),
-        MenuItem::Submenu { .. } | MenuItem::Separator => None,
+        MenuItem::Submenu { .. } | MenuItem::EmptySubmenu { .. } | MenuItem::Separator => None,
     }
 }
 

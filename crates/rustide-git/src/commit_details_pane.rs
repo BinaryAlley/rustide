@@ -191,7 +191,9 @@ impl CommitDetailsPane {
         match menu {
             CommitDetailsMenu::Reset => match reset_submenu(&commit.id, self.can_reset(app)) {
                 MenuItem::Submenu { items, .. } => items,
-                MenuItem::Command(_) | MenuItem::CommandRow(_) | MenuItem::DisabledCommand(_) | MenuItem::Separator => Vec::new(),
+                MenuItem::Command(_) | MenuItem::CommandRow(_) | MenuItem::DisabledCommand(_) | MenuItem::EmptySubmenu { .. } | MenuItem::Separator => {
+                    Vec::new()
+                }
             },
             CommitDetailsMenu::More => details_more_menu(&commit.id, self.known.is_newest, self.is_repository_shown(app)),
             CommitDetailsMenu::Changes => details_changes_menu(),

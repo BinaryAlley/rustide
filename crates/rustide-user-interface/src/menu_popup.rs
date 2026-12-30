@@ -155,6 +155,8 @@ struct ResolvedRow {
     icon: Option<&'static str>,
     /// Whether the row's command, or a command row of its submenu, is implemented (NOTDONE-001, NOTDONE-002).
     is_implemented: bool,
+    /// Whether the row has the arrow of a submenu, which one that cannot be opened now has too (NOTDONE-007).
+    has_arrow: bool,
     /// The tooltip of the row, if it has one (GITCONFLICT-023).
     tooltip: Option<SharedString>,
 }
@@ -358,7 +360,12 @@ impl MenuPopup {
         let row = self.highlight.row()?;
         match self.items_at_depth(self.open_path.len())?.get(row)? {
             MenuItem::CommandRow(found) if found.is_available && found.children.is_empty() => Some(&found.arguments),
-            MenuItem::CommandRow(_) | MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::Separator => None,
+            MenuItem::CommandRow(_)
+            | MenuItem::Command(_)
+            | MenuItem::DisabledCommand(_)
+            | MenuItem::Submenu { .. }
+            | MenuItem::EmptySubmenu { .. }
+            | MenuItem::Separator => None,
         }
     }
 
@@ -435,7 +442,8 @@ impl MenuPopup {
         let (command, arguments) = match self.items_at_depth(depth).and_then(|items| items.get(index)) {
             Some(MenuItem::Command(command)) => (*command, CommandArguments::default()),
             Some(MenuItem::CommandRow(row)) if !row.is_information => (row.command, row.arguments.clone()),
-            Some(MenuItem::CommandRow(_) | MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::Separator) | None => return,
+            Some(MenuItem::CommandRow(_) | MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::EmptySubmenu { .. } | MenuItem::Separator)
+            | None => return,
         };
         self.dismiss(window, context);
         let outcome = CommandDispatcher::run(command, &arguments, context);
@@ -755,6 +763,7 @@ impl MenuPopup {
             shortcut: None,
             icon: choice.is_checked.then_some(CHECK_ICON),
             is_implemented: CommandDispatcher::is_implemented(context, choice.command),
+            has_arrow: false,
             tooltip: None,
         };
         let placement = RowPlacement { depth: 0, index, top: 1.0, look, is_numbered: false };
@@ -884,8 +893,10 @@ fn render_row_content(row: &ResolvedRow, placement: &RowPlacement, geometry: &Me
         .map(|name| render_row_icon(name, is_enabled, row.is_implemented, theme, window).left(px(ICON_LEFT * factor - inner_left - 1.0 - 1.0)).top(top));
     let shortcut = row.shortcut.clone().map(|shortcut| text_at(geometry.shortcut_left, shortcut.into_any_element()));
     let label = if placement.is_numbered { with_first_underlined(&row.label) } else { row.label.clone().into_any_element() };
-    let arrow = (row.action == RowAction::OpenSubmenu)
-        .then(|| render_submenu_arrow(row.is_implemented, theme, window).right(px((ARROW_RIGHT - 8.0) * factor - HIGHLIGHT_INSET)).top(top));
+    let arrow = row.has_arrow.then(|| {
+        let shape = render_submenu_arrow(row.is_implemented, theme, window).right(px((ARROW_RIGHT - 8.0) * factor - HIGHLIGHT_INSET)).top(top);
+        if is_enabled { shape } else { shape.opacity(DISABLED_ICON_OPACITY).debug_selector(|| "submenu-arrow-dimmed".to_owned()) }
+    });
     icon.into_iter()
         .chain([text_at(geometry.label_left, label).debug_selector(move || format!("menu-{depth}-label-{index}"))])
         .chain(shortcut)
@@ -1007,6 +1018,11 @@ fn place_of_row(items: &[MenuItem], is_wanted: &impl Fn(&CommandArguments) -> bo
     })
 }
 
+/// Returns the row of the submenu `label`, resolved, on which a click does `action`.
+fn submenu_row(label: &'static str, action: RowAction, is_implemented: bool, app: &App) -> ResolvedRow {
+    ResolvedRow { action, label: label.into(), shortcut: None, icon: submenu_icon(label, app), is_implemented, has_arrow: true, tooltip: None }
+}
+
 /// Returns `item`, which `is_in_submenu` or in the menu itself, resolved against the registered commands.
 fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
     let is_implemented = CommandDispatcher::is_menu_item_implemented(app, item);
@@ -1020,6 +1036,7 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
                 shortcut: command.as_ref().and_then(|command| command.shortcut).map(SharedString::from),
                 icon: command.as_ref().and_then(|command| command.icon),
                 is_implemented,
+                has_arrow: false,
                 tooltip: None,
             }
         }
@@ -1034,6 +1051,7 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
             ResolvedRow {
                 action,
                 is_implemented,
+                has_arrow: action == RowAction::OpenSubmenu,
                 label: row.shown_label().map_or(plain.label, |label| label.to_owned().into()),
                 icon: if row.is_checked.is_some() {
                     row.is_checked.and_then(|is_checked| is_checked.then_some(CHECK_ICON))
@@ -1044,13 +1062,17 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
                 tooltip: row.tooltip.clone().map(SharedString::from),
             }
         }
-        MenuItem::Submenu { label, .. } => {
-            let icon = submenu_icon(label, app);
-            ResolvedRow { action: RowAction::OpenSubmenu, label: (*label).into(), shortcut: None, icon, is_implemented, tooltip: None }
-        }
-        MenuItem::Separator => {
-            ResolvedRow { action: RowAction::Separator, label: SharedString::default(), shortcut: None, icon: None, is_implemented, tooltip: None }
-        }
+        MenuItem::Submenu { label, .. } => submenu_row(label, RowAction::OpenSubmenu, is_implemented, app),
+        MenuItem::EmptySubmenu { label } => submenu_row(label, RowAction::Disabled, is_implemented, app),
+        MenuItem::Separator => ResolvedRow {
+            action: RowAction::Separator,
+            label: SharedString::default(),
+            shortcut: None,
+            icon: None,
+            is_implemented,
+            has_arrow: false,
+            tooltip: None,
+        },
     }
 }
 

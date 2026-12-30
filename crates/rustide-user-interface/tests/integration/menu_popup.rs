@@ -88,6 +88,35 @@ fn render_when_a_row_only_informs_should_do_nothing_on_a_click_and_be_passed_ove
     assert_eq!(window.update(|_, app| StatusMessage::text(app)).as_ref(), "Open is not available in Rustide yet.", "the second row was chosen");
 }
 
+/// Covers NOTDONE-007: the row of a submenu whose feature has nothing to offer has its arrow, does not open, and the keys pass over it.
+#[test]
+fn render_when_a_submenu_of_a_feature_has_no_rows_should_dim_it_and_not_open_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(register_commands).expect("the ids are new");
+    let rows = vec![MenuItem::submenu_of_feature("Git", Vec::new()), MenuItem::Command(CommandId::new("test.open"))];
+    let (popup, window) = context.add_window_view(|window, popup_context| MenuPopup::new(rows, point(px(10.0), px(10.0)), window, popup_context));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&events);
+    window.update(|_, app| app.subscribe(&popup, move |_, event: &MenuPopupEvent, _| recorded.borrow_mut().push(*event)).detach());
+    window.run_until_parked();
+
+    // Act
+    let arrow = window.debug_bounds("submenu-arrow-dimmed").is_some();
+    window.simulate_mouse_move(point(px(80.0), row_middle(10.0, 0, 0)), None, Modifiers::none());
+    window.simulate_click(point(px(80.0), row_middle(10.0, 0, 0)), Modifiers::none());
+    window.run_until_parked();
+    let after_click = (events.borrow().len(), window.debug_bounds("menu-1").is_some());
+    window.simulate_keystrokes("down enter");
+    window.run_until_parked();
+
+    // Assert
+    assert!(arrow, "the row has a dimmed arrow");
+    assert!(window.debug_bounds("submenu-arrow-not-implemented").is_none(), "nothing is marked as not implemented");
+    assert_eq!(after_click, (0, false), "the menu is still open, without a submenu");
+    assert_eq!(events.borrow().as_slice(), [MenuPopupEvent::Dismissed], "the keys went to the command below");
+}
+
 #[test]
 fn render_when_clicked_outside_should_close() {
     // Arrange

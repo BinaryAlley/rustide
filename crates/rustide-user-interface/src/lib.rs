@@ -647,7 +647,7 @@ pub use mcp_commands::register_mcp;
 pub use menu_choice::MenuChoice;
 pub use menu_geometry::{MenuGeometry, MenuRowShape};
 pub use menu_group::{
-    MenuGroup, SubmenuRowsReader, menu_group_rows, register_menu_group, register_menu_group_rows, register_submenu_rows, set_submenu_icon,
+    MenuGroup, SubmenuRowsReader, menu_group_rows, menu_group_submenu, register_menu_group, register_menu_group_rows, register_submenu_rows, set_submenu_icon,
     set_submenu_visibility, submenu_icon,
 };
 pub use menu_popup::{MenuPopup, MenuPopupEvent};

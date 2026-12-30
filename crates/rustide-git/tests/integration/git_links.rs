@@ -87,7 +87,7 @@ fn steps(items: &[MenuItem]) -> Vec<Step> {
             MenuItem::Command(id) => Step::Command(id.as_str()),
             MenuItem::DisabledCommand(id) => Step::WithPath(id.as_str(), "<disabled>".to_owned()),
             MenuItem::CommandRow(row) => Step::WithPath(row.command.as_str(), row.arguments.get("path").unwrap_or("<none>").to_owned()),
-            MenuItem::Submenu { label, .. } => Step::Command(label),
+            MenuItem::Submenu { label, .. } | MenuItem::EmptySubmenu { label } => Step::Command(label),
             MenuItem::Separator => Step::Line,
         })
         .collect()

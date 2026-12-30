@@ -116,7 +116,7 @@ fn place_rows(docking: &Entity<DockingService>, app: &App) -> Vec<MenuItem> {
             .map(|item| match item {
                 MenuItem::Command(command) => row(command, true),
                 MenuItem::DisabledCommand(command) => row(command, false),
-                MenuItem::CommandRow(_) | MenuItem::Submenu { .. } | MenuItem::Separator => item,
+                MenuItem::CommandRow(_) | MenuItem::Submenu { .. } | MenuItem::EmptySubmenu { .. } | MenuItem::Separator => item,
             })
             .collect();
     }
