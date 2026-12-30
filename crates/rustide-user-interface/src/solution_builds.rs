@@ -56,6 +56,10 @@ pub enum SolutionBuildEvent {
 /// - **A build that did not start.** When a file could not be saved, the feature that builds says why with [`Self::note_not_started`] before it reports the end
 ///   of that build. A feature for which the build was a step shows that with [`Self::reason_not_started`], which tells each reader only of the files that they
 ///   may use (FILECMD-053).
+///
+/// Work that is over in a moment and that a build must not come between, such as putting back files that an earlier run of tests has changed, calls
+/// [`Self::delay`] in place of [`Self::hold`], and [`Self::end_delay`] when it is done. A build can be started meanwhile and can be cancelled, but the feature
+/// that builds does not let it touch a file while [`Self::delayed_for`] returns a sentence, which it shows, and lets it go on by itself afterwards.
 #[derive(Debug, Default)]
 pub struct SolutionBuilds {
     /// Whether a build that is started now is a step of something else.
@@ -70,6 +74,8 @@ pub struct SolutionBuilds {
     not_started: Option<(u64, FileSentences)>,
     /// Who holds builds off, each with the reason, in the order in which they began to.
     holds: Vec<(&'static str, &'static str)>,
+    /// Whom builds wait for, each with the reason, in the order in which they began.
+    delays: Vec<(&'static str, &'static str)>,
 }
 
 impl EventEmitter<SolutionBuildEvent> for SolutionBuilds {}
@@ -149,10 +155,7 @@ impl SolutionBuilds {
     /// again replaces its reason.
     pub fn hold(app: &mut App, holder: &'static str, reason: &'static str) {
         Self::global(app).update(app, |builds, context| {
-            match builds.holds.iter_mut().find(|(holding, _)| *holding == holder) {
-                Some(hold) => hold.1 = reason,
-                None => builds.holds.push((holder, reason)),
-            }
+            put(&mut builds.holds, holder, reason);
             context.notify();
         });
     }
@@ -160,12 +163,34 @@ impl SolutionBuilds {
     /// Ends the hold of `holder`, if it has one.
     pub fn release(app: &mut App, holder: &'static str) {
         Self::global(app).update(app, |builds, context| {
-            let count = builds.holds.len();
-            builds.holds.retain(|(holding, _)| *holding != holder);
-            if builds.holds.len() != count {
+            if take_out(&mut builds.holds, holder) {
                 context.notify();
             }
         });
+    }
+
+    /// Lets builds wait for `holder`, a name that a feature uses for nothing else, because of `reason`, a sentence for the user. A holder has one delay:
+    /// another one replaces its reason.
+    pub fn delay(app: &mut App, holder: &'static str, reason: &'static str) {
+        Self::global(app).update(app, |builds, context| {
+            put(&mut builds.delays, holder, reason);
+            context.notify();
+        });
+    }
+
+    /// Ends the delay of `holder`, if it has one, so that a build which waits goes on when nobody else has one.
+    pub fn end_delay(app: &mut App, holder: &'static str) {
+        Self::global(app).update(app, |builds, context| {
+            if take_out(&mut builds.delays, holder) {
+                context.notify();
+            }
+        });
+    }
+
+    /// Returns why a build that is started now waits: the reason of the feature that builds have waited for the longest, or `None` when they need not wait.
+    pub fn delayed_for(app: &App) -> Option<&'static str> {
+        let builds = app.try_global::<MainSolutionBuilds>()?.0.read(app);
+        builds.delays.first().map(|(_, reason)| *reason)
     }
 
     /// Does `work`, which starts a build as one step of something else, and returns what it returns. A build that is started later, when `work` has returned,
@@ -188,4 +213,19 @@ impl SolutionBuilds {
         let builds = app.try_global::<MainSolutionBuilds>()?.0.read(app);
         builds.holds.first().map(|(_, reason)| *reason)
     }
+}
+
+/// Puts `holder` with its `reason` at the end of `holders`, or gives it the new reason when it is there already.
+fn put(holders: &mut Vec<(&'static str, &'static str)>, holder: &'static str, reason: &'static str) {
+    match holders.iter_mut().find(|(holding, _)| *holding == holder) {
+        Some(held) => held.1 = reason,
+        None => holders.push((holder, reason)),
+    }
+}
+
+/// Takes `holder` out of `holders`, and returns whether it was there.
+fn take_out(holders: &mut Vec<(&'static str, &'static str)>, holder: &'static str) -> bool {
+    let count = holders.len();
+    holders.retain(|(holding, _)| *holding != holder);
+    holders.len() != count
 }

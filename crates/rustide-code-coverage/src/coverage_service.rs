@@ -198,15 +198,16 @@ impl CoverageService {
         }
     }
 
-    /// Puts back in the background what earlier runs left. Until then no build starts, since it could take a changed assembly for its own (COVERAGE-011).
+    /// Puts back in the background what earlier runs left. A build that is started meanwhile waits, since it could take a changed assembly for its own
+    /// (COVERAGE-011).
     fn recover_at_start(runs_folder: PathBuf, context: &mut Context<'_, Self>) {
-        SolutionBuilds::hold(context, HOLDER, "Files that an earlier run of tests has changed are being put back.");
+        SolutionBuilds::delay(context, HOLDER, "Files that an earlier run of tests has changed are being put back.");
         let recovering = context.background_spawn(async move { recover_runs(&runs_folder) });
         context
             .spawn(async move |service, task_context| {
                 let outcome = recovering.await;
                 let told = service.update(task_context, |this, service_context| {
-                    SolutionBuilds::release(service_context, HOLDER);
+                    SolutionBuilds::end_delay(service_context, HOLDER);
                     this.write_put_back(&outcome, service_context);
                 });
                 if told.is_err() {

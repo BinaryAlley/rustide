@@ -3,7 +3,7 @@
 use std::fs;
 
 use rustide_commands::CommandOutcome;
-use rustide_user_interface::{Setting, SettingsRegistry, SolutionService, TestRunEnding};
+use rustide_user_interface::{Setting, SettingsRegistry, SolutionBuilds, SolutionService, TestRunEnding};
 use serde_json::json;
 
 use crate::coverage_shell::{CART, CoverageShell};
@@ -40,6 +40,19 @@ fn run_when_it_has_ended_should_give_the_classes_and_the_lines() {
     assert_eq!((&class["numbers"]["coveredLines"], &class["numbers"]["uncoveredLines"], &class["numbers"]["totalLines"]), (&json!(1), &json!(1), &json!(8)));
     shell.run("code-coverage.choose-file", &[("path", &shell.source().to_string_lossy())]);
     assert_eq!(shell.lines(), tested_lines());
+}
+
+/// Covers COVERAGE-011: a build that is started while Rustide puts back what earlier runs left waits and is not refused, and does not wait any longer after
+/// that.
+#[test]
+fn register_code_coverage_when_rustide_starts_should_let_builds_wait_until_files_are_put_back() {
+    // Act
+    let shell = CoverageShell::new();
+
+    // Assert
+    let (held, delayed) = shell.context.read(|app| (SolutionBuilds::held_for(app), SolutionBuilds::delayed_for(app)));
+    assert!(shell.delay_at_start.is_some());
+    assert_eq!((held, delayed), (None, None));
 }
 
 /// Covers COVERAGE-013, COVERAGE-082: nothing of a run stays on the disk.

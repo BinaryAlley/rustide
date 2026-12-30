@@ -143,9 +143,9 @@ struct ActiveBuild {
     record: Arc<BuildRecord>,
     /// How it treats the windows.
     windows: BuildWindows,
-    /// What its process will be asked, while the build waits for a restore of the packages.
+    /// What its process will be asked, while the build waits for a restore of the packages or for a feature ([`SolutionBuilds::delay`]).
     waiting: Option<WaitingBuild>,
-    /// Whether a restore ran when its files were saved, so that it had to wait.
+    /// Whether one of them was at work when its files were saved, so that it had to wait.
     has_waited: bool,
     /// Whose packages its process was asked to restore too.
     restored: RestoredByBuild,
@@ -201,9 +201,12 @@ impl BuildService {
         let builds = SolutionBuilds::global(context);
         let subscriptions = vec![
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
-            // A feature that holds builds off, or lets them go on, changes whether a build can start.
-            context.observe(&builds, |_, _, observer_context| observer_context.notify()),
-            context.observe(&restore, |this, _, observer_context| this.go_on_after_restore(observer_context)),
+            // A feature that holds builds off, or lets them go on, changes whether a build can start, and one that waits may go on.
+            context.observe(&builds, |this, _, observer_context| {
+                this.go_on_after_waiting(observer_context);
+                observer_context.notify();
+            }),
+            context.observe(&restore, |this, _, observer_context| this.go_on_after_waiting(observer_context)),
             WindowActivation::observe(context, Self::take_failure_off_taskbar),
             // No build runs on after Rustide (BUILD-043), whatever `finish_builds` has reached by now. gpui waits only a moment here, so the processes are
             // ended by force.
@@ -513,14 +516,21 @@ impl BuildService {
         // Saving may have left a message of its own.
         self.show_status(true, context);
         context.notify();
-        self.go_on_after_restore(context);
+        self.go_on_after_waiting(context);
     }
 
-    /// Asks the process of a build whose files are saved to build, once no restore of the packages runs any more. After one that succeeded and knew the
-    /// solution as it is now there is nothing left to restore (RESTORE-020, RESTORE-054). A build that does not restore lets a remembered restore go first
-    /// (RESTORE-045), and an agent's build lets one go first that a person has asked for. One that only cleans needs no packages, so that restore follows it. A
-    /// build of an agent that waited for one and lacks something by now ends as failed, without a process (RESTORE-049).
-    fn go_on_after_restore(&mut self, context: &mut Context<'_, Self>) {
+    /// Asks the process of a build whose files are saved to build, once no feature lets builds wait any more (COVERAGE-011) and no restore of the packages
+    /// runs. After a restore that succeeded and knew the solution as it is now there is nothing left to restore (RESTORE-020, RESTORE-054). A build that does
+    /// not restore lets a remembered restore go first (RESTORE-045), and an agent's build lets one go first that a person has asked for. One that only cleans
+    /// needs no packages, so that restore follows it. A build of an agent that waited and lacks something by now ends as failed, without a process
+    /// (RESTORE-049).
+    fn go_on_after_waiting(&mut self, context: &mut Context<'_, Self>) {
+        if SolutionBuilds::delayed_for(context).is_some() {
+            if let Some(build) = self.current.as_mut().filter(|build| build.waiting.is_some()) {
+                build.has_waited = true;
+            }
+            return;
+        }
         let restore = self.restore.read(context);
         let (is_restoring, is_restored) = (restore.is_busy(), restore.has_restored_everything(context));
         let Some(build) = self.current.as_mut().filter(|_| !is_restoring) else { return };
@@ -576,7 +586,7 @@ impl BuildService {
                 run.end_by_force();
             }));
         } else {
-            // The files are still being saved, or it waits for the packages, and nothing else has happened yet.
+            // The files are still being saved, or it waits for the packages or a feature, and nothing else has happened yet.
             build.waiting = None;
             build.record.finish(&build.record.outcome(&BuildEnding::Cancelled));
         }
@@ -626,13 +636,14 @@ impl BuildService {
     /// A text that was said already is said again only when that `is_due`, at least once a second. So a message of another feature can be read for a moment,
     /// and gives way then.
     fn show_status(&mut self, is_due: bool, context: &mut Context<'_, Self>) {
+        let waiting_text = SolutionBuilds::delayed_for(context).unwrap_or(RESTORING);
         let Some(build) = self.current.as_mut().filter(|build| !build.is_end_shown && !build.record.is_abandoned()) else { return };
         // The status bar and the button show the same moment, so that a build which ends right now is not taken for a running one by one of them.
         let shown = build.record.shown_build();
         let is_seen = WindowActivation::is_any_active(context) || context.windows().is_empty();
         TaskbarButton::show(context, TASKBAR_ID, taskbar_progress(&shown, is_seen));
         let is_waiting = build.waiting.is_some() && shown.state == BuildState::Running;
-        if let Some(text) = if is_waiting { Some(RESTORING.to_owned()) } else { status_text(&shown) } {
+        if let Some(text) = if is_waiting { Some(waiting_text.to_owned()) } else { status_text(&shown) } {
             let is_replaced = is_due && StatusMessage::text(context).as_ref() != text;
             if is_replaced || build.shown_text.as_ref() != Some(&text) {
                 StatusMessage::set_with_command(context, text.clone(), status_command(shown.state));

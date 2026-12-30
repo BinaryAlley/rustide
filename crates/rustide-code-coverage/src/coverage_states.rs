@@ -40,10 +40,12 @@ fn results_state(view: &Entity<CoverageView>, part: StatePart, app: &App) -> Val
     let service = view.service().read(app);
     let told = view.told(app);
     let coverage = told.as_ref().map(|known| &known.run);
-    let is_told = |class: &ClassCoverage| told.as_ref().is_some_and(|known| !class.files.iter().any(|file| known.views.closed.contains(file)));
-    let classes = coverage.into_iter().flat_map(|run| run.results.assemblies());
-    let classes = classes.flat_map(|assembly| assembly.classes.iter().map(move |class| (assembly, class))).filter(|(_, class)| is_told(class));
-    let items = classes.skip(part.start()).filter_map(|(assembly, class)| Some(class_state(&assembly.name, class, coverage?, service)));
+    let places = told.as_ref().and_then(|known| known.views.table.places.get(part.start()..)).unwrap_or_default();
+    let items = places.iter().filter_map(|(assembly_index, class_index)| {
+        let run = coverage?;
+        let assembly = run.results.assemblies().get(*assembly_index)?;
+        Some(class_state(&assembly.name, assembly.classes.get(*class_index)?, run, service))
+    });
     let totals = told.as_ref().map(|known| known.views.table.totals);
     let choices = view.choices();
     json!({
@@ -152,10 +154,13 @@ fn file_state(service: &Entity<CoverageService>, marks: &Entity<CoverageMarks>, 
         (Some(_), None | Some(_)) | (None, _) => Vec::new(),
     };
     let line_count = document.map_or(measured.len(), |known| known.lines().len());
-    let on_disk = measured.iter().map(|line| (u64::from(line.line), line));
-    let in_document =
-        document.into_iter().flat_map(|known| known.lines()).map(|(line, known)| (u64::try_from(line.get()).unwrap_or(u64::MAX).saturating_add(1), known));
-    let items = on_disk.chain(in_document).skip(part.start()).map(|(number, line)| {
+    // Only one of the two has lines.
+    let on_disk = measured.iter().skip(part.start()).map(|line| (u64::from(line.line), line));
+    let in_document = document
+        .into_iter()
+        .flat_map(|known| known.lines().iter().skip(part.start()))
+        .map(|(line, known)| (u64::try_from(line.get()).unwrap_or(u64::MAX).saturating_add(1), known));
+    let items = on_disk.chain(in_document).map(|(number, line)| {
         json!({
             "line": number,
             "kind": line.kind().name(),
@@ -180,17 +185,12 @@ fn file_state(service: &Entity<CoverageService>, marks: &Entity<CoverageMarks>, 
 fn look_for_changes(service: &Entity<CoverageService>, chosen_only: bool, app: &mut App) -> Task<()> {
     let known = service.read(app);
     let Some(run) = known.coverage().map(Arc::clone) else { return Task::ready(()) };
-    let chosen = shown_file(known, app);
-    let unchanged: Vec<PathBuf> = run
-        .results
-        .files()
-        .iter()
-        .map(|file| &file.path)
-        .filter(|path| !known.is_changed(path) && (!chosen_only || chosen.as_ref() == Some(*path)))
-        .cloned()
-        .collect();
-    let tested_at = run.tested_at;
-    let looking = app.background_spawn(async move { unchanged.into_iter().filter(|path| is_changed_since(path, tested_at)).collect::<Vec<PathBuf>>() });
+    let (chosen, already_changed, looked_at) = (shown_file(known, app), known.changed_files().clone(), Arc::clone(&run));
+    let looking = app.background_spawn(async move {
+        let paths = looked_at.results.files().iter().map(|file| &file.path);
+        let wanted = paths.filter(|path| already_changed.get(path).is_none() && (!chosen_only || chosen.as_ref() == Some(*path)));
+        wanted.filter(|path| is_changed_since(path, looked_at.tested_at)).cloned().collect::<Vec<PathBuf>>()
+    });
     let told = service.downgrade();
     app.spawn(async move |task_context| {
         let changed = looking.await;

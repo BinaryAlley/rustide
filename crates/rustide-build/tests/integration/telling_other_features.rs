@@ -179,6 +179,52 @@ fn build_solution_when_a_feature_holds_builds_off_should_be_disabled_and_say_why
     assert_eq!(Listener::heard(&listener, &shell), [SolutionBuildEvent::Started { number: 1 }]);
 }
 
+/// Covers COVERAGE-011: a build that is started while a feature lets builds wait is not refused, starts no process, says why in the status bar, and goes on by
+/// itself afterwards.
+#[test]
+fn build_solution_when_a_feature_lets_builds_wait_should_go_on_when_that_is_done() {
+    // Arrange
+    let shell = BuildShell::new().expect("the shell can be set up");
+    shell.context.update(|app| SolutionBuilds::delay(app, "coverage", "Files are being put back."));
+
+    // Act
+    let (is_enabled, outcome) = (shell.is_enabled(BUILD_SOLUTION), shell.run(BUILD_SOLUTION));
+    shell.settle();
+    let (is_running, has_started) = (shell.state("build.status")["isRunning"].clone(), shell.host.try_next_start().is_some());
+    let text = shell.status_bar();
+    shell.context.update(|app| SolutionBuilds::end_delay(app, "coverage"));
+    let mut build = shell.take_started_build().expect("the build goes on");
+    build.send_started(1).expect("the engine reads");
+    build.send_response(BuildOutcome::Succeeded, [1, 0, 0, 0]).expect("the engine reads");
+
+    // Assert
+    assert!(is_enabled);
+    assert_eq!(outcome, CommandOutcome::Started { operation: 1 });
+    assert_eq!((is_running, has_started), (json!(true), false));
+    assert_eq!(text, "Files are being put back.");
+    assert_eq!(shell.wait_for_end(), "succeeded");
+}
+
+/// Covers COVERAGE-011: a build that waits for a feature can be cancelled, and does not start when that is done.
+#[test]
+fn cancel_when_the_build_waits_for_a_feature_should_end_it_for_good() {
+    // Arrange
+    let shell = BuildShell::new().expect("the shell can be set up");
+    shell.context.update(|app| SolutionBuilds::delay(app, "coverage", "Files are being put back."));
+    shell.run(BUILD_SOLUTION);
+    shell.settle();
+
+    // Act
+    let cancelled = shell.run("build.cancel");
+    let ended_as = shell.wait_for_end();
+    shell.context.update(|app| SolutionBuilds::end_delay(app, "coverage"));
+    shell.settle();
+
+    // Assert
+    assert_eq!((cancelled, ended_as.as_str()), (CommandOutcome::Completed, "cancelled"));
+    assert!(shell.host.try_next_start().is_none(), "a process was started");
+}
+
 /// Covers BUILD-076: a clean is told as a build is, and names no project as built again, since it made nothing new. A rebuild and a pack name theirs.
 #[test]
 fn clean_solution_when_it_has_ended_should_name_no_project_as_built_again() {

@@ -129,6 +129,31 @@ fn hold_when_features_hold_builds_off_should_name_a_reason_until_all_have_let_go
     assert_eq!((with_the_other, at_last), (Some("The program is being measured."), None));
 }
 
+/// Covers COVERAGE-011: work that builds wait for does not hold them off, names a reason until all of it is done, and tells whoever observes the record when
+/// that changes.
+#[test]
+fn delay_when_builds_wait_for_features_should_name_a_reason_until_all_are_done() {
+    // Arrange
+    let context = TestAppContext::single();
+    let delayed_for = |reading: &TestAppContext| reading.read(SolutionBuilds::delayed_for);
+
+    // Act
+    let at_first = delayed_for(&context);
+    context.update(|app| SolutionBuilds::delay(app, "coverage", "Files are being put back."));
+    context.update(|app| SolutionBuilds::delay(app, "packages", "Packages are being unpacked."));
+    let (with_two, held) = (delayed_for(&context), context.read(SolutionBuilds::held_for));
+    context.update(|app| SolutionBuilds::release(app, "coverage"));
+    let after_a_release = delayed_for(&context);
+    context.update(|app| SolutionBuilds::end_delay(app, "coverage"));
+    let with_the_other = delayed_for(&context);
+    context.update(|app| SolutionBuilds::end_delay(app, "packages"));
+
+    // Assert
+    assert_eq!((at_first, with_two, held), (None, Some("Files are being put back."), None));
+    assert_eq!(after_a_release, with_two, "the end of a hold ends no delay");
+    assert_eq!((with_the_other, delayed_for(&context)), (Some("Packages are being unpacked."), None));
+}
+
 /// Covers TESTEXP-032 of specs/test/test-explorer.md: a feature that builds as a step of its own work marks that build, for as long as it starts it and no
 /// longer, also when a step is inside another one. Nobody who observes the record is told of it.
 #[test]

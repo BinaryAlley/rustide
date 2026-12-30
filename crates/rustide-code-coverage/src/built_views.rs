@@ -26,6 +26,9 @@ pub(crate) struct BuiltTable {
     pub(crate) deepest: usize,
     /// The names of the assemblies with a class.
     pub(crate) assemblies: Arc<[String]>,
+    /// Where each class is that is told of: the positions of its assembly in the results and of the class in that. So any part of the classes is found without
+    /// going through those before it.
+    pub(crate) places: Arc<[(usize, usize)]>,
 }
 
 impl BuiltTable {
@@ -35,11 +38,16 @@ impl BuiltTable {
         let told = |assembly: &&AssemblyCoverage| assembly.classes.iter().any(|class| files.may_tell(class));
         let assemblies: Vec<_> = results.assemblies().iter().filter(told).collect();
         let classes = assemblies.iter().flat_map(|assembly| &assembly.classes).filter(|class| files.may_tell(class));
+        let places = results.assemblies().iter().enumerate().flat_map(|(assembly_index, assembly)| {
+            let told_classes = assembly.classes.iter().enumerate().filter(|(_, class)| files.may_tell(class));
+            told_classes.map(move |(class_index, _)| (assembly_index, class_index))
+        });
         Self {
             rows: CoverageRows::new(results, choices, files),
             totals: CoverageTotals::new(results, files),
             deepest: classes.map(|class| part_count(class.namespace())).max().unwrap_or(0),
             assemblies: assemblies.iter().map(|assembly| assembly.name.clone()).collect(),
+            places: places.collect(),
         }
     }
 }
@@ -107,3 +115,7 @@ impl AgentViews {
 fn closed_files(results: &CoverageResults, check: &dyn Fn(&Path) -> Result<(), String>) -> HashSet<u32> {
     (0_u32..).zip(results.files()).filter(|(_, file)| check(&file.path).is_err()).map(|(number, _)| number).collect()
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/built_views.rs"]
+mod tests;

@@ -12,8 +12,8 @@ use rustide_editor_view::register_text_editor;
 use rustide_host_protocol::{RequestId, TestCollector, TestsCollectedNotification};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockingService, DocumentWell, SolutionService, StateRegistry, StatusMessage, TestRunEnd, TestRunEnding, TestRunPlan,
-    TestRuns, TestedProject, register_shell_commands, register_shell_states,
+    ActiveTheme, CommandDispatcher, DockingService, DocumentWell, SolutionBuilds, SolutionService, StateRegistry, StatusMessage, TestRunEnd, TestRunEnding,
+    TestRunPlan, TestRuns, TestedProject, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
@@ -29,6 +29,8 @@ pub(crate) struct CoverageShell {
     pub(crate) files: SolutionOnDisk,
     /// The open solution.
     pub(crate) solution: Entity<SolutionService>,
+    /// Why builds waited right after code coverage was registered.
+    pub(crate) delay_at_start: Option<&'static str>,
 }
 
 impl CoverageShell {
@@ -42,7 +44,7 @@ impl CoverageShell {
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let coverage = CodeCoverageOptions::new(Some(files.path("coverlet")), files.path("runs"));
         let load = files.load();
-        let solution = context.update(|app| {
+        let (solution, delay_at_start) = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
             let solution = app.new(|_| SolutionService::new(options));
@@ -53,10 +55,10 @@ impl CoverageShell {
             register_text_editor(app).expect("the editor is registered");
             register_code_coverage(app, &solution, &documents, &docking, coverage).expect("code coverage is registered");
             solution.update(app, |service, service_context| service.open_load(load, service_context));
-            solution
+            (solution, SolutionBuilds::delayed_for(app))
         });
         context.run_until_parked();
-        Self { context, files, solution }
+        Self { context, files, solution, delay_at_start }
     }
 
     /// Returns the path of the source file.
