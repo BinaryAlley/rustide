@@ -23,8 +23,8 @@ use rustide_platform::{
 use rustide_testkit::link_folder;
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{
-    AgentFolders, CommandDispatcher, DELETE_FILES, DeletionConsent, DeletionError, DeletionOutcome, DeletionProgress, FileAccess, FileChangesError,
-    FolderPlace, FoundItem, ItemsToDelete, OUTSIDE_REFUSAL, RecycleBinInUse, delete_items,
+    AgentConnections, AgentFolders, CommandDispatcher, DELETE_FILES, DeletionConsent, DeletionError, DeletionOutcome, DeletionProgress, FileAccess,
+    FileChangesError, FolderPlace, FoundItem, ItemsToDelete, OUTSIDE_REFUSAL, RecycleBinInUse, delete_items,
     fixtures::{switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
     permission_refusal,
 };
@@ -597,31 +597,40 @@ fn delete_items_when_links_are_in_the_folder_should_leave_what_they_lead_to() {
     }
 }
 
-/// Covers FILEOP-212 and MCPOPTIONS-059: the folders of an agent count when the deletion begins, not only when it looked at the files.
+/// Covers FILEOP-212 and MCPOPTIONS-059: the folders of an agent count when the deletion begins, not only when it looked at the files. The folder of the open
+/// solution is one of them only until the user opens another solution, and the folders that the agent was given end with its connection.
 #[test]
 fn delete_items_when_the_file_is_no_longer_in_the_folders_of_the_agent_should_delete_nothing() {
-    // Arrange
-    let desk = Desk::new(None);
-    let connection = AgentConnectionId::new(7);
-    let agent = CommandOrigin::Agent(Some(connection));
-    let allow = |folder: &str| {
-        let place = FolderPlace::new(desk.path(folder)).follow();
-        desk.shell.context.update(|app| AgentFolders::give(app, connection, vec![place]));
-    };
-    desk.shell.context.update(|app| {
-        switch_mcp(app, true);
-        switch_agent_permissions_on(app, &[DELETE_FILES.name]);
-    });
-    allow("");
-    let items = desk.look(agent, &["b.txt"]).expect("the file is in the folder of the agent");
-    allow("data");
+    for (case, given) in [("another solution was opened", "data"), ("the connection has ended", "")] {
+        // Arrange
+        let desk = Desk::new(None);
+        let elsewhere = TempDir::new().expect("a folder can be made");
+        let connection = AgentConnectionId::new(7);
+        let agent = CommandOrigin::Agent(Some(connection));
+        let is_in_solution = given == "data";
+        if is_in_solution {
+            desk.shell.open_solution_in(&desk.path(""));
+        }
+        desk.shell.context.update(|app| {
+            AgentFolders::give(app, connection, vec![FolderPlace::new(desk.path(given)).follow()]);
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &[DELETE_FILES.name]);
+        });
+        let items = desk.look(agent, &["b.txt"]).expect("the file is in a folder of the agent");
+        if is_in_solution {
+            desk.shell.open_solution_in(elsewhere.path());
+        } else {
+            desk.shell.context.update(|app| AgentConnections::end(app, connection));
+        }
 
-    // Act
-    let outcome = desk.delete_looked_at(agent, items, DeletionConsent::default());
+        // Act
+        let outcome = desk.delete_looked_at(agent, items, DeletionConsent::default());
 
-    // Assert
-    assert_eq!(outcome, Err(FileChangesError::Refused { refusal: OUTSIDE_REFUSAL.to_owned() }));
-    assert_eq!((desk.are_there(["b.txt"]), desk.binned().len(), desk.shell.on_disk("Shop.csproj")), ([true], 0, PROJECT_TEXT.to_owned()));
+        // Assert
+        assert_eq!(outcome, Err(FileChangesError::Refused { refusal: OUTSIDE_REFUSAL.to_owned() }), "case: {case}");
+        let left = (desk.are_there(["b.txt"]), desk.binned().len(), desk.shell.on_disk("Shop.csproj"));
+        assert_eq!(left, ([true], 0, PROJECT_TEXT.to_owned()), "case: {case}");
+    }
 }
 
 /// Covers FILEOP-053 and FILEOP-057: a recycle bin that says that it has taken a file and leaves it has not taken it. The file, its entry in the project file

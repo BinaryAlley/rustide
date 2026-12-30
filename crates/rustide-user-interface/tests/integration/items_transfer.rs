@@ -236,7 +236,7 @@ impl Desk {
         CommandOrigin::Agent(Some(CONNECTION))
     }
 
-    /// Lets the agent of [`Self::agent`] use the folder `name` and no other.
+    /// Gives the agent of [`Self::agent`] the folder `name`, once: a connection keeps the folders that it was given first.
     fn allow(&self, name: &str) {
         let place = FolderPlace::new(self.path(name)).follow();
         self.shell.context.update(|app| AgentFolders::give(app, CONNECTION, vec![place]));
@@ -869,16 +869,19 @@ fn transfer_items_when_the_permission_goes_after_the_first_file_should_go_on() {
     assert_eq!(desk.are_there(["a.txt", "data", "target/a.txt", "target/data/c.txt"]), [false, false, true, true]);
 }
 
-/// Covers FILEOP-212 and MCPOPTIONS-059: the folders of an agent count when the work begins, not only when it looked at the files.
+/// Covers FILEOP-212 and MCPOPTIONS-059: the folders of an agent count when the work begins, not only when it looked at the files. The folder of the open
+/// solution is one of them only until the user opens another solution. Then the agent has only the one that it was given.
 #[test]
 fn transfer_items_when_a_place_is_no_longer_in_the_folders_of_the_agent_should_do_nothing() {
     for allowed in ["target", "data"] {
         // Arrange
         let desk = Desk::new();
+        let elsewhere = TempDir::new().expect("a folder can be made");
         let agent = desk.agent();
-        desk.allow("");
-        let files = desk.look(agent, (&["data"], TransferKind::Copy), "target").expect("the files are in the folder of the agent");
+        desk.shell.open_solution_in(&desk.path(""));
         desk.allow(allowed);
+        let files = desk.look(agent, (&["data"], TransferKind::Copy), "target").expect("the files are in the folders of the agent");
+        desk.shell.open_solution_in(elsewhere.path());
 
         // Act
         let outcome = desk.transfer(agent, files, TransferConsent::default(), usize::MAX);
