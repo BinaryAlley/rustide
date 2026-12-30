@@ -546,3 +546,5 @@ default holds there too, and no capture is needed.
    Differs from COVERAGE-054 (the numbers of the groups under a filter), COVERAGE-053 (headings stay in view),
    COVERAGE-056 (one click, and not at the class) and COVERAGE-052 (the third button). The margin bar is 3 px wide here,
    4 px in the published pictures.
+   Seen later, 2026-12-30: a file that was closed, changed on the disk after the run and opened again had no marks any
+   more.
