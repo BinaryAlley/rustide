@@ -21,6 +21,7 @@ use crate::{
     coverage_scope::CoverageScope,
     coverage_settings::ENABLED,
     kept_files::PutBack,
+    missing_projects::MissingProjects,
     run_folder::{COLLECTOR_NAME, RunFolder, recover_runs},
     run_reading::{ReadRun, read_run},
 };
@@ -126,6 +127,21 @@ impl CoverageService {
     /// Returns why the last run gave no coverage although it was on.
     pub(crate) fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
+    }
+
+    /// Returns the files that were found to have changed since the run.
+    pub(crate) const fn changed_files(&self) -> &PathMap<()> {
+        &self.changed_files
+    }
+
+    /// Returns the solution file that the results belong to.
+    pub(crate) fn solution_path(&self) -> Option<&Path> {
+        self.solution_path.as_deref()
+    }
+
+    /// Returns the output, once something was written to it.
+    pub(crate) const fn output(&self) -> Option<&OutputText> {
+        self.output.as_ref()
     }
 
     /// Returns whether the file at `path` was found to have changed since the run.
@@ -273,7 +289,7 @@ impl CoverageService {
             let put_back = folder.put_back();
             let read = if is_wanted { read_run(&collected, &folder.results(), &scope, tested_at) } else { ReadRun::default() };
             folder.delete();
-            (put_back, read, missing_projects(&scope, &collected))
+            (put_back, read, MissingProjects::new(&scope.test_projects, &collected))
         });
         context.spawn(async move |service, task_context| {
             let (put_back, read, missing) = working.await;
@@ -289,13 +305,22 @@ impl CoverageService {
         })
     }
 
+    /// Writes about the projects `missing`, for which there is no coverage. `has_results` says whether the others of the run have some.
+    fn write_missing(&mut self, missing: &MissingProjects, has_results: bool, app: &mut App) {
+        let sentence = "gave no coverage: none of its tests ran, or it runs them only on Microsoft.Testing.Platform, which Rustide does not support yet.";
+        let said_of = |paths: &[PathBuf], said: &str| paths.iter().map(|path| format!("{} {said}", path.display())).collect();
+        self.write(OutputLineKind::Warning, said_of(&missing.failed, sentence), app);
+        if has_results {
+            self.write(OutputLineKind::Information, said_of(&missing.without_code, "has no code that counts."), app);
+        }
+    }
+
     /// Takes what was `read` for the run that ended as `end` says, for the sources of `tested_at`. The projects `missing` gave nothing.
-    fn take_results(&mut self, end: &TestRunEnd, read: ReadRun, missing: &[PathBuf], tested_at: SystemTime, context: &mut Context<'_, Self>) {
+    fn take_results(&mut self, end: &TestRunEnd, read: ReadRun, missing: &MissingProjects, tested_at: SystemTime, context: &mut Context<'_, Self>) {
         let ReadRun { results, problems } = read;
         self.write(OutputLineKind::Warning, problems, context);
         if end.ending == TestRunEnding::Completed {
-            let sentence = "gave no coverage: none of its tests ran, or it runs them only on Microsoft.Testing.Platform, which Rustide does not support yet.";
-            self.write(OutputLineKind::Warning, missing.iter().map(|path| format!("{} {sentence}", path.display())).collect(), context);
+            self.write_missing(missing, results.is_some(), context);
         }
         let Some(results) = results else {
             let reason = match end.ending {
@@ -372,13 +397,4 @@ impl CoverageService {
         });
         output.append_as(kind, lines.into_iter().map(|text| OutputEntry { text, project_number: None, message: None }));
     }
-}
-
-/// Returns the test projects of `scope` for which `collected` has nothing.
-fn missing_projects(scope: &CoverageScope, collected: &[TestsCollectedNotification]) -> Vec<PathBuf> {
-    let mut with_files = PathMap::default();
-    for left in collected.iter().filter(|left| !left.file_paths.is_empty()) {
-        with_files.insert(Path::new(&left.project_path), ());
-    }
-    scope.test_projects.iter().filter(|path| !with_files.contains(path)).cloned().collect()
 }

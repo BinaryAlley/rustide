@@ -52,7 +52,6 @@ impl RealHostShell {
     ///
     /// Returns what could not be set up, also that the host was not built.
     pub(crate) fn new(shelf: &str) -> Result<Self, Box<dyn Error>> {
-        let host = real_host()?;
         let folder = tempfile::tempdir()?;
         for (name, text) in [
             ("nuget.config", "<configuration><packageSources><clear /></packageSources></configuration>"),
@@ -62,6 +61,16 @@ impl RealHostShell {
         ] {
             fs::write(folder.path().join(name), text)?;
         }
+        Self::with_solution_in(folder)
+    }
+
+    /// Opens the solution `Shop.slnx` that is in `folder`, and waits until the language services know it.
+    ///
+    /// # Errors
+    ///
+    /// Returns what could not be set up, also that the host was not built.
+    pub(crate) fn with_solution_in(folder: TempDir) -> Result<Self, Box<dyn Error>> {
+        let host = real_host()?;
         let context = TestAppContext::single();
         expect_other_threads(&context);
         let workbench = context.update(|app| Workbench::create_with_git(app, host, git_that_reads_nothing()))?;

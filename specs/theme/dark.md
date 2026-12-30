@@ -693,7 +693,8 @@ kind is its own token.
   #FFA500, uncovered #F44B56, changed #B5835A, new #C77DDB, not included #999999.
 - **THEMEDARK-261** — Fill of colored lines (COVERAGE-027): the six colors of THEMEDARK-260 at 25% opacity over the
   editor's background.
-- **THEMEDARK-262** — Bars for line and branch coverage in the window: filled part #108718, the rest #F44B56.
+- **THEMEDARK-262** — Bars for line and branch coverage in the window: filled part #108718, the rest #F44B56; #999999 where
+  there is nothing to cover. 150 × 13 px in rows of 27 px.
 
 ### Search box in the editor
 

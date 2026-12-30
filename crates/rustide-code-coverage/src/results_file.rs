@@ -13,7 +13,10 @@ use serde::{
     de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor},
 };
 
-use crate::collected_coverage::{CollectedCoverage, CollectedMember};
+use crate::{
+    collected_coverage::{CollectedCoverage, CollectedMember},
+    member_measures::MemberMeasures,
+};
 
 /// The most bytes of a file that is read: 512 MB.
 const MAXIMUM_SIZE: u64 = 512 * 1024 * 1024;
@@ -130,7 +133,9 @@ impl WrittenMember {
         for (line, hits) in self.lines {
             member.add_line(line, hits);
         }
-        for branch in self.branches.into_iter().filter(|branch| branch.is_reachable) {
+        let reachable = || self.branches.iter().filter(|branch| branch.is_reachable);
+        member.measures = reachable().map(|branch| branch.offset).collect::<Option<Vec<i64>>>().map(MemberMeasures::of_branches);
+        for branch in reachable() {
             member.add_branch(branch.line, branch.hits > 0);
         }
         member
@@ -143,6 +148,8 @@ impl WrittenMember {
 struct WrittenBranch {
     /// The line.
     line: i64,
+    /// Where in the compiled code the decision is that it belongs to. A collector may not say so.
+    offset: Option<i64>,
     /// How often it was taken.
     hits: i64,
     /// Whether anything can take it. A collector that does not say so means yes.

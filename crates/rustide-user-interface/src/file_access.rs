@@ -184,7 +184,7 @@ impl FileAccess {
 
     /// Returns what decides as [`FileAccess::check_listed_text`] does, by the documents that are open now. It can go along to a background thread, for
     /// somebody who asks about many lines.
-    pub(crate) fn for_listed_texts(self, app: &App) -> impl Fn(&Path) -> Result<(), String> + Send + use<> {
+    pub fn for_listed_texts(self, app: &App) -> impl Fn(&Path) -> Result<(), String> + Send + use<> {
         let documents = if self.is_unrestricted() { Vec::new() } else { open_documents(app) };
         let mut destinations = PathMap::default();
         for entry in documents {

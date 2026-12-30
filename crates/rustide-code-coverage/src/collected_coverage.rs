@@ -7,6 +7,8 @@ use std::{
 
 use rustide_platform::PathMap;
 
+use crate::member_measures::MemberMeasures;
+
 /// The highest number of a line that is believed (COVERAGE-015). No compiler takes longer files.
 const HIGHEST_LINE: i64 = 16_000_000;
 
@@ -34,6 +36,8 @@ pub(crate) struct CollectedMember {
     pub(crate) lines: BTreeMap<u32, u32>,
     /// Whether each branch of a line was taken, in the order in which the compiler wrote them.
     pub(crate) branches: BTreeMap<u32, Vec<bool>>,
+    /// How complex the member is, or `None` when the collector does not say where its branches begin.
+    pub(crate) measures: Option<MemberMeasures>,
 }
 
 impl CollectedMember {
@@ -54,6 +58,10 @@ impl CollectedMember {
 
     /// Adds what another test project measured of the same member.
     fn absorb(&mut self, other: Self) {
+        self.measures = match (self.measures, other.measures) {
+            (Some(known), Some(added)) => Some(known.greatest(added)),
+            (known, added) => known.or(added),
+        };
         for (line, hits) in other.lines {
             let known = self.lines.entry(line).or_default();
             *known = known.saturating_add(hits);

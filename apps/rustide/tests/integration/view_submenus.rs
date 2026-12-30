@@ -53,7 +53,7 @@ fn menus_state_when_read_should_list_the_rows_of_other_windows_and_toolbars() {
     // Assert
     assert_eq!(
         other_windows,
-        [json!(["view.containers", "Containers", "Ctrl+K, Ctrl+O", true, false]), json!(["view.code-coverage", "Code Coverage", none, false, false]),]
+        [json!(["view.containers", "Containers", "Ctrl+K, Ctrl+O", true, false]), json!(["view.code-coverage", "Code Coverage", none, true, false]),]
     );
     assert_eq!(
         toolbars,
