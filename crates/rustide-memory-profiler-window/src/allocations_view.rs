@@ -31,6 +31,7 @@ use crate::{
     overview_view::{DrawnRing, DrawnRingRow, heading, render_drawn_ring},
     profiled_session::sentence,
     profiler_commands::run_later,
+    scrolled_page::ScrolledPage,
     session_page::missing_text,
     shown_allocations::ShownAllocations,
     snapshot_commands::GO_TO_SOURCE,
@@ -42,7 +43,7 @@ const WORKING: &str = "The allocations are being counted...";
 /// What stands beside a list in which nothing is selected.
 const NOTHING_SELECTED: &str = "Select a row to see more about it.";
 
-/// How a list and what is about its selected row divide the width.
+/// How a list and what is about its selected row divide the width, or the height in a narrow document (MEMPROF-154).
 const SIDE_SPLIT: ViewSplitStyle = view_split_style("memory-profiler-allocations-splitter");
 
 /// How a tree of calls and the types below it divide the height.
@@ -73,6 +74,8 @@ pub(crate) struct AllocationsView {
     bars: Entity<CallBarsView>,
     /// The border between both, when they stand side by side and when they stand below each other.
     splits: [ViewSplit; 2],
+    /// The rings and the list below them, which scroll together where both do not fit.
+    ring_page: ScrolledPage,
     /// The open menu of a row and the subscription to its events.
     row_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// Where the menu of the selected row was asked for, and whether that is in the list beside. It is opened at the next render, where a window is at hand.
@@ -113,7 +116,8 @@ impl AllocationsView {
         let share = analysis.read(context).allocations_share;
         let splits = [SIDE_SPLIT, LOWER_SPLIT].map(|style| ViewSplit::new(style, share));
         let bars = context.new(|bars_context| CallBarsView::new(analysis, bars_context));
-        Self { analysis: analysis.clone(), panes, bars, splits, row_menu: None, pending_menu: None, _subscriptions: subscriptions }
+        let (analysis, ring_page) = (analysis.clone(), ScrolledPage::default());
+        Self { analysis, panes, bars, splits, ring_page, row_menu: None, pending_menu: None, _subscriptions: subscriptions }
     }
 
     /// Returns the list in view, or the one beside it when it `is_beside`.
@@ -279,13 +283,18 @@ impl AllocationsView {
             return page.child(div().p(gap).text_color(to_color(theme.colors.text_secondary)).children(text)).into_any_element();
         };
         let title = div().debug_selector(|| "memory-profiler-allocations-about".to_owned()).flex_none().p(gap).truncate();
+        let page = page.child(title.child(heading(&beside_title(shown, beside))));
+        let list = self.render_list(true, context);
+        if beside.rings.is_empty() {
+            return page.child(list).into_any_element();
+        }
         let rings = beside.rings.iter().map(|(view, answer)| render_ring(shown, *view, answer, theme));
-        // On a low page the rings scroll, so that the list below them keeps its room.
-        let rings = (!beside.rings.is_empty()).then(|| {
-            let row = div().flex().flex_wrap().gap(gap + gap).p(gap).children(rings);
-            div().flex_none().child(row)
-        });
-        page.child(title.child(heading(&beside_title(shown, beside)))).children(rings).child(self.render_list(true, context)).into_any_element()
+        let rings = div().flex_none().flex().flex_wrap().gap(gap + gap).p(gap).children(rings);
+        // Where both do not fit they scroll together, so that the list keeps the height of a few rows (MEMPROF-154).
+        let list = list.min_h(to_pixels(theme.metrics.memory_profiler_list_minimum_height));
+        let body = div().min_h_full().flex().flex_col().child(rings).child(list);
+        let scrolled = self.ring_page.render("memory-profiler-allocations-rings", body, |this: &mut Self| &mut this.ring_page, theme, context);
+        page.child(div().flex_1().min_h_0().child(scrolled)).into_any_element()
     }
 }
 
@@ -485,7 +494,7 @@ impl Render for AllocationsView {
     }
 }
 
-/// Returns the border between the list and what is at its right.
+/// Returns the border between the list and what is at its right, or below it in a narrow document.
 const fn side_split(view: &mut AllocationsView) -> &mut ViewSplit {
     let [side, _] = &mut view.splits;
     side

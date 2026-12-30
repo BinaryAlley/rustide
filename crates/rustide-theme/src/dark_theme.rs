@@ -331,6 +331,7 @@ const fn dark_colors() -> ThemeColors {
         ],
         memory_profiler_sum: ThemeColor::rgb(0xDA, 0xDA, 0xDA),
         memory_profiler_collection: ThemeColor::rgb(0xC8, 0xC8, 0xC8),
+        memory_profiler_cover: ThemeColor::rgba(0x1F, 0x1F, 0x1F, 0x99),
         memory_profiler_snapshots: [
             ThemeColor::rgb(0xE7, 0x66, 0x24),
             ThemeColor::rgb(0x35, 0xB5, 0xC9),
@@ -1463,6 +1464,8 @@ const fn dark_metrics() -> ThemeMetrics {
         memory_profiler_snapshots_fraction: 0.25,
         memory_profiler_chart_fraction: 0.6,
         memory_profiler_groups_fraction: 0.4,
+        memory_profiler_side_by_side_width: LogicalPixels::new(1_000.0),
+        memory_profiler_list_minimum_height: LogicalPixels::new(120.0),
         memory_profiler_name_column_minimum_width: LogicalPixels::new(200.0),
         memory_profiler_number_column_width: LogicalPixels::new(120.0),
         memory_profiler_time_column_width: LogicalPixels::new(150.0),

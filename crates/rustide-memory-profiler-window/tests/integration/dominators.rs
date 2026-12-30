@@ -9,7 +9,7 @@ use crate::{
     held_objects::with_objects_of,
     overview::with_overview,
     profiler_shell::{ProfilerShell, grown_heap, profiling},
-    profiler_window::{draw, open_window},
+    profiler_window::{draw, narrowest_names, open_window, places, resize},
 };
 
 /// Returns the shell with the dominators of a snapshot of a program whose runtime tells `steps`.
@@ -255,4 +255,24 @@ fn run_when_the_splitter_is_moved_should_keep_the_share() {
     // Assert
     assert_eq!((outcome, share), (CommandOutcome::Completed, json!(0.25)));
     assert!(matches!(refused, CommandOutcome::Failed { .. }), "{refused:?}");
+}
+
+/// Covers MEMPROF-070 and MEMPROF-154: the tree stands beside the chart in a wide document and below it in a narrow one, with names that can be read.
+#[test]
+fn render_when_the_document_is_narrow_should_put_the_tree_below_the_chart() {
+    // Arrange
+    let shell = with_dominators(&grown_heap());
+    let mut window = open_window(&shell);
+
+    for (width, is_narrow) in [(1_400.0, false), (640.0, true), (400.0, true)] {
+        // Act
+        resize(&mut window, width, 900.0);
+        draw(&mut window);
+
+        // Assert
+        let [chart, tree, names] = places(&mut window, ["memory-profiler-chart", "memory-profiler-rows-rows", "memory-profiler-rows-heading-name"]);
+        let (is_below, is_beside) = (tree.top() >= chart.bottom(), tree.left() >= chart.right());
+        assert_eq!((is_below, is_beside), (is_narrow, !is_narrow), "{width}: {chart:?} {tree:?}");
+        assert!(names.size.width.round() >= narrowest_names(), "{width}: {names:?}");
+    }
 }

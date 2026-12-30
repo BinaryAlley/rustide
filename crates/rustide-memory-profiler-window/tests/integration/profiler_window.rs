@@ -3,11 +3,12 @@
 use std::io::ErrorKind;
 
 use gpui::{
-    Context, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent,
-    Styled as _, VisualTestContext, Window, div, point, px, size,
+    Bounds, Context, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta,
+    ScrollEvent, Styled as _, VisualTestContext, Window, div, point, px, size,
 };
 use rustide_commands::CommandOutcome;
 use rustide_process_diagnostics::fixtures::{FakeHeapRuntime, FakeHeapStep};
+use rustide_theme::Theme;
 use rustide_user_interface::{DocumentWell, StateRegistry};
 use rustide_workspace::fixtures::FakeMemoryProfiler;
 use serde_json::{Value, json};
@@ -53,6 +54,20 @@ pub(crate) fn resize(window: &mut VisualTestContext, width: f32, height: f32) {
     window.simulate_resize(size(px(width), px(height)));
     draw(window);
     draw(window);
+}
+
+/// Returns where the things that tests call `names` are drawn, all of which have to be there.
+pub(crate) fn places<const COUNT: usize>(window: &mut VisualTestContext, names: [&'static str; COUNT]) -> [Bounds<Pixels>; COUNT] {
+    names.map(|name| {
+        let bounds = window.debug_bounds(name);
+        assert!(bounds.is_some(), "{name} is not drawn");
+        bounds.unwrap_or_default()
+    })
+}
+
+/// Returns the narrowest that a column with names may be (MEMPROF-154).
+pub(crate) fn narrowest_names() -> Pixels {
+    px(Theme::dark().metrics.memory_profiler_name_column_minimum_width.get())
 }
 
 /// Turns the wheel by `distance` pixels over the middle of what tests call `name`. A negative one shows what is further down.

@@ -1562,6 +1562,34 @@ fn dark_theme_when_called_should_give_the_packages_window_room_and_contrast() {
     assert!(contrast(colors.packages_badge_text, colors.packages_badge_fill) >= 4.0);
 }
 
+/// Covers MEMPROF-090: what lies beside the selected stretch lets the graph show through and is darker than everything in it, so that it darkens it.
+#[test]
+fn dark_theme_when_called_should_darken_the_time_beside_a_stretch() {
+    // Act
+    let colors = dark_theme().colors;
+
+    // Assert
+    let cover = colors.memory_profiler_cover;
+    assert!((1..0xFF).contains(&(cover.to_rgba() & 0xFF)), "{cover:?}");
+    for (index, area) in colors.memory_profiler_areas.into_iter().chain([colors.memory_profiler_sum]).enumerate() {
+        assert!(cover.brightness() < area.brightness(), "area {index}");
+    }
+}
+
+/// Covers MEMPROF-154: where the parts of a view stand side by side, each has room for the names, and a list below rings has room for some rows.
+#[test]
+fn dark_theme_when_called_should_give_names_room_in_the_memory_profiler() {
+    // Act
+    let metrics = dark_theme().metrics;
+
+    // Assert
+    let names = metrics.memory_profiler_name_column_minimum_width.get();
+    for share in [metrics.memory_profiler_chart_fraction, metrics.memory_profiler_groups_fraction] {
+        assert!(metrics.memory_profiler_side_by_side_width.get() * share.min(1.0 - share) > names, "{share}");
+    }
+    assert!(metrics.memory_profiler_list_minimum_height.get() > metrics.tree_row_height.get() * 3.0);
+}
+
 /// Covers QUICKACT-002 and QUICKACT-004.
 #[test]
 fn dark_theme_when_called_should_give_the_quick_actions_their_glyph_beside_the_outlining() {
