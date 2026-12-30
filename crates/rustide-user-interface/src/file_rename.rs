@@ -95,6 +95,15 @@ impl FileRename {
         Ok(placed)
     }
 
+    /// Returns the rename with the places on the disk, also when the new path is in another folder, for somebody who has made sure by other means that it can
+    /// be made ([`crate::transfer_items`]). This reads the disk, so it belongs on a background thread.
+    pub(crate) fn placed_elsewhere(self) -> PlacedRename {
+        let real = |path: &Path| PathDestination::of(path).path().unwrap_or(path).to_path_buf();
+        let new_folder = self.new.parent().map(real).unwrap_or_default();
+        let real = Self { old: real(&self.old), new: new_folder.join(self.new.file_name().unwrap_or_default()), is_folder: self.is_folder };
+        PlacedRename { names: self, real }
+    }
+
     /// Returns the rename that takes this one back.
     fn reversed(&self) -> Self {
         Self { old: self.new.clone(), new: self.old.clone(), is_folder: self.is_folder }

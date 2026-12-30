@@ -282,6 +282,69 @@ pub enum DeletionError {
     },
 }
 
+/// Why a file or folder was not copied or moved as it should be (FILEOP-122, FILEOP-125, FILEOP-180). The texts follow "because".
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TransferError {
+    /// Something else is there than when Rustide looked at it.
+    #[error("it has changed meanwhile")]
+    Changed,
+    /// Something is at the place that it goes to, and nobody has agreed to replace that.
+    #[error("something has its name there already")]
+    AlreadyExists,
+    /// The document of the file that it replaces has unsaved edits that the question did not name.
+    #[error("the file that it replaces has unsaved edits by now")]
+    Unsaved,
+    /// It is a link on the disk. Links are not followed (FILEOP-124).
+    #[error("it is a link, which Rustide does not follow")]
+    Link,
+    /// The file that it replaces could not be deleted.
+    #[error("the file that it replaces could not be deleted: {0}")]
+    NotReplaced(DeletionError),
+    /// The copy has other bytes than the original.
+    #[error("the copy was not the same as the original")]
+    Different,
+    /// The document of the file cannot go along.
+    #[error(transparent)]
+    Document(#[from] FileRenameError),
+    /// The copy is complete, but the original on the other drive is still there.
+    #[error("it was copied, but the original could not be deleted: {reason}")]
+    OriginalLeft {
+        /// Why.
+        reason: String,
+    },
+    /// The file neither got to its place nor back to where it was.
+    #[error("it lies beside its new place as {name} now")]
+    Beside {
+        /// The name that it has there.
+        name: String,
+    },
+    /// This is a project file, which does not name what has come, or still names what has gone. The log has the reason.
+    #[error("the entries of the copied or moved files could not be written into it")]
+    EntriesLost,
+    /// The operating system could not do it.
+    #[error("{reason}")]
+    Failed {
+        /// Why.
+        reason: FailureReason,
+    },
+}
+
+impl TransferError {
+    /// Returns whether the file has come to its new place all the same.
+    pub const fn has_arrived(&self) -> bool {
+        matches!(self, Self::OriginalLeft { .. })
+    }
+
+    /// Returns whether another program may just be using the file, so that it is worth trying again (FILEOP-181).
+    pub(crate) const fn is_in_use(&self) -> bool {
+        matches!(
+            self,
+            Self::Failed { reason: FailureReason::InUse | FailureReason::InUseOrNoPermission }
+                | Self::NotReplaced(DeletionError::Failed { reason: FailureReason::InUse | FailureReason::InUseOrNoPermission })
+        )
+    }
+}
+
 /// Why a file does not get another name (RENAME-037).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FileRenameError {

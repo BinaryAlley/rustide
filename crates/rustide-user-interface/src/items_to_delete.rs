@@ -114,8 +114,7 @@ impl ItemsToDelete {
 
     /// Returns whether `other` has the same items, with the same on the disk and the same recycle bins, so that an answer about these holds for it too.
     pub fn has_same(&self, other: &Self) -> bool {
-        let is_same = |(one, another): (&FoundItem, &FoundItem)| one.path == another.path && one.has_bin == another.has_bin && one.entries == another.entries;
-        self.found().count() == other.found().count() && self.found().zip(other.found()).all(is_same)
+        self.found().count() == other.found().count() && self.found().zip(other.found()).all(|(one, another)| one.is_same(another))
     }
 
     /// Returns the open documents of the files that are deleted, each once.
@@ -146,6 +145,22 @@ impl FoundItem {
         below.map(|entry| access.check(entry, None)).collect::<Result<(), _>>().map_err(|refusal| FileChangesError::Refused { refusal })?;
         let has_bin = !entries.is_empty() && bin.serves(path).unwrap_or(false);
         Ok(Self { path: path.to_path_buf(), key: key_of(path), entries, has_bin })
+    }
+
+    /// Looks at the file or link at `path`, which something else is to replace, and at whether `bin` takes it. This reads the disk, so it belongs on a
+    /// background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it cannot be read.
+    pub(crate) fn of_replaced(path: &Path, bin: &RecycleBin) -> Result<Self, FileChangesError> {
+        let entries = FoundEntry::all_at(path, &AtomicBool::new(false)).map_err(|(place, error)| unreadable(&place, &error))?;
+        Ok(Self { path: path.to_path_buf(), key: key_of(path), entries, has_bin: bin.serves(path).unwrap_or(false) })
+    }
+
+    /// Returns whether `other` is the same, with the same on the disk and the same recycle bin.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        self.path == other.path && self.has_bin == other.has_bin && self.entries == other.entries
     }
 
     /// Returns the path.
@@ -245,6 +260,16 @@ impl FoundEntry {
         &self.path
     }
 
+    /// Returns whether it is a folder, and no link to one.
+    pub(crate) fn is_folder(&self) -> bool {
+        self.kind == EntryKind::Folder
+    }
+
+    /// Returns whether it is a link.
+    pub(crate) fn is_link(&self) -> bool {
+        self.kind == EntryKind::Link
+    }
+
     /// Returns whether it is write-protected (FILEOP-183).
     pub const fn is_write_protected(&self) -> bool {
         self.is_write_protected
@@ -278,14 +303,14 @@ fn is_missing(error: &io::Error) -> bool {
 }
 
 /// Returns what tells what is at `path` from others, with the links above it followed. This reads the disk.
-fn key_of(path: &Path) -> FileKey {
+pub(crate) fn key_of(path: &Path) -> FileKey {
     let real_folder = path.parent().map(PathDestination::of);
     let real_path = real_folder.as_ref().and_then(PathDestination::path).zip(path.file_name()).map(|(folder, name)| folder.join(name));
     file_key(real_path.as_deref().unwrap_or(path))
 }
 
 /// Returns the error that says that `path` could not be read because of `error`, which goes to the log.
-fn unreadable(path: &Path, error: &io::Error) -> FileChangesError {
+pub(crate) fn unreadable(path: &Path, error: &io::Error) -> FileChangesError {
     tracing::warn!(path = %path.display(), %error, "something that is to be deleted could not be read");
     FileChangesError::File { path: path.to_path_buf(), reason: format!("cannot be read: {}", FailureReason::of(error)) }
 }

@@ -133,8 +133,10 @@ mod file_key;
 mod file_rename;
 mod file_searches;
 mod file_sentences;
+mod file_transfer;
 mod files_in_change;
 mod files_on_disk;
+mod files_to_transfer;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
@@ -162,6 +164,7 @@ mod indicator_margin;
 mod items_deletion;
 mod items_rename;
 mod items_to_delete;
+mod items_transfer;
 mod joined_text;
 mod key_bindings;
 mod language_host;
@@ -545,7 +548,7 @@ pub use editor_font::{character_width, editor_font};
 pub use environment_general_page::register_environment_general_page;
 pub use error::{
     DebugServiceError, DeletionError, DialogError, DockingError, DocumentError, FileChangesError, FileRenameError, LeftFile, PausePlaceError, QuestionError,
-    RegistrationError,
+    RegistrationError, TransferError,
 };
 pub use error_grouping::{ErrorGroup, ErrorGrouping};
 pub use error_list_column::{ERROR_COLUMNS_SETTING, ErrorColumn};
@@ -574,6 +577,7 @@ pub use file_rename::FileRename;
 pub use file_searches::{FileSearchEnd, FileSearchFollower, FileSearchOutcome, FileSearches};
 pub use file_sentences::FileSentences;
 pub use files_in_change::{FileHold, FilesInChange};
+pub use files_to_transfer::{FilesToTransfer, InOwnFolder, TransferKind, WantedTransfer};
 pub use floating_drag::FloatingMove;
 pub use floating_host::FloatingHost;
 pub use floating_tool_window::{FloatingToolWindow, floating_window_options};
@@ -592,6 +596,7 @@ pub use indicator_margin::{IndicatorMargin, MarginBox, MarginBoxLines, MarginMen
 pub use items_deletion::{DeletionConsent, DeletionOutcome, DeletionProgress, delete_items};
 pub use items_rename::rename_items;
 pub use items_to_delete::{FoundEntry, FoundItem, ItemsToDelete};
+pub use items_transfer::{TransferConsent, TransferOutcome, TransferProgress, transfer_items};
 pub use joined_text::{JoinedText, SelectInJoinedText};
 pub use key_bindings::{RunCommandAction, install_key_bindings};
 pub use language_host::LanguageHost;

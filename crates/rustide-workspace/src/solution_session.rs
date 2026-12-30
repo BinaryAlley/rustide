@@ -16,6 +16,7 @@ use crate::{
     project_entries::{EntriesProblem, ProjectEntries},
     project_tree_builder::add_project_contents,
     solution_tree::SharedFiles,
+    tied_files::TiedFiles,
 };
 
 /// An open solution and what is known so far about each of its projects.
@@ -296,6 +297,13 @@ impl SolutionSession {
         let mut projects: Vec<_> = self.project_states.iter().map(|(path, state)| (path.as_ref(), state.last_evaluated().map(Arc::as_ref))).collect();
         projects.sort_unstable_by_key(|(path, _)| *path);
         projects
+    }
+
+    /// Returns for each of `files` the file itself, followed by those in the same folder that a project ties to it, and to these in turn (FILEOP-125). A folder
+    /// has none. This takes time that grows with the projects, so it belongs on a background thread, with a clone of the session.
+    pub fn with_tied_files(&self, files: &[PathBuf]) -> Vec<Vec<PathBuf>> {
+        let tied = TiedFiles::of(self);
+        files.iter().map(|file| tied.with_tied(file, |path| path.parent() == file.parent())).collect()
     }
 
     /// Returns the projects as they were evaluated last, as far as they ever were.

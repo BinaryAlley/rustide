@@ -369,7 +369,7 @@ impl ItemsDeletion {
 /// # Errors
 ///
 /// Returns why it stayed.
-fn delete_on_disk(item: &FoundItem, bin: &RecycleBin, is_for_good: bool) -> Result<(), DeletionError> {
+pub(crate) fn delete_on_disk(item: &FoundItem, bin: &RecycleBin, is_for_good: bool) -> Result<(), DeletionError> {
     let is_folder = item.is_folder();
     let failed = |error: &io::Error| {
         tracing::warn!(path = %item.path().display(), %error, "a file or folder could not be deleted");
@@ -404,7 +404,7 @@ fn delete_on_disk(item: &FoundItem, bin: &RecycleBin, is_for_good: bool) -> Resu
 }
 
 /// Closes the documents of `item`, which is gone, without a question, since the one before the deletion has said it (FILEOP-054).
-fn close_documents(item: &FoundItem, app: &mut App) {
+pub(crate) fn close_documents(item: &FoundItem, app: &mut App) {
     let documents = item.documents(app);
     let Some(well) = main_document_well(app) else { return };
     for document in documents {
