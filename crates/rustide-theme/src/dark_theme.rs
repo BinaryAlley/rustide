@@ -162,6 +162,8 @@ const fn dark_colors() -> ThemeColors {
         outlining_glyph: ThemeColor::rgb(0xD3, 0xD3, 0xD3),
         outlining_line: ThemeColor::rgb(0x54, 0x54, 0x54),
         reference_hint_text: ThemeColor::rgb(0x99, 0x99, 0x99), // REFHINT-003
+        reference_list_fill: ThemeColor::rgb(0x42, 0x42, 0x45), // REFHINT-053
+        reference_list_border: ThemeColor::rgb(0x92, 0xCA, 0xF4),
         structure_guide: ThemeColor::rgb(0x67, 0x67, 0x67),
         caret_line_border: ThemeColor::rgb(0x46, 0x46, 0x46),
         selection_fill: ThemeColor::rgb(0x26, 0x4F, 0x78),
@@ -746,6 +748,12 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_caret_line_border: LogicalPixels::new(2.0),
         editor_line_height: LogicalPixels::new(17.0),
         editor_reference_hint_height: LogicalPixels::new(12.75),
+        reference_list_width: LogicalPixels::new(700.0), // REFHINT-053
+        reference_list_row_height: LogicalPixels::new(19.0),
+        reference_list_padding: LogicalPixels::new(8.0),
+        reference_list_footer_height: LogicalPixels::new(26.0),
+        reference_list_offset: LogicalPixels::new(18.0),
+        reference_list_pointer_height: LogicalPixels::new(11.0),
         editor_line_note_gap: LogicalPixels::new(18.0),            // THEMEDARK-620
         mark_note_gap: LogicalPixels::new(14.0),                   // THEMEDARK-761
         mark_note_tip_height: LogicalPixels::new(12.0),            // THEMEDARK-761

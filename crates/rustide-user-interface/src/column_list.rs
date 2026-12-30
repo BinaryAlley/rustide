@@ -9,7 +9,7 @@ use gpui::{
     point, prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use rustide_commands::CommandId;
-use rustide_theme::{LogicalPixels, Theme};
+use rustide_theme::{LogicalPixels, Theme, ThemeColor};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -276,6 +276,8 @@ pub struct ColumnList<R: ListRows> {
     own_row_height: Option<LogicalPixels>,
     /// What draws the rows, when they are cards and not cells beside each other.
     card: Option<CardDrawer<R>>,
+    /// The color behind the rows, when it is not the one of a tool window.
+    own_background: Option<ThemeColor>,
     /// How many levels of groups the strip at the left has room for, behind which the first heading begins, or `None` when its rows stand in no groups.
     group_depth: Option<usize>,
     /// Whether the owner is told which row the pointer is on.
@@ -357,6 +359,7 @@ impl<R: ListRows> ColumnList<R> {
             message: None,
             own_row_height: None,
             card: None,
+            own_background: None,
             group_depth: None,
             tells_hovered_rows: false,
             hovered_row: None,
@@ -386,6 +389,13 @@ impl<R: ListRows> ColumnList<R> {
     pub const fn with_cards(mut self, draw: CardDrawer<R>) -> Self {
         self.card = Some(draw);
         self.look = ColumnListLook::Rows;
+        self
+    }
+
+    /// Returns the list with `color` behind its rows, for one in a box that is not a tool window.
+    #[must_use]
+    pub const fn with_background(mut self, color: ThemeColor) -> Self {
+        self.own_background = Some(color);
         self
     }
 
@@ -1747,7 +1757,8 @@ impl<R: ListRows> Render for ColumnList<R> {
         };
         let dragging = self.render_drag(context);
         let dragged_row = self.render_row_drag(&theme, window);
-        let background = if self.card.is_some() { theme.colors.card_list_fill } else { theme.colors.tool_window_background };
+        let usual_background = if self.card.is_some() { theme.colors.card_list_fill } else { theme.colors.tool_window_background };
+        let background = self.own_background.unwrap_or(usual_background);
         div()
             .id(self.name)
             .flex()

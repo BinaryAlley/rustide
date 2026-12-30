@@ -104,15 +104,15 @@ Each requirement names its source: **observed**, **operator**, **documentation**
 - **REFHINT-050** (stage 2) â€” **A click on the hint** opens a box with the places, grouped by file with the number for each,
   each with its line number and the line's text with the name marked; "Collapse All" below; a button at the top right that
   moves the list into a tool window; a double click goes to the place (observed, captures of 2026-12-20 and 2026-12-30).
-- **REFHINT-053** (stage 2) â€” **Look of the box.** It is 700 px wide, or as wide as the window leaves room for, with a border and,
-  in the middle of 44 px from its left edge, a small triangle that points at the hint (observed). It stands above the hint,
+- **REFHINT-053** (stage 2) â€” **Look of the box.** It is 700 px wide, or as wide as the window leaves room for, and begins 18 px left of the
+  hint. It has a border and a small triangle that points at the middle of the hint's text (observed). It stands above the hint,
   and below it where there is no room above (decision). It is as high as its rows, of 19 px each, at most seven, and scrolls
   when there are more (observed).
 - **REFHINT-054** (stage 2) â€” **Rows.** The heading of a file has a triangle that folds it, its folder from the solution's folder on,
   the file's name in bold and the number of its places in brackets. Outside the solution's folder the whole path stands there
   (decision). Below it stands each place: the icon of the symbol, the line number, a colon, and the line's text with the name
   marked, cut off with "..." where it does not fit (observed). Files are ordered by their paths and places by their lines
-  (decision). All files are unfolded at first (observed). Resting on a place shows the lines around it (documentation), as in the
+  (decision). A place in a file of several projects or target frameworks stands there once, as it counts once (REFHINT-020). All files are unfolded at first (observed). Resting on a place shows the lines around it (documentation), as in the
   results of Find All References (FINDREF-011).
 - **REFHINT-055** (stage 2) â€” **It opens at once and fills** while the language host searches, with the moving line of FINDREF-004
   (decision). It asks the question of Find All References (FINDREF-025) at the name of the declaration, so it lists every place and

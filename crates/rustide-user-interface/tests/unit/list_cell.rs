@@ -164,6 +164,24 @@ fn with_bold_beginning_when_called_should_make_only_the_beginning_bold() {
     assert_eq!(pieces(&cell.part(3..6)), [(0..1, Some(FontWeight::BOLD), fill), (1..3, None, fill)]);
 }
 
+/// Covers REFHINT-054: a part in the middle of a text is bold, and one that does not fit the text makes nothing bold.
+#[test]
+fn with_bold_part_when_called_should_make_only_that_part_bold() {
+    // Arrange
+    let theme = Theme::dark();
+    let bold = |cell: &ListCell| cell.highlights(&theme).into_iter().map(|(range, style)| (range, style.font_weight)).collect::<Vec<_>>();
+
+    // Act
+    let cell = ListCell::text("src/Cart.cs (2)").with_bold_part(4..11);
+
+    // Assert
+    assert_eq!(bold(&cell), [(4..11, Some(FontWeight::BOLD))]);
+    assert_eq!(bold(&cell.part(6..15)), [(0..5, Some(FontWeight::BOLD))]);
+    for part in [4..99, 20..30, 4..4] {
+        assert_eq!(bold(&ListCell::text("src/Cart.cs (2)").with_bold_part(part.clone())), [], "{part:?}");
+    }
+}
+
 /// Covers MEMPROF-050: the namespace behind the name of a type is dimmer, except in a selected row, and what a filter has found keeps its fill there.
 #[test]
 fn with_faded_ending_when_a_match_lies_over_its_start_should_fade_only_the_ending() {
