@@ -43,6 +43,7 @@ mod recovery_store;
 mod remembered_bookmarks;
 mod remembered_documents;
 mod remembered_package_choices;
+mod remembered_regions;
 mod remembered_shown_files;
 mod remembered_tabs;
 mod remembered_tabs_in_front;
