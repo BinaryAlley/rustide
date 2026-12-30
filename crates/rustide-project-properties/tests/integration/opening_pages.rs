@@ -4,6 +4,7 @@ use std::fs;
 
 use rustide_commands::{CommandId, CommandOutcome};
 use rustide_user_interface::{CommandDispatcher, SelectedProject, SolutionService};
+use rustide_workspace::NodeKey;
 use serde_json::{Value, json};
 
 use crate::properties_shell::{GATE, PropertiesShell};
@@ -51,10 +52,11 @@ fn open_when_the_project_is_a_container_project_should_say_that_it_has_no_page()
     let other = shell.project("River.Core");
     shell.context.update(|app| SelectedProject::select(app, Some(other)));
     let before = is_enabled(&shell);
-    shell.context.update(|app| SelectedProject::select(app, Some(container)));
+    shell.context.update(|app| SelectedProject::select(app, Some(container.clone())));
+    let node = NodeKey::of_project(&container).to_string();
 
     // Act
-    let outcomes = [shell.run("project-properties.open", &[("project", "River.Stack")]), shell.run("solution-explorer.properties", &[])];
+    let outcomes = [shell.run("project-properties.open", &[("project", "River.Stack")]), shell.run("solution-explorer.properties", &[("node", &node)])];
 
     // Assert
     for outcome in outcomes {

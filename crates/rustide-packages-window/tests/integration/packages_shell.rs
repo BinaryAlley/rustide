@@ -188,11 +188,12 @@ impl PackagesShell {
         }
     }
 
-    /// Waits until nothing is loaded any more.
+    /// Waits until nothing is loaded any more. Without a document nothing is.
     pub(crate) fn settle(&self) {
         self.wait_until(|shell| {
             let is_loading = |pointer| shell.state(pointer) == true;
-            shell.state("/document").is_string() && !is_loading("/isLoading") && !is_loading("/isLoadingUpdates") && !is_loading("/selected/isLoading")
+            let is_shown = shell.titles().is_empty() || shell.state("/document").is_string();
+            is_shown && !is_loading("/isLoading") && !is_loading("/isLoadingUpdates") && !is_loading("/selected/isLoading")
         });
     }
 

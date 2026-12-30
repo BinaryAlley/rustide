@@ -3,7 +3,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{Context, IntoElement, Modifiers, ParentElement as _, Render, TestAppContext, Window, div};
-use rustide_commands::{Command, CommandId};
+use rustide_commands::{Command, CommandId, CommandParameter, ParameterKind};
 use rustide_theme::Theme;
 use serde_json::json;
 
@@ -96,6 +96,8 @@ fn tool_window_tabs_when_a_tab_is_clicked_should_run_its_command() {
 #[test]
 fn tool_window_tabs_when_one_command_selects_them_all_should_run_it_with_the_argument_of_the_clicked_one() {
     // Arrange
+    const VIEW_PARAMETERS: &[CommandParameter] =
+        &[CommandParameter { name: "view", description: "The tab to select.", kind: ParameterKind::Text, is_required: false }];
     struct ViewOwner;
     impl Render for ViewOwner {
         fn render(&mut self, _window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
@@ -111,7 +113,7 @@ fn tool_window_tabs_when_one_command_selects_them_all_should_run_it_with_the_arg
             noted.set(arguments.get("view") == Some("two"));
             Ok(())
         });
-        CommandDispatcher::register(app, Command::new(FIRST, "First"), Some(handler)).expect("the id is new");
+        CommandDispatcher::register(app, Command::new(FIRST, "First").with_parameters(VIEW_PARAMETERS), Some(handler)).expect("the id is new");
     });
     let state = context.read(|app| tool_window_tabs_state(&[ToolWindowTab::new(FIRST, "Two").with_argument("view", "two")], app));
     let (_owner, window) = context.add_window_view(|_, _| ViewOwner);

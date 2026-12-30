@@ -198,7 +198,8 @@ fn render_when_the_window_gets_wider_should_make_the_thumb_larger() {
     for width in [500.0, 700.0, 3_000.0, 500.0] {
         shell.window.simulate_resize(size(px(width), px(800.0)));
         shell.settle();
-        shares.push(thumb_width(&mut shell) / shell.bounds(BAR).size.width);
+        let (from, to) = track(&mut shell);
+        shares.push(thumb_width(&mut shell) / (to - from));
     }
 
     // Assert

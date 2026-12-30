@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::remembered_tree::{MOST_SELECTED, RememberedTree};
 
 /// The folder of the solution.
-const FOLDER: &str = if cfg!(windows) { "C:/solutions" } else { "/solutions" };
+const FOLDER: &str = if cfg!(windows) { r"C:\solutions" } else { "/solutions" };
 
 /// Returns the path of the solution file in `folder`.
 fn solution_in(folder: &str) -> PathBuf {
@@ -74,17 +74,20 @@ fn to_value_when_nodes_are_gone_should_leave_out_those_alone() {
     // Arrange
     let load = SampleSolutionLoad::new();
     let tree = Arc::new(load.tree_with_files("Sample.Library", &["Helpers/Helper.cs"]));
-    let present = [docs_key(FOLDER), project_key(FOLDER, "Sample.Library", "/Helpers")];
+    // The sample writes the path of its solution with slashes, and those of its projects as the system does.
+    let solution = Path::new(if cfg!(windows) { "C:/solutions/SampleSolution.slnx" } else { "/solutions/SampleSolution.slnx" });
+    let docs = NodeKey::from(format!("{}/|folder|docs", solution.to_string_lossy()).as_str());
+    let present = [docs, project_key(FOLDER, "Sample.Library", "/Helpers")];
     let still_loading = project_key(FOLDER, "Sample.App", "/Models/Deep");
     let gone = [project_key(FOLDER, "Sample.Library", "/Gone"), project_key(FOLDER, "Sample.Removed", "/Models"), NodeKey::from("nothing")];
     let all = present.iter().chain([&still_loading]).chain(&gone).cloned().collect::<Vec<_>>();
     let place = RememberedTree { selected: all.clone(), top: Some(gone[0].clone()), tree: Some(tree), ..expanded(all) };
 
     // Act
-    let written = place.to_value(&solution_in(FOLDER)).expect("something is expanded");
+    let written = place.to_value(solution).expect("something is expanded");
 
     // Assert
-    let read = RememberedTree::from_value(&written, &solution_in(FOLDER));
+    let read = RememberedTree::from_value(&written, solution);
     let left = [present[0].clone(), present[1].clone(), still_loading];
     assert_eq!(*read.expanded, HashSet::from(left.clone()));
     assert_eq!((read.selected, read.top), (left.to_vec(), None));

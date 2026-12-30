@@ -32,9 +32,9 @@ const MOVE_ALL_TO_NEXT: &str = "window.move-all-to-next-document-group";
 /// Moves all tabs of a group into the one before it.
 const MOVE_ALL_TO_PREVIOUS: &str = "window.move-all-to-previous-document-group";
 
-/// Returns the name of the file at `path`, a text in a state.
+/// Returns the name of the file at `path`, a text in a state, without its extension.
 fn name_of(path: &Value) -> String {
-    path.as_str().map(Path::new).and_then(Path::file_name).map_or_default(|name| name.to_string_lossy().into_owned())
+    path.as_str().map(Path::new).and_then(Path::file_stem).map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 /// Returns the groups in `documents`, the state of that name, as one text: `[a] b | >[c]` are two groups, of which the first shows `a` and the second, which
@@ -56,11 +56,11 @@ fn groups(shell: &FileCommandShell) -> String {
     layout(&shell.state("shell.documents"))
 }
 
-/// Returns a shell with the documents `names`, whose tabs stand in this order, of which the first is active, and their paths.
+/// Returns a shell with the text files `names`, given without their extension, whose tabs stand in this order, of which the first is active, and their paths.
 #[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
 fn shell_with(names: &[&str]) -> (FileCommandShell, Vec<PathBuf>) {
     let shell = FileCommandShell::new().expect("the shell can be set up");
-    let mut paths: Vec<PathBuf> = names.iter().rev().map(|name| shell.open(name)).collect();
+    let mut paths: Vec<PathBuf> = names.iter().rev().map(|name| shell.open(&format!("{name}.txt"))).collect();
     paths.reverse();
     (shell, paths)
 }
@@ -120,7 +120,7 @@ fn new_group_when_there_are_groups_already_should_take_half_of_its_own_group() {
 fn new_group_when_the_neighbor_is_pinned_or_a_preview_should_take_it_along() {
     // Arrange
     let (shell, paths) = shell_with(&["a", "b", "c"]);
-    let preview = paths[0].with_file_name("p");
+    let preview = paths[0].with_file_name("p.txt");
     run_for(&shell, "window.pin-tab", &paths[1]);
     run_for(&shell, "window.pin-tab", &paths[0]);
     shell.run("file.open-file", &[("path", &preview.to_string_lossy()), ("preview", "true")]);
@@ -252,7 +252,7 @@ fn close_document_when_its_group_has_other_tabs_should_stay_in_the_group() {
     let (shell, paths) = shell_with(&["a", "b", "c"]);
     run_for(&shell, NEW_VERTICAL, &paths[0]);
     run_for(&shell, "window.activate-document", &paths[1]);
-    let opened = shell.open("d");
+    let opened = shell.open("d.txt");
     let after_opening = groups(&shell);
     run_for(&shell, "window.activate-document", &paths[0]);
     run_for(&shell, "window.activate-document", &opened);
@@ -298,7 +298,7 @@ fn render_when_there_are_groups_should_draw_each_with_its_own_tabs() {
         run_for(&shell, command, &paths[0]);
         window.run_until_parked();
         let [first, second] = [0, 1].map(|index| bounds_of(&mut window, format!("document-group-{index}")).expect("the group is drawn"));
-        let [first_tab, second_tab] = ["a", "b"].map(|name| tab_bounds(&mut window, name).expect("the tab is drawn"));
+        let [first_tab, second_tab] = ["a.txt", "b.txt"].map(|name| tab_bounds(&mut window, name).expect("the tab is drawn"));
         window.simulate_click(second_tab.center(), Modifiers::none());
         window.run_until_parked();
 
@@ -336,7 +336,7 @@ fn open_solution_when_there_were_groups_should_bring_them_back() {
 
     // Assert
     let returned = after.state("shell.documents");
-    assert_eq!(layout(&left), ">a.txt [c.txt] | [d.txt] | [b.txt]");
+    assert_eq!(layout(&left), ">a [c] | [d] | [b]");
     assert_eq!(layout(&returned), layout(&left));
     assert_eq!(returned.get("groupDirection"), Some(&json!("one-above-the-other")));
     let shares = |state: &Value| [0, 1, 2].map(|index| state.pointer(&format!("/groups/{index}/share")).and_then(Value::as_f64).unwrap_or_default());

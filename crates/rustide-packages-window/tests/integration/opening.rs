@@ -127,6 +127,6 @@ fn manage_solution_when_a_container_project_failed_to_load_should_not_list_it() 
 
     // Assert
     let troubles = shell.state("/projectTroubles");
-    let names: Vec<_> = troubles.as_array().into_iter().flatten().filter_map(|trouble| trouble.get("name").cloned()).collect();
+    let names: Vec<_> = troubles.as_array().into_iter().flatten().filter_map(|trouble| trouble.get("project").cloned()).collect();
     assert_eq!(names, [json!("Sample.Library.Tests")], "{troubles}");
 }
