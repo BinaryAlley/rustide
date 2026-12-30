@@ -543,7 +543,12 @@ Each stage is useful alone, after the ones before it.
   Test Explorer offers what [code-coverage.md](code-coverage.md) lists under "What the Test Explorer has to deliver",
   through extension points that name no feature (AGENTS.md rules 57 and 60). It is built together with its first user
   and not in stage 1 of the Test Explorer, because an extension point that nothing uses yet would be made for a need
-  that nobody has yet (AGENTS.md rule 35).
+  that nobody has yet (AGENTS.md rule 35). In detail (decision, 2026-12-30): a feature that takes part is asked after the
+  build of a run and before its test process starts, and has five seconds to say what it adds; after that the run goes
+  on without it, and the output "Tests" says so. When the test process and everything it started are gone, the feature
+  is told how the run ended, and the run counts as ended only when the feature has put back what it changed, for which
+  it has thirty seconds. Until then no build and no other run begins. What a collector says goes to the feature and not
+  to the output "Tests".
 
 ### Automation
 
