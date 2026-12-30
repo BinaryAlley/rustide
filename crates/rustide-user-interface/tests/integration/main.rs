@@ -66,6 +66,7 @@ mod file_rename;
 mod file_searches;
 mod finishing_feature;
 mod floating_by_default;
+mod floating_documents;
 mod floating_drag;
 mod floating_panel_commands;
 mod floating_panels;

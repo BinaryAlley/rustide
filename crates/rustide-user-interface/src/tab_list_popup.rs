@@ -11,7 +11,9 @@ use gpui::{
 use rustide_theme::Theme;
 
 use crate::{
-    ActiveTheme, DocumentEntry, DocumentWell, icon,
+    ActiveTheme, DocumentEntry, DocumentWell,
+    floating_document::DocumentArea,
+    icon,
     popup_layer::{PopupFocus, popup_backdrop},
     tab_color::TabColor,
     text_measure::text_width,
@@ -49,6 +51,8 @@ struct TabListRow {
 pub(crate) struct TabListPopup {
     /// The open documents.
     documents: Entity<DocumentWell>,
+    /// Whose documents it lists.
+    area: DocumentArea,
     /// The window position of the list's top left corner.
     origin: Point<Pixels>,
     /// The document whose row is marked: the active one at first, then the one the pointer or the keys came to last.
@@ -62,12 +66,17 @@ pub(crate) struct TabListPopup {
 impl EventEmitter<TabListEvent> for TabListPopup {}
 
 impl TabListPopup {
-    /// Creates the list of the documents in `documents`, its top left corner at `origin`, and gives it the focus.
-    pub(crate) fn new(documents: Entity<DocumentWell>, origin: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+    /// Creates the list of the documents of `documents` that have their tabs in `area`, its top left corner at `origin`, and gives it the focus.
+    pub(crate) fn new(
+        (documents, area): (Entity<DocumentWell>, DocumentArea),
+        origin: Point<Pixels>,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
         let focus = PopupFocus::take(window, context);
-        let marked = documents.read(context).active().map(|entry| entry.path().to_path_buf());
+        let marked = documents.read(context).shown_in(area).map(|entry| entry.path().to_path_buf());
         let subscription = context.observe(&documents, |_, _, context| context.notify());
-        Self { documents, origin, marked, focus, _subscription: subscription }
+        Self { documents, area, origin, marked, focus, _subscription: subscription }
     }
 
     /// Returns the focus the list holds, and what held it before.
@@ -78,8 +87,8 @@ impl TabListPopup {
     /// Returns the rows, sorted by name ignoring case (DOCWELL-031).
     fn rows(&self, app: &gpui::App) -> Vec<TabListRow> {
         let well = self.documents.read(app);
-        let active_path = well.active().map(DocumentEntry::path);
-        well.tab_list_entries(app)
+        let active_path = well.shown_in(self.area).map(DocumentEntry::path);
+        well.tab_list_entries(self.area, app)
             .into_iter()
             .map(|tab| TabListRow {
                 path: tab.entry.path().to_path_buf(),

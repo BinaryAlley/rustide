@@ -182,6 +182,12 @@ pub enum DocumentError {
     /// The command acts on the active document, and no document is open.
     #[error("no document is open")]
     NoDocument,
+    /// The command moves a tab of the document well, and the document floats.
+    #[error("{path} has no tab in the document well, because it floats in a window of its own")]
+    Floats {
+        /// The path.
+        path: String,
+    },
     /// The command acts on the preview, and no document is one.
     #[error("no document is open as a preview")]
     NoPreview,

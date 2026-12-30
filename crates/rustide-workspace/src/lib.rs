@@ -194,6 +194,7 @@ mod remembered_bookmarks;
 mod remembered_configurations;
 mod remembered_document;
 mod remembered_documents;
+mod remembered_floating_place;
 mod remembered_list;
 mod remembered_package_choices;
 mod remembered_shown_files;
@@ -421,6 +422,7 @@ pub use remembered_bookmarks::{MOST_BOOKMARK_FOLDERS, MOST_BOOKMARKS, Remembered
 pub use remembered_configurations::{RememberedConfiguration, RememberedConfigurationsFile};
 pub use remembered_document::RememberedDocument;
 pub use remembered_documents::RememberedDocuments;
+pub use remembered_floating_place::RememberedFloatingPlace;
 pub use remembered_package_choices::RememberedPackageChoices;
 pub use remembered_shown_files::RememberedShownFiles;
 pub use remembered_tabs::{RememberedTab, RememberedTabs};

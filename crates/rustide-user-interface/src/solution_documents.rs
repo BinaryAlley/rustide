@@ -383,9 +383,10 @@ impl SolutionDocuments {
         for (tab, words) in belonging {
             let (path, is_pinned) = (tab.entry.path(), tab.is_pinned);
             let used = recency.get(path).copied().unwrap_or(usize::MAX);
+            let floating = tab.floating.map(|floating| floating.place.to_remembered());
             match words {
-                Some(words) => tabs.push(RememberedTab { words, index: documents.len(), is_pinned, recency: used }),
-                None => documents.push(RememberedDocument { path: path.to_path_buf(), is_pinned, recency: used, place: tab.entry.place(app) }),
+                Some(words) => tabs.push(RememberedTab { words, index: documents.len(), is_pinned, recency: used, floating }),
+                None => documents.push(RememberedDocument { path: path.to_path_buf(), is_pinned, recency: used, place: tab.entry.place(app), floating }),
             }
         }
         for (before, document) in &self.unreachable {

@@ -143,6 +143,10 @@ mod files_to_transfer;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
+mod floating_document;
+mod floating_document_commands;
+mod floating_document_window;
+mod floating_documents;
 mod floating_drag;
 mod floating_host;
 mod floating_panel_place;
@@ -593,6 +597,7 @@ pub use file_searches::{FileSearchEnd, FileSearchFollower, FileSearchOutcome, Fi
 pub use file_sentences::FileSentences;
 pub use files_in_change::{FileHold, FilesInChange};
 pub use files_to_transfer::{FilesToTransfer, InOwnFolder, TransferKind, WantedTransfer};
+pub use floating_document_commands::{DOCK_DOCUMENT, FLOAT_ALL_DOCUMENTS, FLOAT_DOCUMENT};
 pub use floating_drag::FloatingMove;
 pub use floating_host::FloatingHost;
 pub use floating_tool_window::{FloatingToolWindow, floating_window_options};

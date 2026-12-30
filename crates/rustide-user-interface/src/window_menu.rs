@@ -6,13 +6,10 @@ use gpui::{App, Entity};
 use rustide_commands::{Command, CommandError, CommandId, MenuCommandRow, MenuItem};
 
 use crate::{
-    ACTIVATE_DOCUMENT, AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DocumentEntry, FLOAT, GroupPlace, MenuGroup, PIN_TAB,
-    RESET_WINDOW_LAYOUT, SettingsRegistry, SubmenuRowsReader, ToolWindowInUse, active_document, environment_settings::WINDOW_MENU_ITEM_COUNT,
-    main_document_well, register_menu_group, register_menu_group_rows, tool_window_frame::position_menu_items,
+    ACTIVATE_DOCUMENT, AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DOCK_DOCUMENT, DockingService, DocumentEntry, FLOAT, FLOAT_DOCUMENT, GroupPlace,
+    MenuGroup, PIN_TAB, RESET_WINDOW_LAYOUT, SettingsRegistry, SubmenuRowsReader, ToolWindowInUse, active_document,
+    environment_settings::WINDOW_MENU_ITEM_COUNT, main_document_well, register_menu_group, register_menu_group_rows, tool_window_frame::position_menu_items,
 };
-
-/// Lets the active document float in a window of its own.
-const FLOAT_DOCUMENT: CommandId = CommandId::new("window.float-document");
 
 /// Keeps the layout of the tool windows under a name.
 const SAVE_WINDOW_LAYOUT: CommandId = CommandId::new("window.save-window-layout");
@@ -39,8 +36,7 @@ const RESTORE_CLOSED_TAB: CommandId = CommandId::new("window.restore-closed-tab"
 const WINDOWS: CommandId = CommandId::new("window.windows");
 
 /// The commands of the menu that do nothing yet, each with its label.
-const NOT_IMPLEMENTED: [(CommandId, &str); 8] = [
-    (FLOAT_DOCUMENT, "Float"),
+const NOT_IMPLEMENTED: [(CommandId, &str); 7] = [
     (SAVE_WINDOW_LAYOUT, "Save Window Layout"),
     (MANAGE_WINDOW_LAYOUTS, "Manage Window Layouts"),
     (SHOW_SIDEBAR_TABS, "Show Sidebar Tabs"),
@@ -134,7 +130,9 @@ fn place_rows(docking: &Entity<DockingService>, app: &App) -> Vec<MenuItem> {
             .collect();
     }
     if WorkPlace::now(app) == WorkPlace::Document {
-        return vec![MenuItem::Command(FLOAT_DOCUMENT), MenuItem::DisabledCommand(DOCK), MenuItem::DisabledCommand(AUTO_HIDE)];
+        let is_floating = active_document(app).zip(main_document_well(app)).is_some_and(|(active, well)| well.read(app).is_floating(active.path()));
+        let dock = if is_floating { MenuItem::Command(DOCK_DOCUMENT) } else { MenuItem::DisabledCommand(DOCK) };
+        return vec![MenuItem::Command(FLOAT_DOCUMENT), dock, MenuItem::DisabledCommand(AUTO_HIDE)];
     }
     [FLOAT, DOCK, AUTO_HIDE, CLOSE_TOOL_WINDOW].map(MenuItem::DisabledCommand).to_vec()
 }

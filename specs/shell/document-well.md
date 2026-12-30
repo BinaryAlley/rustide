@@ -184,8 +184,9 @@ drop-downs".
   *Revised (2026-12-24; before, only Ctrl + double-click floated a document):* **a plain double-click on a tab floats
   its document** in a window of its own (observed, question 11); Ctrl + double-click toggles between floating and its
   last docked place (public documentation).
-  **Later stage:** documents cannot float in Rustide yet. Until they can, a double-click on a tab, with or without Ctrl,
-  does what its first click does, making the document the active one, and nothing else happens or shows.
+  *Revised (2026-12-30, the operator: "you cannot drag out editor tabs"; before, documents could not float in Rustide
+  yet):* what floating is, and the way back, is in DOCWELL-067 to DOCWELL-076. **Later stage:** the guides that would
+  split the well into groups of documents.
 
 ### Active label, reordering and pinning
 
@@ -207,13 +208,13 @@ drop-downs".
   - Between two tabs nothing moves; in the free space after the last tab of a row, the dragged tab takes the place after
     that tab (decision).
   - Dragging the tab vertically out of the strip by more than about a tab's height turns the drag into the docking drag
-    of DOCWELL-014 (inferred). **Later stage:** until documents can float, it ends the drag, and the tab is back in the
-    place it had. Esc during the drag puts the tab back (inferred).
+    of DOCWELL-014 (inferred), which goes on as DOCWELL-071 says. Esc during the drag puts the tab back (inferred).
   - A drag never crosses the boundary between pinned and unpinned tabs. Pinned tabs change places among themselves in
     the same way (observed, question 13), and stay among the pinned tabs (public documentation, for the keyboard way of
     moving tabs in a newer version: "movement preserves the boundary between pinned and unpinned tabs"). An unpinned tab
     stops at the first place after the last pinned tab; in the product, an unpinned tab that comes onto a pinned one
-    leaves the strip and floats (observed, question 5), which belongs to the later stage of DOCWELL-014.
+    leaves the strip and floats (observed, question 5). Rustide lets it stop there: it leaves the strip only when it is
+    dragged out of it (decision, 2026-12-30).
 - **DOCWELL-026** — Pinned tabs come first, before every unpinned tab, in the order they were pinned: pinning a tab
   moves it to the end of the pinned group, right after the tab pinned before it (operator: "pin items should go before
   unpinned ones, in the order they were pinned"). Unpinning a tab moves it to the start of the unpinned tabs, right
@@ -514,6 +515,88 @@ drop-downs".
   and the tab list. What is remembered of a solution leaves it out, so it does not come back after a restart (decision).
 - **DOCWELL-055** — **Automation.** Each document in `shell.documents` has `isPreview`. `file.open-file` takes `preview`,
   true or false (the default), which opens the file as a preview.
+
+### Floating documents
+
+The operator, 2026-12-30: a file that is opened gets an editor and a tab, but it cannot be taken out of the main window to
+move it to the second screen. Two captures of the operator of the same day show a floating document
+(2026-12-30-10-44-30.PNG) and one that is dragged back onto the row of tabs (2026-12-30-10-47-30.PNG). Where a requirement
+says decision, neither the operator nor a capture says it.
+
+- **DOCWELL-067** — **A document is in the well or floats** in a window of its own, which holds that document alone. It is
+  the same document in either: its text, the steps of Undo, the mark of unsaved changes, the split of its editor, the
+  carets and selections, the scroll position and the zoom stay as they are, both ways (operator). The place that it floated
+  at last is not kept once it is docked (decision).
+- **DOCWELL-068** — **The window** is a small main window without menu bar, toolbars and status bar (capture). From top to
+  bottom:
+  - the title bar of the program, as the main window has it: our icon, the title, Minimize, Maximize and Close. The title is
+    the name of the solution, " - ", and the name of the document, or the latter alone without a solution. The window has a
+    thin border in the accent color, which the desktop draws where it has one, and an entry in the taskbar;
+  - a complete document area with the margin of the main window around it (6 px, capture): a row of tabs with the tab of
+    this document, which has its pin and its close button, and at the right end of the row the triangle of the tab list
+    and the gear; below it the document with its navigation bar, its text and the row at its bottom. The tab list of this
+    window lists its own document only (decision).
+
+  At first the window is as large as the well (observed, answer 11).
+- **DOCWELL-069** — **The well without it.** Its tab is gone from the strip and from the tab list of the main window
+  (observed, answers 11 and 16), and a hidden tab may get the room. The well shows the document of its own that was used
+  last, also while the user works in a floating one, whose tab then has the accent color alone. The well is empty when it
+  has none (decision). The Window menu lists floating documents after those with tabs (decision).
+- **DOCWELL-070** — **Floating and docking by command.** The first and the last act on the document at `path`, or on the
+  active one:
+  - `window.float-document`, "Float": `x`, `y`, `width`, `height` and `monitor` say where and how large, as for
+    `window.float` (DOCK-043). A document that floats already moves there; without any of them it stays where it is.
+  - `window.float-all-documents`, "Float All": each document of the well gets a window, each a little to the right of and
+    below the one before (decision). It is disabled while the well has none. The active document stays that.
+  - `window.dock-document`, "Dock": back into the well, at the place `index` among the tabs, or where a new tab goes
+    (DOCWELL-004; decision). It does nothing to a document that has a tab there.
+
+  After "Float" and "Dock" the document is the active one and has the focus.
+- **DOCWELL-071** — **Floating and docking by mouse.**
+  - A tab that is dragged out of the strip (DOCWELL-025) **floats where it is let go**, with the title bar under the
+    pointer, also on another monitor (operator). While it is dragged a frame in the main window shows its outline, and the
+    tab stays where it was (decision). Esc ends the drag, and nothing has changed; so does letting it go on the strip.
+  - While the window of a floating document is moved over the document area, a cross of **five targets** shows in the middle
+    of it: the center, which makes it a tab again, and the four inner ones, for groups of documents, which are not
+    implemented and so are red (capture; DOCK-056). There are no outer ones and none at the edges of the main window.
+  - With the pointer over the **row of tabs** of the main window, letting go makes it a tab at that place (operator;
+    capture). It stays behind the pinned tabs, and a pinned one among them (DOCWELL-025). Meanwhile the preview has the
+    shape of a tab with its page: a piece as large as a tab at the place that the tab gets, joined to the whole area
+    below the row, in the see-through accent color and also over the dragged window (capture). On the center of the cross
+    the preview is the same at the place of a new tab.
+  - Ctrl during the drag keeps it from docking, and hides the targets (DOCK-027). Esc ends the drag.
+  - A **double click on a tab** floats its document (DOCWELL-014, observed). Ctrl + double click does so too, and docks the
+    document when the tab is that of a floating one. A double click on the preview tab keeps it open (DOCWELL-051), and
+    with Ctrl floats it (decision).
+- **DOCWELL-072** — **Working in it.** The floating document that has the focus is the active document. Typing, all
+  shortcuts, the menus, saving, the debugger's line, breakpoints and everything else act on it as on one in the well
+  (operator). What goes to a place in it, such as going to a definition or to an error, brings its window forward. All
+  documents share one order of use. Next and Previous Document go through the tabs and then the floating documents
+  (decision). When a document of the well closes, the one used last in the well follows it, and a floating one only when
+  the well is empty (decision).
+- **DOCWELL-073** — **Closing it.** Closing its window closes the document, and asks about unsaved changes like the close
+  button of a tab. The window stays when the user cancels, and when saving fails (operator). While a dialog waits for an
+  answer, nothing closes. Closing all documents or the solution, and exiting, treat it like the others (observed, answer
+  17), and its window goes with it. When its file changes on the disk, it does what it does with a tab.
+- **DOCWELL-074** — **Its place** is kept while it floats, with the monitor, and with the solution (SOLSTATE-036). A window
+  whose title bar cannot be reached opens where it can, as in DOCK-051. Where floating windows are inside the main window,
+  as under Wayland, a floating document is a panel there with a title bar of our own that has the title and Close, and what
+  DOCK-070 says of panels holds for it: moving, resizing, staying within reach, and docking with a drag. The panels of tool
+  windows lie in front of those of documents (decision). **Later stage:** making a window of the desktop of such a panel, as
+  in DOCK-071.
+- **DOCWELL-075** — **Settings** (OPTENV-014; what they do follows from their names).
+  - `document-well.floating-documents-stay-on-top`, off by default: when it is on, the windows of floating documents stay
+    above the main window, as those of tool windows do (DOCK-031). It counts from the next time a window opens.
+  - `document-well.keep-pinned-when-floating`, off by default: when it is on, a pinned document stays pinned when it leaves
+    the well, and when it comes back. When it is off, both unpin it.
+
+  A preview that floats becomes an ordinary document (decision, as for moving its tab, DOCWELL-051).
+- **DOCWELL-076** — **Automation.** Each document in `shell.documents` has `floating`: null for one in the well, otherwise its
+  `x`, `y`, `width`, `height` and `monitor`. `shownInWell` is the path of the document that the well shows. `window.tab-list`
+  takes the `path` of a floating document for the list of its window. None of the commands changes more than the place of
+  a document on the screen, so none needs a permission (ADR 0006).
+
+
 
 ## Measurements
 

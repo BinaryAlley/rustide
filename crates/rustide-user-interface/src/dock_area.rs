@@ -32,7 +32,6 @@ use crate::{
     floating_tool_window::undocked_window_options,
     floating_window_options,
     guide_window::GuideWindow,
-    place_on_monitor,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
     shown_drag::ShownDrag,
     slid_out_place::SlidOutPlace,
@@ -42,7 +41,7 @@ use crate::{
     tool_window_frame::{DragHandle, FrameHooks, FramePlace, HandlePress, TabsDrawn, position_menu_items, render_group_frame, run_for, shown_mark},
     tool_window_in_use::{ToolWindowFocusWatch, ToolWindowInUse},
     vertical_label::{LabelTurn, VerticalLabel},
-    window_placing::{put_at, to_bounds, to_place},
+    window_placing::{place_of_drop, put_at, to_bounds, to_place},
 };
 
 /// Where the parts of the dock area were drawn in the last frame, in window coordinates.
@@ -267,6 +266,11 @@ impl DockArea {
         // In a layout that was kept, some windows float from the start (DOCK-049).
         area.sync_floating_windows(context);
         area
+    }
+
+    /// Returns the document well as it is drawn here.
+    pub(crate) const fn document_well(&self) -> &Entity<DocumentWellView> {
+        &self.document_well
     }
 
     /// Gives the focus to `id` when it is drawn in this window, also when the user worked in another one.
@@ -1169,10 +1173,7 @@ fn click_auto_hide_tab(docking: &Entity<DockingService>, id: ToolWindowId, windo
 
 /// Returns the arguments of Float for the tool window `id` that was dropped at `dropped`, which counts as `main` does (DOCK-043).
 fn float_arguments(id: ToolWindowId, dropped: FloatingBounds, main: &Window, app: &App) -> CommandArguments {
-    let monitors = Monitor::all(app);
-    let scale_factor = Monitor::of(main, &monitors, app).map_or(1.0, |monitor| monitor.scale_factor);
-    let placed = place_on_monitor(dropped, scale_factor, &monitors);
-    let (monitor, bounds) = placed.map_or((None, dropped), |(monitor, bounds)| (Some(monitor), bounds));
+    let (monitor, bounds) = place_of_drop(dropped, main, app);
     let arguments = place_arguments(id, bounds);
     match monitor {
         Some(monitor) => arguments.with("monitor", monitor.as_str()),

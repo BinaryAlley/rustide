@@ -1,9 +1,9 @@
 //! Where a window really is, and putting it exactly where it belongs (DOCK-051, MAINWIN-051).
 
-use gpui::{AsyncApp, Bounds, Context, Pixels, Render, Window, WindowBounds, WindowHandle, point, px, size};
+use gpui::{App, AsyncApp, Bounds, Context, Pixels, Render, Window, WindowBounds, WindowHandle, point, px, size};
 use rustide_platform::NativeWindow;
 
-use crate::{FloatingBounds, screen_places::rectangle_on_screen};
+use crate::{FloatingBounds, Monitor, MonitorId, place_on_monitor, screen_places::rectangle_on_screen};
 
 /// How far a window may be from its place because pixels are whole.
 const ROUNDING: Pixels = px(1.0);
@@ -26,6 +26,14 @@ pub(crate) fn to_bounds(place: FloatingBounds) -> Bounds<Pixels> {
 /// Returns what the layout calls `bounds`.
 pub(crate) fn to_place(bounds: Bounds<Pixels>) -> FloatingBounds {
     FloatingBounds { x: f32::from(bounds.origin.x), y: f32::from(bounds.origin.y), width: f32::from(bounds.size.width), height: f32::from(bounds.size.height) }
+}
+
+/// Returns the place of a floating window that was let go at `dropped`, which counts as `main` does, the window that the drag began in: on the monitor there,
+/// in the logical pixels of that one (DOCK-043). Where no monitor is known, it is `dropped`.
+pub(crate) fn place_of_drop(dropped: FloatingBounds, main: &Window, app: &App) -> (Option<MonitorId>, FloatingBounds) {
+    let monitors = Monitor::all(app);
+    let scale_factor = Monitor::of(main, &monitors, app).map_or(1.0, |monitor| monitor.scale_factor);
+    place_on_monitor(dropped, scale_factor, &monitors).map_or((None, dropped), |(monitor, bounds)| (Some(monitor), bounds))
 }
 
 /// Puts `window`, which has just opened, at `place` of a monitor with `scale_factor`, if it is elsewhere and the system has a way. For a maximized window, this

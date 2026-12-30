@@ -6,7 +6,8 @@ use rustide_theme::Theme;
 use crate::{
     DockSide, DockTarget, GroupId, GroupPosition, PageWithTab,
     dock_guides::{
-        DockGuide, DockGuides, DockPane, cross_guides, drop_preview, edge_guides, guide_at, place_among_tabs, plate_outline, target_glyph, tool_window_with_tab,
+        DockGuide, DockGuides, DockPane, cross_guides, document_cross, drop_preview, edge_guides, guide_at, place_among_tabs, plate_outline, target_glyph,
+        tool_window_with_tab,
     },
 };
 
@@ -34,6 +35,28 @@ fn edge_guides_when_called_should_sit_inside_the_area_near_each_edge() {
     let left = guides.iter().find(|guide| guide.target == DockTarget::MainWindowEdge(DockSide::Left)).map(|guide| guide.bounds);
     let right = guides.iter().find(|guide| guide.target == DockTarget::MainWindowEdge(DockSide::Right)).map(|guide| guide.bounds);
     assert!(left.zip(right).is_some_and(|(left, right)| left.left() < right.left() && left.top() == right.top()));
+}
+
+/// Covers DOCWELL-071: a dragged document has the center and the four inner targets, all on a plate that is smaller than that for tool windows and has the same
+/// middle.
+#[test]
+fn document_cross_when_called_should_have_five_targets_on_a_smaller_plate() {
+    // Arrange
+    let metrics = Theme::dark().metrics;
+    let whole = cross_guides(DockPane::Documents, area(), &metrics);
+
+    // Act
+    let cross = document_cross(area(), &metrics);
+
+    // Assert
+    let inner = SIDES.map(GroupPosition::Inside).into_iter().chain([GroupPosition::Center]).map(DockTarget::Documents);
+    assert_eq!(cross.guides.len(), 5);
+    for target in inner {
+        let guide = cross.guides.iter().find(|guide| guide.target == target).copied();
+        assert!(guide.is_some_and(|found| cross.plate.contains(&found.bounds.origin) && cross.plate.contains(&found.bounds.bottom_right())), "{target}");
+    }
+    assert!(cross.plate.size.width < whole.plate.size.width);
+    assert_eq!(cross.plate.center(), whole.plate.center());
 }
 
 #[test]

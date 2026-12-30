@@ -10,9 +10,10 @@ use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CLOSE_REDO_LIST, CLOSE_UNDO_LIST, CommandDispatcher,
-    DebugService, DockArea, DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, ModalDialog,
-    NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, SolutionService,
-    StatusMessage, ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip,
+    DebugService, DockArea, DockingEvent, DockingService, DocumentWell, DotGripOrientation, FloatingHost, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip,
+    ModalDialog, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST,
+    SolutionService, StatusMessage, ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip,
+    floating_documents::FloatingDocuments,
     floating_panels::FloatingPanels,
     focus_holder::FocusHolder,
     icon,
@@ -67,6 +68,8 @@ pub struct MainWindow {
     dock_area: Entity<DockArea>,
     /// The floating tool windows that are inside this window, where they are (DOCK-070).
     floating_panels: Entity<FloatingPanels>,
+    /// The windows of the floating documents, and the guides while one is dragged in this window (DOCWELL-071).
+    floating_documents: Entity<FloatingDocuments>,
     /// The open solution.
     solution: Entity<SolutionService>,
     /// The question whose dialog is open, and that dialog.
@@ -107,7 +110,11 @@ impl MainWindow {
         let menu_strip = context.new(|strip_context| MenuStrip::reading(menus_with_groups, strip_context));
         let focus_subscriptions = Self::watch_focus(&docking, window, context);
         let dock_area = context.new(|area_context| DockArea::new(docking.clone(), documents.clone(), window, area_context));
-        let floating_panels = context.new(|panels_context| FloatingPanels::new(docking, dock_area.clone(), panels_context));
+        let host = docking.read(context).floating_host();
+        documents.update(context, |well, _| well.set_floating_host(host));
+        let well_view = dock_area.read(context).document_well().clone();
+        let floating_documents = context.new(|windows_context| FloatingDocuments::new(documents.clone(), solution.clone(), well_view, window, windows_context));
+        let floating_panels = context.new(|panels_context| FloatingPanels::new(docking, dock_area.clone(), floating_documents.clone(), panels_context));
         window
             .on_window_should_close(context, |_, close_app| CommandDispatcher::run(EXIT, &CommandArguments::default(), close_app) == CommandOutcome::Completed);
         let focus_handle = context.focus_handle();
@@ -138,6 +145,7 @@ impl MainWindow {
             menu_strip,
             dock_area,
             floating_panels,
+            floating_documents,
             solution,
             question_dialog: None,
             history_list: ToolbarList::default(),
@@ -216,9 +224,12 @@ impl MainWindow {
         ]
     }
 
-    /// Gives the focus to the active document, or to this window when no document is open.
+    /// Gives the focus to the active document, or to this window when no document is open, or the active one floats in a window that has the focus itself.
     fn focus_where_work_goes_on(&self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let handle = self.documents.read(context).active().map_or_else(|| self.focus_handle.clone(), |entry| entry.focus_handle().clone());
+        let well = self.documents.read(context);
+        let is_elsewhere = well.floating_host() == FloatingHost::OwnWindow;
+        let here = well.active().filter(|entry| !is_elsewhere || !well.is_floating(entry.path()));
+        let handle = here.map_or_else(|| self.focus_handle.clone(), |entry| entry.focus_handle().clone());
         window.focus(&handle, context);
     }
 
@@ -468,6 +479,7 @@ impl Render for MainWindow {
             .child(status_bar)
             // What comes after them, and everything that is drawn later, such as menus, tooltips and the dock guides, lies above the panels.
             .child(self.floating_panels.clone())
+            .child(self.floating_documents.clone())
             .children(self.history_list.popup())
             .children(self.new_project_list.popup())
             .children(self.undo_list.popup())

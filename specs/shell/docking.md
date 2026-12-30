@@ -526,7 +526,9 @@ questions.
      - in a tool window: "Float", "Dock", "Dock as Tabbed Document", "Auto Hide" and "Close" with "Shift+Esc". They act on
        that window and can be chosen as in its window position menu (DOCK-021). Where that menu has the row of DOCK-071,
        this one has it at the same place;
-     - in a document: "Float"; "Dock" and "Auto Hide", which cannot be chosen;
+     - in a document: "Float", "Dock" and "Auto Hide". "Float" can be chosen, too,
+       and "Dock" while the document floats (DOCWELL-070); "Auto Hide" never. *Revised (2026-12-30; before, documents could not float,
+       and "Float" was not implemented);*
      - in neither: "Float", "Dock", "Auto Hide" and "Close", none of which can be chosen;
   3. "Pin Tab", which can be chosen in a document only (DOCWELL-011), and there also the submenu "Set Tab Color";
   4. "Save Window Layout", the submenu "Apply Window Layout", "Manage Window Layouts" and "Reset Window Layout" (DOCK-036);
@@ -536,7 +538,7 @@ questions.
      "Windows...". A document's row activates it. The rows are in the order of the tabs, there are at most as many as the
      setting of OPTENV-026 says, and a name has its "*" as in the other lists of documents (decision).
 
-  Not implemented yet, and so drawn red (AGENTS.md rule 30): "New Window", "Float" for a document, "Dock as Tabbed
+  Not implemented yet, and so drawn red (AGENTS.md rule 30): "New Window", "Dock as Tabbed
   Document" (DOCK-024), "Set Tab Color", the saved layouts, the five rows of group 5, and "Windows...". Whether they can be
   chosen comes with their behavior. "Close" and "Pin Tab" have an icon; "New Window", "Split", "Close All Tabs" and "Close
   Document Tabs" have one, too, of which only that of "Split" is drawn yet; no other row has one. The state `shell.menus` lists the rows as they are at the moment, so an agent reads what

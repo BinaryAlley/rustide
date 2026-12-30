@@ -196,7 +196,7 @@ pub(crate) fn place_at(line: usize) -> DocumentPlace {
 /// Remembers the documents at `paths` for the solution `files`, as if they had been open with it: none is pinned, and those further in front were used later.
 #[expect(clippy::expect_used, reason = "documents that cannot be remembered must fail the test that needs them")]
 pub(crate) fn remember(files: &SolutionOnDisk, paths: &[&Path]) {
-    let document = |(recency, path): (usize, &&Path)| RememberedDocument { path: path.to_path_buf(), is_pinned: false, recency, place: None };
+    let document = |(recency, path): (usize, &&Path)| RememberedDocument { path: path.to_path_buf(), is_pinned: false, recency, place: None, floating: None };
     let remembered = RememberedDocuments { documents: paths.iter().enumerate().map(document).collect() };
     remembered.write(&files.state_folder()).expect("the folder is writable");
 }

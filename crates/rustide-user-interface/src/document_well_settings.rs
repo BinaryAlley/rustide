@@ -54,6 +54,20 @@ pub(crate) const PREVIEW_FILES_IN_FIND_RESULTS: Setting<bool> = Setting {
     description: "Whether a file opens in the preview tab when one of its rows in a list of results is selected. It counts only while document-well.open-new-files-as-preview is on.",
 };
 
+/// Whether the windows of floating documents stay above the main window, as those of tool windows do (DOCWELL-075).
+pub(crate) const FLOATING_DOCUMENTS_STAY_ON_TOP: Setting<bool> = Setting {
+    name: "document-well.floating-documents-stay-on-top",
+    default: false,
+    description: "Whether the window of a floating document always stays above the main window, as that of a floating tool window does. It counts from the next time such a window opens.",
+};
+
+/// Whether a pinned document stays pinned when it leaves the well for a window of its own, and when it comes back (DOCWELL-075).
+pub(crate) const KEEP_PINNED_WHEN_FLOATING: Setting<bool> = Setting {
+    name: "document-well.keep-pinned-when-floating",
+    default: false,
+    description: "Whether a pinned document stays pinned when it begins to float in a window of its own, and when it gets its tab back.",
+};
+
 /// Registers the settings of the document well.
 ///
 /// # Errors
@@ -67,5 +81,7 @@ pub(crate) fn register_document_well_settings(app: &mut App) -> Result<(), Comma
     SettingsRegistry::register(app, &PINNED_TABS_HAVE_THEIR_OWN_ROW).map_err(duplicate)?;
     SettingsRegistry::register(app, &INSERT_NEW_TABS_TO_THE_RIGHT).map_err(duplicate)?;
     SettingsRegistry::register(app, &OPEN_NEW_FILES_AS_PREVIEW).map_err(duplicate)?;
-    SettingsRegistry::register(app, &PREVIEW_FILES_IN_FIND_RESULTS).map_err(duplicate)
+    SettingsRegistry::register(app, &PREVIEW_FILES_IN_FIND_RESULTS).map_err(duplicate)?;
+    SettingsRegistry::register(app, &FLOATING_DOCUMENTS_STAY_ON_TOP).map_err(duplicate)?;
+    SettingsRegistry::register(app, &KEEP_PINNED_WHEN_FLOATING).map_err(duplicate)
 }
