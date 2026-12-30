@@ -21,6 +21,17 @@ pub(crate) struct MenuFacts {
     pub(crate) has_tests: bool,
     /// Whether the clipboard holds files that can go to the node (SECTX-004).
     pub(crate) can_paste: bool,
+    /// Which projects the solution or a solution folder holds that can be unloaded or loaded again.
+    pub(crate) held: HeldProjects,
+}
+
+/// Which projects the solution or a solution folder holds, also in the solution folders below it, as far as unloading and loading depends on it (SECTX-053).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct HeldProjects {
+    /// Whether there is one that is loaded or being loaded.
+    pub(crate) has_loaded: bool,
+    /// Whether there is one that the user has unloaded or that failed to load.
+    pub(crate) has_not_loaded: bool,
 }
 
 /// What a node belongs to, as far as its context menu depends on it.
@@ -41,7 +52,7 @@ pub(crate) enum NodeOwner {
 pub(crate) enum NodeContents {
     /// Nothing that changes the menu.
     Plain,
-    /// A solution folder that holds a project, also in a solution folder below it (SECTX-029).
+    /// A solution folder that holds a project that is not unloaded, also in a solution folder below it (SECTX-029).
     Project,
     /// The solution, with a project that failed to load (SECTX-010).
     FailedProject,
@@ -52,7 +63,15 @@ pub(crate) enum NodeContents {
 impl MenuFacts {
     /// Creates the facts of a node of `kind` that belongs to a project of the .NET SDK style, while there are no tests and there is nothing to paste.
     pub(crate) const fn new(kind: NodeKind, is_expanded: bool) -> Self {
-        Self { kind, is_expanded, owner: NodeOwner::Project, contents: NodeContents::Plain, has_tests: false, can_paste: false }
+        Self {
+            kind,
+            is_expanded,
+            owner: NodeOwner::Project,
+            contents: NodeContents::Plain,
+            has_tests: false,
+            can_paste: false,
+            held: HeldProjects { has_loaded: false, has_not_loaded: false },
+        }
     }
 
     /// Works out the facts of the node `node_id` of `tree`, which shows the solution of `session`, or returns `None` when the tree has no such node.
@@ -70,7 +89,7 @@ impl MenuFacts {
         let node = tree.node(node_id)?;
         let kind = node.kind();
         let project_node = iter::successors(Some(node), |below| solution_tree.node(below.parent()?))
-            .find(|ancestor| matches!(ancestor.kind(), NodeKind::Project(_) | NodeKind::FailedProject));
+            .find(|ancestor| matches!(ancestor.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject));
         let project = project_node.and_then(|above| loaded_project(session, above));
         let owner = match (project_node, project) {
             (None, _) => NodeOwner::Solution,
@@ -87,8 +106,8 @@ impl MenuFacts {
         // Between the solution's structure and its projects nothing can be pasted (FILEOP-129), and no folder into itself or below (FILEOP-124).
         let is_inside = |path: &Path| node.path().is_some_and(|own| own.starts_with(path));
         let can_paste = takes_files && project.is_some() && is_any_copied(&|path| !solution_tree.is_solution_item(path) && !is_inside(path));
-        let contents = contents_of(solution_tree, session, node_id, node);
-        Some(Self { owner, contents, has_tests, can_paste, ..Self::new(kind, tree.shows_children(node_id)) })
+        let (contents, held) = contents_of(solution_tree, session, node_id, node);
+        Some(Self { owner, contents, has_tests, can_paste, held, ..Self::new(kind, tree.shows_children(node_id)) })
     }
 }
 
@@ -97,36 +116,45 @@ pub(crate) fn loaded_project<'session>(session: &'session SolutionSession, node:
     session.project_state(node.path()?)?.last_evaluated().map(Arc::as_ref)
 }
 
-/// Returns what `node`, the node `node_id` of `tree`, holds.
-fn contents_of(tree: &SolutionTree, session: &SolutionSession, node_id: NodeId, node: &SolutionNode) -> NodeContents {
+/// Returns what `node`, the node `node_id` of `tree`, holds, and which projects that can be unloaded or loaded again.
+fn contents_of(tree: &SolutionTree, session: &SolutionSession, node_id: NodeId, node: &SolutionNode) -> (NodeContents, HeldProjects) {
     let kind = node.kind();
-    if kind == NodeKind::Solution && session.has_failed_project() {
-        NodeContents::FailedProject
-    } else if kind == NodeKind::SolutionFolder && holds_project(tree, node_id) {
-        NodeContents::Project
+    if kind == NodeKind::Solution {
+        let has_failed = session.has_failed_project();
+        let held = HeldProjects { has_loaded: false, has_not_loaded: has_failed || session.has_unloaded_project() };
+        (if has_failed { NodeContents::FailedProject } else { NodeContents::Plain }, held)
+    } else if kind == NodeKind::SolutionFolder {
+        let (mut has_buildable, mut held) = (false, HeldProjects::default());
+        for project in projects_in(tree, node_id) {
+            has_buildable |= project.kind() != NodeKind::UnloadedProject;
+            held.has_loaded |= matches!(project.kind(), NodeKind::Project(_));
+            held.has_not_loaded |= !matches!(project.kind(), NodeKind::Project(_));
+        }
+        (if has_buildable { NodeContents::Project } else { NodeContents::Plain }, held)
     } else if matches!(kind, NodeKind::File(_)) && !node.children().is_empty() {
-        NodeContents::NestedFiles
+        (NodeContents::NestedFiles, HeldProjects::default())
     } else {
-        NodeContents::Plain
+        (NodeContents::Plain, HeldProjects::default())
     }
 }
 
-/// Returns whether the solution folder `folder` of `tree` or one below it holds a project, loaded or not. It stops at the first one, and the files, of which
-/// there can be many, come after the folders and projects, so none of them is looked at but the first.
-fn holds_project(tree: &SolutionTree, folder: NodeId) -> bool {
+/// Returns the projects in the solution folder `folder` of `tree` and in those below it, loaded or not. The files of a folder, of which there can be many, come
+/// after its folders and projects, so none of them is looked at but the first.
+pub(crate) fn projects_in(tree: &SolutionTree, folder: NodeId) -> Vec<&SolutionNode> {
+    let mut projects = Vec::new();
     let mut waiting = vec![folder];
     while let Some(node) = waiting.pop().and_then(|node_id| tree.node(node_id)) {
         for (child_id, child) in node.children().iter().filter_map(|child_id| tree.node(*child_id).map(|child| (*child_id, child))) {
-            if matches!(child.kind(), NodeKind::Project(_) | NodeKind::FailedProject) {
-                return true;
-            }
-            if child.kind() != NodeKind::SolutionFolder {
+            if matches!(child.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject) {
+                projects.push(child);
+            } else if child.kind() == NodeKind::SolutionFolder {
+                waiting.push(child_id);
+            } else {
                 break;
             }
-            waiting.push(child_id);
         }
     }
-    false
+    projects
 }
 
 #[cfg(test)]

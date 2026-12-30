@@ -418,7 +418,7 @@ const FOCUSED_SHORTCUTS: [&str; 12] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 45] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 46] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -447,6 +447,7 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 45] = [
     ("solution-explorer.load-entire-dependency-tree", "Load Entire Dependency Tree", None, None),
     ("solution-explorer.load-all-projects", "Load All Projects", None, None),
     ("solution-explorer.unload-projects-in-solution-folder", "Unload Projects in Solution Folder", None, None),
+    ("solution-explorer.reload-projects-in-solution-folder", "Reload Projects in Solution Folder", None, None),
     ("solution-explorer.reload-project-with-dependencies", "Reload Project with Dependencies", None, None),
     ("solution-explorer.resolve-errors", "Resolve Errors", None, None),
     ("solution-explorer.add-project-file-nesting", "Add Project Settings", None, Some("plus")),
@@ -747,6 +748,7 @@ fn agent_access(id: &str) -> AgentAccess {
 
         "solution-explorer.reload-project"
         | "solution-explorer.reload-project-with-dependencies"
+        | "solution-explorer.reload-projects-in-solution-folder"
         | "solution-explorer.resolve-errors"
         | "solution-explorer.unload-project"
         | "solution-explorer.unload-projects-in-solution-folder"

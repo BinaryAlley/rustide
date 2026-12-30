@@ -47,7 +47,9 @@ impl ProjectItem {
         let is_folder = match node.kind() {
             NodeKind::File(_) => false,
             NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder => true,
-            NodeKind::Solution | NodeKind::SolutionFolder | NodeKind::Project(_) | NodeKind::FailedProject => return Err(NoProjectItem::OfSolution),
+            NodeKind::Solution | NodeKind::SolutionFolder | NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject => {
+                return Err(NoProjectItem::OfSolution);
+            }
             NodeKind::UnloadedProjectText | NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => {
                 return Err(NoProjectItem::Other);
             }
@@ -63,7 +65,7 @@ impl ProjectItem {
                     container = container.or(Some(parent_id));
                     names.push(parent.text());
                 }
-                NodeKind::Project(_) | NodeKind::FailedProject => {
+                NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject => {
                     names.push(parent.text());
                     names.reverse();
                     return Ok(Self {
@@ -102,6 +104,7 @@ pub(crate) fn check_loaded(session: &SolutionSession, project_path: &Path, done:
         Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) => {
             Err(format!("Nothing can be {done} in {project}, because it could not be loaded."))
         }
+        Some(ProjectState::Unloaded) => Err(format!("Nothing can be {done} in {project}, because it is unloaded. Reload the project first.")),
         Some(ProjectState::Loading) | None => Err(format!("{project} is still loading.")),
     }
 }

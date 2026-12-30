@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    mem,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -18,6 +19,9 @@ use crate::{
     solution_tree::SharedFiles,
     tied_files::TiedFiles,
 };
+
+/// What the row below a project says that the user has unloaded (SETREE-042).
+const UNLOADED_BY_USER: &str = "The project file is unloaded.";
 
 /// An open solution and what is known so far about each of its projects.
 ///
@@ -57,6 +61,8 @@ pub enum ProjectState {
         /// Why it cannot be evaluated, in the words of the tool that failed.
         message: String,
     },
+    /// The user has unloaded the project (SECTX-056). Nothing is known of it, and nothing is found out until it is loaded again.
+    Unloaded,
 }
 
 impl ProjectState {
@@ -65,11 +71,16 @@ impl ProjectState {
         matches!(self, Self::Failed { .. } | Self::Outdated { .. })
     }
 
+    /// Returns whether the project is neither loaded nor being loaded: it failed, or the user has unloaded it.
+    pub const fn is_not_loaded(&self) -> bool {
+        self.has_failed() || matches!(self, Self::Unloaded)
+    }
+
     /// Returns the project as it was evaluated last, or `None` when it never was.
     pub const fn last_evaluated(&self) -> Option<&Arc<LoadedProject>> {
         match self {
             Self::Loaded(project) | Self::Outdated { project, .. } => Some(project),
-            Self::Loading | Self::Failed { .. } => None,
+            Self::Loading | Self::Failed { .. } | Self::Unloaded => None,
         }
     }
 }
@@ -143,12 +154,49 @@ impl SolutionSession {
         self.project_states.values().any(ProjectState::has_failed)
     }
 
-    /// Records what evaluating the project at `project_path` produced. Returns whether the solution has that project;
-    /// an unknown project changes nothing. The path may hold `.` and `..` segments, as a language host may write it:
-    /// the project is known by where it is.
+    /// Returns whether the user has unloaded one of the projects.
+    pub fn has_unloaded_project(&self) -> bool {
+        self.project_states.values().any(|state| matches!(state, ProjectState::Unloaded))
+    }
+
+    /// Returns the files of the projects that the user has unloaded, in the order of the solution file.
+    pub fn unloaded_projects(&self) -> Vec<PathBuf> {
+        if !self.has_unloaded_project() {
+            return Vec::new();
+        }
+        let mut projects = self.solution.project_paths();
+        projects.retain(|path| self.is_unloaded(path));
+        projects
+    }
+
+    /// Returns whether the user has unloaded the project at `project_path`.
+    pub fn is_unloaded(&self, project_path: &Path) -> bool {
+        matches!(self.project_state(project_path), Some(ProjectState::Unloaded))
+    }
+
+    /// Unloads the project at `project_path` (SECTX-056). Returns what was known of it, or `None` when it is unloaded already or the solution has no such
+    /// project, which changes nothing.
+    pub fn unload(&mut self, project_path: &Path) -> Option<ProjectState> {
+        let state = self.project_states.get_mut(project_path).filter(|state| **state != ProjectState::Unloaded)?;
+        let known = mem::replace(state, ProjectState::Unloaded);
+        self.version = self.version.saturating_add(1);
+        Some(known)
+    }
+
+    /// Makes the project at `project_path` one that is still loading, when it is not loaded (SECTX-050). Returns whether it was not.
+    pub fn begin_loading(&mut self, project_path: &Path) -> bool {
+        let Some(state) = self.project_states.get_mut(project_path).filter(|state| state.is_not_loaded()) else { return false };
+        *state = ProjectState::Loading;
+        self.version = self.version.saturating_add(1);
+        true
+    }
+
+    /// Records what evaluating the project at `project_path` produced. Returns whether the solution has that project, loaded or loading; an unknown one
+    /// changes nothing, and neither does one that was unloaded meanwhile. The path may hold `.` and `..` segments, as a language host may write it: the
+    /// project is known by where it is.
     pub fn apply_project_outcome(&mut self, project_path: &Path, outcome: ProjectEvaluationOutcome) -> bool {
         let project_path = normalize_lexically(project_path);
-        let Some(state) = self.project_states.get_mut(project_path.as_path()) else {
+        let Some(state) = self.project_states.get_mut(project_path.as_path()).filter(|state| **state != ProjectState::Unloaded) else {
             return false;
         };
         *state = match outcome {
@@ -160,9 +208,9 @@ impl SolutionSession {
     }
 
     /// Records that the project at `project_path` was read again after it had changed, and cannot be evaluated because of `message`. What was known of it
-    /// stays, and it counts as failed (OUTSIDE-072). An unknown project changes nothing.
+    /// stays, and it counts as failed (OUTSIDE-072). An unknown project changes nothing, and neither does an unloaded one.
     pub fn mark_unreadable(&mut self, project_path: &Path, message: String) {
-        let Some(state) = self.project_states.get_mut(project_path) else { return };
+        let Some(state) = self.project_states.get_mut(project_path).filter(|state| **state != ProjectState::Unloaded) else { return };
         *state = match state.last_evaluated() {
             Some(project) => ProjectState::Outdated { project: Arc::clone(project), message },
             None => ProjectState::Failed { message },
@@ -204,7 +252,7 @@ impl SolutionSession {
     pub fn compare(&self, files: &ChangedFiles) -> Vec<ProjectRevision> {
         let revision = |(path, state): (&Arc<Path>, &ProjectState)| match state {
             ProjectState::Loaded(project) => ProjectRevision::of(path, project, files),
-            ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } => None,
+            ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } | ProjectState::Unloaded => None,
         };
         let mut revisions: Vec<ProjectRevision> = self.project_states.iter().filter_map(revision).collect();
         revisions.sort_unstable_by(|first, second| first.project_path().cmp(second.project_path()));
@@ -213,7 +261,8 @@ impl SolutionSession {
 
     /// Returns the projects that are made from one of `files`, in the order of their paths (OUTSIDE-070). When nobody knows what a project is made from,
     /// because it could not be read or is not read yet, every file counts that a build takes by its name, except those of the solution and of the other
-    /// projects. It takes time that grows with the projects, so it belongs on a background thread, with a clone of the session.
+    /// projects. An unloaded project is made from nothing until it is loaded again. It takes time that grows with the projects, so it belongs on a background
+    /// thread, with a clone of the session.
     pub fn projects_made_from(&self, files: &ChangedFiles) -> Vec<PathBuf> {
         let changed: PathSet = files.paths().map(Path::to_path_buf).collect();
         let own: PathSet = self.project_states.keys().map(|path| path.to_path_buf()).chain([self.solution.path().to_path_buf()]).collect();
@@ -225,7 +274,8 @@ impl SolutionSession {
                 || (is_unknown && is_any_shared)
                 || inputs.is_some_and(|input_files| input_files.iter().any(|input| changed.contains(Path::new(input))))
         };
-        let mut projects: Vec<PathBuf> = self.project_states.iter().filter(is_made_from).map(|(path, _)| path.to_path_buf()).collect();
+        let known = self.project_states.iter().filter(|(_, state)| **state != ProjectState::Unloaded);
+        let mut projects: Vec<PathBuf> = known.filter(is_made_from).map(|(path, _)| path.to_path_buf()).collect();
         projects.sort_unstable();
         projects
     }
@@ -338,8 +388,8 @@ impl SolutionSession {
     /// Builds the tree the Solution Explorer shows for the session as it is now.
     pub fn build_tree(&self) -> SolutionTree {
         let total = self.project_states.len();
-        let failed = self.project_states.values().filter(|state| state.has_failed()).count();
-        let text = format!("Solution '{}' ({} of {total} projects)", self.solution.name(), total.saturating_sub(failed));
+        let missing = self.project_states.values().filter(|state| state.is_not_loaded()).count();
+        let text = format!("Solution '{}' ({} of {total} projects)", self.solution.name(), total.saturating_sub(missing));
         let root_key = NodeKey::new(self.solution.path().to_string_lossy().into_owned());
         let mut tree =
             SolutionTree::with_root(SolutionNode::new(root_key.clone(), NodeKind::Solution, text, Some(self.solution.path().to_path_buf())), self.version);
@@ -351,7 +401,7 @@ impl SolutionSession {
     }
 
     /// Adds `entries` under `parent`: solution folders, then projects, then those that failed to load, then files, each group in the order of names
-    /// (SETREE-027, SETREE-038). A project that could not be read again keeps its place (OUTSIDE-072).
+    /// (SETREE-027, SETREE-038). A project that could not be read again keeps its place (OUTSIDE-072), and so does one that the user has unloaded (SECTX-056).
     fn add_entries(&self, tree: &mut SolutionTree, parent: NodeId, parent_key: &NodeKey, entries: &[SolutionEntry]) {
         let mut sorted: Vec<&SolutionEntry> = entries.iter().collect();
         sorted.sort_by_cached_key(|entry| match entry {
@@ -401,6 +451,11 @@ impl SolutionSession {
                 let text = unloaded_text(name);
                 let node = tree.add_child(parent, key.clone(), NodeKind::FailedProject, text.clone(), Some(path.to_path_buf()));
                 tree.add_child(node, key.child("|unloaded"), NodeKind::UnloadedProjectText, text, None);
+                node
+            }
+            Some(ProjectState::Unloaded) => {
+                let node = tree.add_child(parent, key.clone(), NodeKind::UnloadedProject, unloaded_text(name), Some(path.to_path_buf()));
+                tree.add_child(node, key.child("|unloaded"), NodeKind::UnloadedProjectText, UNLOADED_BY_USER.to_owned(), None);
                 node
             }
             Some(ProjectState::Loading) | None => {

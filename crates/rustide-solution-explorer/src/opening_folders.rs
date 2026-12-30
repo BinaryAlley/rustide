@@ -65,7 +65,9 @@ pub(crate) fn open_folders(explorer: &Entity<SolutionExplorer>, program: FolderP
 /// Returns that it has none.
 fn folder_of(node: &SolutionNode) -> Result<PathBuf, String> {
     let folder = match node.kind() {
-        NodeKind::Solution | NodeKind::Project(_) | NodeKind::FailedProject => node.path().and_then(|path| path.parent()).map(PathBuf::from),
+        NodeKind::Solution | NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject => {
+            node.path().and_then(|path| path.parent()).map(PathBuf::from)
+        }
         NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder => node.path().cloned(),
         NodeKind::SolutionFolder
         | NodeKind::UnloadedProjectText

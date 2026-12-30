@@ -37,6 +37,29 @@ fn start_when_solution_has_no_projects_should_read_it_and_finish_without_a_host(
     assert!(matches!(events.as_slice(), [SolutionLoadEvent::SolutionRead(_), SolutionLoadEvent::Finished]), "events: {events:?}");
 }
 
+/// Covers SECTX-055 and SECTX-059: a project that was unloaded is named before the solution, and nothing is evaluated for it. The options start no host.
+#[test]
+fn start_without_when_every_project_is_unloaded_should_name_those_of_the_solution_and_evaluate_nothing() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Shop.slnx");
+    fs::write(&path, "<Solution><Project Path=\"Core/Core.csproj\" /></Solution>").expect("the solution file can be written");
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let core = folder.path().join("Core").join("Core.csproj");
+    let (sender, unloaded) = async_channel::bounded(1);
+    sender.try_send(vec![core.clone(), folder.path().join("Gone.csproj")]).expect("the channel has room");
+
+    // Act
+    let load = SolutionLoad::start_without(unloaded, path, options, persons_clearance());
+
+    // Assert
+    let events = collect_events(&load);
+    let [SolutionLoadEvent::ProjectsUnloaded(projects), SolutionLoadEvent::SolutionRead(_), SolutionLoadEvent::Finished] = events.as_slice() else {
+        panic!("events: {events:?}");
+    };
+    assert_eq!(projects, &[core]);
+}
+
 #[test]
 fn start_when_solution_file_is_missing_should_fail_at_once() {
     // Arrange

@@ -100,7 +100,7 @@ impl SolutionExplorer {
         };
         let node = shown.node(node_id).ok_or_else(no_selection)?;
         let mut above = iter::successors(Some(node), |below| below.parent().and_then(|parent| shown.node(parent)));
-        let found = above.find(|candidate| matches!(candidate.kind(), NodeKind::Project(_) | NodeKind::FailedProject));
+        let found = above.find(|candidate| matches!(candidate.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject));
         let path = found.and_then(SolutionNode::path).ok_or_else(|| format!("{} is in no project.", node.text()))?.clone();
         let session = self.solution.read(app).session().ok_or_else(no_solution)?;
         let mut projects = Vec::new();
@@ -110,6 +110,7 @@ impl SolutionExplorer {
         let loaded = match session.project_state(&project.path) {
             Some(ProjectState::Loaded(_)) => Ok(()),
             Some(ProjectState::Loading) => Err(format!("{} is still loading.", project.name)),
+            Some(ProjectState::Unloaded) => Err(format!("{} is unloaded, so it cannot get references. Reload the project first.", project.name)),
             Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) | None => {
                 Err(format!("{} is not loaded, so it cannot get references.", project.name))
             }

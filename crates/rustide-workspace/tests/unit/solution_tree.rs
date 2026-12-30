@@ -24,6 +24,27 @@ fn add_child_when_parent_exists_should_append_to_its_children() {
     assert_eq!(tree.version(), 3);
 }
 
+/// Covers SECTX-049: the order is that of the rows, also where a solution folder comes before a project, and what a project holds is not looked at.
+#[test]
+fn projects_in_order_when_projects_are_in_folders_should_follow_the_rows() {
+    // Arrange
+    let mut tree = SolutionTree::with_root(SolutionNode::new(NodeKey::new("root"), NodeKind::Solution, "Solution".to_owned(), None), 1);
+    let root = tree.root();
+    let folder = tree.add_child(root, NodeKey::new("folder"), NodeKind::SolutionFolder, "folder".to_owned(), None);
+    let places =
+        [(root, "last", NodeKind::UnloadedProject), (folder, "first", NodeKind::Project(ProjectKind::CSharp)), (folder, "second", NodeKind::FailedProject)];
+    for (parent, name, kind) in places {
+        let project = tree.add_child(parent, NodeKey::new(name), kind, name.to_owned(), Some(PathBuf::from(name)));
+        tree.add_child(project, NodeKey::new(format!("{name}/inner")), NodeKind::Folder, "inner".to_owned(), Some(PathBuf::from("inner")));
+    }
+
+    // Act
+    let projects: Vec<&Path> = tree.projects_in_order().collect();
+
+    // Assert
+    assert_eq!(projects, [Path::new("first"), Path::new("second"), Path::new("last")]);
+}
+
 #[test]
 fn add_child_when_parent_is_unknown_should_leave_the_node_unreachable() {
     // Arrange

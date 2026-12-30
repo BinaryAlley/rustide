@@ -9,7 +9,7 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{EvaluateProjectsRequest, RequestId};
-use rustide_platform::{PathDestination, ProcessTree};
+use rustide_platform::{PathDestination, PathSet, ProcessTree};
 
 use crate::{
     EvaluationClearance, HostConnection, HostLaunchOptions, SolutionFile, SolutionLoadEvent, WorkspaceError,
@@ -36,11 +36,21 @@ impl SolutionLoad {
     /// Starts loading the solution at `solution_path` on a background thread, with the language host `options`
     /// describe. `clearance` allows evaluating its projects; when it does not hold any more at that moment, the load fails.
     pub fn start(solution_path: PathBuf, options: HostLaunchOptions, clearance: EvaluationClearance) -> Self {
+        // Nobody sends anything, so nothing is unloaded.
+        let (_, unloaded) = async_channel::bounded(1);
+        Self::start_without(unloaded, solution_path, options, clearance)
+    }
+
+    /// Does what [`Self::start`] does without evaluating the projects that `unloaded` gives, which the load waits for (SECTX-055). When nothing comes any more,
+    /// there are none.
+    pub fn start_without(unloaded: Receiver<Vec<PathBuf>>, solution_path: PathBuf, options: HostLaunchOptions, clearance: EvaluationClearance) -> Self {
         let (sender, events) = async_channel::unbounded();
         let host = Arc::new(Mutex::new(None));
         let thread_host = Arc::clone(&host);
-        let spawned =
-            thread::Builder::new().name("solution load".to_owned()).spawn(move || load_solution(&solution_path, (&options, &clearance), &sender, &thread_host));
+        let spawned = thread::Builder::new().name("solution load".to_owned()).spawn(move || {
+            let left_out = unloaded.recv_blocking().unwrap_or_default().into_iter().collect();
+            load_solution(&solution_path, &left_out, (&options, &clearance), &sender, &thread_host);
+        });
         if let Err(error) = spawned {
             tracing::error!(%error, "cannot start the solution load thread");
         }
@@ -78,9 +88,15 @@ impl Drop for SolutionLoad {
     }
 }
 
-/// Finishes the saves that were cut off in the solution, reads it and has the host evaluate its projects, sending every outcome to `events`. The other folders
-/// are looked through for such saves in the end, so that this holds up nothing.
-fn load_solution(solution_path: &Path, way: (&HostLaunchOptions, &EvaluationClearance), events: &Sender<SolutionLoadEvent>, host: &Mutex<Option<ProcessTree>>) {
+/// Finishes the saves that were cut off in the solution, reads it and has the host evaluate its projects except those of `unloaded`, sending every outcome to
+/// `events`. The other folders are looked through for such saves in the end, so that this holds up nothing.
+fn load_solution(
+    solution_path: &Path,
+    unloaded: &PathSet,
+    way: (&HostLaunchOptions, &EvaluationClearance),
+    events: &Sender<SolutionLoadEvent>,
+    host: &Mutex<Option<ProcessTree>>,
+) {
     // Before anything is read, so that what an agent writes from here on stays noted.
     way.1.settle();
     let mut finisher = SaveFinisher::new(events);
@@ -95,17 +111,21 @@ fn load_solution(solution_path: &Path, way: (&HostLaunchOptions, &EvaluationClea
     let project_paths = solution.project_paths();
     finisher.finish_missing(&project_paths);
     let folders = folders_of(solution.folder(), &project_paths);
+    let (left_out, wanted): (Vec<PathBuf>, Vec<PathBuf>) = project_paths.into_iter().partition(|path| unloaded.contains(path));
     // The pair is named from the start, so that this reading and every later one agree on it (BUILDCONFIG-025).
     let (configuration, platform) = solution.configurations().default_pair();
     let request = EvaluateProjectsRequest {
         request_id: RequestId::new(1),
         solution_path: solution_path.to_string_lossy().into_owned(),
-        project_paths: project_paths.iter().map(|path| path.to_string_lossy().into_owned()).collect(),
+        project_paths: wanted.iter().map(|path| path.to_string_lossy().into_owned()).collect(),
         configuration: Some(configuration),
         platform: Some(platform),
     };
+    if !left_out.is_empty() {
+        send(events, SolutionLoadEvent::ProjectsUnloaded(left_out));
+    }
     send(events, SolutionLoadEvent::SolutionRead(solution));
-    let outcome = if project_paths.is_empty() { Ok(()) } else { evaluate_projects(request, way, events, host) };
+    let outcome = if wanted.is_empty() { Ok(()) } else { evaluate_projects(request, way, events, host) };
     send(events, outcome.map_or_else(SolutionLoadEvent::Failed, |()| SolutionLoadEvent::Finished));
     finisher.finish_the_rest(folders);
 }

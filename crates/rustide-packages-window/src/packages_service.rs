@@ -314,9 +314,10 @@ impl PackagesService {
         Ok(())
     }
 
-    /// Returns the project at `named`, or the only one, with the folder of its solution.
+    /// Returns the project at `named`, or the only one, with the folder of its solution. An unloaded project is refused (SECTX-058).
     fn project_of(&self, named: Option<PathBuf>, app: &App) -> Result<(PathBuf, PathBuf), String> {
-        let solution = self.solution.read(app).session().ok_or(NO_SOLUTION)?.solution();
+        let session = self.solution.read(app).session().ok_or(NO_SOLUTION)?;
+        let solution = session.solution();
         let folder = solution.folder().to_path_buf();
         let mut projects = solution.project_paths().into_iter().map(|path| AsRef::<Path>::as_ref(&path).to_path_buf());
         let project = if let Some(named) = named {
@@ -330,6 +331,10 @@ impl PackagesService {
             }
             first
         };
+        if session.is_unloaded(&project) {
+            let name = project.file_stem().unwrap_or_default().to_string_lossy();
+            return Err(format!("{name} is unloaded, so its packages cannot be shown. Reload the project first."));
+        }
         Ok((project, folder))
     }
 

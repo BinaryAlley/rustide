@@ -759,7 +759,7 @@ impl RestoreService {
                 read.extend(loaded.restore.clone().map(|files| (project.clone(), files)));
                 false
             }
-            Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) | None => false,
+            Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. } | ProjectState::Unloaded) | None => false,
         });
         Some(context.background_spawn(async move { load_start.is_some_and(|time| RestoredPackages::have_come_since(&read, time)) }))
     }

@@ -23,6 +23,24 @@ fn open_when_a_page_is_open_should_put_it_in_front() {
     assert_eq!(shell.page("/title"), "River.Gate");
 }
 
+/// Covers SECTX-057 and SECTX-058: the page of a project that is unloaded closes, that of another one stays, and it cannot be opened until it is loaded.
+#[test]
+fn open_when_the_project_is_unloaded_should_close_its_page_and_say_why_there_is_none() {
+    // Arrange
+    let shell = PropertiesShell::with_page(GATE).expect("the page opens");
+    shell.run("project-properties.open", &[("project", "River.Core")]);
+    let gate = shell.project("River.Gate");
+    shell.context.update(|app| shell.solution.update(app, |service, context| service.unload_projects(&[gate], context)));
+    shell.context.run_until_parked();
+
+    // Act
+    let outcome = shell.run("project-properties.open", &[("project", "River.Gate")]);
+
+    // Assert
+    assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("is unloaded")), "{outcome:?}");
+    assert_eq!(shell.titles(), ["River.Core"]);
+}
+
 /// Covers PROJPROP-001: Alt+Enter in the Solution Explorer opens the page of the selected project, and nothing for another row.
 #[test]
 fn open_selected_when_a_project_is_selected_should_open_its_page() {

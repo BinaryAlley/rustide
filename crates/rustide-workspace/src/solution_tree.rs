@@ -99,7 +99,7 @@ impl SolutionTree {
         let file = normalize_lexically(path);
         match node.kind() {
             NodeKind::Solution => self.solution_files.contains(&file) || self.project_files.values().any(|files| files.contains(&file)),
-            NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::File(_) => {
+            NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject | NodeKind::File(_) => {
                 node.path().is_some_and(|own| normalize_lexically(own) == file) || self.project_files.get(&node_id).is_some_and(|files| files.contains(&file))
             }
             NodeKind::SolutionFolder
@@ -138,6 +138,21 @@ impl SolutionTree {
     /// Returns whether the node `node_id` is a project whose contents this tree knows: not one that is still loading or could not be loaded.
     pub fn is_loaded_project(&self, node_id: NodeId) -> bool {
         self.project_files.contains_key(&node_id)
+    }
+
+    /// Returns the files of the solution's projects in the order in which the tree shows them, those in solution folders where their folders are. It looks at
+    /// the solution folders and projects alone, not at what the projects hold.
+    pub fn projects_in_order(&self) -> impl Iterator<Item = &Path> {
+        let mut waiting = vec![self.root()];
+        iter::from_fn(move || {
+            let node = self.node(waiting.pop()?)?;
+            if matches!(node.kind(), NodeKind::Solution | NodeKind::SolutionFolder) {
+                waiting.extend(node.children().iter().rev());
+            }
+            Some(node)
+        })
+        .filter(|node| matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject))
+        .filter_map(|node| node.path().map(PathBuf::as_path))
     }
 
     /// Returns an index that answers [`Self::project_of`] in one step, for asking about many files. Making it takes a look at every file of every project, so

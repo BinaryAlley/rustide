@@ -165,6 +165,7 @@ mod solution_service_added_items;
 mod solution_service_changed_outside;
 mod solution_service_changed_references;
 mod solution_service_changed_solution;
+mod solution_service_unloaded_projects;
 mod solution_state;
 mod stage2_sweep;
 mod standstill;

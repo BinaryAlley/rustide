@@ -6,7 +6,7 @@ use rustide_workspace::{NodeId, SolutionFile, SolutionNode, SolutionSession};
 
 use crate::{
     explorer_tree::ExplorerTree,
-    menu_facts::{MenuFacts, NodeContents, NodeOwner},
+    menu_facts::{HeldProjects, MenuFacts, NodeContents, NodeOwner},
 };
 
 /// Returns a solution whose folder `src` holds a project only in its folder `tools`, and whose folder `docs` holds a file and no project.
@@ -59,6 +59,35 @@ fn of_node_when_projects_are_loading_or_failed_should_tell_what_the_node_holds()
 
         // Assert
         assert_eq!(contents, expected.map(Some), "case: {text}");
+    }
+}
+
+/// Covers SECTX-053 and SECTX-010: a folder and the solution tell whether there is a project to unload or to load, and an unloaded one is nothing to build.
+#[test]
+fn of_node_when_a_project_was_unloaded_should_tell_that_it_can_be_loaded() {
+    // Arrange
+    let loading = sample_session();
+    let mut unloaded = sample_session();
+    let project = unloaded.solution().project_paths();
+    for path in &project {
+        unloaded.unload(path);
+    }
+    let held = |has_loaded, has_not_loaded| HeldProjects { has_loaded, has_not_loaded };
+    let cases = [
+        ("Solution", [(NodeContents::Plain, held(false, false)), (NodeContents::Plain, held(false, true))]),
+        ("src", [(NodeContents::Project, held(true, false)), (NodeContents::Plain, held(false, true))]),
+        ("docs", [(NodeContents::Plain, held(false, false)), (NodeContents::Plain, held(false, false))]),
+    ];
+
+    for (text, expected) in cases {
+        // Act
+        let found = [&loading, &unloaded].map(|session| {
+            let tree = ExplorerTree::full(Arc::new(session.build_tree()));
+            MenuFacts::of_node(&tree, session, node_called(&tree, text), |_| false).map(|facts| (facts.contents, facts.held))
+        });
+
+        // Assert
+        assert_eq!(found, expected.map(Some), "case: {text}");
     }
 }
 

@@ -34,7 +34,9 @@ impl SelectionSaving {
         let kind = node.kind();
         let file_name = node.path().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned());
         let name = match kind {
-            NodeKind::Solution | NodeKind::Project(_) | NodeKind::FailedProject => file_name.unwrap_or_else(|| node.text().to_owned()),
+            NodeKind::Solution | NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject => {
+                file_name.unwrap_or_else(|| node.text().to_owned())
+            }
             NodeKind::SolutionFolder
             | NodeKind::UnloadedProjectText
             | NodeKind::Dependencies
@@ -64,7 +66,7 @@ impl SelectionSaving {
     pub(crate) const fn selected_kind(&self) -> SelectedKind {
         match self.kind {
             NodeKind::File(_) => SelectedKind::File,
-            NodeKind::Project(_) | NodeKind::FailedProject => SelectedKind::Project,
+            NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject => SelectedKind::Project,
             NodeKind::Dependency(DependencyGroupKind::Projects) => SelectedKind::Reference,
             NodeKind::Solution
             | NodeKind::SolutionFolder
@@ -81,7 +83,7 @@ impl SelectionSaving {
     /// Returns the project file of the project that the node is or is in, or `None` when it is in none (ERRORLIST-019).
     pub(crate) fn project(&self) -> Option<PathBuf> {
         let mut nodes = iter::successors(self.tree.node(self.node_id), |node| self.tree.node(node.parent()?));
-        nodes.find(|node| matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject))?.path().cloned()
+        nodes.find(|node| matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject))?.path().cloned()
     }
 
     /// Returns whether saving the node saves the file at `path`.
@@ -93,7 +95,7 @@ impl SelectionSaving {
 /// Returns whether a node of `kind` stands for a file that is written when it is saved.
 const fn is_saved_as_file(kind: NodeKind) -> bool {
     match kind {
-        NodeKind::Solution | NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::File(_) => true,
+        NodeKind::Solution | NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject | NodeKind::File(_) => true,
         NodeKind::SolutionFolder
         | NodeKind::UnloadedProjectText
         | NodeKind::Dependencies

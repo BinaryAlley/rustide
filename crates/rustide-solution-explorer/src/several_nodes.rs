@@ -54,6 +54,8 @@ pub(crate) enum CommonKind {
     Projects,
     /// Projects that failed to load.
     FailedProjects,
+    /// Projects that the user has unloaded (SECTX-054).
+    UnloadedProjects,
     /// Solution folders.
     SolutionFolders,
     /// References to projects, and packages.
@@ -106,7 +108,7 @@ impl SeveralNodes {
     pub(crate) const fn selected_kind(&self) -> SelectedKind {
         match self.common.kind {
             CommonKind::Files => SelectedKind::File,
-            CommonKind::Projects | CommonKind::FailedProjects => SelectedKind::Project,
+            CommonKind::Projects | CommonKind::FailedProjects | CommonKind::UnloadedProjects => SelectedKind::Project,
             CommonKind::References => SelectedKind::Reference,
             CommonKind::Folders
             | CommonKind::FilesAndFolders
@@ -212,7 +214,7 @@ impl Surroundings {
     fn of_node(tree: &SolutionTree, session: &SolutionSession, node: &SolutionNode) -> Self {
         let parent = node.parent();
         let mut above = iter::successors(parent.and_then(|node_id| tree.node(node_id)), |below| tree.node(below.parent()?));
-        let project = above.find(|ancestor| matches!(ancestor.kind(), NodeKind::Project(_) | NodeKind::FailedProject));
+        let project = above.find(|ancestor| matches!(ancestor.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject));
         let loaded = project.and_then(|found| loaded_project(session, found));
         Self { parent, is_in_project: project.is_some(), is_loaded: loaded.is_some(), has_tests: loaded.is_some_and(|known| known.is_test_project) }
     }
@@ -239,6 +241,7 @@ const fn kind_of(kind: NodeKind) -> CommonKind {
         NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder => CommonKind::Folders,
         NodeKind::Project(_) => CommonKind::Projects,
         NodeKind::FailedProject => CommonKind::FailedProjects,
+        NodeKind::UnloadedProject => CommonKind::UnloadedProjects,
         NodeKind::SolutionFolder => CommonKind::SolutionFolders,
         NodeKind::Dependency(DependencyGroupKind::Projects | DependencyGroupKind::Packages) => CommonKind::References,
         // There is one solution, so it is never all that is selected.
@@ -254,9 +257,15 @@ const fn kind_of(kind: NodeKind) -> CommonKind {
 const fn removal_of(kind: CommonKind, owner: NodeOwner) -> CommonRemoval {
     match (kind, owner) {
         (CommonKind::Files | CommonKind::Folders, NodeOwner::Project | NodeOwner::OlderProject) => CommonRemoval::Delete,
-        (CommonKind::Files | CommonKind::Projects | CommonKind::FailedProjects | CommonKind::SolutionFolders | CommonKind::References, _) => {
-            CommonRemoval::Remove
-        }
+        (
+            CommonKind::Files
+            | CommonKind::Projects
+            | CommonKind::FailedProjects
+            | CommonKind::UnloadedProjects
+            | CommonKind::SolutionFolders
+            | CommonKind::References,
+            _,
+        ) => CommonRemoval::Remove,
         (CommonKind::Folders | CommonKind::FilesAndFolders | CommonKind::Changeable | CommonKind::WithProperties | CommonKind::Different, _) => {
             CommonRemoval::Mixed
         }
@@ -265,7 +274,7 @@ const fn removal_of(kind: CommonKind, owner: NodeOwner) -> CommonRemoval {
 
 /// Returns whether a node of `kind` is written when it is saved.
 const fn is_saved(kind: NodeKind) -> bool {
-    matches!(kind, NodeKind::Solution | NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::File(_))
+    matches!(kind, NodeKind::Solution | NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject | NodeKind::File(_))
 }
 
 #[cfg(test)]

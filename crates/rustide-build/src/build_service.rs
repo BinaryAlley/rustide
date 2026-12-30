@@ -20,7 +20,7 @@ use rustide_user_interface::{
     StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation, drop_in_background, register_exit_work,
     register_status_bar_group, save_changed_documents_before_work,
 };
-use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputText};
+use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputText, SolutionSession};
 use serde_json::{Value, json};
 
 use crate::{
@@ -818,6 +818,8 @@ pub(crate) fn build_request(solution_path: &Path, restore: RestoreChoice, app: &
     let pair = ConfigurationService::main(app)
         .and_then(|service| service.read(app).model.as_ref().map(|model| (model.active_configuration.clone(), model.active_platform.clone())));
     let (configuration, platform) = pair.unzip();
+    let session = SolutionService::main(app).and_then(|service| service.read(app).session()).filter(|session| session.solution().path() == solution_path);
+    let unloaded = session.map_or_default(SolutionSession::unloaded_projects);
     BuildSolutionRequest {
         request_id: REQUEST_ID,
         solution_path: solution_path.to_string_lossy().into_owned(),
@@ -828,6 +830,7 @@ pub(crate) fn build_request(solution_path: &Path, restore: RestoreChoice, app: &
         restore,
         task: BuildTask::Build,
         project_paths: None,
+        unloaded_project_paths: unloaded.iter().map(|project| project.to_string_lossy().into_owned()).collect(),
     }
 }
 

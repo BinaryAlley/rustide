@@ -694,6 +694,7 @@ impl SolutionExplorer {
             }
             NodeKind::SolutionFolder
             | NodeKind::FailedProject
+            | NodeKind::UnloadedProject
             | NodeKind::UnloadedProjectText
             | NodeKind::Dependencies
             | NodeKind::DependencyGroup(_)
@@ -727,7 +728,7 @@ impl SolutionExplorer {
         let project = tree.node(node.parent()?)?.path()?;
         match self.solution.read(app).session()?.project_state(project)? {
             ProjectState::Failed { message } => outside_text(message),
-            ProjectState::Loading | ProjectState::Loaded(_) | ProjectState::Outdated { .. } => None,
+            ProjectState::Loading | ProjectState::Loaded(_) | ProjectState::Outdated { .. } | ProjectState::Unloaded => None,
         }
     }
 
@@ -1016,9 +1017,8 @@ impl SolutionExplorer {
         let node_id = self.node_or_selected(key)?;
         let node = self.shown_tree().and_then(|tree| tree.node(node_id)).ok_or_else(no_selection)?;
         match (node.kind(), node.path(), wanted) {
-            (NodeKind::File(_), Some(path), OpenedNode::File) | (NodeKind::Project(_) | NodeKind::FailedProject, Some(path), OpenedNode::Project) => {
-                Ok(path.clone())
-            }
+            (NodeKind::File(_), Some(path), OpenedNode::File)
+            | (NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject, Some(path), OpenedNode::Project) => Ok(path.clone()),
             (_, _, OpenedNode::File) => Err(format!("{} is not a file", node.text())),
             (_, _, OpenedNode::Project) => Err(format!("{} is not a project", node.text())),
         }
@@ -1695,7 +1695,8 @@ fn is_started(node: &SolutionNode, mark: &StartupMark) -> bool {
         StartupMark::Nothing => false,
         StartupMark::Solution => node.kind() == NodeKind::Solution,
         StartupMark::Project(project) => {
-            matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject) && node.path().is_some_and(|path| is_same_path(path, project))
+            matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject)
+                && node.path().is_some_and(|path| is_same_path(path, project))
         }
     }
 }

@@ -1,6 +1,6 @@
 //! The icon of each kind of node (SETREE-016 to SETREE-025 and the Icons table of `specs/solution-explorer/tree.md`).
 
-use rustide_user_interface::{FAILED_PROJECT_ICON, project_icon};
+use rustide_user_interface::{FAILED_PROJECT_ICON, UNLOADED_PROJECT_ICON, project_icon};
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind};
 
 /// The name of the arrow that lies over the icon of a linked file (SETREE-043).
@@ -11,6 +11,7 @@ pub(crate) const fn node_icon(kind: NodeKind) -> Option<&'static str> {
     Some(match kind {
         NodeKind::UnloadedProjectText => return None,
         NodeKind::FailedProject => FAILED_PROJECT_ICON,
+        NodeKind::UnloadedProject => UNLOADED_PROJECT_ICON,
         NodeKind::Solution => "solution",
         NodeKind::SolutionFolder | NodeKind::Folder => "folder-closed",
         NodeKind::Project(kind) => project_icon(kind),

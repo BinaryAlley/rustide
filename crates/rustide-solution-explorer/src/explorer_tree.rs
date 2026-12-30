@@ -200,7 +200,7 @@ impl ExplorerTree {
     fn is_in_unloaded_project(&self, tree: &ShownTree, node_id: NodeId) -> bool {
         iter::successors(tree.parent(node_id), |parent| tree.parent(*parent))
             .filter_map(|parent| tree.solution_tree().node(parent))
-            .filter(|parent| matches!(parent.kind(), NodeKind::Project(_) | NodeKind::FailedProject))
+            .filter(|parent| matches!(parent.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject))
             .filter_map(|project| self.solution_tree().find(project.key()))
             .any(|project| !self.solution_tree().is_loaded_project(project))
     }

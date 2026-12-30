@@ -44,6 +44,22 @@ fn manage_when_the_project_is_not_clear_should_say_why() {
     }
 }
 
+/// Covers SECTX-058: a project that the user has unloaded has no window, and the reason is told.
+#[test]
+fn manage_when_the_project_is_unloaded_should_say_so() {
+    // Arrange
+    let shell = PackagesShell::new(ShopHost::default()).expect("the shell starts");
+    let project = shell.sample.project_path("Sample.Library");
+    shell.context.update(|app| shell.solution.update(app, |service, context| service.unload_projects(&[project], context)));
+
+    // Act
+    let outcome = shell.run("packages.manage", &[("project", LIBRARY)]);
+
+    // Assert
+    assert!(failure_of(outcome).contains("is unloaded"));
+    assert_eq!(shell.titles(), Vec::<String>::new());
+}
+
 /// Covers NUGET-070: the tabs close with the solution, and the commands have nothing to act on.
 #[test]
 fn close_when_a_window_is_open_should_close_its_tab() {

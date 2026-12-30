@@ -34,6 +34,7 @@ fn provider(id: &'static str, state: &gpui::Entity<FeatureState>) -> SolutionExp
             | NodeKind::SolutionFolder
             | NodeKind::Project(_)
             | NodeKind::FailedProject
+            | NodeKind::UnloadedProject
             | NodeKind::UnloadedProjectText
             | NodeKind::Dependencies
             | NodeKind::DependencyGroup(_)

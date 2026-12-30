@@ -1,20 +1,17 @@
 //! The rows of the context menus that other features carry out: building the projects of a node, running its tests, starting its project and updating its
 //! packages. Each runs the command of that feature with the file of the node, and is dimmed while no such feature is installed (SECTX-045).
 
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-    rc::Rc,
-};
+use std::{collections::HashSet, path::Path, rc::Rc};
 
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, PermissionNeed, list_argument_item};
 use rustide_user_interface::{CommandDispatcher, MANAGE_PACKAGES, MANAGE_SOLUTION_PACKAGES, RUN_PROGRAMS};
-use rustide_workspace::{DependencyGroupKind, NodeId, NodeKey, NodeKind, SolutionTree};
+use rustide_workspace::{DependencyGroupKind, NodeKey, NodeKind};
 
 use crate::{
     SolutionExplorer,
     explorer_commands::{OPTIONAL_NODE_PARAMETERS, OPTIONAL_NODES_PARAMETERS, SELECT_NODE},
+    menu_facts::projects_in,
     solution_explorer::no_selection,
 };
 
@@ -212,37 +209,22 @@ fn build_projects(explorer: &Entity<SolutionExplorer>, id: CommandId, arguments:
     for node_id in nodes {
         let node = tree.node(node_id).ok_or_else(no_selection)?;
         let of_node = match (node.kind(), node.path()) {
-            (NodeKind::SolutionFolder, _) => projects_in(tree.solution_tree(), node_id),
-            (NodeKind::Project(_) | NodeKind::FailedProject, Some(path)) => vec![path.clone()],
+            // An unloaded project is not built with its folder (SECTX-048).
+            (NodeKind::SolutionFolder, _) => {
+                let held = projects_in(tree.solution_tree(), node_id).into_iter().filter(|project| project.kind() != NodeKind::UnloadedProject);
+                held.filter_map(|project| project.path().cloned()).collect()
+            }
+            (NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject, Some(path)) => vec![path.clone()],
             _ => return Err(format!("{} is not a project", node.text())),
         };
         if of_node.is_empty() {
-            return Err(format!("There is no project in {}.", node.text()));
+            return Err(format!("There is no project in {} that could be built.", node.text()));
         }
         projects.extend(of_node.into_iter().filter(|path| known.insert(path.clone())));
     }
     let named: Option<Vec<String>> = projects.iter().map(|path| list_argument_item(&path.to_string_lossy())).collect();
     let named = named.ok_or_else(|| "The path of a project has both a semicolon and a double quote, so it cannot be named among others.".to_owned())?;
     forward(id, &CommandArguments::default().with("projects", named.join(";")), app)
-}
-
-/// Returns the files of the projects in the solution folder `folder` of `tree` and in those below it, loaded or not. The files of a folder, of which there can
-/// be many, come after its folders and projects, so none of them is looked at but the first.
-fn projects_in(tree: &SolutionTree, folder: NodeId) -> Vec<PathBuf> {
-    let mut projects = Vec::new();
-    let mut waiting = vec![folder];
-    while let Some(node) = waiting.pop().and_then(|node_id| tree.node(node_id)) {
-        for (child_id, child) in node.children().iter().filter_map(|child_id| tree.node(*child_id).map(|child| (*child_id, child))) {
-            if matches!(child.kind(), NodeKind::Project(_) | NodeKind::FailedProject) {
-                projects.extend(child.path().cloned());
-            } else if child.kind() == NodeKind::SolutionFolder {
-                waiting.push(child_id);
-            } else {
-                break;
-            }
-        }
-    }
-    projects
 }
 
 /// Runs the tests of the node: all of the solution, or those of the project or of the file.
@@ -252,7 +234,7 @@ fn run_tests(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, 
     let node = shown.shown_tree().and_then(|tree| tree.node(node_id)).ok_or_else(no_selection)?;
     let argument = match node.kind() {
         NodeKind::Solution => return forward(RUN_ALL_TESTS, &CommandArguments::default(), app),
-        NodeKind::Project(_) | NodeKind::FailedProject => "project",
+        NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject => "project",
         NodeKind::File(_) => "file",
         NodeKind::SolutionFolder
         | NodeKind::Dependencies

@@ -49,12 +49,15 @@ impl NewItemPlace {
             project_node = project_node.parent().and_then(|parent| tree.node(parent)).ok_or_else(refusal)?;
         }
         folder_names.reverse();
-        let is_project = matches!(project_node.kind(), NodeKind::Project(_) | NodeKind::FailedProject);
+        let is_project = matches!(project_node.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject);
         let project_path = project_node.path().filter(|_| is_project).ok_or_else(refusal)?;
         let project = match session.project_state(project_path) {
             Some(ProjectState::Loaded(project)) => Arc::clone(project),
             Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) => {
                 return Err(format!("Nothing can be added to {}, because it could not be loaded.", project_node.text()));
+            }
+            Some(ProjectState::Unloaded) => {
+                return Err(format!("Nothing can be added to {}. Reload the project first.", project_node.text()));
             }
             Some(ProjectState::Loading) | None => return Err(format!("{} is still loading.", project_node.text())),
         };
