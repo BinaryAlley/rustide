@@ -1553,3 +1553,39 @@ captured item. Single-pixel samples as above.
       bar and the mark on the scroll bar tell of it (2026-12-30-14-50-56.png). Going to the next error by the arrow in
       the bottom bar expands the region.
     - Not tried: only closing the solution, without the program.
+42. What do the arrows and the track of the scroll bars do in texts, lists and trees, and how fast (EDITOR-138,
+    SETREE-014, SETREE-039)?
+    **Observed 2026-12-30** (Visual Studio 2022, main window of 1920 × 1040 px at 100% display scale, dark theme; a
+    sample of our own with a text of 900 lines, a line of 2,500 characters, a folder of 200 files and 203 errors; the
+    button was held for a set time and the way counted afterwards, so times are good to about 50 ms; they may follow the
+    operator's keyboard settings; captures in `plan/inspiration/observer-2026-12-30-afternoon/`):
+
+    | | A click on an arrow | Way after holding 350, 600, 1,100, 2,100 ms | A click on the track |
+    |---|---|---|---|
+    | Text, up and down | 1 line | 4, 8, 19, 38 lines | all lines in view |
+    | Text, to the side | 12 px, about 1.6 characters | 4, not tried, 18, not tried steps | the width in view |
+    | Solution Explorer | 1 row of 19 px | 3, 6, 13, 33 rows | all whole rows in view |
+    | Error List | 16 px, less than a row of 20 px | 3, not tried, 13, 33 steps | the height in view |
+    | Output | 1 line | not counted | not tried |
+
+    - **Holding an arrow:** the first step comes with the press, the next after about 250 ms, then about 20 a second in
+      a text; the tree and the list were slower at first, about 12 to 15 a second, and as fast later. No growing speed
+      was seen in the text (2026-12-30-15-14-31.png to 2026-12-30-15-14-40.png; tree 2026-12-30-15-13-53.png to
+      2026-12-30-15-14-03.png; Error List 2026-12-30-15-15-47.png to 2026-12-30-15-15-55.png; to the side
+      2026-12-30-15-16-59.png to 2026-12-30-15-17-08.png).
+    - **Holding the track** goes on page by page at the same pace: 9 pages in 600 ms in the text, down and to the side,
+      4 in the Error List (2026-12-30-15-14-43.png, 2026-12-30-15-17-12.png, 2026-12-30-15-15-58.png). In the tree it
+      ended when the thumb had come under the pointer: 2 pages in 1,000 ms (2026-12-30-15-14-07.png).
+    - **The pointer leaves the arrow with the button held:** the scrolling rests and goes on when it comes back; the
+      arrow stays lit meanwhile (2026-12-30-15-15-06.png, 2026-12-30-15-15-08.png, 2026-12-30-15-15-10.png). The caret
+      does not move.
+    - **Look:** the arrow is a glyph #999999 on the track #2E2E2E. Under the pointer its square of 17 px fills with
+      #999999 and the glyph becomes #1F1F1F; pressed it looks the same (2026-12-30-15-13-45.png,
+      2026-12-30-15-14-02.png). The thumb, #4D4D4D, becomes #999999 under the pointer (2026-12-30-15-14-46.png). The
+      arrows are not dimmed at an end.
+    - **Which have arrows:** every bar that was seen: the text up, down and to the sides, Solution Explorer, Error List,
+      Output in both directions, and the list of Git Changes, which has a bar and a border of its own
+      (2026-12-30-15-17-31.png). None was without. In the text and in Output the bars stay, with arrows and without a
+      thumb, when there is nothing to scroll; in the trees and lists they go.
+    Differs from EDITOR-138: 250 ms before the second step, not 400; a step to the side is more than one character; the
+    arrows do change color under the pointer.
