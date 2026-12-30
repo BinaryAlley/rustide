@@ -211,7 +211,7 @@ fn open_when_the_document_has_unsaved_text_should_compare_that() {
 }
 
 /// Covers COMPARE-048 to COMPARE-050 and COMPARE-011: what is typed at the right goes into the document, whose differences are found anew, and the tab has a
-/// star. The changed document has a tab of its own, so that nothing of it is lost, and the comparison stays the active one.
+/// star. The changed document gets no tab of its own, but it is found as open, so that nothing of it is lost, and the comparison stays the active one.
 #[test]
 fn typing_when_the_right_text_has_the_keyboard_should_change_the_document() {
     // Arrange
@@ -225,7 +225,8 @@ fn typing_when_the_right_text_has_the_keyboard_should_change_the_document() {
 
     // Assert
     let (text, line, _) = side(&fixture, &comparison, ComparedSide::Right).expect("the right text is there");
-    let document = fixture.context.read(|app| fixture.documents.read(app).find(&file).cloned()).expect("the document has a tab");
+    let document = fixture.context.read(|app| fixture.documents.read(app).find(&file).cloned()).expect("the document is open");
+    assert!(!fixture.context.read(|app| fixture.documents.read(app).has_tab(&file)));
     assert_eq!((text.as_str(), line), ("abone\ntwo new\nthree\n", 1));
     assert_eq!(fixture.context.read(|app| document.text_snapshot(app).map(|snapshot| snapshot.to_text())), Some(text));
     assert!(fixture.context.read(|app| document.is_dirty(app)));
@@ -287,7 +288,7 @@ fn typing_when_a_line_is_added_at_the_right_should_make_room_for_it_at_the_left(
     assert!(left > before, "{left} {before}");
 }
 
-/// Covers COMPARE-049: when the document's own tab closes and its changes are given up, the comparison goes on with the text of the file.
+/// Covers COMPARE-049: when the document closes and its changes are given up, the comparison goes on with the text of the file.
 #[test]
 fn close_when_the_changes_of_the_document_are_given_up_should_show_the_file_again() {
     // Arrange

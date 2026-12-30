@@ -920,7 +920,12 @@ impl ComparedActions {
         ChangedText::Open(version.unwrap_or_default())
     }
 
-    /// Returns the text of the file's own tab and whether it has unsaved changes, or `None` when it has no tab.
+    /// Returns whether the file has a tab of its own.
+    fn has_tab(&self) -> bool {
+        self.fixture.context.read(|app| self.fixture.documents.read(app).has_tab(&self.file))
+    }
+
+    /// Returns the text of the file's document and whether it has unsaved changes, or `None` when it is not open other than in the comparison.
     fn in_tab(&self) -> Option<(String, bool)> {
         self.fixture.context.read(|app| {
             let entry = self.fixture.documents.read(app).find(&self.file)?;
@@ -941,24 +946,24 @@ impl ComparedActions {
     }
 }
 
-/// Covers QUICKACT-012 with COMPARE-049: an action in a comparison gives the document its tab, behind the comparison, which keeps the keyboard. Undo there
+/// Covers QUICKACT-012 with COMPARE-049: an action in a comparison changes the document and gives it no tab, and the comparison keeps the keyboard. Undo there
 /// takes the action back.
 #[test]
-fn apply_when_a_comparison_has_the_keyboard_should_give_the_document_a_tab_behind_it() {
+fn apply_when_a_comparison_has_the_keyboard_should_change_the_document_without_a_tab() {
     // Arrange
     let mut shell = ComparedActions::new().expect("the comparison opens");
-    let had_tab = shell.in_tab().is_some();
     let change = change_at_start(&shell.file, shell.version());
 
     // Act
     shell.choose_first(vec![change]);
     let (in_tab, text, is_in_front) = (shell.in_tab(), shell.text(), shell.is_in_front());
+    let has_tab = shell.has_tab();
     shell.window.simulate_keystrokes("ctrl-z");
     shell.window.run_until_parked();
 
     // Assert
     let changed = format!("{ADDED}{COMPARED}");
-    assert!(!had_tab && is_in_front, "had a tab: {had_tab}, is in front: {is_in_front}");
+    assert!(!has_tab && is_in_front, "has a tab: {has_tab}, is in front: {is_in_front}");
     assert_eq!((in_tab, text), (Some((changed.clone(), true)), changed), "{}", status_bar(&shell.fixture));
     assert_eq!((shell.text().as_str(), shell.in_tab()), (COMPARED, Some((COMPARED.to_owned(), false))));
     assert!(shell.is_in_front());
@@ -1005,5 +1010,6 @@ fn apply_when_another_file_is_only_compared_should_change_it_and_stay_in_front()
     // Assert
     assert_eq!((in_front, text), (cart, format!("{ADDED}{SAMPLE}")), "{}", status_bar(&shell.fixture));
     assert_eq!(in_tab, Some((format!("{ADDED}{COMPARED}"), true)));
+    assert!(!shell.has_tab());
     assert_eq!((shell.fixture.text().as_str(), shell.text().as_str()), (SAMPLE, COMPARED));
 }

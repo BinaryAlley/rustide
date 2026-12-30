@@ -129,9 +129,9 @@ async fn examine(documents: &Entity<DocumentWell>, document: &DocumentEntry, dif
             app.update(|update_app| forget_waiting(document, update_app));
             mark_missing(document, app);
             app.update(|read_app| {
-                // A document without a tab has got one by that, whose entry is another one (COMPARE-049).
-                if let Some(tab) = documents.read(read_app).find(document.path()) {
-                    tab.set_disk_state(DiskState::Missing);
+                // A document that only a comparison shows is kept as changed by that, with another entry (COMPARE-107).
+                if let Some(open) = documents.read(read_app).find(document.path()) {
+                    open.set_disk_state(DiskState::Missing);
                 }
             });
         }

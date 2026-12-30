@@ -341,8 +341,8 @@ impl SeveralFilesChange {
             .map_err(|refusal| FileChangesError::Refused { refusal })
     }
 
-    /// Returns the documents of the files `wanted`, and those among them that had no tab and get one now, behind the others: they were not open, or only shown
-    /// beside something else, as in a comparison (COMPARE-049).
+    /// Returns the documents of the files `wanted`, and those among them that were not open and are now: with a tab behind the others, or without one when a
+    /// tab shows them beside something else, as a comparison does (COMPARE-107).
     ///
     /// # Errors
     ///
@@ -350,12 +350,12 @@ impl SeveralFilesChange {
     fn open(&self, wanted: &[Arc<WantedFile>], app: &mut App) -> Result<(Vec<DocumentToChange>, Vec<DocumentEntry>), FileChangesError> {
         let well = main_document_well(app).ok_or(FileChangesError::NoDocumentWell)?;
         let (open_files, beside) = (OpenFiles::now(app), OpenFiles::shown_beside(app));
-        let mut opened_for_it = Vec::new();
+        let (mut opened_for_it, mut shown_already) = (Vec::new(), Vec::new());
         let mut open_one = |file: &Arc<WantedFile>, open_app: &mut App| {
             let entry = if let Some(entry) = open_files.of_key(&file.key) {
                 entry.clone()
             } else if let Some(entry) = beside.of_key(&file.key) {
-                opened_for_it.push(entry.clone());
+                shown_already.push(entry.clone());
                 entry.clone()
             } else if self.handling == ClosedFileHandling::Written {
                 return Err(file.in_the_way("was closed meanwhile"));
@@ -371,7 +371,11 @@ impl SeveralFilesChange {
         let documents = CommandDispatcher::run_for(app, self.origin, |origin_app| {
             ReadingTurns::line_up(origin_app, |open_app| wanted.iter().map(|file| open_one(file, open_app)).collect::<Result<Vec<_>, _>>())
         })?;
-        well.update(app, |open, context| open.open_behind(opened_for_it.clone(), context));
+        well.update(app, |open, context| {
+            open.open_behind(opened_for_it.clone(), context);
+            shown_already.iter().for_each(|entry| open.keep_without_tab(entry.clone(), context));
+        });
+        opened_for_it.append(&mut shown_already);
         Ok((documents, opened_for_it))
     }
 

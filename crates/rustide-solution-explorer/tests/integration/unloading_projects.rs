@@ -1,9 +1,12 @@
 //! Integration tests for the commands that unload projects and load them again (specs/solution-explorer/context-menus.md, SECTX-010 and SECTX-050 to
 //! SECTX-060). There is no language host, so a project that is loaded again fails at once, which shows which ones were to be loaded.
 
+use std::path::{Path, PathBuf};
+
+use gpui::{App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, Render, SharedString, Task, Window, div};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::ProjectItem;
-use rustide_user_interface::{CommandDispatcher, OPEN_SOLUTIONS, StateRegistry, main_document_well};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, DocumentView, OPEN_SOLUTIONS, StateRegistry, main_document_well};
 use rustide_workspace::{ProjectState, fixtures::SampleSolutionLoad};
 use serde_json::{Value, json};
 
@@ -147,6 +150,87 @@ fn unload_project_when_the_edits_are_given_up_should_unload_it() {
     // Assert
     assert_eq!(documents(&shell), ["Start.cs"]);
     assert!(shell.row(UNLOADED_LIBRARY).is_some());
+}
+
+/// A tab that shows an open document beside something else, as a comparison does.
+struct Beside {
+    /// What the tab is known by.
+    path: PathBuf,
+    /// The document that it shows.
+    shown: DocumentEntry,
+    /// Its focus handle.
+    focus_handle: FocusHandle,
+}
+
+impl Focusable for Beside {
+    fn focus_handle(&self, _app: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for Beside {
+    fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+impl DocumentView for Beside {
+    fn title(&self) -> SharedString {
+        "Beside".into()
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn is_dirty(&self) -> bool {
+        false
+    }
+
+    fn save(&mut self, _context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        Task::ready(Ok(()))
+    }
+
+    fn shown_document(&self, _app: &App) -> Option<DocumentEntry> {
+        Some(self.shown.clone())
+    }
+
+    fn state(&self, _app: &App) -> Value {
+        Value::Null
+    }
+}
+
+/// Covers COMPARE-107 with SECTX-057: a document of the project that has no tab, because only a tab of something else shows it, is in the question too. Cancel
+/// keeps it, and Don't Save lets it go.
+#[test]
+fn unload_project_when_an_unsaved_document_has_no_tab_should_ask_about_it() {
+    for (given, stays) in [("cancel", true), ("dont-save", false)] {
+        // Arrange
+        let shell = shell_with_documents().expect("the shell can be set up");
+        let path = path_of(&shell, "Sample.Library", LIBRARY_FILE);
+        shell.context.update(|app| {
+            let well = main_document_well(app).expect("the documents are there");
+            let shown = well.read(app).find(Path::new(&path)).cloned().expect("the document is open");
+            let beside = app.new(|context| Beside { path: PathBuf::from("beside"), shown, focus_handle: context.focus_handle() });
+            let entry = DocumentEntry::new(&beside, app);
+            well.update(app, |open, context| open.open(entry, context));
+        });
+        shell.edit(&path, "changed");
+        let closed = shell.run("window.close-document", &[("path", &path)]);
+        let has_tab = shell.context.read(|app| main_document_well(app).is_some_and(|well| well.read(app).has_tab(Path::new(&path))));
+
+        // Act
+        shell.run_on(UNLOAD, "Sample.Library");
+        let question = state(&shell, QUESTION);
+        answer(&shell, given);
+
+        // Assert
+        assert_eq!((closed, has_tab), (CommandOutcome::Completed, false), "{given}");
+        assert_eq!(question.get("kind"), Some(&json!("documents.save-changes-before-unloading")), "{given}");
+        assert!(question.to_string().contains(LIBRARY_FILE), "{given}: {question}");
+        assert_eq!(documents(&shell).iter().any(|name| name == LIBRARY_FILE), stays, "{given}");
+        assert_eq!(shell.row(UNLOADED_LIBRARY).is_none(), stays, "{given}");
+    }
 }
 
 /// Covers SECTX-057: a document that another loaded project has too stays open.

@@ -116,7 +116,10 @@ enum OverflowHint {
 pub struct DocumentWell {
     /// The documents: those with a tab in the well, in tab order, which are the pinned ones, the others and the preview, and then those that float.
     documents: Vec<OpenDocument>,
-    /// The paths of the open documents, the most recently active first.
+    /// The documents that were changed while only a tab of something else shows them, such as a comparison, and have no tab for that reason (COMPARE-107).
+    /// They are open like the others for everything that looks for documents, so that no unsaved text gets lost, but not for what is about tabs.
+    without_tab: Vec<OpenDocument>,
+    /// The paths of the documents with a tab, the most recently active first.
     recent: Vec<PathBuf>,
     /// How often a document has become the active one because somebody wanted it, or came back with a solution.
     uses: u64,
@@ -186,9 +189,20 @@ impl DocumentWell {
         Rc::clone(&self.drawn_place)
     }
 
-    /// Returns the open documents in tab order, those that float after the others.
+    /// Returns the open documents in tab order, those that float after the others, and then the changed ones that have no tab of their own because only a tab
+    /// of something else shows them, as a comparison does (COMPARE-107). Whoever looks for unsaved changes finds all of them here.
     pub fn documents(&self) -> Vec<&DocumentEntry> {
-        self.documents.iter().map(|document| &document.entry).collect()
+        self.documents.iter().chain(&self.without_tab).map(|document| &document.entry).collect()
+    }
+
+    /// Returns whether the document at `path` is open and has a tab, in the well or floating.
+    pub fn has_tab(&self, path: &Path) -> bool {
+        self.position(path).is_some()
+    }
+
+    /// Returns the changed documents that have no tab of their own.
+    pub(crate) fn without_tab(&self) -> impl Iterator<Item = &DocumentEntry> {
+        self.without_tab.iter().map(|document| &document.entry)
     }
 
     /// Returns the tabs of all documents in tab order, those that float after the others.
@@ -258,9 +272,10 @@ impl DocumentWell {
         Some(active.second_view(app).filter(|second| second.has_keyboard).map_or_else(|| active.clone(), |second| second.entry))
     }
 
-    /// Returns the open document at `path`.
+    /// Returns the open document at `path`, also one that has no tab of its own (COMPARE-107).
     pub fn find(&self, path: &Path) -> Option<&DocumentEntry> {
-        self.position(path).and_then(|index| self.documents.get(index)).map(|document| &document.entry)
+        let with_tab = self.position(path).and_then(|index| self.documents.get(index));
+        with_tab.or_else(|| place_of(&self.without_tab, path).and_then(|index| self.without_tab.get(index))).map(|document| &document.entry)
     }
 
     /// Returns whether the tab of the document at `path` is pinned.
@@ -306,6 +321,9 @@ impl DocumentWell {
             }
             return;
         }
+        // What is open without a tab gets one now, with its unsaved text (COMPARE-107).
+        let entry = self.take_without_tab(&path).map_or(entry, |known| known.entry);
+        let path = entry.path().to_path_buf();
         let color = self.coloring.color_of(&entry, context);
         let is_preview = opened_as == OpenedAs::Preview && SettingsRegistry::get(context, &OPEN_NEW_FILES_AS_PREVIEW) && !entry.shows_unsaved_text(context);
         let replaced = if is_preview { self.take_preview(context) } else { None };
@@ -336,6 +354,49 @@ impl DocumentWell {
             self.tell_active(DocumentVisibility::Shown, context);
         }
         context.notify();
+    }
+
+    /// Keeps `entry` open without a tab of its own, because it was changed while only a tab of something else shows it (COMPARE-107). Nothing happens when it
+    /// is open already. When no tab shows it any more, it gets one, so that its text is not lost.
+    pub fn keep_without_tab(&mut self, entry: DocumentEntry, context: &mut Context<'_, Self>) {
+        if self.find(entry.path()).is_some() {
+            return;
+        }
+        self.without_tab.push(Self::follow(entry, context));
+        self.arrangement += 1;
+        self.settle_later(context);
+        context.notify();
+    }
+
+    /// Takes the document at `path` out of those without a tab, if it is one.
+    fn take_without_tab(&mut self, path: &Path) -> Option<OpenDocument> {
+        place_of(&self.without_tab, path).map(|index| self.without_tab.remove(index))
+    }
+
+    /// Looks, once whatever happens now is over, whether tabs still show the documents that have none of their own.
+    fn settle_later(&self, context: &mut Context<'_, Self>) {
+        if self.without_tab.is_empty() {
+            return;
+        }
+        let well = context.weak_entity();
+        context.defer(move |app| {
+            let Some(known) = well.upgrade() else { return };
+            let shown = shown_beside(known.read(app), &[], app);
+            known.update(app, |settled, settled_context| settled.settle(&shown, settled_context));
+        });
+    }
+
+    /// Lets go of the documents without a tab that no tab shows any more, as `shown` says. One with unsaved changes gets a tab: nobody was asked whether they
+    /// may go (COMPARE-107).
+    fn settle(&mut self, shown: &HashSet<EntityId>, context: &mut Context<'_, Self>) {
+        let (kept, left): (Vec<_>, Vec<_>) =
+            mem::take(&mut self.without_tab).into_iter().partition(|document| shown.contains(&document.entry.view().entity_id()));
+        self.without_tab = kept;
+        let (changed, unchanged): (Vec<_>, Vec<_>) = left.into_iter().partition(|document| document.entry.is_dirty(context));
+        self.open_behind(changed.into_iter().map(|document| document.entry).collect(), context);
+        if !unchanged.is_empty() {
+            self.forget(&unchanged, context);
+        }
     }
 
     /// Puts `entry` where the tab at `index` waited for it since its solution was opened (SOLSTATE-035). When that is the active one, `entry` is on screen now,
@@ -374,6 +435,7 @@ impl DocumentWell {
     /// Returns [`DocumentError::NotOpen`] when no document has the path `before`.
     pub fn open_in_place_of(&mut self, before: &Path, entry: DocumentEntry, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
         let (from, index) = (self.own_path(before)?, self.require(before)?);
+        let entry = self.take_without_tab(entry.path()).map_or(entry, |known| known.entry);
         let to = entry.path().to_path_buf();
         let is_active = self.active().is_some_and(|active| active.path() == from);
         if self.position(&to).is_some_and(|open| open != index) {
@@ -388,6 +450,7 @@ impl DocumentWell {
         self.rename_uses(&from, &to);
         self.arrangement += 1;
         context.emit(DocumentWellEvent::Closed(from));
+        self.settle_later(context);
         if is_active {
             self.show_in_place(to, context);
         }
@@ -413,12 +476,15 @@ impl DocumentWell {
         }
     }
 
-    /// Makes the document at `path` an ordinary one if it is the preview: its tab goes where a new one goes (DOCWELL-051).
+    /// Makes the document at `path` an ordinary one if it is the preview: its tab goes where a new one goes (DOCWELL-051). One without a tab is no preview.
     ///
     /// # Errors
     ///
     /// Returns [`DocumentError::NotOpen`] when no document has this path.
     pub fn keep_open(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
+        if place_of(&self.without_tab, path).is_some() {
+            return Ok(());
+        }
         let index = self.require(path)?;
         self.keep(index, context);
         Ok(())
@@ -507,7 +573,7 @@ impl DocumentWell {
         order_of_use.sort_by_key(|(recency, _)| *recency);
         let mut returned = Vec::with_capacity(returning.len());
         for ReturningDocument { path, is_pinned, entry, floating, .. } in returning {
-            let open = self.position(&path).map(|index| self.documents.remove(index));
+            let open = self.position(&path).map(|index| self.documents.remove(index)).or_else(|| self.take_without_tab(&path));
             let come_back = |entry| {
                 let floating = floating.map(|place| FloatingDocument { id: self.next_floating(), place });
                 OpenDocument { floating, ..Self::follow(entry, context) }
@@ -676,8 +742,12 @@ impl DocumentWell {
         self.activate_with_focus(path, DocumentFocus::Moves, context)
     }
 
-    /// Activates the document at `path` as [`Self::activate`] does, with the focus as `focus` says.
+    /// Activates the document at `path` as [`Self::activate`] does, with the focus as `focus` says. One without a tab gets an ordinary one (COMPARE-107).
     pub(crate) fn activate_with_focus(&mut self, path: &Path, focus: DocumentFocus, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
+        if let Some(known) = place_of(&self.without_tab, path).and_then(|index| self.without_tab.get(index)).map(|document| document.entry.clone()) {
+            self.open_as(known, OpenedAs::Ordinary, focus, context);
+            return Ok(());
+        }
         let path = self.own_path(path)?;
         self.make_active(path, focus, context);
         Ok(())
@@ -697,24 +767,34 @@ impl DocumentWell {
         Ok(())
     }
 
-    /// Closes the document at `path`; the document active before it becomes active again.
+    /// Closes the document at `path`, whatever is unsaved in it, also one without a tab; the document active before it becomes active again. A changed document
+    /// that only this tab showed beside something else gets a tab (COMPARE-107).
     ///
     /// # Errors
     ///
     /// Returns [`DocumentError::NotOpen`] when no document has this path.
     pub fn close(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
-        let index = self.require(path)?;
-        let closed = self.documents.remove(index);
+        let not_open = || DocumentError::NotOpen { path: path.display().to_string() };
+        let with_tab = self.position(path).map(|index| self.documents.remove(index));
+        let closed = with_tab.or_else(|| self.take_without_tab(path)).ok_or_else(not_open)?;
         self.forget(&[closed], context);
         Ok(())
     }
 
     /// Closes the documents that the views `closed` show, as the user or an agent wanted, and remembers those that are files, the one used last as the one
-    /// closed last (DOCWELL-059, DOCWELL-060).
-    pub(crate) fn close_tabs(&mut self, closed: &[EntityId], context: &mut Context<'_, Self>) {
-        let (gone, kept): (Vec<_>, Vec<_>) =
-            mem::take(&mut self.documents).into_iter().partition(|document| closed.contains(&document.entry.view().entity_id()));
+    /// closed last (DOCWELL-059, DOCWELL-060). A changed document in `still_shown`, which another tab shows beside something else, loses only its tab, and
+    /// nothing of its text (COMPARE-107).
+    pub(crate) fn close_tabs(&mut self, closed: &[EntityId], still_shown: &HashSet<EntityId>, context: &mut Context<'_, Self>) {
+        let is_closed = |document: &OpenDocument| closed.contains(&document.entry.view().entity_id());
+        let (mut gone, kept): (Vec<_>, Vec<_>) = mem::take(&mut self.documents).into_iter().partition(is_closed);
         self.documents = kept;
+        let is_left = |document: &OpenDocument| is_closed(document) && !still_shown.contains(&document.entry.view().entity_id());
+        gone.extend(self.without_tab.extract_if(.., |document| is_left(document)));
+        for document in &gone {
+            if still_shown.contains(&document.entry.view().entity_id()) && document.entry.is_dirty(context) {
+                self.without_tab.push(Self::follow(document.entry.clone(), context));
+            }
+        }
         for path in self.recent.iter().rev() {
             if let Some(OpenDocument { entry, .. }) = gone.iter().find(|document| document.entry.path() == path && document.entry.is_file_document()) {
                 self.closed_tabs.remember(ClosedTab { path: path.clone(), place: entry.place(context) });
@@ -727,7 +807,7 @@ impl DocumentWell {
 
     /// Returns the file whose tab was closed last and that is not open again (DOCWELL-060).
     pub(crate) fn closed_tab(&self) -> Option<&ClosedTab> {
-        self.closed_tabs.last(|tab| self.find(&tab.path).is_some())
+        self.closed_tabs.last(|tab| self.has_tab(&tab.path))
     }
 
     /// Returns what [`Self::closed_tab`] does, and forgets it, for whoever opens it now.
@@ -739,8 +819,10 @@ impl DocumentWell {
     /// Closes every document that [closes with the solution](DocumentEntry::closes_with_solution), whatever is unsaved in it (RECENTSLN-008). The other tabs
     /// stay; the one of them that was active last becomes the active one.
     pub(crate) fn close_files(&mut self, context: &mut Context<'_, Self>) {
-        let (closed, kept): (Vec<_>, Vec<_>) = mem::take(&mut self.documents).into_iter().partition(|document| document.entry.closes_with_solution(context));
+        let closes = |document: &OpenDocument| document.entry.closes_with_solution(context);
+        let (mut closed, kept): (Vec<_>, Vec<_>) = mem::take(&mut self.documents).into_iter().partition(closes);
         self.documents = kept;
+        closed.extend(self.without_tab.extract_if(.., |document| closes(document)));
         if !closed.is_empty() {
             self.forget(&closed, context);
         }
@@ -753,7 +835,8 @@ impl DocumentWell {
         let color = self.coloring.color_of(&renewed, context);
         let view = renewed.view().entity_id();
         let followed = Self::follow(renewed, context);
-        let Some(document) = self.documents.iter_mut().find(|document| document.entry.view().entity_id() == view) else { return };
+        let mut open = self.documents.iter_mut().chain(&mut self.without_tab);
+        let Some(document) = open.find(|document| document.entry.view().entity_id() == view) else { return };
         let from = document.entry.path().to_path_buf();
         let floating = document.floating.take();
         *document = OpenDocument { is_pinned: document.is_pinned, is_preview: document.is_preview, last_use: document.last_use, color, floating, ..followed };
@@ -767,7 +850,12 @@ impl DocumentWell {
     /// after one that was in the well, one that floats only when the well is empty (DOCWELL-072).
     fn forget(&mut self, closed: &[OpenDocument], context: &mut Context<'_, Self>) {
         self.arrangement += 1;
+        self.settle_later(context);
         for OpenDocument { entry, .. } in closed {
+            if self.without_tab().any(|kept| kept.view().entity_id() == entry.view().entity_id()) {
+                // It has only lost its tab.
+                continue;
+            }
             if entry.is_dirty(context) {
                 context.emit(DocumentWellEvent::ChangesDiscarded(entry.path().to_path_buf()));
             }
@@ -951,7 +1039,8 @@ impl DocumentWell {
                 "path": document.entry.path().to_string_lossy(),
                 "isFile": document.entry.is_file_document(),
                 "title": document.entry.title(app).as_ref(),
-                "isDirty": document.entry.is_dirty(app),
+                "isDirty": document.entry.shows_unsaved_text(app),
+                "unsavedDocument": unsaved_document(&document.entry, app),
                 "diskState": document.entry.disk_state().name(),
                 "isPinned": document.is_pinned,
                 "isPreview": document.is_preview,
@@ -967,6 +1056,13 @@ impl DocumentWell {
                 })),
                 "state": document.entry.state(app),
             })).collect::<Vec<_>>(),
+            "withoutTab": self.without_tab().map(|entry| json!({
+                "path": entry.path().to_string_lossy(),
+                "title": entry.title(app).as_ref(),
+                "isDirty": entry.is_dirty(app),
+                "diskState": entry.disk_state().name(),
+                "state": entry.state(app),
+            })).collect::<Vec<_>>(),
             "active": active.map(|path| path.to_string_lossy()),
             "shownInWell": self.shown_in(DocumentArea::Well).map(|entry| entry.path().to_string_lossy()),
             "pinned": self.documents.iter().filter(|document| document.is_pinned).map(|document| document.entry.path().to_string_lossy()).collect::<Vec<_>>(),
@@ -980,7 +1076,7 @@ impl DocumentWell {
                 "entries": self.tab_list_entries(self.tab_list.unwrap_or(DocumentArea::Well), app).into_iter().map(|tab| json!({
                     "path": tab.entry.path().to_string_lossy(),
                     "title": tab.entry.title(app).as_ref(),
-                    "isDirty": tab.entry.is_dirty(app),
+                    "isDirty": tab.entry.shows_unsaved_text(app),
                     "isActive": is_active(tab.entry),
                 })).collect::<Vec<_>>(),
             },
@@ -1135,23 +1231,41 @@ impl DocumentWell {
         self.docked_count() - usize::from(self.has_preview())
     }
 
-    /// Returns the path by which the document at `path` is open, or an error.
+    /// Returns the path by which the document with a tab at `path` is open, or an error.
     fn own_path(&self, path: &Path) -> Result<PathBuf, DocumentError> {
         let not_open = || DocumentError::NotOpen { path: path.display().to_string() };
-        self.find(path).map(|entry| entry.path().to_path_buf()).ok_or_else(not_open)
+        self.position(path).and_then(|index| self.documents.get(index)).map(|document| document.entry.path().to_path_buf()).ok_or_else(not_open)
     }
 
     /// Returns the tab index of the document at `path`, in any spelling.
     fn position(&self, path: &Path) -> Option<usize> {
-        let mut own_paths = self.documents.iter().map(|document| document.entry.path());
-        own_paths.clone().position(|own| own == path).or_else(|| {
-            let plain = plain_path(path)?;
-            own_paths.position(|own| is_same_path(own, &plain))
-        })
+        place_of(&self.documents, path)
     }
 
     /// Returns the tab index of the document at `path`, or an error.
     fn require(&self, path: &Path) -> Result<usize, DocumentError> {
         self.position(path).ok_or_else(|| DocumentError::NotOpen { path: path.display().to_string() })
     }
+}
+
+/// Returns the place among `documents` of the one at `path`, in any spelling.
+fn place_of(documents: &[OpenDocument], path: &Path) -> Option<usize> {
+    let mut own_paths = documents.iter().map(|document| document.entry.path());
+    own_paths.clone().position(|own| own == path).or_else(|| {
+        let plain = plain_path(path)?;
+        own_paths.position(|own| is_same_path(own, &plain))
+    })
+}
+
+/// Returns the views of the documents that the tabs of `documents` show beside something else, as a comparison does, leaving out the tabs with the views
+/// `closed`. This reads the views of the tabs and the document well, so none of them may be changing.
+pub(crate) fn shown_beside(documents: &DocumentWell, closed: &[EntityId], app: &App) -> HashSet<EntityId> {
+    let staying = documents.tabs().filter(|tab| !closed.contains(&tab.entry.view().entity_id()));
+    staying.filter_map(|tab| tab.entry.document_shown(app)).map(|entry| entry.view().entity_id()).collect()
+}
+
+/// Returns the path of the document that has to be saved for what the tab of `entry` shows of another document, or `None` when nothing of that is unsaved.
+fn unsaved_document(entry: &DocumentEntry, app: &App) -> Option<String> {
+    let shown = entry.document_shown(app).filter(|shown| shown.is_dirty(app))?;
+    Some(shown.path().to_string_lossy().into_owned())
 }

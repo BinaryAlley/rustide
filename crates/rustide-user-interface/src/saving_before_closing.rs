@@ -2,7 +2,7 @@
 //! EDITOR-121, EXITING-005, RECENTSLN-009, QUESTION-022, QUESTION-023). What a document keeps nowhere else is asked about after that (MEMPROF-100).
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -15,6 +15,7 @@ use crate::{
     changed_files::{changed_files, save_changed_files, show_saved},
     closing_solution::ClosingSolution,
     document_commands::show_failed_saves,
+    document_well::shown_beside,
     exiting::exit_rustide,
     options_window::OptionsWindow,
     project_loading::ChangedLoading,
@@ -208,6 +209,9 @@ pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &
     let Some(entry) = documents.read(app).find(path).cloned() else {
         return Err(DocumentError::NotOpen { path: path.display().to_string() }.to_string());
     };
+    if !documents.read(app).has_tab(path) {
+        return Err(format!("{} has no tab of its own to close. It is open in a comparison.", entry.full_name(app)));
+    }
     // A tab whose changes are no edits of a file asks in its own words (MERGEEDITOR-064).
     if let Some(asked) = entry.ask_before_closing(app) {
         return asked;
@@ -295,14 +299,27 @@ impl Leaving {
         self.documents.read(app).documents().into_iter().any(|entry| entry.closes_with_solution(app))
     }
 
-    /// Returns the documents that go, in tab order: those that were named, those that close with the solution or the projects, or all when Rustide exits.
+    /// Returns the documents that go, in tab order: those that were named, with those that no other tab shows then (COMPARE-107), those that close with the
+    /// solution or the projects, or all when Rustide exits.
     fn documents_that_go<'app>(&self, app: &'app App) -> impl Iterator<Item = &'app DocumentEntry> {
-        self.documents.read(app).documents().into_iter().filter(|entry| match &self.left {
-            Left::Documents(views) => views.contains(&entry.view().entity_id()),
+        let (well, still_shown) = (self.documents.read(app), self.still_shown(app));
+        well.documents().into_iter().filter(move |entry| match &self.left {
+            Left::Documents(views) => {
+                let view = entry.view().entity_id();
+                views.contains(&view) || (!still_shown.contains(&view) && !well.has_tab(entry.path()))
+            }
             Left::Solution(_) => entry.closes_with_solution(app),
             Left::Projects(changed) => changed.closes(entry, app),
             Left::Rustide => true,
         })
+    }
+
+    /// Returns the views of the documents that tabs which stay show beside something else. Closing the tab of such a document loses nothing (COMPARE-107).
+    fn still_shown(&self, app: &App) -> HashSet<EntityId> {
+        match &self.left {
+            Left::Documents(views) => shown_beside(self.documents.read(app), views, app),
+            Left::Solution(_) | Left::Projects(_) | Left::Rustide => HashSet::new(),
+        }
     }
 
     /// Returns those of them that keep something nowhere else, each with what that is, as a question lists them.
@@ -313,7 +330,9 @@ impl Leaving {
     /// Returns what has unsaved changes that would be lost: in the documents that close, or, when the solution closes or Rustide exits, in any document and in
     /// the solution and project files.
     pub(crate) fn unsaved(&self, app: &App) -> Unsaved {
-        let documents = self.documents_that_go(app).filter(|entry| entry.is_dirty(app)).cloned().collect();
+        let still_shown = self.still_shown(app);
+        let is_lost = |entry: &&DocumentEntry| entry.is_dirty(app) && !still_shown.contains(&entry.view().entity_id());
+        let documents = self.documents_that_go(app).filter(is_lost).cloned().collect();
         let files = match &self.left {
             Left::Solution(_) | Left::Rustide => changed_files(app),
             Left::Documents(_) | Left::Projects(_) => Vec::new(),
@@ -540,7 +559,11 @@ impl Leaving {
     /// Returns why another solution cannot be opened now, so that the open one stays, or why an agent may not exit any more.
     fn leave(&self, app: &mut App) -> Result<(), String> {
         match &self.left {
-            Left::Documents(views) => self.documents.update(app, |well, context| well.close_tabs(views, context)),
+            Left::Documents(_) => {
+                let closed: Vec<EntityId> = self.documents_that_go(app).map(|entry| entry.view().entity_id()).collect();
+                let still_shown = self.still_shown(app);
+                self.documents.update(app, |well, context| well.close_tabs(&closed, &still_shown, context));
+            }
             Left::Solution(closing) => {
                 let (expected, losses, leaving) = (self.unsaved(app).paths(), self.losses(app), self.clone());
                 if !closing.look_first(move |found_app| leaving.leave_if_still(&expected, &losses, found_app), app) {
