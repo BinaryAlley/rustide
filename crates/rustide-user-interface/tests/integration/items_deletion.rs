@@ -7,7 +7,10 @@ use std::{
     fs,
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -17,8 +20,8 @@ use rustide_platform::{RecycleBin, fixtures::recycle_bin_in};
 use rustide_testkit::link_folder;
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{
-    AgentFolders, CommandDispatcher, DELETE_FILES, DeletionConsent, DeletionError, DeletionOutcome, FileAccess, FileChangesError, FolderPlace, ItemsToDelete,
-    OUTSIDE_REFUSAL, RecycleBinInUse, delete_items,
+    AgentFolders, CommandDispatcher, DELETE_FILES, DeletionConsent, DeletionError, DeletionOutcome, DeletionProgress, FileAccess, FileChangesError,
+    FolderPlace, ItemsToDelete, OUTSIDE_REFUSAL, RecycleBinInUse, delete_items,
     fixtures::{switch_agent_permissions_on, switch_mcp},
     permission_refusal,
 };
@@ -120,16 +123,21 @@ impl Desk {
     }
 
     /// Deletes `items` for `origin` with `consent`, to the end.
+    fn delete_looked_at(&self, origin: CommandOrigin, items: ItemsToDelete, consent: DeletionConsent) -> Outcome {
+        self.delete_watched(origin, items, consent, (Arc::default(), Rc::new(|_, _| ())))
+    }
+
+    /// Deletes `items` for `origin` with `consent`, to the end, unless the first of `watching` is set. The second one hears of each item that was tried.
     ///
     /// # Panics
     ///
     /// Panics when it does not end, which makes the test fail.
     #[expect(clippy::expect_used, reason = "a deletion that never ends must fail the test")]
-    fn delete_looked_at(&self, origin: CommandOrigin, items: ItemsToDelete, consent: DeletionConsent) -> Outcome {
+    fn delete_watched(&self, origin: CommandOrigin, items: ItemsToDelete, consent: DeletionConsent, watching: (Arc<AtomicBool>, DeletionProgress)) -> Outcome {
         let ended: Rc<RefCell<Option<Outcome>>> = Rc::default();
         let sink = Rc::clone(&ended);
         self.shell.context.update(|app| {
-            let deleting = CommandDispatcher::run_for(app, origin, |origin_app| delete_items(origin_app, items, consent, (Arc::default(), Rc::new(|_, _| ()))));
+            let deleting = CommandDispatcher::run_for(app, origin, |origin_app| delete_items(origin_app, items, consent, watching));
             app.spawn(async move |_| {
                 *sink.borrow_mut() = Some(deleting.await);
             })
@@ -428,4 +436,185 @@ fn of_when_no_bin_was_handed_in_should_return_one_that_takes_nothing() {
     assert!(bin.serves(&file).is_ok_and(|serves| !serves));
     assert!(bin.take(&file).is_err() && bin.delete_for_good(&file).is_err());
     assert_eq!(shell.on_disk("a.txt"), BEFORE);
+}
+
+/// Covers FILEOP-057 where a careless look would miss it: another file of the same length under the same name, a folder with a file fewer or with another text
+/// in one of its files, and a folder in the place of the file. Nothing of it goes.
+#[test]
+fn delete_items_when_something_else_is_there_since_the_question_should_leave_it() {
+    type Change = fn(&Desk);
+    let cases: [(&str, &str, Change); 4] = [
+        ("another file of the same length", "b.txt", |desk| {
+            fs::write(desk.path("other.txt"), "new text").expect("the file can be written");
+            fs::remove_file(desk.path("b.txt")).expect("the file can be removed");
+            fs::rename(desk.path("other.txt"), desk.path("b.txt")).expect("the file can be renamed");
+        }),
+        ("a file fewer", "data", |desk| fs::remove_file(desk.path("data/deep/d.txt")).expect("the file can be removed")),
+        ("another text in a file of the folder", "data", |desk| fs::write(desk.path("data/deep/d.txt"), "a longer text").expect("the file can be written")),
+        ("a folder in its place", "b.txt", |desk| {
+            fs::remove_file(desk.path("b.txt")).expect("the file can be removed");
+            fs::create_dir(desk.path("b.txt")).expect("the folder can be made");
+            fs::write(desk.path("b.txt/kept.txt"), "kept").expect("the file can be written");
+        }),
+    ];
+    for (case, name, change) in cases {
+        for is_for_good in [false, true] {
+            // Arrange
+            let desk = Desk::new(None);
+            let looked = desk.look(CommandOrigin::User, &[name]).expect("the files can be read");
+            let items = if is_for_good { looked.without_bin() } else { looked };
+            change(&desk);
+
+            // Act
+            let outcome = desk.delete_looked_at(CommandOrigin::User, items, DeletionConsent { is_for_good, ..DeletionConsent::default() }).expect(case);
+
+            // Assert
+            assert_eq!(outcome.failed, [(desk.path(name), DeletionError::Changed)], "case: {case}, for good: {is_for_good}");
+            assert_eq!((desk.are_there([name]), desk.binned().len()), ([true], 0), "case: {case}, for good: {is_for_good}");
+            assert_eq!(desk.shell.on_disk("Shop.csproj"), PROJECT_TEXT, "case: {case}, for good: {is_for_good}");
+        }
+    }
+}
+
+/// Covers FILEOP-055, FILEOP-057 and FILEOP-098: a tied file that was changed since the question stays with its entry and is told by its own name. When the
+/// file that it is tied to was changed, both stay.
+#[test]
+fn delete_items_when_one_of_two_tied_files_changed_should_keep_what_changed() {
+    for (changed, are_left) in [("a.more.txt", [false, true]), ("a.txt", [true, true])] {
+        // Arrange
+        let desk = Desk::new(None);
+        let items = desk.look(CommandOrigin::User, &["a.txt"]).expect("the files can be read");
+        fs::write(desk.path(changed), "a longer text than before").expect("the file can be written");
+
+        // Act
+        let outcome = desk.delete_looked_at(CommandOrigin::User, items, DeletionConsent::default()).expect("the deletion begins");
+
+        // Assert
+        assert_eq!(outcome.failed, [(desk.path(changed), DeletionError::Changed)], "changed: {changed}");
+        assert_eq!(desk.are_there(["a.txt", "a.more.txt"]), are_left, "changed: {changed}");
+        let entries = desk.shell.on_disk("Shop.csproj");
+        assert!(entries.contains(r#"Include="a.more.txt""#), "changed: {changed}: {entries}");
+        assert_eq!(entries.contains(r#"Include="a.txt""#), are_left[0], "changed: {changed}: {entries}");
+    }
+}
+
+/// Covers FILEOP-004, FILEOP-098 and FILEOP-143: a deletion that is stopped after the first of three items leaves the others, and their entries are there
+/// again.
+#[test]
+fn delete_items_when_it_is_stopped_after_the_first_item_should_keep_the_others_with_their_entries() {
+    // Arrange
+    let desk = Desk::new(None);
+    let items = desk.look(CommandOrigin::User, &["a.txt", "b.txt", "data"]).expect("the files can be read");
+    let stop: Arc<AtomicBool> = Arc::default();
+    let stopping = Arc::clone(&stop);
+    let progress: DeletionProgress = Rc::new(move |_, _| stopping.store(true, Ordering::Relaxed));
+
+    // Act
+    let outcome = desk.delete_watched(CommandOrigin::User, items, DeletionConsent::default(), (stop, progress)).expect("the deletion begins");
+
+    // Assert
+    assert_eq!((outcome.deleted_count, outcome.failed.len(), outcome.is_stopped), (1, 0, true));
+    assert_eq!(desk.are_there(["a.txt", "b.txt", "data/c.txt", "data/deep/d.txt"]), [false, true, true, true]);
+    let entries = desk.shell.on_disk("Shop.csproj");
+    assert!(!entries.contains("a.txt") && entries.contains(r#"Include="b.txt""#) && entries.contains(r#"Include="data\c.txt""#), "entries: {entries}");
+}
+
+/// Covers FILEOP-057 and FILEOP-143: each item is looked at right before it goes, so one that changes while an earlier one is deleted stays, with its entry.
+#[test]
+fn delete_items_when_a_later_item_changes_during_the_deletion_should_leave_that_one() {
+    for (name, changed, entry) in [("b.txt", "b.txt", r#"Include="b.txt""#), ("data", "data/new.txt", r#"Include="data\c.txt""#)] {
+        // Arrange
+        let desk = Desk::new(None);
+        let items = desk.look(CommandOrigin::User, &["a.txt", name]).expect("the files can be read");
+        let written = desk.path(changed);
+        let progress: DeletionProgress = Rc::new(move |tried_count, _| {
+            if tried_count == 1 {
+                fs::write(&written, "what another program wrote").expect("the file can be written");
+            }
+        });
+
+        // Act
+        let outcome = desk.delete_watched(CommandOrigin::User, items, DeletionConsent::default(), (Arc::default(), progress)).expect("the deletion begins");
+
+        // Assert
+        assert_eq!((outcome.deleted_count, outcome.failed), (1, vec![(desk.path(name), DeletionError::Changed)]), "changed: {changed}");
+        assert_eq!(fs::read_to_string(desk.path(changed)).ok().as_deref(), Some("what another program wrote"), "changed: {changed}");
+        let entries = desk.shell.on_disk("Shop.csproj");
+        assert!(entries.contains(entry) && !entries.contains("a.txt"), "changed: {changed}: {entries}");
+    }
+}
+
+/// Covers FILEOP-002, FILEOP-095 and FILEOP-098: when the project file cannot be written, not one of the files goes, also not one that it does not name.
+#[test]
+fn delete_items_when_the_project_file_is_write_protected_should_delete_nothing() {
+    // Arrange
+    let desk = Desk::new(None);
+    let items = desk.look(CommandOrigin::User, &["data/deep", "a.txt", "b.txt"]).expect("the files can be read");
+    let project = desk.path("Shop.csproj");
+    let before = fs::metadata(&project).expect("the file is there").permissions();
+    let mut protected = before.clone();
+    protected.set_readonly(true);
+    fs::set_permissions(&project, protected).expect("the file can be protected");
+
+    // Act
+    let outcome = desk.delete_looked_at(CommandOrigin::User, items, DeletionConsent::default());
+    fs::set_permissions(&project, before).expect("the protection can be taken away");
+
+    // Assert
+    assert!(outcome.is_err(), "outcome: {outcome:?}");
+    assert_eq!((desk.are_there(["a.txt", "a.more.txt", "b.txt", "data/deep/d.txt"]), desk.binned().len()), ([true; 4], 0));
+    assert_eq!(desk.shell.on_disk("Shop.csproj"), PROJECT_TEXT);
+}
+
+/// Covers FILEOP-056: links below a deleted folder go as links, into the bin and for good. The folder elsewhere that one leads to stays with everything in it,
+/// and so does the folder around the deleted one, to which another link leads back.
+#[test]
+fn delete_items_when_links_are_in_the_folder_should_leave_what_they_lead_to() {
+    for is_for_good in [false, true] {
+        // Arrange
+        let desk = Desk::new(None);
+        let elsewhere = TempDir::new().expect("a folder can be made");
+        fs::create_dir(elsewhere.path().join("below")).expect("the folder can be made");
+        let kept = elsewhere.path().join("below").join("kept.txt");
+        fs::write(&kept, "kept").expect("the file can be written");
+        link_folder(elsewhere.path(), &desk.path("data/deep/out")).expect("a link can be made");
+        link_folder(&desk.path(""), &desk.path("data/around")).expect("a link can be made");
+        let looked = desk.look(CommandOrigin::User, &["data"]).expect("the folder can be read");
+        let items = if is_for_good { looked.without_bin() } else { looked };
+
+        // Act
+        let outcome = desk.delete_looked_at(CommandOrigin::User, items, DeletionConsent { is_for_good, ..DeletionConsent::default() });
+
+        // Assert
+        assert_eq!(outcome.map(|ended| (ended.deleted_count, ended.failed)), Ok((1, Vec::new())), "for good: {is_for_good}");
+        assert_eq!(fs::read_to_string(&kept).ok().as_deref(), Some("kept"), "for good: {is_for_good}");
+        assert_eq!(desk.are_there(["data", "a.txt", "a.more.txt", "b.txt", "Shop.csproj"]), [false, true, true, true, true], "for good: {is_for_good}");
+    }
+}
+
+/// Covers FILEOP-212 and MCPOPTIONS-059: the folders of an agent count when the deletion begins, not only when it looked at the files.
+#[test]
+fn delete_items_when_the_file_is_no_longer_in_the_folders_of_the_agent_should_delete_nothing() {
+    // Arrange
+    let desk = Desk::new(None);
+    let connection = AgentConnectionId::new(7);
+    let agent = CommandOrigin::Agent(Some(connection));
+    let allow = |folder: &str| {
+        let place = FolderPlace::new(desk.path(folder)).follow();
+        desk.shell.context.update(|app| AgentFolders::give(app, connection, vec![place]));
+    };
+    desk.shell.context.update(|app| {
+        switch_mcp(app, true);
+        switch_agent_permissions_on(app, &[DELETE_FILES.name]);
+    });
+    allow("");
+    let items = desk.look(agent, &["b.txt"]).expect("the file is in the folder of the agent");
+    allow("data");
+
+    // Act
+    let outcome = desk.delete_looked_at(agent, items, DeletionConsent::default());
+
+    // Assert
+    assert_eq!(outcome, Err(FileChangesError::Refused { refusal: OUTSIDE_REFUSAL.to_owned() }));
+    assert_eq!((desk.are_there(["b.txt"]), desk.binned().len(), desk.shell.on_disk("Shop.csproj")), ([true], 0, PROJECT_TEXT.to_owned()));
 }
