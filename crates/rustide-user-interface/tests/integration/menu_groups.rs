@@ -350,8 +350,8 @@ fn simulate_click_when_a_contributed_row_is_clicked_in_the_open_menu_should_run_
     assert_eq!(runs.get(), 1, "the group before the shell's groups is the first row of the drawn menu");
 }
 
-/// Covers the submenu rows extension point (GITBAR-013, GITMENU-005): a submenu takes its rows from the feature each time the menus are read, and is drawn as
-/// implemented as soon as one of its rows works.
+/// Covers the submenu rows extension point (GITBAR-013, GITMENU-005) and NOTDONE-007: a submenu takes its rows from the feature each time the menus are read.
+/// It is marked as not implemented only until a feature gives its rows, and is dimmed while the feature has none.
 #[test]
 fn register_submenu_rows_when_registered_should_fill_the_submenu_each_time_the_menus_are_read() {
     // Arrange
@@ -360,26 +360,25 @@ fn register_submenu_rows_when_registered_should_fill_the_submenu_each_time_the_m
     let provided: Rc<RefCell<Vec<MenuItem>>> = Rc::new(RefCell::new(Vec::new()));
     let rows = Rc::clone(&provided);
     let submenu = MenuItem::Submenu { label: "Reports", items: Vec::new() };
-    shell
-        .context
-        .update(|app| {
-            register_menu_group(app, MenuGroup { id: "test.submenu", menu: &["Analyze"], place: GroupPlace::new(100), items: vec![submenu.clone()] })?;
-            register_submenu_rows(app, "Reports", Rc::new(move |_| rows.borrow().clone()))
-        })
-        .expect("the menu and the submenu rows are new");
+    let group = MenuGroup { id: "test.submenu", menu: &["Analyze"], place: GroupPlace::new(100), items: vec![submenu] };
+    shell.context.update(|app| register_menu_group(app, group)).expect("the menu is new");
+    let without_feature = menu_at(&shell, &["Analyze"]).pointer("/rows/0").cloned().unwrap_or_default();
+    shell.context.update(|app| register_submenu_rows(app, "Reports", Rc::new(move |_| rows.borrow().clone()))).expect("the submenu rows are new");
     let before = (menu_outline(&shell, &["Analyze", "Reports"]), is_implemented(&shell, &["Analyze", "Reports"]));
-    let parent_before = menu_at(&shell, &["Analyze"]).pointer("/rows/0/isImplemented").cloned();
+    let parent_before = menu_at(&shell, &["Analyze"]).pointer("/rows/0").cloned().unwrap_or_default();
 
     // Act
     *provided.borrow_mut() = vec![MenuItem::Command(CommandId::new("test.report"))];
     let after = (menu_outline(&shell, &["Analyze", "Reports"]), is_implemented(&shell, &["Analyze", "Reports"]));
-    let parent_after = menu_at(&shell, &["Analyze"]).pointer("/rows/0/isImplemented").cloned();
+    let parent_after = menu_at(&shell, &["Analyze"]).pointer("/rows/0").cloned().unwrap_or_default();
 
     // Assert
-    assert_eq!(before, (Vec::new(), Some(false)), "an empty submenu offers nothing that works");
-    assert_eq!(parent_before, Some(json!(false)), "the submenu is drawn in red while it has no row that works");
+    let look = |row: &Value| (row.get("isImplemented").cloned(), row.get("isEnabled").cloned());
+    assert_eq!(look(&without_feature), (Some(json!(false)), None), "the submenu is drawn in red while no feature gives its rows");
+    assert_eq!(before, (Vec::new(), Some(true)), "the feature is there");
+    assert_eq!(look(&parent_before), (Some(json!(true)), Some(json!(false))), "the submenu is dimmed while the feature has no rows");
     assert_eq!(after, (vec!["test.report".to_owned()], Some(true)), "the rows come from the feature");
-    assert_eq!(parent_after, Some(json!(true)), "the submenu is normal once a row works");
+    assert_eq!(look(&parent_after), (Some(json!(true)), None), "the submenu opens once there is a row");
 }
 
 /// Covers DOCK-037: a group takes its rows from the feature each time the menus are read, whichever of the two is registered first, and is gone with its

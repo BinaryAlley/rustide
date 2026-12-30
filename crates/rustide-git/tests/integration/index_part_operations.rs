@@ -38,6 +38,7 @@ fn part((seen, replaced): (&str, Range<LineIndex>), (source, taken): (&str, Rang
         taken,
         white_space: WhiteSpaceAtEnds::Counted,
         detection: EncodingDetection::default(),
+        further: Vec::new(),
     }
 }
 

@@ -117,7 +117,7 @@ pub(crate) fn menu_width(rows: &[MenuItem], theme: &Theme, window: &Window, app:
             MenuItem::CommandRow(row) => {
                 Some(row.shown_label().map_or_else(|| CommandDispatcher::label(app, row.command), |label| SharedString::from(label.to_owned())))
             }
-            MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::Separator => None,
+            MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::EmptySubmenu { .. } | MenuItem::Separator => None,
         })
         .map(|label| f32::from(text_width(window, theme, &label)))
         .fold(0.0_f32, f32::max);

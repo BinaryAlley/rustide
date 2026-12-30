@@ -201,7 +201,7 @@ fn options_menu_when_a_mode_is_chosen_should_mark_it() {
         .iter()
         .filter_map(|item| match item {
             MenuItem::CommandRow(row) => Some((fixture.context.read(|app| CommandDispatcher::label(app, row.command)).to_string(), row.is_checked)),
-            MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::Separator => None,
+            MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::EmptySubmenu { .. } | MenuItem::Separator => None,
         })
         .collect();
     let expected = [("Inline Mode", false), ("Side-By-Side Mode", false), ("Left File Only", false), ("Right File Only", true)];

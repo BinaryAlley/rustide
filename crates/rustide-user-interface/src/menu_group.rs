@@ -35,8 +35,8 @@ impl Global for SubmenuRows {}
 ///
 /// - **What a feature gives:** the label of a submenu of a menu strip's menu or of one of its submenus, and the function that returns its rows at the moment it
 ///   is asked, with the rules of [`MenuGroup::items`]. The rows take the place of the ones that the submenu row holds itself.
-/// - **What it gets in return:** the row that opens the submenu is drawn as implemented as soon as one of the rows is a command that works, and the state
-///   `shell.menus` lists the rows that are read at the moment.
+/// - **What it gets in return:** the row that opens the submenu is drawn as implemented when one of the rows is a command that works. While there are no rows,
+///   or only hidden ones, it is dimmed and cannot be opened (NOTDONE-007). The state `shell.menus` lists the rows that are read at the moment.
 /// - **What it may rely on:** `rows` is asked on the user interface thread when a menu opens or automation reads the menus, so it answers from memory only. A
 ///   submenu is found by its label alone, so the label has to be unique among the submenus that take their rows this way.
 ///
@@ -117,11 +117,19 @@ pub fn register_menu_group_rows(app: &mut App, id: &'static str, rows: SubmenuRo
 }
 
 /// Returns the rows that a feature gives the group `id` right now ([`register_menu_group_rows`]), or `None` when no feature does. A context menu that holds a
-/// place for the rows of another feature, such as the Git submenu of the editor (GITLINK-025), asks for them with this each time it opens.
+/// place for the rows of another feature, such as those about watches in the editor (VARIABLES-134), asks for them with this each time it opens. For a whole
+/// submenu it uses [`menu_group_submenu`].
 pub fn menu_group_rows(id: &str, app: &App) -> Option<Vec<MenuItem>> {
     let registered = app.try_global::<SubmenuRows>()?;
     let (_, rows) = registered.groups.iter().find(|(known, _)| *known == id)?;
     Some(rows(app))
+}
+
+/// Returns the row of a context menu that opens the submenu `label` with the rows that a feature gives the group `id` right now
+/// ([`register_menu_group_rows`]), such as the Git submenu of the editor (GITLINK-025). It is marked as not implemented when no feature gives the group its
+/// rows, and dimmed when one does and has none now, or only hidden ones (NOTDONE-007).
+pub fn menu_group_submenu(label: &'static str, id: &str, app: &App) -> MenuItem {
+    menu_group_rows(id, app).map_or_else(|| MenuItem::Submenu { label, items: Vec::new() }, |rows| MenuItem::submenu_of_feature(label, visible_rows(rows, app)))
 }
 
 /// Returns the rows that `group` has now.
@@ -197,7 +205,7 @@ fn rows_with_groups(own: Vec<MenuItem>, path: &[&'static str], groups: &[MenuGro
 
 /// Returns the rows of `items` that a menu lists right now, at any depth: those whose commands and submenus are visible
 /// ([`CommandDispatcher::set_visibility`], [`set_submenu_visibility`]), without the separators that the others leave behind. A submenu that a feature gives
-/// rows gets them here, each time, because they can change while Rustide runs.
+/// rows gets them here, each time, because they can change while Rustide runs, and is dimmed while there are none (NOTDONE-007).
 pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
     let all_count = items.len();
     let rows: Vec<MenuItem> = items
@@ -209,9 +217,12 @@ pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
                 MenuItem::CommandRow(row)
             }),
             MenuItem::Submenu { label, items: submenu_items } => is_submenu_visible(label, app).then(|| {
-                let rows_inside = submenu_rows(label, app).unwrap_or(submenu_items);
-                MenuItem::Submenu { label, items: visible_rows(rows_inside, app) }
+                submenu_rows(label, app).map_or_else(
+                    || MenuItem::Submenu { label, items: visible_rows(submenu_items, app) },
+                    |rows_inside| MenuItem::submenu_of_feature(label, visible_rows(rows_inside, app)),
+                )
             }),
+            MenuItem::EmptySubmenu { label } => is_submenu_visible(label, app).then_some(item),
             MenuItem::Separator => Some(item),
         })
         .collect();

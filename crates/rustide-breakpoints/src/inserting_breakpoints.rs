@@ -1,4 +1,4 @@
-//! The commands that set a breakpoint with a setting, which the menu of the empty margin has (BREAKPOINT-100).
+//! The commands that set a breakpoint with a setting, which the menu of the empty margin has (BREAKPOINT-100, BREAKPOINT-106).
 
 use std::rc::Rc;
 
@@ -10,6 +10,7 @@ use crate::{
     breakpoint_target::{BreakpointTarget, PLACE_PARAMETERS},
     condition_commands::{ON, SET_ONCE_HIT},
     row_argument::RowArgument,
+    run_to_place::EDITOR_KEY_CONTEXT,
     settings_box::BoxStart,
     settings_box_commands::SettingsBoxes,
     statement_search::find_statement,
@@ -31,6 +32,9 @@ const INSERTING: [(CommandId, &str, &str, Option<BoxStart>); 4] = [
     (INSERT_TEMPORARY, "Insert Temporary Breakpoint", "breakpoint-temporary", None),
     (INSERT_DEPENDENT, "Insert Dependent Breakpoint", "breakpoint-dependent", Some(BoxStart::Waiting)),
 ];
+
+/// The shortcuts of the commands that have one, which work at the caret of the text editor (BREAKPOINT-106).
+const SHORTCUTS: [(CommandId, &str); 2] = [(INSERT_TEMPORARY, "Shift+Alt+F9, T"), (INSERT_DEPENDENT, "Shift+Alt+F9, D")];
 
 /// Returns the menu of the margin beside a line without a breakpoint. `row` makes the row of a command for that line.
 pub(crate) fn inserting_menu(row: impl Fn(CommandId) -> MenuCommandRow) -> Vec<MenuItem> {
@@ -78,7 +82,11 @@ pub(crate) fn register_inserting(app: &mut App, boxes: &SettingsBoxes) -> Result
     for (id, label, icon, start) in INSERTING {
         let inserting = boxes.clone();
         let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| insert(&inserting, start, arguments, run_app));
-        CommandDispatcher::register(app, Command::new(id, label).with_icon(icon).with_parameters(PLACE_PARAMETERS), Some(handler))?;
+        let mut command = Command::new(id, label).with_icon(icon).with_parameters(PLACE_PARAMETERS);
+        if let Some((_, shortcut)) = SHORTCUTS.iter().find(|(with_shortcut, _)| *with_shortcut == id) {
+            command = command.with_shortcut(shortcut).with_shortcut_context(EDITOR_KEY_CONTEXT);
+        }
+        CommandDispatcher::register(app, command, Some(handler))?;
     }
     Ok(())
 }

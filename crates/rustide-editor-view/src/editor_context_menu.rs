@@ -4,7 +4,9 @@
 use gpui::{App, AppContext as _, Context, KeyDownEvent, MouseDownEvent, Pixels, Point, Window, point};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, MenuItem, PermissionNeed};
 use rustide_editor::Selection;
-use rustide_user_interface::{CommandDispatcher, MenuPopup, MenuPopupEvent, RUN_PROGRAMS, is_context_menu_key, menu_group_rows, outlining_menu_items};
+use rustide_user_interface::{
+    CommandDispatcher, MenuPopup, MenuPopupEvent, RUN_PROGRAMS, is_context_menu_key, menu_group_rows, menu_group_submenu, outlining_menu_items,
+};
 
 use crate::{
     EditorView,
@@ -104,8 +106,13 @@ pub(crate) fn register_editor_context_menu(app: &mut App) -> Result<(), CommandE
 }
 
 /// The rows of the Git submenu of the editor's context menu, as an identifier for [`register_menu_group_rows`](rustide_user_interface::register_menu_group_rows):
-/// a feature gives them for the active document (GITLINK-025). Without such a feature the submenu is empty and marked as not implemented.
+/// a feature gives them for the file of the [`TextInUse`](crate::TextInUse) (GITLINK-025, COMPARE-107). Without such a feature the submenu is empty and marked
+/// as not implemented; while the feature has no rows it is dimmed (NOTDONE-007).
 pub const EDITOR_GIT_ROWS: &str = "editor.context-menu.git";
+
+/// The rows of the Breakpoint submenu of the editor's context menu, with the contract of [`EDITOR_GIT_ROWS`]: the feature with the breakpoints gives them for
+/// the line of the caret (EDCTX-010).
+pub const EDITOR_BREAKPOINT_ROWS: &str = "editor.context-menu.breakpoint";
 
 /// The rows of the editor's context menu that are there while a program is debugged, directly above Run To Cursor, as an identifier for
 /// [`register_menu_group_rows`](rustide_user_interface::register_menu_group_rows): the feature with the watches gives them (VARIABLES-081). A separator is
@@ -137,7 +144,7 @@ pub(crate) fn editor_context_menu(app: &App) -> Vec<MenuItem> {
         MenuItem::Command(CommandId::new(SHOW_IN_TEST_EXPLORER)),
         MenuItem::Command(CommandId::new(CREATE_UNIT_TESTS)),
         MenuItem::Separator,
-        MenuItem::Submenu { label: "Breakpoint", items: Vec::new() },
+        menu_group_submenu("Breakpoint", EDITOR_BREAKPOINT_ROWS, app),
         MenuItem::Separator,
     ]);
     let watch_rows = menu_group_rows(EDITOR_WATCH_ROWS, app).unwrap_or_default();
@@ -160,7 +167,7 @@ pub(crate) fn editor_context_menu(app: &App) -> Vec<MenuItem> {
         MenuItem::Separator,
         MenuItem::Submenu { label: "Outlining", items: outlining_menu_items() },
         MenuItem::Separator,
-        MenuItem::Submenu { label: "Git", items: menu_group_rows(EDITOR_GIT_ROWS, app).unwrap_or_default() },
+        menu_group_submenu("Git", EDITOR_GIT_ROWS, app),
     ]);
     rows
 }

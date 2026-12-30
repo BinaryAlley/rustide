@@ -760,8 +760,9 @@ impl SolutionExplorer {
         }
         let menu_node = TreeMenuNode { kind: node.kind(), path: node.path().map(PathBuf::as_path) };
         let registry = self.providers.read(app);
-        let mut git_rows = Vec::new();
+        let (mut git_rows, mut has_provider) = (Vec::new(), false);
         for provider in registry.all() {
+            has_provider = true;
             let rows = (provider.context_menu_rows)(menu_node, app);
             if rows.is_empty() {
                 continue;
@@ -771,17 +772,21 @@ impl SolutionExplorer {
             }
             git_rows.extend(rows);
         }
-        if git_rows.is_empty() {
+        if !has_provider {
+            // Nothing gives the submenu rows, so it stays marked as not implemented (NOTDONE-007).
             return items;
         }
         let mut pending = Some(git_rows);
         items
             .into_iter()
             .map(|item| match item {
-                MenuItem::Submenu { label: "Git", .. } => MenuItem::Submenu { label: "Git", items: pending.take().unwrap_or_default() },
-                other @ (MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::CommandRow(_) | MenuItem::Submenu { .. } | MenuItem::Separator) => {
-                    other
-                }
+                MenuItem::Submenu { label: "Git", .. } => MenuItem::submenu_of_feature("Git", pending.take().unwrap_or_default()),
+                other @ (MenuItem::Command(_)
+                | MenuItem::DisabledCommand(_)
+                | MenuItem::CommandRow(_)
+                | MenuItem::Submenu { .. }
+                | MenuItem::EmptySubmenu { .. }
+                | MenuItem::Separator) => other,
             })
             .collect()
     }
@@ -1210,7 +1215,9 @@ fn acting_on_node(items: Vec<MenuItem>, key: &NodeKey, app: &App) -> Vec<MenuIte
         .map(|item| match item {
             MenuItem::Command(id) if takes_node(id) => MenuItem::CommandRow(MenuCommandRow::new(id).with_argument("node", key.as_str())),
             MenuItem::Submenu { label, items: submenu_items } => MenuItem::Submenu { label, items: acting_on_node(submenu_items, key, app) },
-            other @ (MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::CommandRow(_) | MenuItem::Separator) => other,
+            other @ (MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::CommandRow(_) | MenuItem::EmptySubmenu { .. } | MenuItem::Separator) => {
+                other
+            }
         })
         .collect()
 }

@@ -126,8 +126,10 @@ mod operation_runner;
 mod peek_difference;
 #[cfg(feature = "perf")]
 mod perf;
+mod permalink;
 mod previous_version;
 mod program_starter;
+mod range_commands;
 mod reading_guard;
 mod remote;
 mod remote_ahead;
@@ -196,7 +198,7 @@ pub use history_types::{
     BranchInfo, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, HistoryCommit, HistoryReading, HistoryRequest, RefsReading, TagInfo,
 };
 pub use history_window::{GitRepositoryWindow, register_git_repository_window};
-pub use index_part::IndexPart;
+pub use index_part::{IndexPart, PartLines};
 pub use index_stage::IndexStage;
 pub use merge_result::{HeadingBox, MergeResult, PlannedClick, SegmentState, StepsToTake, side_name};
 pub use ongoing_operation::{OngoingOperation, OngoingOperationKind, OperationStep};

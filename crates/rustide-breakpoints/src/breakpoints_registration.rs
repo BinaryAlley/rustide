@@ -9,7 +9,7 @@ use crate::{
     breakpoint_column::COLUMNS_SETTING,
     breakpoint_commands::register_breakpoint_commands,
     breakpoint_exchange::register_breakpoint_exchange,
-    breakpoint_margin::register_breakpoint_margin,
+    breakpoint_margin::{register_breakpoint_margin, register_editor_rows},
     breakpoint_marks::register_breakpoint_marks,
     breakpoint_settings::register_breakpoint_settings,
     breakpoints_state::register_breakpoints_state,
@@ -60,5 +60,6 @@ pub fn register_breakpoints(
     register_labels_and_groups(app, &view, documents)?;
     register_breakpoint_exchange(app, &view, solution, documents)?;
     register_breakpoints_window(app, &view, docking)?;
-    register_breakpoint_margin(app, &view, documents)
+    register_breakpoint_margin(app, &view, documents)?;
+    register_editor_rows(app, &view)
 }

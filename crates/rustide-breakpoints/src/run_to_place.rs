@@ -22,7 +22,7 @@ pub(crate) const RUN_TO_CURSOR: CommandId = CommandId::new("editor.run-to-cursor
 const FORCE_RUN_TO_CURSOR: CommandId = CommandId::new("editor.force-run-to-cursor");
 
 /// The key context of the text editor, in which the shortcuts of the commands work.
-const EDITOR_KEY_CONTEXT: &str = "Editor";
+pub(crate) const EDITOR_KEY_CONTEXT: &str = "Editor";
 
 /// What the commands need from an agent: they let a program run, whether they start it or let it go on (DEBUGRUN-123).
 const RUNS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);

@@ -106,6 +106,12 @@ fn is_implemented_when_rows_are_submenus_should_be_true_exactly_when_a_command_r
         ("every command row at any depth is not implemented", not_implemented_at_every_depth, false),
         ("one command row two levels down is implemented", implemented_two_levels_down, true),
         ("a submenu with no rows offers nothing that works", MenuItem::Submenu { label: "Add", items: Vec::new() }, false),
+        ("a submenu whose feature has nothing to offer now is built", MenuItem::submenu_of_feature("Git", Vec::new()), true),
+        (
+            "a submenu that holds one whose feature has nothing to offer now",
+            MenuItem::Submenu { label: "Outer", items: vec![MenuItem::submenu_of_feature("Git", Vec::new())] },
+            true,
+        ),
         (
             "a submenu with separators and empty submenus but no command rows",
             MenuItem::Submenu { label: "Git", items: vec![MenuItem::Separator, MenuItem::Submenu { label: "Empty", items: Vec::new() }] },
@@ -120,6 +126,20 @@ fn is_implemented_when_rows_are_submenus_should_be_true_exactly_when_a_command_r
         // Assert
         assert_eq!(is_implemented, expected, "case: {case}");
     }
+}
+
+/// Covers NOTDONE-007: a submenu of a feature opens only while the feature gives it rows.
+#[test]
+fn submenu_of_feature_when_there_are_rows_or_none_should_open_only_with_some() {
+    // Arrange
+    let rows = vec![MenuItem::Command(CommandId::new("test.row"))];
+
+    // Act
+    let (empty, full) = (MenuItem::submenu_of_feature("Git", Vec::new()), MenuItem::submenu_of_feature("Git", rows.clone()));
+
+    // Assert
+    assert_eq!((empty.submenu_items(), full.submenu_items()), (None, Some(rows.as_slice())));
+    assert_eq!(MenuItem::command_ids(&[empty]), []);
 }
 
 /// Covers QUICKACT-007: a row that opens a submenu lists its commands, and one without rows opens none.

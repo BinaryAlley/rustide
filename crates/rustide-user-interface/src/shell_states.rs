@@ -106,6 +106,7 @@ fn rows_state(items: &[MenuItem], is_in_submenu: bool, app: &App) -> Value {
                     "isImplemented": CommandDispatcher::is_menu_item_implemented(app, item),
                     "rows": rows_state(submenu_items, true, app),
                 }),
+                MenuItem::EmptySubmenu { label } => json!({ "kind": "submenu", "label": label, "isEnabled": false, "isImplemented": true, "rows": [] }),
                 MenuItem::Separator => json!({ "kind": "separator" }),
             })
             .collect(),

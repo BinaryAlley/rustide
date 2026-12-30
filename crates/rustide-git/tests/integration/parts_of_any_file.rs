@@ -45,7 +45,7 @@ fn part_of(name: &str, comparison: &TextComparison, (index, chosen): (usize, &Ch
     };
     let (seen, source) = (comparison.text(into).clone(), comparison.text(into.other()).clone());
     let (white_space, detection) = (comparison.white_space(), EncodingDetection::default());
-    Ok(IndexPart { path: path.clone(), committed_path: path, seen, source, replaced, taken, around, white_space, detection })
+    Ok(IndexPart { path: path.clone(), committed_path: path, seen, source, replaced, taken, around, white_space, detection, further: Vec::new() })
 }
 
 /// Returns the operation that puts the first difference between `left` and `right` of the file `name` into `into`: staging into the left text, and unstaging

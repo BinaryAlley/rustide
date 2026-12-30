@@ -179,7 +179,7 @@ impl ComparisonDocument {
 
 /// Returns the lines of `model` that have some of its selection, or `None` when nothing is selected. A line that the selection only comes to the start of has
 /// nothing of it.
-fn selected_lines_of(model: &EditorModel) -> Option<Range<LineIndex>> {
+pub(crate) fn selected_lines_of(model: &EditorModel) -> Option<Range<LineIndex>> {
     let (range, text) = (model.selection().range(), model.snapshot());
     if range.is_empty() || !model.selections().is_single() {
         return None;

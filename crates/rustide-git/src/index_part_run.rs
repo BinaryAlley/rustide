@@ -84,8 +84,7 @@ impl OperationRun {
         let into = self.stored_text(part, staged)?;
         let noted = self.program().taken_parts().lock().clone();
         let before = noted.as_ref().zip(staged).and_then(|(taken, file)| taken.before(self.top_folder(), part, &file.object));
-        let text = before.map_or_else(|| part.text_with_lines(&into.text), |known| part.text_with_lines_after(known, &into.text));
-        let text = text.map_err(|problem| match problem {
+        let text = part.text_with_all_lines(before, &into.text).map_err(|problem| match problem {
             PartProblem::Changed => changed(),
             PartProblem::Done => failed(&format!("These lines of {name} are {done} already.")),
             PartProblem::Uncertain => failed(&format!(

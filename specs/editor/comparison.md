@@ -221,6 +221,18 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   has the first pass only and no diagnostics, because no project holds it (decision). Without a language it is plain. That holds for a version from Git at the right as well, also while the file
   itself is open in a tab: it keeps its own text, has no reference hints, and its margin takes no marks such as
   breakpoints, because its lines are not those of the file (decision).
+- **COMPARE-107** (CMP-5) — **Git and Breakpoint in the context menu** (EDCTX-011). On the side of the working file both
+  submenus are those of the editor of the file, and none of their rows is dimmed for being in a comparison; Compare with
+  Unmodified... is there as well (observed in the operator's captures of 2026-12-30). The rest is decision:
+  - From every other side the Git submenu has the rows of the file that is compared, which act on that file: of a comparison
+    with the last commit, of staged changes, of versions of commits, and of the view under a mark (COMPARE-087). In a
+    comparison of two files each side has the rows of its own file. Whether an agent gets them is decided by the
+    comparison (COMPARE-105) and by the file.
+  - Stage Selected Range, Revert Selected Range and Copy Permalink are dimmed there, because the lines are not those of the
+    file; Undo Changes and Blame (Annotate) are dimmed in a comparison that does not have the working file on any side.
+  - On the side of the working file Stage Selected Range and Revert Selected Range act on the selected lines, or the
+    caret's line, as GITLINK-046 says.
+  - Breakpoint is dimmed on every side that is not the open document (COMPARE-036).
 - **COMPARE-037** (CMP-2) — **Rows of different height** (published for hints). When one side has something above a line,
   such as a reference hint, the other side leaves the same room there, so lines stay level. Text is not wrapped in a
   comparison while two texts are side by side (decision).

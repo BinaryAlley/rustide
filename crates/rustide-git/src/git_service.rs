@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::{
     ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, AcceptedMerge, BranchReference, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitFile,
-    CommitScope, DOWNLOAD_AUTHOR_IMAGES, FailureReason, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome, OperationProgress,
+    CommitScope, DOWNLOAD_AUTHOR_IMAGES, FailureReason, GitOperation, GitServiceOptions, IndexPart, OngoingOperationKind, OperationOutcome, OperationProgress,
     OperationReport, OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, RunningRead, SHOW_TOOLBAR_FETCH,
     SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind,
     agent_operations::{AgentClaim, AgentLookUp},
@@ -81,8 +81,10 @@ use crate::{
     operation_kind::OperationKind,
     operation_list::{BranchOutcome, OperationList, RequestedOperation, StartedOperation},
     peek_difference::register_peek_difference,
+    permalink::register_copy_permalink,
     previous_version::register_compare_with_previous,
     program_starter::ProgramStarter,
+    range_commands::register_range_commands,
     reading_guard::{LookedUp, ReadingGuard},
     remotes_dialog::{RemotesState, register_remotes_commands},
     repository_picker::register_repository_picker,
@@ -921,6 +923,8 @@ impl GitService {
         register_conflict_bars(app, service)?;
         register_undo_difference(app, service)?;
         register_peek_difference(app, service)?;
+        register_range_commands(app, service)?;
+        register_copy_permalink(app, service)?;
         register_compared_commits(app, service)?;
         register_commit_files(app)?;
         register_tabs_that_return(app, service);
@@ -955,6 +959,18 @@ impl GitService {
     /// Returns whether a read is running, or it is looked up whether one has to wait (GITBASE-103).
     pub const fn is_reading(&self) -> bool {
         self.read.is_some()
+    }
+
+    /// Returns the top folder of the repository, also while its state is still read, when it is known by then (GITLINK-025). There is none once it was read and
+    /// cannot be used.
+    pub(crate) fn known_top_folder(&self) -> Option<&Path> {
+        if let Some(snapshot) = self.state.snapshot() {
+            return Some(&snapshot.top_folder);
+        }
+        match *self.state {
+            RepositoryState::Reading | RepositoryState::NotRead => self.chosen_repository.as_deref().or(self.solution_repository.as_deref()),
+            RepositoryState::NoSolution | RepositoryState::Read { .. } => None,
+        }
     }
 
     /// Returns what is known about the repository. Whoever shows it observes the service, or reads it anew each time.
@@ -2286,6 +2302,28 @@ impl GitService {
         };
         self.check_repository_of_tab(&wanted.arguments, context)?;
         self.start_or_ask(wanted, None, context)
+    }
+
+    /// Stages the lines of `part`, for whoever runs the command now. A document with unsaved changes is asked about first (GITLINK-046, GITBASE-050).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing can be staged now.
+    pub(crate) fn stage_lines(&mut self, part: IndexPart, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let command = OperationCommand::StageDifference;
+        self.check_can_run(command, context)?;
+        let wanted = WantedOperation {
+            command,
+            arguments: CommandArguments::default(),
+            part: Some(Arc::new(part)),
+            merge: None,
+            folder: self.folder.clone(),
+            top_folder: self.state.usable_snapshot()?.top_folder.clone(),
+            origin: CommandDispatcher::origin(context),
+            message: None,
+            from_dialog: false,
+        };
+        self.start_or_ask(wanted, None, context).map(drop)
     }
 
     /// Returns the result of the merge editor in the active tab when `command` accepts it (MERGEEDITOR-060).

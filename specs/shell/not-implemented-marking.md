@@ -53,6 +53,15 @@ implemented.
   command, tooltip and `isImplemented`, whether or not a solution is open: the Solution Explorer's toolbar in
   `solution-explorer.tree`, and the main window's toolbar row in the shell's state once it holds its first buttons
   (navigation history, NAVHIST-001).
+- **NOTDONE-007** — **Built, but nothing here** (operator, 2026-12-30: "i see the Breakpoint and Git entries red, even
+  though that functionality is already done"; decision). A submenu whose rows a feature gives is not red when that feature
+  has none for the place where the menu opens: its row is dimmed, as a command that cannot run now, has its arrow, and
+  cannot be opened. Whether it is so follows from what is registered, never from a mark of the menu: a submenu for which
+  no feature has registered rows is red (NOTDONE-002); one for which a feature has registered them and gives none now, or
+  only hidden ones, is dimmed; one with rows follows NOTDONE-002. It holds in every menu whose submenus features fill: the
+  menu strip, the context menu of the editor, and the "Git" submenu of the Solution Explorer. In the state such a row has
+  `isEnabled` `false`, `isImplemented` `true` and empty `rows`; submenus that open have no `isEnabled`. A dimmed submenu
+  counts as implemented for the menu that it is in.
 
 ## Measurements
 
@@ -67,6 +76,7 @@ implemented.
   is not red; it is dimmed as before.
 - A row or button for a command id that is not registered at all is drawn as not implemented, since running it does
   nothing (NOTDONE-005).
+- A submenu of a feature that has nothing to offer for a file is dimmed and not red (NOTDONE-007).
 - A box whose typing runs a command that is not implemented, such as the Solution Explorer search box, draws its
   placeholder text in the red (NOTDONE-004).
 - A control that is a feature's own (not a command), such as the text in the editor or a tree row, is never marked.

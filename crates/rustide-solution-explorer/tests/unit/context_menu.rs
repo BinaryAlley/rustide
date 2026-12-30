@@ -44,7 +44,7 @@ fn row_names(items: &[MenuItem]) -> Vec<String> {
         .filter_map(|item| match item {
             MenuItem::Command(id) | MenuItem::DisabledCommand(id) => Some(id.as_str().trim_start_matches("solution-explorer.").to_owned()),
             MenuItem::CommandRow(row) => Some(row.command.as_str().trim_start_matches("solution-explorer.").to_owned()),
-            MenuItem::Submenu { label, .. } => Some((*label).to_owned()),
+            MenuItem::Submenu { label, .. } | MenuItem::EmptySubmenu { label } => Some((*label).to_owned()),
             MenuItem::Separator => None,
         })
         .collect()
@@ -244,13 +244,19 @@ fn add_rows(kind: NodeKind) -> Option<Vec<(String, bool)>> {
     };
     let rows = context_menu(MenuFacts::new(kind, true)).into_iter().find_map(|item| match item {
         MenuItem::Submenu { label: "Add", items } => Some(items),
-        MenuItem::Submenu { .. } | MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::CommandRow(_) | MenuItem::Separator => None,
+        MenuItem::Submenu { .. }
+        | MenuItem::EmptySubmenu { .. }
+        | MenuItem::Command(_)
+        | MenuItem::DisabledCommand(_)
+        | MenuItem::CommandRow(_)
+        | MenuItem::Separator => None,
     })?;
     let row = |item: &MenuItem| match item {
         MenuItem::Command(id) => (label_of(id), true),
         MenuItem::DisabledCommand(id) => (label_of(id), false),
         MenuItem::CommandRow(row) => (label_of(&row.command), row.is_available),
         MenuItem::Submenu { label, .. } => ((*label).to_owned(), true),
+        MenuItem::EmptySubmenu { label } => ((*label).to_owned(), false),
         MenuItem::Separator => ("-".to_owned(), false),
     };
     Some(rows.iter().map(row).collect())

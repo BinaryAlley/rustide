@@ -51,7 +51,7 @@ fn command_rows(items: &[MenuItem]) -> Vec<(&'static str, Option<String>)> {
         .filter_map(|item| match item {
             MenuItem::CommandRow(row) => Some((row.command.as_str(), row.arguments.get("path").map(str::to_owned))),
             MenuItem::Command(id) | MenuItem::DisabledCommand(id) => Some((id.as_str(), None)),
-            MenuItem::Submenu { .. } | MenuItem::Separator => None,
+            MenuItem::Submenu { .. } | MenuItem::EmptySubmenu { .. } | MenuItem::Separator => None,
         })
         .collect()
 }
