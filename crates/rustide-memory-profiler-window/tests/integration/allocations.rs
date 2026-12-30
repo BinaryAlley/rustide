@@ -637,8 +637,8 @@ fn simulate_click_when_two_snapshots_are_compared_should_list_what_was_collected
     shell.run("memory-profiler.record-allocations", &[]);
     let snapshots = take_followed_snapshots(&shell);
     compare(&shell, &snapshots);
-    // Both snapshots are there already, so a time between them is known.
-    let between = state(&shell, "/question/end").as_u64().unwrap_or_default();
+    // Both snapshots are there already, so a time between them is known: they are milliseconds apart, and the end can be rounded up.
+    let between = state(&shell, "/question/end").as_u64().unwrap_or_default().saturating_sub(1);
     shell.run("memory-profiler.close-allocations", &[]);
     let calls: &[u64] = &[INNER, MIDDLE, START];
     shell.computer.tell_allocations(vec![allocated(&[(between, 0x12, calls, 1_000), (between, 0x11, &[INNER, START], 60)]), methods()]);

@@ -1,7 +1,7 @@
 //! Integration tests for the context menus of several selected rows and for what their commands do with all of them (specs/solution-explorer/context-menus.md,
 //! SECTX-023, SECTX-024, SECTX-042, SECTX-043 and SECTX-046).
 
-use std::path::Path;
+use std::path::{MAIN_SEPARATOR_STR, Path};
 
 use rustide_commands::CommandOutcome;
 
@@ -177,7 +177,8 @@ fn copy_full_path_when_several_rows_are_selected_should_copy_each_on_its_own_lin
 
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
-    let expected = ["A.cs", "B.cs"].map(|file| shell.load.project_file("Sample.Library", file).display().to_string()).join("\n");
+    let path_of = |file: &str| shell.load.project_file("Sample.Library", file).display().to_string().replace('/', MAIN_SEPARATOR_STR);
+    let expected = ["A.cs", "B.cs"].map(path_of).join("\n");
     assert_eq!(shell.context.read_from_clipboard().and_then(|item| item.text()), Some(expected));
     assert_eq!(shell.status(), "Copied 2 paths");
 }
@@ -224,7 +225,7 @@ fn open_when_very_many_files_are_selected_should_open_none() {
 fn build_when_several_projects_are_selected_should_build_all_of_them_at_once() {
     // Arrange
     let shell = shell_with_folders().expect("the shell can be set up");
-    let runs = register_stand_ins(&shell, &["build.build-project", "build.rebuild-project", "build.clean-project"], &Ok(()));
+    let runs = register_stand_ins(&shell, &["build.build-solution", "build.build-project", "build.rebuild-project", "build.clean-project"], &Ok(()));
     let cases = [
         ("solution-explorer.build", "build.build-project"),
         ("solution-explorer.rebuild", "build.rebuild-project"),

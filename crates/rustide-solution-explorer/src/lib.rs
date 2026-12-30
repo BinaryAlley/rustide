@@ -13,6 +13,7 @@ mod explorer_tree;
 mod file_nesting_list;
 mod file_operations;
 mod filtered_tree;
+mod followed_place;
 mod forwarded_commands;
 mod item_adding;
 mod item_copying;

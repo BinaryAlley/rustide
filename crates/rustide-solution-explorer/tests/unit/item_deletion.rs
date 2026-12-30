@@ -21,7 +21,7 @@ fn message_of_failures_when_items_stayed_should_count_them_and_name_the_first() 
         (14, two(), false, format!("2 of 14 files could not be deleted: Order.cs, because {}.", FailureReason::InUse)),
         (14, two(), true, format!("2 of 14 items could not be deleted: Order.cs, because {}.", FailureReason::InUse)),
         (1, vec![failed("Order.cs", in_use()), lost()], false, format!("Order.cs could not be deleted, because {}. {lost_text}", FailureReason::InUse)),
-        (3, vec![lost()], false, lost_text.clone()),
+        (3, vec![lost()], false, lost_text),
     ];
     for (item_count, failures, has_folder, expected) in cases {
         // Arrange

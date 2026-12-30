@@ -28,14 +28,14 @@ impl ClipboardView {
     pub(crate) fn new(context: &Context<'_, SolutionExplorer>) -> Self {
         let watch = context.spawn(async move |explorer, task_context| {
             loop {
-                let Ok(changed) = explorer.update(task_context, |this, context| this.clipboard_view.changed(context)) else { return };
+                let Ok(changed) = explorer.update(task_context, |this, look_context| this.clipboard_view.changed(look_context)) else { return };
                 if let Some((clipboard, mark)) = changed {
                     // The mark was read before the files, so when they change in between, the next look sees another one.
                     match task_context.background_spawn(async move { clipboard.files() }).await {
                         Ok(files) => {
-                            let told = explorer.update(task_context, |this, context| {
+                            let told = explorer.update(task_context, |this, see_context| {
                                 this.clipboard_view.see(mark, files.map(Arc::new));
-                                context.notify();
+                                see_context.notify();
                             });
                             if told.is_err() {
                                 return;

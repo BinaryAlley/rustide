@@ -21,6 +21,9 @@ use crate::{
 /// How many operations are remembered (FILEOP-213).
 const REMEMBERED_COUNT: usize = 20;
 
+/// How many of several items the target of an operation names (FILEOP-213).
+const NAMED_COUNT: usize = 3;
+
 /// What an agent reads in the place of the folder that something was added to, when it may not use it (FILEOP-217).
 pub(crate) const OUTSIDE_FOLDER: &str = "a folder outside the folders AI agents may use";
 
@@ -61,8 +64,9 @@ struct FileOperation {
     kind: FileOperationKind,
     /// The folder or the project file that it changes, or the item that it renames, as the user sees it.
     target: String,
-    /// The project file or the folder that the target is, once it is known. An agent is told of it only when it may use it (REFS-056, FILEOP-217).
-    target_file: Option<PathBuf>,
+    /// The project file, the folder or the items that the target names, once they are known. An agent is told of it only when it may use all of them
+    /// (REFS-056, FILEOP-217).
+    target_files: Vec<PathBuf>,
     /// How many items are done.
     done: usize,
     /// How many items there are.
@@ -147,7 +151,7 @@ impl FileOperations {
             number,
             kind,
             target,
-            target_file: None,
+            target_files: Vec::new(),
             done: 0,
             total,
             result: OperationResult::Running,
@@ -166,13 +170,20 @@ impl FileOperations {
     /// Says that the target of the last operation is the project file or the folder at `path`.
     pub(crate) fn set_target_file(&mut self, path: PathBuf) {
         if let Some(operation) = self.operations.back_mut() {
-            operation.target_file = Some(path);
+            operation.target_files = vec![path];
         }
     }
 
-    /// Returns the project file that the last operation changes, or the folder that it adds to, as what a text about it names.
+    /// Says that the target of the last operation names the first of the items at `paths`, as [`target_of_several`] does.
+    pub(crate) fn set_target_items<'path>(&mut self, paths: impl Iterator<Item = &'path PathBuf>) {
+        if let Some(operation) = self.operations.back_mut() {
+            operation.target_files = paths.take(NAMED_COUNT).cloned().collect();
+        }
+    }
+
+    /// Returns the files that the target of the last operation names, as what a text about it names.
     pub(crate) fn target_files(&self) -> Vec<PathBuf> {
-        self.operations.back().and_then(|operation| operation.target_file.clone()).into_iter().collect()
+        self.operations.back().map_or_default(|operation| operation.target_files.clone())
     }
 
     /// Returns the number of the running operation, while one runs.
@@ -243,9 +254,6 @@ impl FileOperations {
             Some(FileOperation { kind: FileOperationKind::Copy, target, .. }) => format!("Copying {target}..."),
             Some(FileOperation { kind: FileOperationKind::Cut, target, .. }) => format!("Cutting {target}..."),
             Some(FileOperation { kind: FileOperationKind::Paste, has_begun: true, .. }) => format!("Pasting {}...", self.progress_text()),
-            Some(FileOperation { kind: FileOperationKind::AddExistingItem | FileOperationKind::AddLink, has_begun: true, .. }) => {
-                format!("Adding {}...", self.progress_text())
-            }
             Some(FileOperation { kind: FileOperationKind::MoveTo, has_begun: true, .. }) => format!("Moving {}...", self.progress_text()),
             Some(FileOperation { kind: FileOperationKind::CopyTo, has_begun: true, .. }) => format!("Copying {}...", self.progress_text()),
             Some(FileOperation { kind: FileOperationKind::LinkTo, has_begun: true, .. }) => format!("Linking {}...", self.progress_text()),
@@ -257,11 +265,14 @@ impl FileOperations {
                     | FileOperationKind::MoveTo
                     | FileOperationKind::CopyTo
                     | FileOperationKind::LinkTo,
+                has_begun: false,
                 ..
             }) => "Looking at the files...".to_owned(),
-            Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder, .. }) | None => {
-                format!("Adding {}...", self.progress_text())
-            }
+            Some(FileOperation {
+                kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder | FileOperationKind::AddExistingItem | FileOperationKind::AddLink,
+                ..
+            })
+            | None => format!("Adding {}...", self.progress_text()),
         }
     }
 
@@ -354,6 +365,13 @@ impl FileOperations {
     }
 }
 
+/// Returns the target of an operation on several items with the names `names`: the first ones, and how many more there are (FILEOP-213).
+pub(crate) fn target_of_several(names: impl ExactSizeIterator<Item = String>) -> String {
+    let further_count = names.len().saturating_sub(NAMED_COUNT);
+    let first_ones = names.take(NAMED_COUNT).collect::<Vec<_>>().join(", ");
+    if further_count == 0 { first_ones } else { format!("{first_ones} and {further_count} more") }
+}
+
 impl FileOperation {
     /// Returns the operation as somebody with `access` is told of it.
     fn for_reader(&self, access: &FileAccess) -> Self {
@@ -372,7 +390,7 @@ impl FileOperation {
             FileOperationKind::Copy | FileOperationKind::Cut => (true, OUTSIDE_ITEM, NOT_COPIED),
             FileOperationKind::ChangeProjectReferences => (false, OUTSIDE_PROJECT, NOT_CHANGED),
         };
-        let target = if self.target_file.iter().any(|file| is_hidden(&file)) { unnamed_target.to_owned() } else { self.target.clone() };
+        let target = if self.target_files.iter().any(|file| is_hidden(&file)) { unnamed_target.to_owned() } else { self.target.clone() };
         let hidden: Vec<&PathBuf> = self.failure_files.iter().filter(is_hidden).collect();
         let told = |failure: CreationFailure| {
             if hidden.is_empty() {
@@ -386,7 +404,7 @@ impl FileOperation {
             CreationFailure { item, reason: reason.to_owned(), message: reason.to_owned() }
         };
         let failures = self.failures.iter().cloned().map(told).collect();
-        Self { target, failures, target_file: None, failure_files: Vec::new(), restore_refusal: self.restore_refusal.clone(), ..*self }
+        Self { target, failures, target_files: Vec::new(), failure_files: Vec::new(), restore_refusal: self.restore_refusal.clone(), ..*self }
     }
 
     /// Returns the operation as state.

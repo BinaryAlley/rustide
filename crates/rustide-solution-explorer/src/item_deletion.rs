@@ -17,12 +17,13 @@ use rustide_workspace::{NodeId, NodeKind, SolutionNode, SolutionTree};
 use crate::{
     SolutionExplorer,
     deletion_work::{DeletionReport, DeletionWork},
-    file_operations::{FileOperationKind, NOT_DELETED, OperationResult},
+    explorer_tree::ExplorerTree,
+    file_operations::{FileOperationKind, NOT_DELETED, OperationResult, target_of_several},
     item_creation::CreationFailure,
     project_file_question::ItemProblem,
     project_item::{NoProjectItem, ProjectItem, check_loaded},
     reference_change::file_name,
-    several_nodes::CommonRemoval,
+    several_nodes::{CommonRemoval, SeveralNodes},
     solution_explorer::{no_selection, no_solution},
     tree_paths::path_at_or_above,
 };
@@ -33,7 +34,7 @@ impl SolutionExplorer {
         if self.check_can_operate(app).is_err() {
             return false;
         }
-        match self.several_nodes(app).map(|several| several.common()) {
+        match self.several_nodes(app).map(SeveralNodes::common) {
             Some(common) => common.removal == CommonRemoval::Delete && common.are_in_loaded_projects,
             None => self.nodes_or_selected(&CommandArguments::default()).and_then(|nodes| self.items_to_delete(&nodes, app)).is_ok(),
         }
@@ -49,8 +50,8 @@ impl SolutionExplorer {
     /// project, so an agent that may not use them all reads another sentence (FILEOP-217).
     pub(crate) fn refused_removing(&self, arguments: &CommandArguments, reason: String, context: &mut Context<'_, Self>) -> String {
         let nodes = self.nodes_or_selected(arguments).unwrap_or_default();
-        let tree = self.shown_tree().map(|shown| shown.solution_tree());
-        let places = tree.map(|known| nodes.iter().filter_map(|node_id| path_at_or_above(known, *node_id)).collect()).unwrap_or_default();
+        let tree = self.shown_tree().map(ExplorerTree::solution_tree);
+        let places = tree.map_or_default(|known| nodes.iter().filter_map(|node_id| path_at_or_above(known, *node_id)).collect());
         CommandDispatcher::reason_naming_files(context, reason, places, NOT_DELETED)
     }
 
@@ -62,7 +63,7 @@ impl SolutionExplorer {
         let access = FileAccess::now(context);
         items.iter().try_for_each(|item| access.check(&item.path, None))?;
         let solution_path = self.solution.read(context).session().ok_or_else(no_solution)?.solution().path().to_path_buf();
-        let shown_under = self.shown_tree().map(|shown| files_shown_under(shown.solution_tree(), &nodes)).unwrap_or_default();
+        let shown_under = self.shown_tree().map_or_default(|shown| files_shown_under(shown.solution_tree(), &nodes));
         Ok(self.start_deleting(items, shown_under, solution_path, context))
     }
 
@@ -76,7 +77,7 @@ impl SolutionExplorer {
         let tree = self.shown_tree().ok_or_else(no_solution)?.solution_tree();
         let mut loaded: Option<PathBuf> = None;
         let item_of = |node_id: &NodeId| {
-            let name = tree.node(*node_id).map(SolutionNode::text).unwrap_or_default();
+            let name = tree.node(*node_id).map_or_default(SolutionNode::text);
             let item = ProjectItem::of_node(tree, *node_id).map_err(|reason| match reason {
                 NoProjectItem::Gone => no_selection(),
                 NoProjectItem::OfSolution => format!("Rustide cannot remove {name} from the solution yet."),
@@ -98,11 +99,9 @@ impl SolutionExplorer {
     /// Starts the deletion of `items` of the solution at `solution_path`, under which the tree shows the files `shown_under`, and returns its number.
     fn start_deleting(&mut self, items: Vec<ProjectItem>, shown_under: Vec<PathBuf>, solution_path: PathBuf, context: &mut Context<'_, Self>) -> u64 {
         let stop = Arc::default();
-        let target = if let [one] = items.as_slice() { one.place.clone() } else { format!("{} items", items.len()) };
+        let target = if let [one] = items.as_slice() { one.place.clone() } else { target_of_several(items.iter().map(|item| item.name.clone())) };
         let number = self.begin_operation(FileOperationKind::Delete, target, items.len(), Arc::clone(&stop), context);
-        if let [one] = items.as_slice() {
-            self.operations.set_target_file(one.path.clone());
-        }
+        self.operations.set_target_items(items.iter().map(|item| &item.path));
         let origin = CommandDispatcher::origin(context);
         let work = DeletionWork {
             explorer: context.weak_entity(),

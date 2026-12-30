@@ -123,8 +123,8 @@ impl ItemsDeletion {
         wait_for_unknown_documents(app).await;
         let (documents, _hold) = app.update(|hold_app| {
             // Nobody can read or save the files while they are held.
-            let hold = self.hold(&held, hold_app)?;
-            Ok::<_, FileChangesError>((self.items.documents(hold_app), hold))
+            let kept = self.hold(&held, hold_app)?;
+            Ok::<_, FileChangesError>((self.items.documents(hold_app), kept))
         })?;
         for document in &documents {
             document.save_ended().await;
@@ -178,7 +178,7 @@ impl ItemsDeletion {
         let written = project_files.iter().map(|project| FileKey::clone(project.file.key())).collect();
         let deleted = self.items.found().map(|item| FileKey::clone(item.key())).collect();
         let mut paths = self.items.found().map(FoundItem::path).chain(project_files.iter().map(|project| project.file.path()));
-        let path = paths.next().map(Path::to_path_buf).unwrap_or_default();
+        let path = paths.next().map_or_default(Path::to_path_buf);
         let busy = |_| FileChangesError::File { path, reason: "or something with it is being changed by something else in Rustide right now".to_owned() };
         FilesInChange::of(app).try_hold_with_renames(written, deleted).map_err(busy)
     }
@@ -223,7 +223,7 @@ impl ItemsDeletion {
             files: project_files.into(),
             direction: UndoDirection::Redo,
             renames: Arc::default(),
-            saves: CommandDispatcher::run_for(app, self.origin, |origin_app| OpenSolutionSaves::now(origin_app)),
+            saves: CommandDispatcher::run_for(app, self.origin, OpenSolutionSaves::now),
             is_given_up: stop,
             is_patient: true,
             are_names_in_texts: false,
@@ -316,7 +316,7 @@ impl ItemsDeletion {
         if corrected.is_empty() {
             return Vec::new();
         }
-        let paths: Vec<PathBuf> = corrected.iter().map(|change| change.path().to_path_buf()).collect();
+        let lost: Vec<(PathBuf, DeletionError)> = corrected.iter().map(|change| (change.path().to_path_buf(), DeletionError::EntriesLost)).collect();
         let written = match self.check(corrected, app).await {
             Ok(files) => {
                 let executor = app.background_executor().clone();
@@ -327,7 +327,7 @@ impl ItemsDeletion {
         };
         let Err(error) = written else { return Vec::new() };
         tracing::warn!(%error, "the entries of what could not be deleted could not be put back");
-        paths.into_iter().map(|path| (path, DeletionError::EntriesLost)).collect()
+        lost
     }
 
     /// Checks that whoever wants the deletion is still there and may make it.
@@ -394,12 +394,14 @@ pub(crate) fn delete_on_disk(item: &FoundItem, bin: &RecycleBin, is_for_good: bo
     if item.has_bin() {
         let taken = bin.take(item.path()).map_err(|error| match error {
             RecycleBinError::Missing | RecycleBinError::TooLarge => DeletionError::NotTaken { reason: error.to_string() },
-            RecycleBinError::Failed(cause) => match failed(&cause) {
-                DeletionError::Failed { reason: reason @ (FailureReason::Unknown | FailureReason::PathTooLong | FailureReason::NoSpace) } => {
+            RecycleBinError::Failed(cause) => {
+                let problem = failed(&cause);
+                if let DeletionError::Failed { reason: reason @ (FailureReason::Unknown | FailureReason::PathTooLong | FailureReason::NoSpace) } = &problem {
                     DeletionError::NotTaken { reason: reason.to_string() }
+                } else {
+                    problem
                 }
-                other => other,
-            },
+            }
         });
         // The entry of a file goes from its project only when the file is really gone, whatever the bin says.
         return taken.and_then(|_| if is_there(item.path()) { Err(DeletionError::NotTaken { reason: STILL_THERE.to_owned() }) } else { Ok(()) });

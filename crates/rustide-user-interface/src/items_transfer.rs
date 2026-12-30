@@ -225,7 +225,7 @@ impl ItemsTransfer {
         failed.extend(not_written);
         app.update(|follow_app| self.follow(&done, &plan, follow_app));
         failed.splice(0..0, self.files.left().iter().cloned());
-        let new_paths: PathSet = done.iter().filter_map(TransferStep::new_path).flat_map(Path::ancestors).map(Path::to_path_buf).collect();
+        let new_paths: PathSet = done.iter().map(TransferStep::new_path).flat_map(Path::ancestors).map(Path::to_path_buf).collect();
         let arrived = self.files.items().iter().map(|(_, to)| to).filter(|to| new_paths.contains(to)).cloned().collect();
         Ok(TransferOutcome { arrived, failed, is_stopped })
     }
@@ -396,7 +396,7 @@ impl ItemsTransfer {
                 return (plan, Vec::new());
             }
             let written = match self.check(plan.project_files().to_vec(), app).await {
-                Ok(files) => self.write(files, app).await,
+                Ok(project_files) => self.write(project_files, app).await,
                 Err(error) => Err(error),
             };
             match written {
@@ -425,7 +425,7 @@ impl ItemsTransfer {
                 files: project_files.into(),
                 direction: UndoDirection::Redo,
                 renames: Arc::default(),
-                saves: CommandDispatcher::run_for(write_app, self.origin, |origin_app| OpenSolutionSaves::now(origin_app)),
+                saves: CommandDispatcher::run_for(write_app, self.origin, OpenSolutionSaves::now),
                 // Nobody stops this, since the files have come already.
                 is_given_up: Arc::default(),
                 is_patient: true,
@@ -520,10 +520,9 @@ fn move_folder(entries: &[FoundEntry], to: &Path) -> Result<(), StepProblem> {
             return StepProblem::OtherDrive;
         }
         // Windows says the same of a folder in which a program uses something (FILEOP-181).
-        StepProblem::Failed(match failed(from, &error) {
-            TransferError::Failed { reason: FailureReason::NoPermission } => TransferError::Failed { reason: FailureReason::InUseOrNoPermission },
-            other => other,
-        })
+        let problem = failed(from, &error);
+        let is_in_use = matches!(problem, TransferError::Failed { reason: FailureReason::NoPermission });
+        StepProblem::Failed(if is_in_use { TransferError::Failed { reason: FailureReason::InUseOrNoPermission } } else { problem })
     })
 }
 

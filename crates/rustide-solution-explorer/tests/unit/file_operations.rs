@@ -8,7 +8,7 @@ use std::sync::{
 use gpui::Task;
 use serde_json::{Value, json};
 
-use super::{FileOperationKind, FileOperations, OperationResult};
+use super::{FileOperationKind, FileOperations, OperationResult, target_of_several};
 use crate::item_creation::CreationFailure;
 
 /// Returns operations of which one with `total` items runs, and what is set when it is to stop.
@@ -183,4 +183,16 @@ fn to_json_when_links_are_removed_should_name_the_kind() {
 
     // Assert
     assert_eq!((last(&operations, "kind"), operations.long_text()), (json!("remove-links"), "Removing Sample.Library/Order.cs...".to_owned()));
+}
+
+/// Covers FILEOP-213: the target of an operation on several items names the first ones and counts the others.
+#[test]
+fn target_of_several_when_there_are_many_should_name_the_first_ones() {
+    for (count, expected) in [(1, "0.cs"), (3, "0.cs, 1.cs, 2.cs"), (5, "0.cs, 1.cs, 2.cs and 2 more")] {
+        // Act
+        let target = target_of_several((0..count).map(|index: usize| format!("{index}.cs")));
+
+        // Assert
+        assert_eq!(target, expected);
+    }
 }

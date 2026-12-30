@@ -76,7 +76,7 @@ impl NewSelection {
 
     /// Returns the nodes of the files and folders that are selected together, as far as `tree` has them.
     fn nodes_in(&self, tree: &SolutionTree) -> Vec<NodeId> {
-        tree.find(&self.place).map(|place| items_in(tree, place, &self.items)).unwrap_or_default()
+        tree.find(&self.place).map_or_default(|place| items_in(tree, place, &self.items))
     }
 }
 
@@ -488,7 +488,7 @@ impl SolutionExplorer {
 
     /// Selects the files and folders of `selection` together.
     fn select_together(&mut self, selection: &NewSelection, context: &mut Context<'_, Self>) {
-        let nodes = self.shown_tree().map(|shown| selection.nodes_in(shown.solution_tree())).unwrap_or_default();
+        let nodes = self.shown_tree().map_or_default(|shown| selection.nodes_in(shown.solution_tree()));
         if let Ok(tree) = self.shown_tree_mut()
             && nodes.len() > 1
         {

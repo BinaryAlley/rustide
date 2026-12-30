@@ -307,13 +307,16 @@ fn make_by_when_the_original_is_write_protected_should_move_it() {
     }
 }
 
+/// How a test copies the first file to the second. Returns how many bytes it says that it has copied.
+type FileCopy = dyn Fn(&Path, &Path) -> io::Result<u64>;
+
 /// Covers FILEOP-122 and FILEOP-125: a copy that is cut short or has other bytes is no copy. The original and the file that would be replaced stay, nothing is
 /// left beside them, and nothing goes into the recycle bin.
 #[test]
 fn make_with_when_the_copy_is_not_the_same_should_take_everything_back() {
     let cut_short = |from: &Path, to: &Path| fs::write(to, &fs::read(from)?[..3]).map(|()| 3);
     let other_bytes = |from: &Path, to: &Path| fs::write(to, vec![b'x'; fs::read(from)?.len()]).map(|()| 3);
-    let copies: [(&str, &dyn Fn(&Path, &Path) -> io::Result<u64>); 2] = [("cut short", &cut_short), ("other bytes", &other_bytes)];
+    let copies: [(&str, &FileCopy); 2] = [("cut short", &cut_short), ("other bytes", &other_bytes)];
     for (name, copy) in copies {
         for (kind, has_target) in [(TransferKind::Move, false), (TransferKind::Move, true), (TransferKind::Copy, false), (TransferKind::Copy, true)] {
             // Arrange

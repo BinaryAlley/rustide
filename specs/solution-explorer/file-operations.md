@@ -768,7 +768,8 @@ operations must look and work the same.
     copied or moved. After it, the operation goes on (MCPOPTIONS-041).
 - **FILEOP-213** (stage 1) — An operation goes on after its command has returned. Its result says that it has started,
   and the state `solution-explorer.file-operations` gives its number, kind, target, how far it is, and how it ended:
-  succeeded, failed with the reason for each item, or stopped. The last 20 are kept, as in GITBASE-082. The command
+  succeeded, failed with the reason for each item, or stopped. The target of a deletion, a copy, a cut or a removal of
+  several items has the names of the first three and how many more there are (decision, 2026-12-30). The last 20 are kept, as in GITBASE-082. The command
   `solution-explorer.stop-file-operation`, with the `number` of one or without it for the one that runs, stops after the
   current item. It needs no permission. When nothing runs, or that number does not, it is refused and changes nothing.
   Esc in the tree and Cancel in the dialog run the same command while an operation runs; otherwise they do what they

@@ -74,6 +74,7 @@ mod folder_programs;
 mod global_actions;
 mod global_shell;
 mod grouped_column_list;
+#[expect(clippy::create_dir, reason = "the tests of what a deletion must not lose are changed by their author only")]
 mod items_deletion;
 mod items_rename;
 mod items_transfer;

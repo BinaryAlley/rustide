@@ -147,11 +147,13 @@ impl FileShell {
         self.files.path(name).exists()
     }
 
-    /// Returns every file and folder of the solution on disk, sorted, so that a test can see that nothing changed.
+    /// Returns every file and folder of the solution on disk, sorted, so that a test can see that nothing changed. What Rustide keeps in its own folder there,
+    /// as it does for each save (FILECMD-044), is no part of it.
     pub(crate) fn everything_on_disk(&self) -> Vec<String> {
         let mut names = Vec::new();
         let root = self.files.path("");
         add_names_in(&root, &root, &mut names);
+        names.retain(|name| name.split('/').next() != Some(".rt"));
         names.sort();
         names
     }

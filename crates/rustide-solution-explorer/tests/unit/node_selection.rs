@@ -9,7 +9,7 @@ use crate::{expansion::Expansion, node_selection::NodeSelection, shown_tree::Sho
 
 /// Returns the rows of a solution that holds the files `names`.
 fn rows_with(names: &[&str]) -> Arc<VisibleRows> {
-    let files: String = names.iter().map(|name| format!("<File Path=\"{name}\" />")).collect();
+    let files = names.iter().map(|name| format!("<File Path=\"{name}\" />")).collect::<Vec<String>>().concat();
     let solution = SolutionFile::parse(Path::new("/solutions/Sample.slnx"), &format!("<Solution>{files}</Solution>")).expect("the sample is valid");
     let tree = Arc::new(SolutionSession::new(solution).build_tree());
     Arc::new(VisibleRows::new(ShownTree::Full(tree), &Expansion::all()))

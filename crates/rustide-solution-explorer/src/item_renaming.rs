@@ -68,7 +68,7 @@ impl SolutionExplorer {
     fn item_to_rename(&self, key: Option<&str>, app: &App) -> Result<ProjectItem, String> {
         let session = self.solution.read(app).session().ok_or_else(|| NO_SOLUTION.to_owned())?;
         let (tree, node_id) = self.node_to_rename(key)?;
-        let name = tree.node(node_id).map(SolutionNode::text).unwrap_or_default();
+        let name = tree.node(node_id).map_or_default(SolutionNode::text);
         let item = ProjectItem::of_node(tree, node_id).map_err(|reason| match reason {
             NoProjectItem::Gone => "The node is not there any more.".to_owned(),
             NoProjectItem::OfSolution => format!("Rustide cannot rename {name} yet."),

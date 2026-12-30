@@ -13,14 +13,15 @@ use futures_channel::oneshot;
 use gpui::{App, AppContext as _, AsyncApp, Entity, Task, WeakEntity};
 use rustide_commands::CommandOrigin;
 use rustide_user_interface::{
-    CommandDispatcher, DELETE_FILES, DeletionConsent, DeletionError, DeletionOutcome, FileAccess, FileChangesError, FoundEntry, FoundItem, ItemsToDelete,
-    PreparedQuestion, Question, RecycleBinInUse, SolutionService, SystemEncoding, delete_items,
+    AgentPermissions, CommandDispatcher, DELETE_FILES, DeletionConsent, DeletionError, DeletionOutcome, FileAccess, FileChangesError, FoundEntry, FoundItem,
+    ItemsToDelete, PreparedQuestion, Question, RecycleBinInUse, SolutionService, SystemEncoding, delete_items,
 };
-use rustide_workspace::{DeletionPlan, EntryRemoval, ProjectFileChange, SolutionSession};
+use rustide_workspace::{DeletedItem, DeletionPlan, EntryRemoval, ProjectFileChange, SolutionSession};
 
 use crate::{
     SolutionExplorer,
     deletion_question::DeletionQuestion,
+    followed_place::FollowedPlace,
     project_file_question::{ItemProblem, ProjectFileQuestion, ask_about_files, check_may_go_on, unsaved_project_file},
     reference_change::{file_name, project_name},
 };
@@ -103,11 +104,11 @@ impl DeletionWork {
         let items: Vec<(PathBuf, bool)> = refused.iter().map(|(path, _)| (path.clone(), is_folder(path))).collect();
         let second = Round { done: item_count.saturating_sub(items.len()), total: Some(item_count), refusal: Some(refusal), items };
         match self.go_through(&second, origin, app).await {
-            Ok((_, outcome, _)) => {
+            Ok((_, further, _)) => {
                 // A file that is tied to one of the items is asked about by itself here, but is no further item.
-                report.deleted_count = report.deleted_count.saturating_add(outcome.deleted_count).min(item_count);
-                report.failed = others.into_iter().chain(outcome.failed).collect();
-                report.is_stopped = outcome.is_stopped;
+                report.deleted_count = report.deleted_count.saturating_add(further.deleted_count).min(item_count);
+                report.failed = others.into_iter().chain(further.failed).collect();
+                report.is_stopped = further.is_stopped;
             }
             Err(ItemProblem::Stopped) => {
                 report.failed = others;
@@ -131,7 +132,13 @@ impl DeletionWork {
         loop {
             let looked = self.look(round, origin, app).await?;
             self.check_goes_on(app)?;
-            let known = agreed.as_ref().filter(|(seen, _)| seen.has_same(&looked.items)).map(|(_, consent)| consent.clone());
+            // The user can have turned the permission off meanwhile. Then nobody is asked (FILEOP-211).
+            app.update(|check_app| AgentPermissions::check_going_on_for(check_app, origin, &[&DELETE_FILES])).map_err(ItemProblem::refused)?;
+            let unsaved = app.update(|find_app| unsaved_files(&looked.items, find_app));
+            // Edits that the question did not name are asked about as well (FILEOP-057).
+            let holds =
+                |(seen, consent): &&(ItemsToDelete, DeletionConsent)| seen.has_same(&looked.items) && unsaved.iter().all(|path| consent.unsaved.contains(path));
+            let known = agreed.as_ref().filter(holds).map(|(_, consent)| consent.clone());
             let Some(consent) = known else {
                 let seen = looked.items.clone();
                 let (consent, answerer) = self.ask(looked, round, origin, app).await?;
@@ -194,7 +201,7 @@ impl DeletionWork {
                 Ok(plan) => plan,
                 Err(error) => return Ok(Err(error)),
             };
-            let going = EntryRemoval::new(plan.items().iter().flat_map(|item| item.paths()).map(Path::to_path_buf));
+            let going = EntryRemoval::new(plan.items().iter().flat_map(DeletedItem::paths).map(Path::to_path_buf));
             let has_shown_files = shown_under.iter().any(|path| !going.covers(path));
             let projects = plan.projects_inside(&session).into_iter().map(project_name).collect();
             let found = ItemsToDelete::look(plan, &access, &bin, &stop)?;
@@ -213,13 +220,10 @@ impl DeletionWork {
     ///
     /// Returns that somebody has cancelled it, or why nobody could be asked.
     async fn ask(&self, looked: Looked, round: &Round, origin: CommandOrigin, app: &mut AsyncApp) -> Result<(DeletionConsent, CommandOrigin), ItemProblem> {
-        let unsaved: Vec<PathBuf> = app.update(|find_app| {
-            let documents = looked.items.documents(find_app).into_iter().filter(|document| document.is_dirty(find_app));
-            documents.map(|document| document.path().to_path_buf()).collect()
-        });
+        let unsaved = app.update(|find_app| unsaved_files(&looked.items, find_app));
         let consent = DeletionConsent { unsaved: unsaved.clone(), is_for_good: !looked.items.has_bin_for_all() };
         let question = DeletionQuestion {
-            solution_folder: self.solution_path.parent().map(Path::to_path_buf).unwrap_or_default(),
+            solution_folder: self.solution_path.parent().map_or_default(Path::to_path_buf),
             unsaved,
             projects: looked.projects,
             has_shown_files: looked.has_shown_files,
@@ -229,13 +233,13 @@ impl DeletionWork {
         let building = app.background_spawn(async move {
             let entries = question.items.found().flat_map(FoundItem::entries).map(FoundEntry::path);
             let written = question.items.plan().project_files().iter().map(ProjectFileChange::path);
-            let paths: Vec<PathBuf> = entries.chain(written).map(Path::to_path_buf).collect();
+            let places = FollowedPlace::follow_all(entries.chain(written).map(Path::to_path_buf));
             let chosen: Vec<PathBuf> = question.items.found().map(|item| item.path().to_path_buf()).collect();
-            (question.build(origin), (paths, chosen))
+            (question.build(origin), (places, chosen))
         });
-        let (question, paths) = building.await;
+        let (built, about) = building.await;
         let (sender, reply) = oneshot::channel();
-        let asked = app.update(|ask_app| CommandDispatcher::run_for(ask_app, origin, |origin_app| ask_whether(question, paths, sender, origin_app)));
+        let asked = app.update(|ask_app| CommandDispatcher::run_for(ask_app, origin, |origin_app| ask_whether(built, about, sender, origin_app)));
         asked.map_err(ItemProblem::refused)?;
         let Ok((answer, answerer)) = reply.await else { return Err(ItemProblem::Stopped) };
         if DeletionQuestion::is_yes(answer) { Ok((consent, answerer)) } else { Err(ItemProblem::Stopped) }
@@ -259,14 +263,20 @@ impl DeletionWork {
     }
 }
 
-/// Asks whoever is responsible now `question` about everything at `paths`, of which `chosen` can be named, and tells `sender` the answer and who gave it.
+/// Returns the files among `items` that are open with unsaved edits.
+fn unsaved_files(items: &ItemsToDelete, app: &App) -> Vec<PathBuf> {
+    let documents = items.documents(app).into_iter().filter(|document| document.is_dirty(app));
+    documents.map(|document| document.path().to_path_buf()).collect()
+}
+
+/// Asks whoever is responsible now `question` about everything at `places`, of which `chosen` can be named, and tells `sender` the answer and who gave it.
 ///
 /// # Errors
 ///
 /// Returns why nobody was asked.
 fn ask_whether(
     question: Question,
-    (paths, chosen): (Vec<PathBuf>, Vec<PathBuf>),
+    (places, chosen): (Vec<FollowedPlace>, Vec<PathBuf>),
     sender: oneshot::Sender<(&'static str, CommandOrigin)>,
     app: &mut App,
 ) -> Result<(), String> {
@@ -275,7 +285,7 @@ fn ask_whether(
             tracing::debug!("nobody waited for the answer about a deletion");
         }
     };
-    let check = move |_: &'static str, check_app: &mut App| check_may_go_on(&paths, &[&DELETE_FILES], check_app);
+    let check = move |_: &'static str, check_app: &mut App| check_may_go_on(&places, &[&DELETE_FILES], check_app);
     ask_about_files(PreparedQuestion::new(question, tell).with_check(check), chosen, app)
 }
 

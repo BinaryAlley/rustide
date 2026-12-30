@@ -6,7 +6,7 @@ use std::{
 };
 
 use futures_channel::oneshot;
-use gpui::{App, AsyncApp};
+use gpui::{App, AppContext as _, AsyncApp};
 use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, PreparedQuestion, QuestionService, SaveProblem, SavePurpose,
@@ -15,6 +15,7 @@ use rustide_user_interface::{
 use rustide_workspace::ProjectFileChange;
 
 use crate::{
+    followed_place::FollowedPlace,
     project_references::{SAVE, question_about_unsaved_edits},
     reference_change::file_name,
 };
@@ -59,7 +60,11 @@ impl ProjectFileQuestion<'_> {
     pub(crate) async fn save_first(&self, document: DocumentEntry, origin: CommandOrigin, app: &mut AsyncApp) -> Result<CommandOrigin, ItemProblem> {
         let (needs, project_file) = (self.needs, document.path().to_path_buf());
         let paths: Vec<PathBuf> = self.paths.iter().cloned().chain([project_file.clone()]).collect();
-        let checked = paths.clone();
+        let places = app.background_spawn(async move { FollowedPlace::follow_all(paths) }).await;
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(ItemProblem::Stopped);
+        }
+        let checked = places.clone();
         let (sender, reply) = oneshot::channel();
         let ask = |ask_app: &mut App| {
             // Whoever may not use the project file is not asked, and hears nothing about its edits (FILEOP-212).
@@ -78,7 +83,7 @@ impl ProjectFileQuestion<'_> {
         if answer != SAVE.id || self.stop.load(Ordering::Relaxed) {
             return Err(ItemProblem::Stopped);
         }
-        let purpose = SavePurpose::before(move |check_app| check_may_go_on(&paths, needs, check_app));
+        let purpose = SavePurpose::before(move |check_app| check_may_go_on(&places, needs, check_app));
         let saving = app.update(|save_app| CommandDispatcher::run_for(save_app, answerer, |origin_app| save_documents(vec![document], purpose, origin_app)));
         saving.await.map(|saved| saved.origin).map_err(|problem| ItemProblem::refused(SaveProblem::into_message(problem)))
     }
@@ -114,13 +119,13 @@ pub(crate) fn ask_about_files(prepared: PreparedQuestion, named: Vec<PathBuf>, a
     QuestionService::ask_prepared(app, prepared.with_text_by_reader(text)).map(drop).map_err(|error| error.to_string())
 }
 
-/// Checks that whoever is responsible now has the permissions `needs` and may use the files and folders at `paths`.
+/// Checks that whoever is responsible now has the permissions `needs` and may use the files and folders `places`, by their names and where these lead.
 ///
 /// # Errors
 ///
 /// Returns why not.
-pub(crate) fn check_may_go_on(paths: &[PathBuf], needs: &[&'static AgentPermission], app: &App) -> Result<(), String> {
+pub(crate) fn check_may_go_on(places: &[FollowedPlace], needs: &[&'static AgentPermission], app: &App) -> Result<(), String> {
     let access = FileAccess::now(app);
-    paths.iter().try_for_each(|path| access.check(path, None))?;
+    places.iter().try_for_each(|place| access.check(place.path(), Some(place.destination())))?;
     AgentPermissions::check_going_on(app, needs)
 }

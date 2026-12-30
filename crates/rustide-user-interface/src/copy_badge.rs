@@ -24,7 +24,7 @@ pub(crate) fn link_badge(selector: &'static str, pointer: Point<Pixels>, theme: 
 
 /// Returns the small box with the icon `icon` of the size `size` beside the pointer at `pointer` in `window`.
 fn pointer_badge(selector: &'static str, (icon, size): (&'static str, LogicalPixels), pointer: Point<Pixels>, theme: &Theme, window: &Window) -> AnyElement {
-    let side = theme.metrics.icon_size.get();
+    let distance = theme.metrics.icon_size.get();
     let badge = div()
         .debug_selector(move || selector.to_owned())
         .bg(to_color(theme.colors.menu_fill))
@@ -32,6 +32,6 @@ fn pointer_badge(selector: &'static str, (icon, size): (&'static str, LogicalPix
         .border_color(to_color(theme.colors.menu_border))
         .child(icon_of_size(icon, size, window));
     // Beside the arrow, which is about as large as an icon.
-    let place = point(pointer.x + px(side), pointer.y + px(side));
+    let place = point(pointer.x + px(distance), pointer.y + px(distance));
     deferred(anchored().position(place).child(badge)).with_priority(2).into_any_element()
 }

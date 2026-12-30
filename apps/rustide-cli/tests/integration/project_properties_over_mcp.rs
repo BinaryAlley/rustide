@@ -118,8 +118,12 @@ fn serve_mcp_when_nullable_is_switched_off_with_the_real_host_should_take_its_wa
 fn set_when_the_implicit_usings_are_switched_on_with_the_real_host_should_show_those_of_the_sdk() {
     // Arrange
     let shell = RealHostShell::new("namespace Shop;\n\npublic class Shelf\n{\n}\n").expect("the solution opens");
+    let is_restored = || fs::read_to_string(shell.path("obj/project.assets.json")).is_ok_and(|text| text.contains("net11.0"));
+    shell.wait_until("the packages are restored when the solution opens", is_restored);
     shell.person_runs("project-properties.open", &[("project", "Shop")]);
     shell.wait_until("the page shows what the host says", || property(&shell, "assembly-name").pointer("/values/0/result") == Some(&json!("Shop")));
+    // For a moment after the solution opened, another process has the project file open, and then it cannot be written.
+    shell.wait_until("the project file can be written", || fs::OpenOptions::new().append(true).open(shell.path("Shop.csproj")).is_ok());
     let of_sdk = || {
         let state = shell.agent_call("state_project-properties_pages", &json!({})).0;
         let usings = state.pointer("/pages/0/globalUsings/usings").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -131,6 +135,9 @@ fn set_when_the_implicit_usings_are_switched_on_with_the_real_host_should_show_t
 
     // Assert
     assert!(!matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
+    let change = || shell.agent_call("state_project-properties_pages", &json!({})).0.pointer("/pages/0/changes/0").cloned().unwrap_or_default();
+    shell.wait_until("the project file is written or not", || change().get("state").is_some_and(|state| state != "running"));
+    assert_eq!(change().get("state"), Some(&json!("succeeded")), "{}", change());
     shell.wait_until("the usings of the SDK show", || of_sdk().is_some());
     assert_eq!(of_sdk().and_then(|using| using.get("canChange").cloned()), Some(json!(false)));
 }

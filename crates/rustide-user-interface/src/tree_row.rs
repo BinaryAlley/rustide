@@ -51,6 +51,7 @@ pub enum TreeRowCheck {
 
 /// One visible row of a [`crate::TreeView`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "each flag is an independent part of the look")]
 pub struct TreeRow {
     /// How deep the row is; the root is 0.
     pub depth: usize,

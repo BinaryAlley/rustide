@@ -30,7 +30,7 @@ fn of_paths_when_files_and_folders_are_named_should_note_where_they_are() {
     // Arrange
     let folder = TempDir::new().expect("a folder can be made");
     let inner = folder.path().join("Parts");
-    fs::create_dir(&inner).expect("the folder can be made");
+    fs::create_dir_all(&inner).expect("the folder can be made");
     let (first, second, deep) = (folder.path().join("One.cs"), folder.path().join("Two.cs"), inner.join("Deep.cs"));
 
     // Act

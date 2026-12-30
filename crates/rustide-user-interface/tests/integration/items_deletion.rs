@@ -24,7 +24,7 @@ use rustide_testkit::link_folder;
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{
     AgentFolders, CommandDispatcher, DELETE_FILES, DeletionConsent, DeletionError, DeletionOutcome, DeletionProgress, FileAccess, FileChangesError,
-    FolderPlace, ItemsToDelete, OUTSIDE_REFUSAL, RecycleBinInUse, delete_items,
+    FolderPlace, FoundItem, ItemsToDelete, OUTSIDE_REFUSAL, RecycleBinInUse, delete_items,
     fixtures::{switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
     permission_refusal,
 };
@@ -162,7 +162,7 @@ impl Desk {
     /// # Panics
     ///
     /// Panics when they cannot be looked at, which makes the test fail.
-    #[expect(clippy::expect_used, reason = "files that cannot be read must fail the test")]
+    #[expect(clippy::expect_used, clippy::unwrap_in_result, reason = "files that cannot be read must fail the test")]
     fn delete(&self, names: &[&str]) -> Outcome {
         self.delete_looked_at(CommandOrigin::User, self.look(CommandOrigin::User, names).expect("the files can be read"), DeletionConsent::default())
     }
@@ -297,7 +297,7 @@ fn delete_items_when_the_item_is_a_link_should_leave_what_it_leads_to() {
         link_folder(&desk.path("data"), &desk.path("link")).expect("a link can be made");
         let looked = desk.look(CommandOrigin::User, &["link"]).expect("the link can be read");
         let items = if is_for_good { looked.without_bin() } else { looked };
-        let file_count = items.found().flat_map(|found| found.files()).count();
+        let file_count = items.found().flat_map(FoundItem::files).count();
 
         // Act
         let outcome = desk.delete_looked_at(CommandOrigin::User, items, DeletionConsent { is_for_good, ..DeletionConsent::default() });
@@ -334,7 +334,8 @@ fn delete_items_when_documents_are_open_should_close_them_unless_edits_are_unkno
     }
     desk.shell.type_at_start("data/c.txt", "typed ");
     let look = || desk.look(CommandOrigin::User, &["data"]).expect("the files can be read");
-    let unsaved: Vec<PathBuf> = desk.shell.context.update(|app| look().documents(app).iter().map(|entry| entry.path().to_path_buf()).collect());
+    let looked = look();
+    let unsaved: Vec<PathBuf> = desk.shell.context.update(|app| looked.documents(app).iter().map(|entry| entry.path().to_path_buf()).collect());
 
     // Act
     let refused = desk.delete_looked_at(CommandOrigin::User, look(), DeletionConsent::default());
@@ -398,9 +399,10 @@ fn delete_items_when_it_was_stopped_should_leave_everything() {
 fn delete_items_when_an_agent_may_not_should_delete_nothing() {
     // Arrange
     let desk = Desk::new(None);
-    let connection = AgentConnectionId::new(7);
-    let agent = CommandOrigin::Agent(Some(connection));
-    let allow = |folder: &str, permissions: &[&str]| {
+    // A connection keeps the folders that it was given first, so the one that may use less is another one.
+    let [everywhere, narrow] = [7, 8].map(AgentConnectionId::new);
+    let agent = CommandOrigin::Agent(Some(everywhere));
+    let allow = |connection: AgentConnectionId, folder: &str, permissions: &[&str]| {
         desk.shell.context.update(|app| {
             AgentFolders::give(app, connection, vec![FolderPlace::new(desk.path(folder)).follow()]);
             switch_mcp(app, true);
@@ -410,13 +412,13 @@ fn delete_items_when_an_agent_may_not_should_delete_nothing() {
     let items = desk.look(CommandOrigin::User, &["b.txt"]).expect("the file can be read");
 
     // Act
-    allow("", &[]);
+    allow(everywhere, "", &[]);
     let without_permission = desk.delete_looked_at(agent, items, DeletionConsent::default());
     fs::create_dir_all(desk.path("data/deep/.git")).expect("a folder can be made");
-    allow("", &[DELETE_FILES.name]);
+    allow(everywhere, "", &[DELETE_FILES.name]);
     let with_git = desk.look(agent, &["data"]).map(drop);
-    allow("data", &[DELETE_FILES.name]);
-    let outside = desk.look(agent, &["b.txt"]).map(drop);
+    allow(narrow, "data", &[DELETE_FILES.name]);
+    let outside = desk.look(CommandOrigin::Agent(Some(narrow)), &["b.txt"]).map(drop);
 
     // Assert
     assert_eq!(without_permission, Err(FileChangesError::Refused { refusal: permission_refusal(&DELETE_FILES) }));

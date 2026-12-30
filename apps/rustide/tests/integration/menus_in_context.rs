@@ -60,7 +60,7 @@ const VIEW_GROUPS: [&str; 7] = [
 const OPEN_GROUP: &str = "view.open|view.open-with";
 
 /// The rows of the Edit menu that nothing can be done with while no document is active and nothing in the focused window offers them.
-const DISABLED_WITHOUT_DOCUMENT: [&str; 5] = ["edit.undo", "edit.redo", "edit.undo-last-global-action", "edit.redo-last-global-action", "edit.select-all"];
+const DISABLED_WITHOUT_DOCUMENT: [&str; 4] = ["edit.undo", "edit.redo", "edit.undo-last-global-action", "edit.redo-last-global-action"];
 
 /// What is open, and what is selected in the window with the focus, when a menu is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,6 +212,8 @@ fn menus_state_when_the_situation_changes_should_list_and_disable_the_rows_of_th
         for command in DISABLED_WITHOUT_DOCUMENT.into_iter().filter(|_| !situation.has_document()) {
             assert_eq!(field(&rows, command, "isEnabled"), json!(false), "case: {situation:?}: {command}");
         }
+        // The tree of the Solution Explorer can select all of its rows (FILEOP-144).
+        assert_eq!(field(&rows, "edit.select-all", "isEnabled"), json!(situation != Situation::NoSolution), "case: {situation:?}");
         for command in ["edit.cut", "edit.copy", "edit.paste", "edit.delete"].into_iter().filter(|_| situation == Situation::NoSolution) {
             assert_eq!(field(&rows, command, "isEnabled"), json!(false), "case: {situation:?}: {command}");
         }

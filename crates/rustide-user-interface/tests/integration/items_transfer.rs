@@ -186,7 +186,7 @@ impl Desk {
     /// # Panics
     ///
     /// Panics when they cannot be looked at, which makes the test fail.
-    #[expect(clippy::expect_used, reason = "files that cannot be read must fail the test")]
+    #[expect(clippy::expect_used, clippy::unwrap_in_result, reason = "files that cannot be read must fail the test")]
     fn bring(&self, names: &[&str], kind: TransferKind, target: &str) -> Outcome {
         let files = self.look(CommandOrigin::User, (names, kind), target).expect("the files can be read");
         self.transfer(CommandOrigin::User, files, TransferConsent::default(), usize::MAX)
