@@ -3,19 +3,16 @@
 use std::path::Path;
 
 use gpui::App;
-use rustide_commands::{CommandId, MenuCommandRow, MenuItem};
+use rustide_commands::{MenuCommandRow, MenuItem};
 
 use crate::{
-    CLOSE_DOCUMENT, DocumentWell, FLOAT_DOCUMENT, KEEP_TAB_OPEN, PIN_TAB, SAVE, SettingsRegistry,
+    CLOSE_DOCUMENT, DocumentWell, FLOAT_ALL_DOCUMENTS, FLOAT_DOCUMENT, KEEP_TAB_OPEN, PIN_TAB, SAVE, SettingsRegistry,
     document_tab_commands::{
         CLOSE_ALL_BUT_PINNED, CLOSE_ALL_TABS, CLOSE_DOCUMENT_TABS, CLOSE_OTHER_TABS, COPY_FULL_PATH, NEW_HORIZONTAL_DOCUMENT_GROUP,
         NEW_VERTICAL_DOCUMENT_GROUP, OPEN_CONTAINING_FOLDER, RESTORE_CLOSED_TAB, SHOW_TABS_IN_MULTIPLE_ROWS, TOGGLE_MULTIPLE_ROWS_WITH_MOUSE_WHEEL,
     },
     document_well_settings::{MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS, TABS_IN_MULTIPLE_ROWS},
 };
-
-/// Lets every document float in a window of its own.
-const FLOAT_ALL_DOCUMENTS: CommandId = CommandId::new("window.float-all-documents");
 
 /// Returns the rows of the context menu of the tab that the document at `path` has in `well`, or none when it has no tab. The rows about this document name it,
 /// so that they act on it whatever is active when one is chosen.
@@ -40,8 +37,8 @@ pub(crate) fn document_tab_menu(well: &DocumentWell, path: &Path, app: &App) -> 
         MenuItem::CommandRow(of_this_tab(COPY_FULL_PATH).available_when(is_file)),
         MenuItem::CommandRow(of_this_tab(OPEN_CONTAINING_FOLDER).available_when(is_file)),
         MenuItem::Separator,
-        MenuItem::CommandRow(of_this_tab(FLOAT_DOCUMENT).with_label("Float")),
-        MenuItem::CommandRow(MenuCommandRow::new(FLOAT_ALL_DOCUMENTS).with_label("Float All")),
+        MenuItem::CommandRow(of_this_tab(FLOAT_DOCUMENT)),
+        MenuItem::Command(FLOAT_ALL_DOCUMENTS),
         MenuItem::Separator,
     ]);
     if tab.is_preview {

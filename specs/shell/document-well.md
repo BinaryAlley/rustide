@@ -546,8 +546,9 @@ drop-downs".
   | 7 | Toggle Multiple Rows with Mouse Wheel, with a check mark while it is on | none | none | `window.toggle-multiple-rows-with-mouse-wheel` |
 
   Close All But Pinned is in the capture of 2026-12-23, when two tabs were pinned, and not in the one of 2026-12-30;
-  that it comes with the pinned tabs is inferred. The three submenus, the two rows for document groups and, until
-  documents can float, the rows of group 3 are not implemented and so red (AGENTS.md rule 30).
+  that it comes with the pinned tabs is inferred. The three submenus and the two rows for document groups are not
+  implemented and so red (AGENTS.md rule 30). What the rows of group 3 do is in DOCWELL-070; "Float All" is disabled
+  while no document has its tab in the well.
 - **DOCWELL-058** — **The menu of other tabs** (decision, 2026-12-30):
   - a pinned tab has "Unpin Tab" in the place of "Pin Tab", as the tooltip of its pin says;
   - a preview has the row "Keep Tab Open" (`window.keep-tab-open`) before "Pin Tab", as the tab of a peek view has it
