@@ -19,7 +19,7 @@ a key does in a text field what it does there.
 
 - **TEXTFIELD-001** — **One kind of field.** Typing, the caret, selecting, Home, End, Ctrl+Left, Ctrl+Right, Backspace,
   Delete, Ctrl+A, cut, copy, paste, undo and redo work the same in all of them (SESEARCH-008, GITCHANGES-030,
-  UNDOREDO-012). Ctrl+Backspace and Ctrl+Delete delete a word, exactly as much as in the document editor. Home goes to the first character that is not blank first,
+  UNDOREDO-012). Ctrl+Backspace and Ctrl+Delete delete a word, exactly as much as in a document with plain text (EDITOR-065). Home goes to the first character that is not blank first,
   and the next time to the start, as in a document (EDITOR-050).
 - **TEXTFIELD-002** — **A click puts the caret at the nearer side of the character** under the pointer, also for the last
   character: on its left half before it, on its right half behind it. Right of the text it goes to the line's end.

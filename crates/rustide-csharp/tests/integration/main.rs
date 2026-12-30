@@ -27,3 +27,4 @@ mod rename;
 mod scripted_host;
 mod told_of_saved_files;
 mod unnecessary_code;
+mod word_deletion;

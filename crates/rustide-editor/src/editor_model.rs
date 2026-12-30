@@ -714,22 +714,23 @@ impl EditorModel {
     }
 
     /// Deletes each selection, or back to the start of the word before each caret, as Ctrl+Backspace does. At the start of a line that word is the last one of
-    /// the line before, and the line break goes too (EDITOR-065).
+    /// the line before, and the line break goes too. A bracket or an operator of the language, as the syntax classifications tell, goes by itself, and other
+    /// signs go as a run (EDITOR-065).
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_word_backward(&mut self) -> Result<(), EditorError> {
-        self.delete_word_at_carets(|snapshot, head| word_deletion_start(snapshot, head)..head)
+        self.delete_word_at_carets(|snapshot, head, classifications| word_deletion_start(snapshot, head, classifications)..head)
     }
 
-    /// Deletes each selection, or on to the start of the next word, as Ctrl+Delete does.
+    /// Deletes each selection, or on to the start of the next word, as Ctrl+Delete does, with signs as [`Self::delete_word_backward`] has them.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_word_forward(&mut self) -> Result<(), EditorError> {
-        self.delete_word_at_carets(|snapshot, head| head..word_deletion_end(snapshot, head))
+        self.delete_word_at_carets(|snapshot, head, classifications| head..word_deletion_end(snapshot, head, classifications))
     }
 
     /// Deletes the lines the selections touch, or the carets' lines, with their line breaks, as Ctrl+Shift+L does.
@@ -2491,9 +2492,9 @@ impl EditorModel {
 
     /// Deletes each selection, or the part of a word `range_of` gives for each empty one, leaving the carets at their
     /// starts.
-    fn delete_word_at_carets(&mut self, range_of: impl Fn(&TextSnapshot, ByteOffset) -> Range<ByteOffset>) -> Result<(), EditorError> {
-        self.edit_carets(EditRecord::step("Delete Word"), |_, snapshot, selection| {
-            let range = if selection.is_empty() { range_of(snapshot, selection.head) } else { selection.range() };
+    fn delete_word_at_carets(&mut self, range_of: impl Fn(&TextSnapshot, ByteOffset, &ClassificationMap) -> Range<ByteOffset>) -> Result<(), EditorError> {
+        self.edit_carets(EditRecord::step("Delete Word"), |model, snapshot, selection| {
+            let range = if selection.is_empty() { range_of(snapshot, selection.head, &model.followers.classifications) } else { selection.range() };
             CaretEdit::replace(range, String::new())
         })
     }

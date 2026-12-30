@@ -693,6 +693,15 @@ All keys below are the documented defaults of the General profile (public docume
   the rest of the word or run of signs after the caret, if any, and the spaces and tabs after it. The line break after
   them stays. A bracket beside a word is a run of signs of its own (observed 2026-12-29). With the caret at the end of a line it deletes the line break and the next line's indentation; when that
   line is empty or blank, its own line break stays (inferred). All text fields do the same (TEXTFIELD-001).
+  *Revised (observed 2026-12-30, question 40):* **in code each bracket and sign of the language goes by itself**, with
+  both keys: Ctrl+Backspace makes `Run(` of `Run()`, and `Run()` of `Run();`. An operator of several signs, such as `++`
+  or `+=`, goes as one. In plain text and in comments a run of signs goes as a whole, as above.
+  - **What is code** (decision) the colors say that the editor gives at once, without the language host (SYNTAX-002):
+    what they call punctuation or an operator is a sign of the language. All other signs, such as those in a string, are
+    a run, which ends where a sign of the language begins. So are signs that have no color yet. In every language that
+    is colored it is the same.
+  - The spaces after signs go with the last one of them (decision). Text fields and the Immediate window have no such
+    colors, so there it stays as in plain text.
 - **EDITOR-066** — Enter breaks the line at the caret. The new line is indented like the line above (public
   documentation: "Block" indenting matches the previous line; "Smart" indenting by language comes with language
   support). *Revised (operator, 2026-12-18):* the new line gets no white space; its caret stands at the indentation
@@ -1506,7 +1515,7 @@ captured item. Single-pixel samples as above.
       | `Run();\|` | `Run\|` | `Run()\|` | `Run(\|` |
       | `a += ++b\|` | not tried | `a += ++\|` | `a += \|` |
 
-      So an operator of two signs such as `++` goes as one. *Differs from EDITOR-065* for C# code. Captures
+      So an operator of two signs such as `++` goes as one. EDITOR-065 says so since 2026-12-30. Captures
       2026-12-30-04-39-18.png and 2026-12-30-04-39-26.png (text), 2026-12-30-04-40-52.png, 2026-12-30-04-41-08.png and
       2026-12-30-04-41-25.png (C#, with comments). **Ctrl+Delete** does the same: before `()` and `();` it deleted only
       the `(` in C# code, and all of the signs in a comment (2026-12-30-04-42-15.png).

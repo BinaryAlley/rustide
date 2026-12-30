@@ -369,6 +369,80 @@ fn delete_word_backward_when_a_caret_is_at_a_line_start_should_delete_the_word_b
     }
 }
 
+/// Returns a model of `text` in which `pieces` are classified, each with its start and its end.
+fn with_pieces(text: &str, pieces: &[(usize, usize, Classification)]) -> EditorModel {
+    let mut editor = model(text);
+    let spans = pieces
+        .iter()
+        .map(|(start, end, classification)| ClassifiedSpan { range: ByteOffset::new(*start)..ByteOffset::new(*end), classification: *classification });
+    let update = ClassificationUpdate { range: ByteOffset::new(0)..editor.snapshot().length(), spans: spans.collect() };
+    editor.apply_classification_update(update, editor.version());
+    editor
+}
+
+/// Covers EDITOR-065: a bracket of the language goes by itself and an operator as a whole, and what is no sign of the language goes as a run.
+#[test]
+fn delete_word_backward_when_signs_are_classified_should_delete_one_sign_of_the_language() {
+    // Arrange
+    let (sign, operator) = (Classification::PUNCTUATION, Classification::OPERATOR);
+    let (comment, string) = (Classification::new("comment"), Classification::new("string"));
+    let cases = [
+        ("brackets", "Run();", vec![(3, 4, sign), (4, 5, sign), (5, 6, sign)], 6, "Run()"),
+        ("brackets in one piece", "Run();", vec![(3, 6, sign)], 6, "Run()"),
+        ("an operator", "a++;", vec![(1, 3, operator), (3, 4, sign)], 3, "a;"),
+        ("the first half of an operator", "a++;", vec![(1, 3, operator), (3, 4, sign)], 2, "a+;"),
+        ("spaces behind a bracket", "Run()  x", vec![(3, 4, sign), (4, 5, sign)], 7, "Run(x"),
+        ("a comment", "// Run();", vec![(0, 9, comment)], 9, "// Run"),
+        ("a comment right behind code", "a;//", vec![(1, 2, sign), (2, 4, comment)], 4, "a;"),
+        ("quotes behind a bracket", "Run(\"\")", vec![(3, 4, sign), (4, 6, string), (6, 7, sign)], 6, "Run()"),
+        ("nothing classified", "Run();", vec![], 6, "Run"),
+        ("the start of a line", "Run();\nx", vec![(3, 4, sign), (4, 5, sign), (5, 6, sign)], 7, "Run()x"),
+        ("a word", "a.Run", vec![(1, 2, operator)], 5, "a."),
+    ];
+
+    for (case, text, pieces, offset, expected) in cases {
+        let mut editor = with_pieces(text, &pieces);
+        editor.set_selection(caret(offset));
+
+        // Act
+        editor.delete_word_backward().expect("the edit applies");
+
+        // Assert
+        assert_eq!(text_of(&editor), expected, "case: {case}");
+    }
+}
+
+/// Covers EDITOR-065: Ctrl+Delete has the same signs as Ctrl+Backspace, and takes the spaces behind the last one.
+#[test]
+fn delete_word_forward_when_signs_are_classified_should_delete_one_sign_of_the_language() {
+    // Arrange
+    let (sign, operator) = (Classification::PUNCTUATION, Classification::OPERATOR);
+    let (comment, string) = (Classification::new("comment"), Classification::new("string"));
+    let cases = [
+        ("brackets", "Run();", vec![(3, 4, sign), (4, 5, sign), (5, 6, sign)], 3, "Run);"),
+        ("brackets in one piece", "Run();", vec![(3, 6, sign)], 3, "Run);"),
+        ("the last sign with spaces behind it", "Run()  x", vec![(3, 4, sign), (4, 5, sign)], 4, "Run(x"),
+        ("a sign before the last", "Run()  x", vec![(3, 4, sign), (4, 5, sign)], 3, "Run)  x"),
+        ("an operator", "a++;", vec![(1, 3, operator), (3, 4, sign)], 1, "a;"),
+        ("the second half of an operator", "a++;", vec![(1, 3, operator), (3, 4, sign)], 2, "a+;"),
+        ("a comment", "// Run();", vec![(0, 9, comment)], 6, "// Run"),
+        ("quotes before a bracket", "Run(\"\")", vec![(3, 4, sign), (4, 6, string), (6, 7, sign)], 4, "Run()"),
+        ("nothing classified", "Run();", vec![], 3, "Run"),
+        ("the end of a line", "x\n  ();", vec![(4, 5, sign), (5, 6, sign), (6, 7, sign)], 1, "x();"),
+    ];
+
+    for (case, text, pieces, offset, expected) in cases {
+        let mut editor = with_pieces(text, &pieces);
+        editor.set_selection(caret(offset));
+
+        // Act
+        editor.delete_word_forward().expect("the edit applies");
+
+        // Assert
+        assert_eq!(text_of(&editor), expected, "case: {case}");
+    }
+}
+
 #[test]
 fn indent_when_the_selection_spans_lines_should_indent_each_non_empty_line() {
     // Arrange

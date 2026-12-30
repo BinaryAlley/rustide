@@ -15,7 +15,7 @@ use crate::{
 /// # Errors
 ///
 /// Returns why that did not work.
-fn open(text: &str) -> Result<CSharpShell, String> {
+pub(crate) fn open(text: &str) -> Result<CSharpShell, String> {
     let host = ScriptedHost::default();
     host.color(json!([]));
     let shell = CSharpShell::new(host.connector(), no_host(), &[("Use.cs", text)])?;
