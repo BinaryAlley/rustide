@@ -30,8 +30,19 @@ pub(crate) struct SolutionListing {
     known: Arc<KnownProjects>,
     /// The packages of all projects together.
     pub(crate) packages: Arc<SolutionPackages>,
-    /// The names of the projects whose packages are not known, with the reasons.
-    pub(crate) troubles: Arc<[(String, PackageTrouble)]>,
+    /// The projects whose packages are not known, with the reasons.
+    pub(crate) troubles: Arc<[ProjectTrouble]>,
+}
+
+/// A project whose packages are not known.
+#[derive(Debug, Clone)]
+pub(crate) struct ProjectTrouble {
+    /// The project file.
+    pub(crate) path: PathBuf,
+    /// The name of the project.
+    pub(crate) name: String,
+    /// Why they are not known.
+    pub(crate) trouble: PackageTrouble,
 }
 
 /// What there is to do for a new list.
@@ -41,7 +52,7 @@ struct ListingPlan {
     /// What stays as it is known.
     kept: KnownProjects,
     /// The projects that could not be evaluated, with the reasons.
-    failed: Vec<(String, PackageTrouble)>,
+    failed: Vec<ProjectTrouble>,
 }
 
 impl SolutionListing {
@@ -62,7 +73,7 @@ impl SolutionListing {
     }
 
     /// Brings `known` together with the projects that have `failed` before.
-    fn of(known: KnownProjects, mut failed: Vec<(String, PackageTrouble)>) -> Self {
+    fn of(known: KnownProjects, mut failed: Vec<ProjectTrouble>) -> Self {
         let mut projects = Vec::new();
         for (path, (evaluated, listed)) in &known {
             let name = name_of(path);
@@ -70,10 +81,10 @@ impl SolutionListing {
                 Ok(packages) => {
                     projects.push(ProjectPackages { path: path.clone(), name, evaluated: Arc::clone(evaluated), packages: Arc::clone(packages) });
                 }
-                Err(trouble) => failed.push((name, trouble.clone())),
+                Err(trouble) => failed.push(ProjectTrouble { path: path.clone(), name, trouble: trouble.clone() }),
             }
         }
-        failed.sort_by_cached_key(|(name, _)| name.to_lowercase());
+        failed.sort_by_cached_key(|project| project.name.to_lowercase());
         Self { known: Arc::new(known), packages: Arc::new(SolutionPackages::of(projects)), troubles: failed.into() }
     }
 }
@@ -87,7 +98,8 @@ impl ListingPlan {
             match session.project_state(&path) {
                 Some(ProjectState::Loading) => return None,
                 Some(ProjectState::Failed { message }) => {
-                    plan.failed.push((name_of(&path), PackageTrouble::Failed(PackageFailure::Failed { message: message.clone() })));
+                    let trouble = PackageTrouble::Failed(PackageFailure::Failed { message: message.clone() });
+                    plan.failed.push(ProjectTrouble { name: name_of(&path), path, trouble });
                 }
                 Some(ProjectState::Loaded(evaluated) | ProjectState::Outdated { project: evaluated, .. }) => match known.get(&path) {
                     Some((before, listed)) if Arc::ptr_eq(before, evaluated) && listed.is_ok() => {

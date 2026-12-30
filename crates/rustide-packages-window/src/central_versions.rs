@@ -35,19 +35,25 @@ pub(crate) struct CentralFollower {
 
 impl CentralVersions {
     /// Returns the central file of the project at `project`, which was `evaluated`, for `changes` of its packages in the solution of `session`. A project whose
-    /// versions stand in its own file has none.
-    pub(crate) fn of(session: &SolutionSession, project: &Path, evaluated: &LoadedProject, changes: &[PackageChange]) -> Option<Self> {
+    /// versions stand in its own file has none. The followers are only those that `is_usable` lets through (NUGET-100).
+    pub(crate) fn of(
+        session: &SolutionSession,
+        is_usable: &impl Fn(&Path) -> bool,
+        project: &Path,
+        evaluated: &LoadedProject,
+        changes: &[PackageChange],
+    ) -> Option<Self> {
         let file = central_file_of(evaluated)?;
         let is_concerned = concerned_file(evaluated, changes).is_some();
         let names: BTreeSet<String> = changes.iter().map(|change| name_of(change).to_lowercase()).collect();
-        let mut followers = if is_concerned { followers_of(session, file, &names) } else { Vec::new() };
+        let mut followers = if is_concerned { followers_of(session, is_usable, file, &names) } else { Vec::new() };
         followers.retain(|follower| follower.project != project);
         Some(Self { file: file.to_path_buf(), is_concerned, followers: followers.into() })
     }
 
     /// Returns the central files of `projects`, each with its evaluation and the changes of its packages, in their order. This looks at the solution of
-    /// `session` once for each file and not once for each project.
-    pub(crate) fn of_all(session: &SolutionSession, projects: &[(&LoadedProject, &[PackageChange])]) -> Vec<Option<Self>> {
+    /// `session` once for each file and not once for each project. The followers are only those that `is_usable` lets through.
+    pub(crate) fn of_all(session: &SolutionSession, is_usable: &impl Fn(&Path) -> bool, projects: &[(&LoadedProject, &[PackageChange])]) -> Vec<Option<Self>> {
         let names: BTreeSet<String> = projects.iter().flat_map(|(_, changes)| *changes).map(|change| name_of(change).to_lowercase()).collect();
         let mut followers_by_file: PathMap<Arc<[CentralFollower]>> = PathMap::default();
         let mut central_of = |(evaluated, changes): &(&LoadedProject, &[PackageChange])| {
@@ -57,7 +63,7 @@ impl CentralVersions {
             let followers = match known {
                 Some(followers) => followers,
                 None if is_concerned => {
-                    let found: Arc<[CentralFollower]> = followers_of(session, file, &names).into();
+                    let found: Arc<[CentralFollower]> = followers_of(session, is_usable, file, &names).into();
                     followers_by_file.insert(file, Arc::clone(&found));
                     found
                 }
@@ -75,12 +81,13 @@ impl CentralVersions {
     }
 }
 
-/// Returns the projects of `session` that follow the central file at `file`, with those of the packages `names`, in lowercase, that they take from it.
-fn followers_of(session: &SolutionSession, file: &Path, names: &BTreeSet<String>) -> Vec<CentralFollower> {
+/// Returns the projects of `session` that follow the central file at `file` and that `is_usable` lets through, with those of the packages `names`, in
+/// lowercase, that they take from it.
+fn followers_of(session: &SolutionSession, is_usable: &impl Fn(&Path) -> bool, file: &Path, names: &BTreeSet<String>) -> Vec<CentralFollower> {
     let follower = |project: PathBuf| {
         let state = session.project_state(&project).and_then(ProjectState::last_evaluated)?;
         let is_following = central_file_of(state).is_some_and(|followed| is_same_path(followed, file));
-        is_following.then(|| CentralFollower { packages: central_packages(&state.package_references, names), project })
+        (is_following && is_usable(&project)).then(|| CentralFollower { packages: central_packages(&state.package_references, names), project })
     };
     session.solution().project_paths().into_iter().filter_map(follower).collect()
 }

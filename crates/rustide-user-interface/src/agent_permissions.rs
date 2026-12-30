@@ -9,8 +9,10 @@ use rustide_workspace::SettingsFile;
 use serde_json::{Value, json};
 
 use crate::{
-    AgentPermissionEntry, CommandDispatcher, GroupPlace, QuestionService, Setting, SettingsRegistry, agent_refusal, command_dispatcher::check_permissions,
-    file_access::WITHHELD_TEXT, text_part::WITHHELD_SEARCH,
+    AgentPermissionEntry, CommandDispatcher, FileAccess, GroupPlace, QuestionService, Setting, SettingsRegistry, agent_refusal,
+    command_dispatcher::check_permissions,
+    file_access::{WITHHELD_OUTSIDE, WITHHELD_TEXT},
+    text_part::WITHHELD_SEARCH,
 };
 
 /// The main switch: whether AI agents can work in Rustide at all (MCPOPTIONS-011).
@@ -253,7 +255,8 @@ impl AgentPermissions {
     /// # Errors
     ///
     /// Returns what an agent gets in place of it. It names a permission that is off, unless the thing comes from a file in a folder that is closed to agents,
-    /// or from a text in which agents cannot search, which no permission opens (MCPOPTIONS-054, COMPARE-105).
+    /// or from a text in which agents cannot search, which no permission opens (MCPOPTIONS-054, COMPARE-105), or tells something of a file that this agent may
+    /// not use (NUGET-100).
     pub fn check_needs(app: &App, needs: &ReadingNeeds) -> Result<(), String> {
         if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
             if needs.is_of_closed_file() {
@@ -261,6 +264,10 @@ impl AgentPermissions {
             }
             if needs.is_of_closed_search() {
                 return Err(WITHHELD_SEARCH.to_owned());
+            }
+            let access = FileAccess::now(app);
+            if needs.files().any(|file| access.check(file, None).is_err()) {
+                return Err(WITHHELD_OUTSIDE.to_owned());
             }
         }
         needs.permissions().try_for_each(|permission| Self::check_reading(app, permission))

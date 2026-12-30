@@ -6,12 +6,12 @@ use std::{
     sync::Arc,
 };
 
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandOrigin, ReadingNeeds};
 use rustide_host_protocol::{OtherProjectChange, PackageChange, PackageMessageLimits};
 use rustide_platform::{PathMap, is_same_path, normalize_lexically};
 use rustide_workspace::{PackageFileNote, ProjectState, SolutionSession};
 
-use crate::planned_change::PlannedChange;
+use crate::{packages_permission::ASK_PACKAGE_SOURCES, planned_change::PlannedChange};
 
 /// A change that is carried out in the background for all of its projects or for none.
 #[derive(Debug, Clone)]
@@ -26,6 +26,8 @@ pub(crate) struct PlannedChanges {
     subject: Arc<str>,
     /// Whether packages are taken out of the projects.
     is_uninstalling: bool,
+    /// What an agent needs to read what it does.
+    reading_needs: ReadingNeeds,
 }
 
 impl PlannedChanges {
@@ -46,7 +48,9 @@ impl PlannedChanges {
         let changes = || parts.iter().flat_map(|part| &part.changes);
         let subject = subject_of(changes()).into();
         let is_uninstalling = changes().all(|change| matches!(change, PackageChange::Uninstall { .. }));
-        Self { parts, session, origin, subject, is_uninstalling }
+        let files: BTreeSet<&Path> = parts.iter().flat_map(PlannedChange::files).collect();
+        let reading_needs = ReadingNeeds::of_files(files.into_iter().map(Path::to_path_buf)).and(Some(&ASK_PACKAGE_SOURCES));
+        Self { parts, session, origin, subject, is_uninstalling, reading_needs }
     }
 
     /// Returns what changes in each project.
@@ -57,6 +61,11 @@ impl PlannedChanges {
     /// Returns who wants it.
     pub(crate) const fn origin(&self) -> CommandOrigin {
         self.origin
+    }
+
+    /// Returns what an agent needs to read what is said about the whole change: Ask Package Sources, and the use of every file of it (NUGET-100).
+    pub(crate) const fn reading_needs(&self) -> &ReadingNeeds {
+        &self.reading_needs
     }
 
     /// Returns whether several projects change, so that what is said has to name them.

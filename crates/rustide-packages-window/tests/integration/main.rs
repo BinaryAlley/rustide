@@ -11,6 +11,7 @@ mod drawing;
 mod fake_turns;
 mod installed_page;
 mod opening;
+mod outside_projects;
 mod package_host_process;
 mod packages_shell;
 mod preparing_changes;

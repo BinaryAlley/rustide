@@ -41,6 +41,7 @@ mod packages_window;
 mod picture_content;
 mod planned_change;
 mod planned_changes;
+mod possible_changes;
 mod preview_question;
 mod project_file_writer;
 mod project_table_view;

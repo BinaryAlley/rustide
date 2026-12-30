@@ -24,11 +24,9 @@ use crate::{
     packages_permission::ASK_PACKAGE_SOURCES,
     packages_view_commands::{INSTALL, SHOW_PREVIEW, TOGGLE_PREVIEW, UNINSTALL, UPDATE},
     packages_window::PackagesWindow,
-    planned_change::ChangeKind,
     project_table_view::ProjectTableView,
     shown_pictures::ShownPictures,
     shown_row::{RowChange, change_of, installed_list, obstacle_text, weakness_text},
-    solution_change::solution_changes,
     solution_packages::version_count,
     view_parts::{action_link, bold, change_button, icon_button_when, labelled_check_box, line, on_click, run, web_link, with_argument},
 };
@@ -254,13 +252,13 @@ impl PackageDetailsView {
             1 => harmless_line(selection.installed_version.as_deref().unwrap_or_default()),
             _ => "Several versions".into(),
         };
-        let can_change = |kind| solution_changes(shown, kind, &CommandArguments::default()).is_ok();
+        let possible = shown.possible_changes();
         let [uninstall_focus, install_focus] = &self.button_focus;
         let package = with_argument("package", &selection.name);
         let with_version = package.with("version", selection.chosen_version.as_deref().unwrap_or_default());
         let uninstall_action = (UNINSTALL, with_argument("package", &selection.name));
-        let uninstall = change_button(("Uninstall", "packages-uninstall"), uninstall_action, can_change(ChangeKind::Uninstall), uninstall_focus, context);
-        let install = change_button(("Install", "packages-install"), (INSTALL, with_version), can_change(ChangeKind::Install), install_focus, context);
+        let uninstall = change_button(("Uninstall", "packages-uninstall"), uninstall_action, possible.can_uninstall, uninstall_focus, context);
+        let install = change_button(("Install", "packages-install"), (INSTALL, with_version), possible.can_install, install_focus, context);
         let row = |label: &'static str| {
             let label = bold(label).flex_none().w(to_pixels(metrics.packages_label_width));
             div().flex().items_center().gap(to_pixels(metrics.packages_control_gap)).child(label)

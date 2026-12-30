@@ -30,7 +30,8 @@ pub struct BuildSolutionRequest {
     /// What to do with the projects.
     pub task: BuildTask,
     /// The absolute paths of the project files that the task is for, at least one, or `None` for all projects that take part in the configuration. Those
-    /// that a named project needs are built before it when the task builds. Nothing is said of the other projects of the solution (BUILD-015).
+    /// that a named project needs are built before it when the task builds. Nothing is said of the other projects of the solution (BUILD-015). With
+    /// [`RestoreChoice::Only`] they are the projects whose packages are restored, with those of the projects that they need (NUGET-100).
     pub project_paths: Option<Vec<String>>,
 }
 

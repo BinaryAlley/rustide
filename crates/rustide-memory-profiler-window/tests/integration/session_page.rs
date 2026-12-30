@@ -47,7 +47,7 @@ fn graph(shell: &ProfilerShell, pointer: &str) -> Value {
 }
 
 /// Returns the start and the end of the stretch in view.
-fn stretch(shell: &ProfilerShell) -> (u64, u64) {
+pub(crate) fn stretch(shell: &ProfilerShell) -> (u64, u64) {
     let end = |name: &str| graph(shell, &format!("/stretch/{name}")).as_u64().unwrap_or_default();
     (end("start"), end("end"))
 }

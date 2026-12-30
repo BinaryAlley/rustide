@@ -1,11 +1,15 @@
 //! The [`ChangePlanning`] type.
 
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
 use async_channel::Receiver;
 use gpui::{AsyncApp, Entity};
-use rustide_commands::CommandOrigin;
-use rustide_user_interface::{PackageTurn, PackageTurns, SolutionService, StatusMessage};
+use rustide_commands::{CommandOrigin, Guarded};
+use rustide_user_interface::{FileAccess, PackageTurn, PackageTurns, SolutionService, StatusMessage};
 
 use crate::{
     bounded_work::until_closed,
@@ -13,6 +17,7 @@ use crate::{
     package_change_run::{ChangeResult, ChangeStep, PackageChangeRun},
     package_change_work::{PackageChangeWork, show_end},
     package_host::PackageHost,
+    packages_permission::ASK_PACKAGE_SOURCES,
     planned_changes::PlannedChanges,
     wanted_change::{PlanRefusal, WantedChange},
 };
@@ -81,13 +86,18 @@ impl ChangePlanning {
     /// Works out what changes in each project, once more whenever the solution has changed meanwhile (NUGET-099).
     async fn plan(&self, app: &AsyncApp) -> Result<PlannedChanges, Unplanned> {
         loop {
-            let session = app.update(|session_app| {
+            let known = app.update(|session_app| {
                 let solution = self.solution.read(session_app);
-                solution.session().filter(|_| solution.closing_count() == self.closing_count).cloned()
+                let session = solution.session().filter(|_| solution.closing_count() == self.closing_count).cloned();
+                session.zip(Some(FileAccess::of(session_app, self.origin)))
             });
-            let session = session.ok_or(Unplanned::SolutionClosed)?;
+            let (session, access) = known.ok_or(Unplanned::SolutionClosed)?;
             let (version, wanted, origin) = (session.version(), Arc::clone(&self.wanted), self.origin);
-            let working = app.background_executor().spawn(async move { wanted.planned(session, origin) });
+            let working = app.background_executor().spawn(async move {
+                let followed = access.with_followed_folders();
+                let is_usable = |project: &Path| followed.is_unrestricted() || followed.follow_in_folders(project).is_ok();
+                wanted.planned(session, origin, &is_usable)
+            });
             let planned = until_closed(&self.cancelled, working).await.ok_or(Unplanned::Cancelled)?;
             let is_current = app.update(|version_app| {
                 let solution = self.solution.read(version_app);
@@ -106,7 +116,7 @@ impl ChangePlanning {
             Unplanned::Cancelled => (PathBuf::new(), ChangeResult::Cancelled, "The change was canceled.".to_owned(), Vec::new()),
             Unplanned::SolutionClosed => (PathBuf::new(), ChangeResult::Cancelled, "The solution was closed.".to_owned(), Vec::new()),
         };
-        let message = format!("The packages were not changed. {reason}");
+        let message = Guarded::new(format!("The packages were not changed. {reason}"), Some(&ASK_PACKAGE_SOURCES));
         show_end((&self.run, &self.report), &project, (result, message, errors), app).await;
     }
 }

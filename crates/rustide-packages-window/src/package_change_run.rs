@@ -4,6 +4,7 @@ use std::{fmt, rc::Rc};
 
 use async_channel::{Receiver, Sender};
 use gpui::Context;
+use rustide_commands::Guarded;
 use rustide_user_interface::PackageTurns;
 
 /// Why there is nothing to cancel.
@@ -15,7 +16,7 @@ pub(crate) struct PackageChangeRun {
     /// What it does now, or `None` once it has ended.
     step: Option<ChangeStep>,
     /// How it ended, with the message for whoever wanted it.
-    end: Option<(ChangeResult, String)>,
+    end: Option<(ChangeResult, Guarded<String>)>,
     /// Closed when the change is to be cancelled.
     cancelling: Sender<()>,
     /// What restores the packages.
@@ -67,7 +68,7 @@ impl PackageChangeRun {
     }
 
     /// Returns how it ended with the message, or `None` while it runs.
-    pub(crate) const fn end(&self) -> Option<&(ChangeResult, String)> {
+    pub(crate) const fn end(&self) -> Option<&(ChangeResult, Guarded<String>)> {
         self.end.as_ref()
     }
 
@@ -78,7 +79,7 @@ impl PackageChangeRun {
     }
 
     /// Notes that it has ended as `result` says, with `message`.
-    pub(crate) fn finish(&mut self, result: ChangeResult, message: String, context: &mut Context<'_, Self>) {
+    pub(crate) fn finish(&mut self, result: ChangeResult, message: Guarded<String>, context: &mut Context<'_, Self>) {
         self.step = None;
         self.end = Some((result, message));
         context.notify();

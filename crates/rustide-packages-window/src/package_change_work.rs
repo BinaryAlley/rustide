@@ -13,8 +13,8 @@ use gpui::{App, AsyncApp, Entity, Subscription};
 use rustide_commands::{CommandOrigin, Guarded};
 use rustide_host_protocol::{MessageFromHost, OtherProjectChange, PackageEffect, PackageLicenseDemand, PreparePackageChangeOutcome, StillNeededPackage};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, PackageRestoreEnd, PackageTurns, PreparedQuestion, Question, QuestionLook, QuestionService, SettingsRegistry,
-    SolutionService, StatusMessage, follow_changed_files, main_document_well,
+    AgentPermissions, CommandDispatcher, FileAccess, PackageRestoreEnd, PackageTurns, PreparedQuestion, Question, QuestionLook, QuestionService,
+    SettingsRegistry, SolutionService, StatusMessage, follow_changed_files, main_document_well,
 };
 use rustide_workspace::{OutputLineKind, PackageFileNote};
 
@@ -25,7 +25,6 @@ use crate::{
     package_change_run::{ChangeResult, ChangeStep, PackageChangeRun},
     package_host::PackageHost,
     package_trouble::PackageTrouble,
-    packages_permission::ASK_PACKAGE_SOURCES,
     packages_view_commands::SHOW_PREVIEW,
     planned_change::{PlannedChange, refusal_text},
     planned_changes::{PlannedChanges, gone_text},
@@ -41,6 +40,9 @@ const NAMED_FILE_COUNT: usize = 2;
 
 /// What is said in the Error List in place of a reason that can name what a person has found (NUGET-090).
 const NOT_INSTALLED: &str = "A package could not be installed. The output \"Package Manager\" says why.";
+
+/// What is said there in place of a reason that can tell something of a project outside the folders of agents (NUGET-100).
+const NOT_CHANGED: &str = "The packages could not be changed. The output \"Package Manager\" says why.";
 
 /// Carries [`PlannedChanges`] out, step by step (NUGET-053), and tells its [`PackageChangeRun`]. It owns that, so it does not depend on the window.
 pub(crate) struct PackageChangeWork {
@@ -127,8 +129,8 @@ impl PackageChangeWork {
     /// Does the four steps, and takes the files back when the restore does not succeed (NUGET-055).
     async fn change(&self, app: &AsyncApp) -> Result<MadeChange, UnmadeChange> {
         app.update(|begin_app| {
-            self.report.begin(self.plan.beginning(), begin_app);
-            StatusMessage::set_guarded(begin_app, Guarded::new(self.plan.beginning(), Some(&ASK_PACKAGE_SOURCES)));
+            self.report.begin(self.plan.beginning(), self.plan.reading_needs().clone(), begin_app);
+            StatusMessage::set_guarded(begin_app, Guarded::new(self.plan.beginning(), self.plan.reading_needs().clone()));
         });
         let notes = self.prepare(app).await?;
         let tried = self.try_out(app).await?;
@@ -254,11 +256,12 @@ impl PackageChangeWork {
             return Err(Stop::because(format!("Only a person can accept the licenses that these packages ask for: {names}.")));
         }
         self.go_on(ChangeStep::AskingAboutLicenses, app);
-        let is_accepted = self.ask(license_question(&demands, &self.plan.place(), origin), LICENSE_LOOK, ACCEPT.id, app).await?;
+        let is_accepted = self.ask(license_question(&demands, &self.plan.place(), origin, self.plan.reading_needs()), LICENSE_LOOK, ACCEPT.id, app).await?;
         if is_accepted { Ok(()) } else { Err(Stop::Declined) }
     }
 
-    /// Asks `question` in a dialog that looks like `look`, once no other question is open. Returns whether the answer was `wanted`.
+    /// Asks `question` in a dialog that looks like `look`, once no other question is open. Returns whether the answer was `wanted`, which an agent can give
+    /// only when it may use every file of the change (NUGET-100).
     async fn ask(&self, question: Question, look: QuestionLook, wanted: &'static str, app: &AsyncApp) -> Result<bool, Stop> {
         let can_ask = || app.update(|check_app| QuestionService::check_none_open(check_app).is_ok());
         while !can_ask() {
@@ -270,7 +273,12 @@ impl PackageChangeWork {
                 tracing::debug!("a question was answered after its change had ended");
             }
         };
-        let prepared = PreparedQuestion::new(question, take).with_look(look);
+        let plan = self.plan.clone();
+        let check = move |answer: &'static str, check_app: &mut App| {
+            let access = FileAccess::now(check_app);
+            if answer == wanted && !access.is_unrestricted() { plan.files().into_iter().try_for_each(|file| access.check(file, None)) } else { Ok(()) }
+        };
+        let prepared = PreparedQuestion::new(question, take).with_check(check).with_look(look);
         let id = app.update(|ask_app| QuestionService::ask_prepared(ask_app, prepared)).map_err(|error| Stop::because(error.to_string()))?;
         match self.unless_cancelled(answered.recv()).await {
             // A question that went away without an answer changes nothing.
@@ -363,13 +371,14 @@ impl PackageChangeWork {
         };
         let (result, message, errors) = match outcome {
             Ok(made) => (ChangeResult::Succeeded, success_text(&self.plan, &made), Vec::new()),
-            Err(unmade) => self.failure_texts(&unmade),
+            Err(unmade) => self.failure_texts(&unmade, app),
         };
-        show_end((&self.run, &self.report), &project.unwrap_or_default(), (result, message, errors), app).await;
+        let told = Guarded::new(message, self.plan.reading_needs().clone());
+        show_end((&self.run, &self.report), &project.unwrap_or_default(), (result, told, errors), app).await;
     }
 
     /// Returns the result of a change that was not made, its message and its errors for the Error List.
-    fn failure_texts(&self, unmade: &UnmadeChange) -> (ChangeResult, String, Vec<String>) {
+    fn failure_texts(&self, unmade: &UnmadeChange, app: &AsyncApp) -> (ChangeResult, String, Vec<String>) {
         let (result, why, reasons) = match &unmade.stop {
             Stop::Failed(reasons) => (ChangeResult::Failed, reasons.join(" "), reasons.clone()),
             Stop::FailedIn(_, reason) => (ChangeResult::Failed, reason.clone(), vec![reason.clone()]),
@@ -379,7 +388,17 @@ impl PackageChangeWork {
         };
         // Every agent reads the Error List, and before the file is written nobody but whoever searched knows the package.
         let is_secret = unmade.file_notes.is_none() && self.plan.is_installing() && !reasons.is_empty();
-        let errors = if is_secret { vec![NOT_INSTALLED.to_owned()] } else { reasons };
+        let reaches_outside = || {
+            let access = app.update(|access_app| FileAccess::of(access_app, CommandOrigin::Agent(None)));
+            self.plan.files().into_iter().any(|file| access.check(file, None).is_err())
+        };
+        let errors = if is_secret {
+            vec![NOT_INSTALLED.to_owned()]
+        } else if !reasons.is_empty() && reaches_outside() {
+            vec![NOT_CHANGED.to_owned()]
+        } else {
+            reasons
+        };
         let mut sentences = vec![self.plan.failure(), why];
         sentences.extend(unmade.file_notes.iter().flatten().cloned());
         (result, sentences.join(" "), errors)
@@ -438,7 +457,7 @@ impl PackageChangeWork {
 pub(crate) async fn show_end(
     (run, report): (&Entity<PackageChangeRun>, &ChangeReport),
     project: &Path,
-    (result, message, errors): (ChangeResult, String, Vec<String>),
+    (result, message, errors): (ChangeResult, Guarded<String>, Vec<String>),
     app: &AsyncApp,
 ) {
     let kind = match result {
@@ -446,10 +465,10 @@ pub(crate) async fn show_end(
         ChangeResult::Failed => OutputLineKind::Error,
         ChangeResult::Cancelled => OutputLineKind::Warning,
     };
-    report.say(kind, message.clone());
+    report.say(kind, message.unguarded().clone());
     app.update(|show_app| report.show_errors(project, errors, show_app)).await;
     app.update(|end_app| {
-        StatusMessage::set_guarded(end_app, Guarded::new(message.clone(), Some(&ASK_PACKAGE_SOURCES)));
+        StatusMessage::set_guarded(end_app, message.clone());
         run.update(end_app, |ended, context| ended.finish(result, message, context));
     });
 }

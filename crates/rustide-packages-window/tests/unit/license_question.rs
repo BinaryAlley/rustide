@@ -3,6 +3,7 @@
 use rustide_host_protocol::PackageIdentity;
 
 use super::*;
+use crate::packages_permission::ASK_PACKAGE_SOURCES;
 
 /// Returns the demand of the package `name` with `license`.
 fn demand(name: &str, license: Option<PackageLicense>) -> PackageLicenseDemand {
@@ -33,7 +34,7 @@ fn license_question_when_licenses_differ_should_list_every_package_with_its_lice
     ];
 
     // Act
-    let question = license_question(&demands, "Shop", CommandOrigin::User);
+    let question = license_question(&demands, "Shop", CommandOrigin::User, &ReadingNeeds::from(Some(&ASK_PACKAGE_SOURCES)));
 
     // Assert
     let line = |item: QuestionItem| item.guarded(Some(&ASK_PACKAGE_SOURCES), "A line about a package");

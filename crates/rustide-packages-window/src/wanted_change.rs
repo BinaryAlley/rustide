@@ -110,12 +110,13 @@ impl WantedChange {
     }
 
     /// Works out what the change does in each project of the solution as `session` has it, for `origin`. The time this takes grows with the solution, so it
-    /// belongs in the background.
+    /// belongs in the background. `is_usable` says which projects `origin` may use: another one that follows the same central file is neither named nor counted
+    /// (NUGET-100).
     ///
     /// # Errors
     ///
     /// Returns that a project is not in the solution any more, or cannot be restored.
-    pub(crate) fn planned(&self, session: SolutionSession, origin: CommandOrigin) -> Result<PlannedChanges, PlanRefusal> {
+    pub(crate) fn planned(&self, session: SolutionSession, origin: CommandOrigin, is_usable: &impl Fn(&Path) -> bool) -> Result<PlannedChanges, PlanRefusal> {
         let mut changing = Vec::new();
         for (place, project, name) in self.projects() {
             let changes = self.changes_of(place);
@@ -128,10 +129,10 @@ impl WantedChange {
         }
         // Whoever changes one project alone is not told that it follows its own central file.
         let centrals = if let [(project, _, changes, evaluated, _)] = changing.as_slice() {
-            vec![CentralVersions::of(&session, project, evaluated, changes)]
+            vec![CentralVersions::of(&session, is_usable, project, evaluated, changes)]
         } else {
             let concerned: Vec<_> = changing.iter().map(|(_, _, changes, evaluated, _)| (*evaluated, changes.as_slice())).collect();
-            CentralVersions::of_all(&session, &concerned)
+            CentralVersions::of_all(&session, is_usable, &concerned)
         };
         let part = |((project, name, changes, _, restore), central): ((&Path, &str, Vec<PackageChange>, &LoadedProject, &RestoreFiles), _)| PlannedChange {
             project: project.to_path_buf(),

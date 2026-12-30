@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rustide_commands::{CommandArguments, CommandOrigin};
+use rustide_commands::{CommandArguments, CommandOrigin, ReadingNeeds};
 use rustide_host_protocol::{
     MessageToHost, OtherProjectChange, PackageChange, PackageChangeRefusal, PackageIdentity, PackageMessageLimits, PackageObstacle,
     PreparePackageChangeRequest, RequestId,
@@ -16,6 +16,7 @@ use rustide_workspace::PackageFileNote;
 use crate::{
     central_versions::CentralVersions,
     installed_packages::{InstalledEntry, InstalledPackages},
+    packages_permission::ASK_PACKAGE_SOURCES,
     packages_window::{NOT_LISTED, NOTHING_SELECTED, PackagesWindow, check_version},
 };
 
@@ -64,6 +65,12 @@ impl PlannedChange {
     /// Returns the files that the change looks at, and may write.
     pub(crate) fn files(&self) -> impl Iterator<Item = &Path> {
         iter::once(self.project.as_path()).chain(self.central_file())
+    }
+
+    /// Returns what an agent needs to read what the change does here: Ask Package Sources, because it can name what a person has found, and the use of the
+    /// files (NUGET-100).
+    pub(crate) fn reading_needs(&self) -> ReadingNeeds {
+        ReadingNeeds::of_files(self.files().map(Path::to_path_buf)).and(Some(&ASK_PACKAGE_SOURCES))
     }
 
     /// Returns the projects whose packages change by what `notes` say: this one, and those that a changed central version reaches.

@@ -140,10 +140,10 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
         bool isRestoreOnly = request.Restore == RestoreChoice.Only;
         try
         {
-            plan = isRestoreOnly
-                ? BuildPlan.ReadForRestoring(request.SolutionPath, request.Configuration, request.Platform, cancellationToken)
-                : request.ProjectPaths is { } projectPaths
-                    ? BuildPlan.ReadForProjects(request, projectPaths, cancellationToken)
+            plan = request.ProjectPaths is { } projectPaths
+                ? BuildPlan.ReadForProjects(request, projectPaths, cancellationToken)
+                : isRestoreOnly
+                    ? BuildPlan.ReadForRestoring(request.SolutionPath, request.Configuration, request.Platform, cancellationToken)
                     : BuildPlan.Read(request.SolutionPath, request.Configuration, request.Platform, cancellationToken);
         }
         catch (OperationCanceledException)

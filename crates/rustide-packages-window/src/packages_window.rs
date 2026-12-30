@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui::{App, Context, Entity, Task};
-use rustide_commands::CommandOrigin;
+use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_host_protocol::{MessageFromHost, PackageFailure, PackageIdentity, PackageMessageLimits, PackageSource, PackageText};
 use rustide_platform::{is_same_path, normalize_lexically};
 use rustide_user_interface::{EarlierTexts, FileAccess, SolutionService, SolutionState};
@@ -29,9 +29,12 @@ use crate::{
     package_selection::{Loaded, PackageSelection},
     package_trouble::PackageTrouble,
     package_version_number::PackageVersionNumber,
+    packages_states::is_told_package,
     packages_view_commands::PackagesDrawing,
-    solution_change::lagging_uses,
-    solution_listing::SolutionListing,
+    planned_change::ChangeKind,
+    possible_changes::{ButtonAnswer, ChangeBasis, PossibleChanges},
+    solution_change::{lagging_uses, solution_changes},
+    solution_listing::{ProjectTrouble, SolutionListing},
     solution_packages::SolutionPackages,
 };
 
@@ -103,8 +106,10 @@ pub(crate) struct PackagesWindow {
     is_listing_outdated: bool,
     /// The packages of each project, in the window of the solution.
     solution_listing: SolutionListing,
-    /// The places of the projects that are checked in the table.
-    checked_projects: BTreeSet<usize>,
+    /// The places of the projects that are checked in the table. It is never changed in place, so that another set is another one.
+    checked_projects: Arc<BTreeSet<usize>>,
+    /// Whether the buttons can change something, for the drawing.
+    possible_changes: PossibleChanges,
     /// The version of the solution for which the packages were listed last.
     listed_version: u64,
     /// What is new about them, by their keys.
@@ -183,7 +188,8 @@ impl PackagesWindow {
             listing: None,
             is_listing_outdated: false,
             solution_listing: SolutionListing::default(),
-            checked_projects: BTreeSet::new(),
+            checked_projects: Arc::default(),
+            possible_changes: PossibleChanges::default(),
             listed_version: 0,
             news: HashMap::new(),
             news_sources: Vec::new(),
@@ -245,13 +251,26 @@ impl PackagesWindow {
     }
 
     /// Returns the projects whose packages are not known, with the reasons, unless none is.
-    pub(crate) fn project_troubles(&self) -> &[(String, PackageTrouble)] {
+    pub(crate) fn project_troubles(&self) -> &[ProjectTrouble] {
         if self.solution_packages().is_some() { &self.solution_listing.troubles } else { &[] }
     }
 
+    /// Returns the first project of the solution whose packages are not known, also when none are known at all.
+    pub(crate) fn first_trouble(&self) -> Option<&ProjectTrouble> {
+        self.solution_listing.troubles.first()
+    }
+
     /// Returns the places of the projects that are checked in the table (NUGET-096).
-    pub(crate) const fn checked_projects(&self) -> &BTreeSet<usize> {
+    pub(crate) fn checked_projects(&self) -> &BTreeSet<usize> {
         &self.checked_projects
+    }
+
+    /// Returns what the buttons for the checked projects can do. The answer is kept from one frame to the next (NUGET-102).
+    pub(crate) fn possible_changes(&self) -> ButtonAnswer {
+        let selected = self.selection.as_ref().map(|selection| (selection.name.clone(), selection.chosen_version.clone()));
+        let basis = ChangeBasis { packages: self.shared_solution_packages().cloned(), checked: Arc::clone(&self.checked_projects), selected };
+        let can_change = |kind| solution_changes(self, kind, &CommandArguments::default()).is_ok();
+        self.possible_changes.answer(basis, || ButtonAnswer { can_install: can_change(ChangeKind::Install), can_uninstall: can_change(ChangeKind::Uninstall) })
     }
 
     /// Returns the files of the projects that are checked in the table.
@@ -559,9 +578,9 @@ impl PackagesWindow {
         if let Some(listed) = listed {
             let before = Arc::clone(&self.solution_listing.packages);
             let places = self.checked_projects.iter().filter_map(|place| listed.packages.place_of(&before.projects().get(*place)?.path));
-            self.checked_projects = places.collect();
+            self.checked_projects = Arc::new(places.collect());
             self.solution_listing = listed;
-            let first_trouble = self.solution_listing.troubles.first().map(|(_, trouble)| trouble.clone());
+            let first_trouble = self.solution_listing.troubles.first().map(|project| project.trouble.clone());
             match first_trouble.filter(|_| self.solution_listing.packages.projects().is_empty()) {
                 Some(trouble) => self.fail_installed(trouble),
                 None => self.take_installed(Arc::clone(self.solution_listing.packages.merged()), cause, context),
@@ -1008,10 +1027,10 @@ impl PackagesWindow {
     ///
     /// # Errors
     ///
-    /// Returns that it has no update.
+    /// Returns that it has no update. An agent is told the same of one that only projects outside its folders have (NUGET-100).
     pub(crate) fn check_update(&mut self, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let key = name.to_lowercase();
-        if !self.update_keys().contains(&key) {
+        if !self.update_keys().contains(&key) || !is_told_package(self, name, context) {
             return Err("There is no update for a package with this name.".to_owned());
         }
         if !self.checked.remove(&key) {
@@ -1048,8 +1067,11 @@ impl PackagesWindow {
     ///
     /// # Errors
     ///
-    /// Returns that the page has no such package.
+    /// Returns that the page has no such package. An agent is told the same of one that only projects outside its folders have (NUGET-100).
     pub(crate) fn select(&mut self, name: &str, origin: CommandOrigin, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if self.page != PackagePage::Browse && !is_told_package(self, name, context) {
+            return Err(NOT_LISTED.to_owned());
+        }
         let installed = self.installed.as_ref().and_then(|installed| installed.as_ref().ok()).and_then(|installed| installed.find(name));
         let (listed_name, chosen_version, found_at) = match self.page {
             PackagePage::Browse => {
@@ -1080,7 +1102,7 @@ impl PackagesWindow {
         selection.range = installed.and_then(|entry| self.range_of(entry));
         selection.is_range_chosen = selection.range.is_some() && self.page == PackagePage::Installed;
         self.selection = Some(selection);
-        self.checked_projects = self.first_checked_projects();
+        self.checked_projects = Arc::new(self.first_checked_projects());
         self.load_selection(context);
         context.notify();
         Ok(())
@@ -1100,16 +1122,18 @@ impl PackagesWindow {
     ///
     /// # Errors
     ///
-    /// Returns that there is no table, that it has no such project, or that an agent may not use it.
+    /// Returns that there is no table, or that it has no such project, which is also what an agent is told of one that it may not use (NUGET-100).
     pub(crate) fn check_project(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), String> {
         let packages = self.project_table()?;
         let wanted = normalize_lexically(&self.subject.file().parent().unwrap_or(Path::new("")).join(path));
-        FileAccess::now(context).check(&wanted, None)?;
-        let place = packages.projects().iter().position(|project| is_same_path(&project.path, &wanted));
+        let access = FileAccess::now(context);
+        let place = packages.projects().iter().position(|project| is_same_path(&project.path, &wanted) && access.check(&project.path, None).is_ok());
         let place = place.ok_or("The table has no project with this file.")?;
-        if !self.checked_projects.remove(&place) {
-            self.checked_projects.insert(place);
+        let mut checked = BTreeSet::clone(&self.checked_projects);
+        if !checked.remove(&place) {
+            checked.insert(place);
         }
+        self.checked_projects = Arc::new(checked);
         context.notify();
         Ok(())
     }
@@ -1121,7 +1145,7 @@ impl PackagesWindow {
     /// Returns that there is no table.
     pub(crate) fn check_all_projects(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         let count = self.project_table()?.projects().len();
-        self.checked_projects = if self.checked_projects.len() == count { BTreeSet::new() } else { (0..count).collect() };
+        self.checked_projects = Arc::new(if self.checked_projects.len() == count { BTreeSet::new() } else { (0..count).collect() });
         context.notify();
         Ok(())
     }

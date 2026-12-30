@@ -1,6 +1,6 @@
 //! The [`PreparedQuestion`] type.
 
-use std::fmt;
+use std::{fmt, rc::Rc};
 
 use gpui::App;
 use rustide_commands::ReadingNeeds;
@@ -32,6 +32,12 @@ impl PreparedQuestion {
     /// Creates one that asks `question`; `answered` gets the identifier of the answer, as with [`crate::QuestionService::ask`].
     pub fn new(question: Question, answered: impl FnOnce(&'static str, &mut App) + 'static) -> Self {
         Self { question, answered: Box::new(answered), check: None, comparison: None, text_needs: ReadingNeeds::default(), text_by_reader: None, look: None }
+    }
+
+    /// Returns it with `check` as what the feature says about an answer before the question closes, as with [`crate::QuestionService::ask_with_check`].
+    #[must_use]
+    pub fn with_check(self, check: impl Fn(&'static str, &mut App) -> Result<(), String> + 'static) -> Self {
+        Self { check: Some(Rc::new(check)), ..self }
     }
 
     /// Returns it with `needs` as what an agent needs to read the text of the question, for a text that repeats something which is kept from agents. An agent

@@ -1,9 +1,9 @@
 //! Integration tests for [`OutputService`] with the shell's commands and states (specs/build/output-window.md, the parts that need no window).
 
-use std::{fs, path::Path};
+use std::{env, fs, path::Path};
 
 use gpui::App;
-use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome, ReadingNeeds};
 use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, OutputService, READ_THE_CLIPBOARD, StatePart, StateRegistry, register_mcp};
 use rustide_workspace::{FilePlace, OutputEntry, OutputMessage, OutputText, Severity};
 use serde_json::{Value, json};
@@ -494,4 +494,32 @@ fn output_when_a_message_is_about_a_file_in_a_closed_folder_should_withhold_its_
     assert_eq!(withheld.get("message"), line(&by_a_person, 0).get("message"), "the place is told, as in the Error List");
     let told = [by_an_agent.to_string(), copied_by_an_agent, status_for_an_agent.to_string()];
     assert_eq!(told.each_ref().map(|text| text.contains(CLOSED_WORD)), [false; 3], "the state, the copy and the status bar tell the word: {told:?}");
+}
+
+/// Covers NUGET-100: an output that tells something of a file outside the folders of an agent is withheld from it, though not from a person, and another output
+/// is not.
+#[test]
+fn withhold_when_the_output_tells_of_a_file_outside_should_keep_it_from_agents() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let packages = register(&shell, "Packages").expect("the name is new");
+    let build = register(&shell, "Build").expect("the name is new");
+    let outside = env::temp_dir().join("Elsewhere").join("Tools.csproj");
+    packages.append([plain("Alpha 9.1.1")]);
+    build.append([plain("Alpha was built")]);
+    shell.settle();
+    let read_by = |name: &str, origin| {
+        shell.run("output.select-source", &[("name", name)]);
+        shell.context.update(|app| CommandDispatcher::run_for(app, origin, |reader| StateRegistry::read(reader, "output.text"))).unwrap_or_default().to_string()
+    };
+    let before = read_by("Packages", CommandOrigin::Agent(None));
+
+    // Act
+    shell.context.update(|app| OutputService::withhold(app, "Packages", ReadingNeeds::of_files([outside])));
+
+    // Assert
+    let [by_agent, by_person] = [CommandOrigin::Agent(None), CommandOrigin::User].map(|origin| read_by("Packages", origin));
+    assert!(before.contains("9.1.1") && by_person.contains("9.1.1"), "{before} {by_person}");
+    assert!(!by_agent.contains("9.1.1") && !by_agent.contains("Elsewhere"), "{by_agent}");
+    assert!(read_by("Build", CommandOrigin::Agent(None)).contains("Alpha was built"));
 }

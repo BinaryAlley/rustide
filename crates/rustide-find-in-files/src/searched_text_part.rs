@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::{App, SharedString};
-use rustide_commands::AgentPermission;
+use rustide_commands::ReadingNeeds;
 use rustide_text::{Bias, ByteOffset, TextSnapshot};
 use rustide_text_search::SearchedParts;
 use rustide_user_interface::{AgentPermissions, DocumentEntry, TextSurfaceHandle, ToolWindowId, ToolWindowText};
@@ -31,8 +31,8 @@ pub(crate) struct SearchedTextPart {
     text: TextSnapshot,
     /// Where the part is in it, or `None` for all of it, however long it gets.
     parts: Option<SearchedParts>,
-    /// What an agent needs to read what was found in it, if it is the sensitive text of a tool window (DEBUGRUN-082).
-    permission: Option<&'static AgentPermission>,
+    /// What an agent needs to read what was found in it, which is something for the sensitive text of a tool window (DEBUGRUN-082).
+    needs: ReadingNeeds,
 }
 
 /// What a text belongs to.
@@ -53,7 +53,14 @@ impl SearchedTextPart {
     pub(crate) fn of_document(entry: &DocumentEntry, parts: SearchedParts, label: &str, app: &App) -> Result<Self, String> {
         let surface = entry.text_surface(app)?.ok_or("The document shows no text that can be searched.")?;
         let text = surface.text_snapshot(app).ok_or("The document shows no text that can be searched.")?;
-        Ok(Self { owner: TextOwner::Document(entry.path().to_path_buf()), label: label.into(), surface, text, parts: Some(parts), permission: None })
+        Ok(Self {
+            owner: TextOwner::Document(entry.path().to_path_buf()),
+            label: label.into(),
+            surface,
+            text,
+            parts: Some(parts),
+            needs: ReadingNeeds::default(),
+        })
     }
 
     /// Creates the part at `parts` of the text that the tool window with the identifier `id` shows now, or all of it, which is called `label`.
@@ -66,8 +73,8 @@ impl SearchedTextPart {
         let (tool_window, shown) = ToolWindowText::all(app).find(|(tool_window, _)| tool_window.as_str() == id).ok_or(NO_TEXT)?;
         shown.check_reading(app)?;
         let (name, text) = shown.name(app).zip(shown.surface().text_snapshot(app)).ok_or(NO_TEXT)?;
-        let (surface, permission) = (shown.surface().clone(), shown.permission(app));
-        Ok(Self { owner: TextOwner::ToolWindow(tool_window, name), label: label.into(), surface, text, parts, permission })
+        let (surface, needs) = (shown.surface().clone(), shown.needs(app));
+        Ok(Self { owner: TextOwner::ToolWindow(tool_window, name), label: label.into(), surface, text, parts, needs })
     }
 
     /// Checks whether whoever asks right now may read what was found in the text, also when the tool window shows another one by now.
@@ -76,7 +83,7 @@ impl SearchedTextPart {
     ///
     /// Returns what an agent gets in place of it.
     pub(crate) fn check_reading(&self, app: &App) -> Result<(), String> {
-        self.permission.map_or(Ok(()), |needed| AgentPermissions::check_reading(app, needed))
+        AgentPermissions::check_needs(app, &self.needs)
     }
 
     /// Returns what the place is called.
@@ -106,15 +113,15 @@ impl SearchedTextPart {
         let version = self.text.version();
         let moved = |parts: &SearchedParts| parts.moved(|place, bias| self.surface.map_offset(place, version, bias, app)).ok_or(gone);
         let parts = self.parts.as_ref().map(moved).transpose()?;
-        let (owner, permission) = match &self.owner {
-            TextOwner::Document(path) => (TextOwner::Document(path.clone()), None),
+        let (owner, needs) = match &self.owner {
+            TextOwner::Document(path) => (TextOwner::Document(path.clone()), ReadingNeeds::default()),
             TextOwner::ToolWindow(id, _) => {
                 let shown = ToolWindowText::of_tool_window(app, *id).ok_or(gone)?;
                 shown.check_reading(app)?;
-                (TextOwner::ToolWindow(*id, shown.name(app).ok_or(gone)?), shown.permission(app))
+                (TextOwner::ToolWindow(*id, shown.name(app).ok_or(gone)?), shown.needs(app))
             }
         };
-        Ok(Self { owner, label: Arc::clone(&self.label), surface: self.surface.clone(), text, parts, permission })
+        Ok(Self { owner, label: Arc::clone(&self.label), surface: self.surface.clone(), text, parts, needs })
     }
 
     /// Returns where the part is in the text as it is now, or `None` for all of it.

@@ -100,7 +100,7 @@ fn planned_when_updates_are_checked_should_update_each_project_that_lags_behind(
     let wanted = WantedChange::Solution { packages: packages_of(&session), changes };
 
     // Act
-    let plan = wanted.planned(session, CommandOrigin::User).expect("every project can be restored");
+    let plan = wanted.planned(session, CommandOrigin::User, &|_| true).expect("every project can be restored");
 
     // Assert
     let (alpha, beta) = (PackageChange::Update { package: alpha }, PackageChange::Update { package: beta });
@@ -118,7 +118,7 @@ fn planned_when_versions_are_central_should_name_the_followers() {
     let wanted = WantedChange::Solution { packages: packages_of(&session), changes };
 
     // Act
-    let plan = wanted.planned(session, CommandOrigin::User).expect("every project can be restored");
+    let plan = wanted.planned(session, CommandOrigin::User, &|_| true).expect("every project can be restored");
 
     // Assert
     let files: Vec<Option<&Path>> = plan.parts().iter().map(PlannedChange::central_file).collect();
@@ -136,7 +136,7 @@ fn planned_when_one_project_changes_should_name_the_other_followers() {
     let wanted = WantedChange::Project { project: file_of("Lake"), name: "Lake".to_owned(), changes };
 
     // Act
-    let plan = wanted.planned(session, CommandOrigin::User).expect("the project can be restored");
+    let plan = wanted.planned(session, CommandOrigin::User, &|_| true).expect("the project can be restored");
 
     // Assert
     assert!(!plan.has_several_projects());
@@ -154,9 +154,32 @@ fn planned_when_a_project_is_gone_should_name_it() {
     let now = session_of(&[("Lake", &[("Alpha", Some("1.0.0"))])]);
 
     // Act
-    let refusal = wanted.planned(now, CommandOrigin::User).expect_err("a project is gone");
+    let refusal = wanted.planned(now, CommandOrigin::User, &|_| true).expect_err("a project is gone");
 
     // Assert
     assert_eq!(refusal.project, file_of("River"));
     assert!(refusal.reason.contains("River"), "{}", refusal.reason);
+}
+
+/// Covers NUGET-100: a project that whoever wants the change may not use is not named among those that follow the central file, whether one project changes or
+/// several.
+#[test]
+fn planned_when_a_follower_may_not_be_used_should_leave_it_out() {
+    // Arrange
+    let session = session_of(&[("Lake", &[("Alpha", None)]), ("River", &[("Alpha", None)]), ("Sea", &[("Alpha", None)])]);
+    let update = || vec![PackageChange::Update { package: identity("Alpha", "1.2.0") }];
+    let alone = WantedChange::Project { project: file_of("Lake"), name: "Lake".to_owned(), changes: update() };
+    let together = WantedChange::Solution { packages: packages_of(&session), changes: SolutionChanges::Selected(vec![(0, update()), (1, update())]) };
+    let sea = file_of("Sea");
+
+    // Act
+    let plans = [alone, together].map(|wanted| wanted.planned(session.clone(), CommandOrigin::Agent(None), &|project| project != sea));
+
+    // Assert
+    let followers = plans.map(|plan| {
+        let plan = plan.expect("every project can be restored");
+        let central = plan.parts().first().and_then(|part| part.central.clone()).expect("the project follows the file");
+        central.reached_by("Alpha").map(Path::to_path_buf).collect::<Vec<_>>()
+    });
+    assert_eq!(followers, [vec![file_of("River")], vec![file_of("Lake"), file_of("River")]]);
 }

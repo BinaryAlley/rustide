@@ -232,7 +232,7 @@ impl QuestionService {
         check: impl Fn(&'static str, &mut App) -> Result<(), String> + 'static,
         answered: impl FnOnce(&'static str, &mut App) + 'static,
     ) -> Result<QuestionId, QuestionError> {
-        Self::ask_prepared(app, PreparedQuestion { check: Some(Rc::new(check)), ..PreparedQuestion::new(question, answered) })
+        Self::ask_prepared(app, PreparedQuestion::new(question, answered).with_check(check))
     }
 
     /// Asks `prepared` at once, as [`Self::ask`] does, for a question with a text that is kept from some agents

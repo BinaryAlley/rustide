@@ -287,13 +287,21 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **NUGET-100** (stage 2) — **For agents** the permissions are those of the window of a project. An agent may not change a project, or a central file, outside of
   the folders that it may use: if one of the checked projects is there, the whole change is refused before anything begins. The states name such a project only by its name,
   without its path and its packages: a package that such a project has is there without its version, and without its name when no other project has it.
+  - An agent that selects a package which only such a project has, or checks its update, or checks such a project by its path, gets the same answer as for one that
+    does not exist.
+  - An agent may change a central file inside of its folders although an unchecked project outside follows it, as it may edit that file as text. Nothing
+    outside is written for it, and the restore leaves the projects outside alone, except for one that a project inside needs, without which that could not be restored.
+    The projects outside are neither named nor counted to the agent. The next restore for a person, or the next build, restores them too.
+  - What a person changes in such a project is not told to an agent: neither the lines of the preview about it, nor the message, nor the output "Package Manager" until
+    the solution is closed. The Error List, which every agent reads, says only that the output says why. An agent cannot apply such a change.
 - **NUGET-101** (stage 2) — **State and commands of this window.** `packages.window` has `isSolution`, which is `true` here, where `project` is `null`, `consolidateCount`, and
   `checkedProjectCount`. `packages.projects` has the table of the selected package: for each project `name`, `path`, `isChecked`, `version`, `installed` and `level`, and
   `projectCount`. It is long and read in parts (LONGSTATE-011). `packages.window` also has `projectTroubles`, the projects whose packages cannot be read. `packages.check-project`
   and `packages.check-all-projects` change the check boxes. In this window `packages.install`, `packages.update` and `packages.uninstall` act on the checked
   projects of the selected package; one that names another package is refused.
 - **NUGET-102** (stage 2) — **Speed.** Reading, bringing together and comparing the packages of the projects happens in the background, for at most eight projects at a time.
-  Only the rows in view are drawn, in the list and in the table.
+  Only the rows in view are drawn, in the list and in the table. Whether the buttons below the table can do something is found out when the packages, the checks, the
+  selected package or its version change, and not with each frame.
   - Working out what a change does in each project, and which other projects a central version reaches, happens in the background too, also in the window of one project.
     From the click on the window counts as changing (NUGET-090), so that a second click does nothing. While the change is worked out its step is `preparing` and the
     status bar says that it is being prepared. It can be cancelled then, which changes nothing.
@@ -367,7 +375,8 @@ each field.
   4. **The project file is written, and the packages are restored.**
 - **NUGET-054** (stage 1) — **The frontend writes the project file** once for all packages of a change, in one piece. A new
   reference stands with the other package references, in the order of their names if they are in it, otherwise as the last;
-  without any, in a new `ItemGroup` of its own. Everything else in the file stays as it is.
+  without any, in a new `ItemGroup` of its own. Everything else in the file stays as it is. If the versions in the files have changed since they were
+  checked, so that the change would lead to something else than was shown, nothing is written, and the message says so.
 - **NUGET-055** (stage 1) — **If the restore fails or is cancelled, the project file gets its former text back**, byte for
   byte. Afterwards the packages are restored once more (RESTORE-045), since a failed restore leaves notes about the change.
   If something else has changed the file meanwhile, it is left alone, and the output says that the reference is still in it.

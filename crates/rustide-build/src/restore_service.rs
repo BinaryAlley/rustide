@@ -14,9 +14,9 @@ use parking_lot::Mutex;
 use rustide_commands::{Command, CommandError, CommandId, CommandOrigin, Guarded, ReadingNeeds};
 use rustide_host_protocol::{BuildSolutionRequest, RestoreChoice};
 use rustide_user_interface::{
-    AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, ExitProgress, ExitWork, GroupPlace, OPEN_SOLUTIONS, PackageRestoreEnd, PackageTurn,
-    RESTORE_PACKAGES, RegistrationError, SettingsRegistry, SolutionEvent, SolutionService, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide,
-    StatusMessage, drop_in_background, exit_progress, register_exit_work, register_status_bar_group, set_package_turns, set_restore_reminder,
+    AgentPermissions, CommandDispatcher, DocumentWell, Evaluations, ExitProgress, ExitWork, FileAccess, GroupPlace, OPEN_SOLUTIONS, PackageRestoreEnd,
+    PackageTurn, RESTORE_PACKAGES, RegistrationError, SettingsRegistry, SolutionEvent, SolutionService, StateRegistry, StatusBarGroup, StatusBarItem,
+    StatusBarSide, StatusMessage, drop_in_background, exit_progress, register_exit_work, register_status_bar_group, set_package_turns, set_restore_reminder,
 };
 use rustide_workspace::{EvaluationClearance, EvaluationRefusal, EvaluationWork, OutputText, ProjectState, SolutionSession};
 use serde_json::{Value, json};
@@ -41,7 +41,7 @@ use crate::{
     restore_options::DOWNLOAD_MISSING,
     restore_turns::RestoreTurns,
     restored_by_build::RestoredByBuild,
-    restored_packages::{RestoredPackages, projects_to_restore, unread_projects},
+    restored_packages::{RestoredPackages, projects_to_restore, unread_projects, usable_projects},
 };
 
 /// How long Rustide waits for more once a project was read that nobody had read when packages last came, before it looks at those that were read.
@@ -263,14 +263,16 @@ impl RestoreService {
     }
 
     /// Restores the packages for the change whose turn it is, on behalf of `origin`, and returns what tells how that ended. A person has asked for it a while
-    /// ago, so what an agent has written meanwhile is not restored with it (RESTORE-045); an agent is asked for what it needs now (NUGET-067).
+    /// ago, so what an agent has written meanwhile is not restored with it (RESTORE-045); an agent is asked for what it needs now (NUGET-067). For an agent
+    /// only the projects that it may use are restored, with what these need (NUGET-100).
     pub(crate) fn restore_in_turn(&mut self, origin: CommandOrigin, context: &mut Context<'_, Self>) -> Result<Receiver<PackageRestoreEnd>, String> {
         self.check_can_restore(context)?;
         let (origin, clearance) = match origin {
             CommandOrigin::Agent(_) => (origin, Evaluations::clear_for(context, origin, EvaluationWork::Build)?),
             CommandOrigin::User | CommandOrigin::Rustide => (CommandOrigin::Rustide, Evaluations::clear_for_rustide(context, EvaluationWork::Build)?),
         };
-        self.start(RestoreCause::Command, origin, clearance, context);
+        let access = FileAccess::of(context, origin);
+        self.start_with(RestoreCause::Command, (origin, clearance), Some(access).filter(|limited| !limited.is_unrestricted()), context);
         Ok(self.turns.wait_for_restore())
     }
 
@@ -407,21 +409,36 @@ impl RestoreService {
 
     /// Starts to restore the packages of the open solution because of `cause` and on behalf of `origin`, as `clearance` allows.
     fn start(&mut self, cause: RestoreCause, origin: CommandOrigin, clearance: EvaluationClearance, context: &mut Context<'_, Self>) {
+        self.start_with(cause, (origin, clearance), None, context);
+    }
+
+    /// Does what [`Self::start`] does only for the projects that `access` lets somebody use, or for all without it.
+    fn start_with(
+        &mut self,
+        cause: RestoreCause,
+        (origin, clearance): (CommandOrigin, EvaluationClearance),
+        access: Option<FileAccess>,
+        context: &mut Context<'_, Self>,
+    ) {
         let Some(session) = self.solution.read(context).session().cloned() else { return };
         self.look = Look::Done;
         // This restore takes the place of what Rustide may be looking for, so nothing is tried again by itself when it fails (RESTORE-014).
         drop(self.looking.take());
         self.last_number = self.last_number.saturating_add(1);
         let solution_path = session.solution().path().to_path_buf();
-        let request = build_request(&solution_path, RestoreChoice::Only, context);
+        let mut request = build_request(&solution_path, RestoreChoice::Only, context);
         let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()).restoring());
         self.current = Some(ActiveRestore::new(Arc::clone(&record), cause));
         drop_in_background(self.output.clear(), context);
         StatusMessage::set(context, RESTORING);
         // What is there now is compared with what is there afterwards, so the process starts only once that was looked at.
-        let looking = look_at_packages(session, context);
+        let looking = look_at_packages(session.clone(), context);
+        let choosing = access.map(|limited| context.background_spawn(async move { usable_projects(&session, &limited) }));
         let starting = context.spawn(async move |service, task_context| {
             let before = looking.await;
+            if let Some(chosen) = choosing {
+                request.project_paths = chosen.await;
+            }
             let started = service.update(task_context, |this, update_context| {
                 let cleared = match cause {
                     RestoreCause::Opening => this.check_opener(update_context).map(|()| clearance),
@@ -454,10 +471,12 @@ impl RestoreService {
         let reporter = Arc::clone(&self.reporter);
         match cleared {
             Ok(clearance) => {
+                // A restore of some projects does not bring everything that has changed.
+                let is_of_all = request.project_paths.is_none();
                 let run = BuildRun::start(record, reporter, request, clearance, Arc::clone(&self.options.connect));
                 restore.run = Some(EndOnDrop::new(run));
                 restore.before = Some(before);
-                restore.known_change_count = Some(self.solution.read(context).package_change_count());
+                restore.known_change_count = is_of_all.then(|| self.solution.read(context).package_change_count());
             }
             Err(refusal) => context.background_spawn(async move { reporter.lock().refuse(&record, refusal) }).detach(),
         }

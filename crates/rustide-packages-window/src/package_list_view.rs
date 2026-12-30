@@ -320,7 +320,7 @@ impl PackageListView {
     fn render_troubles(&self, window: &Window, context: &App) -> Vec<AnyElement> {
         let shown = self.shown.read(context);
         let gap = to_pixels(ActiveTheme::of(context).metrics.packages_control_gap);
-        let of_projects = shown.project_troubles().iter().take(MOST_PROJECT_TROUBLES).map(|(project, trouble)| (project.clone(), trouble.to_string()));
+        let of_projects = shown.project_troubles().iter().take(MOST_PROJECT_TROUBLES).map(|project| (project.name.clone(), project.trouble.to_string()));
         let troubles: Vec<(String, String)> = match shown.page() {
             PackagePage::Browse => {
                 shown.search_results().map_or_default(|search| search.troubles().map(|(source, trouble)| (source.to_owned(), trouble.to_string())).collect())

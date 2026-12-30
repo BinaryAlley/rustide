@@ -1,8 +1,8 @@
 //! Integration tests for the allocations of a session, as the commands and the state have them (MEMPROF-090 to MEMPROF-099).
 
-use std::time::Duration;
+use std::{thread::sleep, time::Duration};
 
-use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, VisualTestContext, point, px};
 use rustide_commands::CommandOutcome;
 use rustide_process_diagnostics::{
     AllocatedType, AllocationEvent, AllocationSample, HeapPart, ObjectAddress, RuntimeMethodId, RuntimeModuleId, RuntimeTypeId, SurvivalEvent,
@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use crate::{
     profiler_limits_shell::{ALLOCATIONS, is_withheld},
     profiler_shell::{ProfilerShell, profiling},
-    profiler_window::{click, draw, open_window},
-    session_page::measured,
+    profiler_window::{click, draw, middle_of, open_window},
+    session_page::{measured, stretch},
 };
 
 /// The first address of the method with which the thread starts.
@@ -316,11 +316,9 @@ fn run_when_the_allocations_are_closed_should_keep_the_record() {
     assert!(matches!(closed_twice, CommandOutcome::Failed { .. }));
 }
 
-/// Covers MEMPROF-090 and MEMPROF-095: between two compared snapshots it is told what was collected of what was allocated, which needs followed objects.
-#[test]
-fn run_when_two_snapshots_are_compared_should_tell_what_was_collected() {
-    // Arrange
-    let shell = profiling(&FakeHeapStep::small_heap());
+/// Takes two snapshots of a program whose objects are followed, between which a delegate dies and another one comes to its place, and returns their
+/// identifiers.
+fn take_followed_snapshots(shell: &ProfilerShell) -> [String; 2] {
     let setting = Setting { name: "memory-profiler.follow-objects", default: false, description: "" };
     shell.context.update(|app| SettingsRegistry::set(app, &setting, true));
     let address = ObjectAddress::new;
@@ -332,13 +330,33 @@ fn run_when_two_snapshots_are_compared_should_tell_what_was_collected() {
         shell.computer.tell_survival_at_next_snapshot(vec![SurvivalEvent::Collected(SurvivedCollection {
             number: FakeHeapStep::COLLECTION,
             collected: vec![heap],
-            // The delegate dies, and another one comes to its place.
             survivors: vec![stays(0x2000, 32), stays(0x3000, 200_000)],
         })]);
         shell.run("memory-profiler.take-snapshot", &[]);
         shell.settle();
+        // The next snapshot has to be at another millisecond of the session.
+        sleep(Duration::from_millis(5));
     }
-    let [before, after] = [0, 1].map(|place| shell.snapshot_id(place));
+    [0, 1].map(|place| shell.snapshot_id(place))
+}
+
+/// Compares the snapshots `ids` and asks for the allocations between them.
+fn compare(shell: &ProfilerShell, ids: &[String; 2]) {
+    for id in ids {
+        shell.run("memory-profiler.choose-snapshot", &[("snapshot", id)]);
+    }
+    shell.run("memory-profiler.compare", &[]);
+    shell.settle();
+    let [before, after] = ids;
+    ask(shell, "memory-profiler.show-allocations", &[("before", before), ("after", after)]);
+}
+
+/// Covers MEMPROF-090 and MEMPROF-095: between two compared snapshots it is told what was collected of what was allocated, which needs followed objects.
+#[test]
+fn run_when_two_snapshots_are_compared_should_tell_what_was_collected() {
+    // Arrange
+    let shell = profiling(&FakeHeapStep::small_heap());
+    let [before, after] = take_followed_snapshots(&shell);
     ask(&shell, "memory-profiler.show-allocations", &[("before", &before), ("after", &after)]);
     let not_compared = shell.run("memory-profiler.show-allocations-by", &[("view", "collected")]);
     for id in [&before, &after] {
@@ -606,4 +624,73 @@ fn simulate_click_when_the_calls_are_bars_should_select_and_widen_them() {
     assert_eq!((selected, middle.0, left), (json!(2), json!(2), Value::Null));
     assert!(narrow > px(0.0) && middle.1 > narrow, "{narrow:?} {:?}", middle.1);
     assert_eq!(state(&shell, "/question/bars"), Value::Null);
+}
+
+/// Covers MEMPROF-095: each type has what was allocated of it and what of that was collected, which is what no new object accounts for. The button leads there,
+/// and a click on a row shows the callers of its type.
+#[test]
+fn simulate_click_when_two_snapshots_are_compared_should_list_what_was_collected() {
+    // Arrange
+    let shell = profiling(&FakeHeapStep::small_heap());
+    shell.run("memory-profiler.record-allocations", &[]);
+    let snapshots = take_followed_snapshots(&shell);
+    compare(&shell, &snapshots);
+    // Both snapshots are there already, so a time between them is known.
+    let between = state(&shell, "/question/end").as_u64().unwrap_or_default();
+    shell.run("memory-profiler.close-allocations", &[]);
+    let calls: &[u64] = &[INNER, MIDDLE, START];
+    shell.computer.tell_allocations(vec![allocated(&[(between, 0x12, calls, 1_000), (between, 0x11, &[INNER, START], 60)]), methods()]);
+    shell.context.run_until_parked();
+    compare(&shell, &snapshots);
+    let mut window = open_window(&shell);
+
+    // Act
+    click(&mut window, "memory-profiler-allocations-by-collected", MouseButton::Left, 1);
+    shell.wait_until(|waiting| state(waiting, "/question/view") == "collected" && state(waiting, "/question/state") == "finished");
+    draw(&mut window);
+    let columns = ["name", "bytes", "collected"].map(|id| match id {
+        "name" => window.debug_bounds("memory-profiler-allocations-heading-name").is_some(),
+        "bytes" => window.debug_bounds("memory-profiler-allocations-heading-bytes").is_some(),
+        _ => window.debug_bounds("memory-profiler-allocations-heading-collected").is_some(),
+    });
+    click(&mut window, "memory-profiler-allocations-row-1-name-text", MouseButton::Left, 1);
+    shell.wait_until(|waiting| state(waiting, "/question/beside/state") == "finished");
+
+    // Assert
+    let collected = [0, 1].map(|row| state(&shell, &format!("/rows/{row}/collectedBytes")));
+    assert_eq!(rows(&shell), owned([("Shop.Order[]", 1_000), ("Shop.OrderAction", 60)]));
+    assert_eq!(collected, [json!(1_000), json!(36)], "the new delegate has 24 bytes and is still there");
+    assert_eq!(columns, [true; 3]);
+    let beside = (state(&shell, "/question/shown/selected"), state(&shell, "/question/beside/name"), in_view(&shell, "/question/beside/list/rows"));
+    assert_eq!(beside, (json!(1), json!("Shop.OrderAction"), owned([("Store.Reader.Read", 0), ("Shop.Program.Main", 1)])));
+}
+
+/// Covers MEMPROF-090 and MEMPROF-018: with Shift, dragging the graph moves the time as before anything was recorded, and selects nothing.
+#[test]
+fn simulate_mouse_move_when_shift_is_held_should_move_the_time_and_select_nothing() {
+    // Arrange
+    let shell = measured();
+    shell.run("memory-profiler.record-allocations", &[]);
+    shell.computer.tell_allocations(vec![allocated(&[(0, 0x12, &[INNER], 1_000)]), methods()]);
+    shell.context.run_until_parked();
+    let mut window = open_window(&shell);
+    shell.run("memory-profiler.show-stretch", &[("start", "0"), ("end", "100")]);
+    draw(&mut window);
+    let position = middle_of(&mut window, "memory-profiler-graph");
+    window.simulate_event(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(0.0), px(50.0))), ..ScrollEvent::default() });
+    draw(&mut window);
+    let before = stretch(&shell);
+    let to = point(position.x + px(5_000.0), position.y);
+
+    // Act
+    window.simulate_mouse_down(position, MouseButton::Left, Modifiers::shift());
+    draw(&mut window);
+    window.simulate_mouse_move(to, MouseButton::Left, Modifiers::shift());
+    window.simulate_mouse_up(to, MouseButton::Left, Modifiers::shift());
+    draw(&mut window);
+
+    // Assert
+    assert!(before.0 > 0, "{before:?}");
+    assert_eq!(stretch(&shell).0, 0, "it was dragged to the beginning");
+    assert_eq!(state(&shell, "/question"), Value::Null, "nothing is selected");
 }

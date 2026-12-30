@@ -9,7 +9,6 @@ use rustide_user_interface::{Question, QuestionAnswer, QuestionCheckBox, Questio
 use rustide_workspace::PackageFileNote;
 
 use crate::{
-    packages_permission::ASK_PACKAGE_SOURCES,
     packages_view_commands::{SHOW_PREVIEW, TOGGLE_PREVIEW},
     planned_change::PlannedChange,
     project_file_writer::{CHANGE_NEEDS, file_name},
@@ -42,13 +41,16 @@ pub(crate) fn preview_question<'part>(
     origin: CommandOrigin,
     parts: impl IntoIterator<Item = (&'part PlannedChange, &'part [PackageEffect], &'part [PackageFileNote])>,
 ) -> Question {
-    let items: Vec<QuestionItem> = parts.into_iter().flat_map(|(plan, effects, notes)| project_items(plan, effects, notes)).collect();
+    let items_of = |(plan, effects, notes): (&PlannedChange, &[PackageEffect], &[PackageFileNote])| {
+        let needs = plan.reading_needs();
+        project_items(plan, effects, notes).into_iter().map(move |item| item.guarded(needs.clone(), "A line of the preview"))
+    };
     Question {
         kind: PREVIEW_CHANGES.id,
         origin,
         title: "Preview Changes".into(),
         text: "Rustide is about to change the solution as listed here.".into(),
-        items: items.into_iter().map(|item| item.guarded(Some(&ASK_PACKAGE_SOURCES), "A line of the preview")).collect(),
+        items: parts.into_iter().flat_map(items_of).collect(),
         note: None,
         labels: vec![(APPLY.id, "Apply".into()), (CANCEL.id, "Cancel".into())],
     }

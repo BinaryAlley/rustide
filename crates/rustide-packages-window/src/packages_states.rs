@@ -22,6 +22,7 @@ use crate::{
     packages_view_commands::register_view_settings,
     packages_window::PackagesWindow,
     solution_change::use_in,
+    solution_listing::ProjectTrouble,
     solution_packages::{ProjectPackages, SolutionPackages, version_count},
 };
 
@@ -128,7 +129,8 @@ fn window_state(window: &PackagesWindow, app: &App) -> Value {
     let host_trouble = known_sources.and_then(|known| known.as_ref().err());
     let list_trouble = installed.and_then(|known| known.as_ref().err());
     // On Browse nothing of the project is shown, so its trouble does not matter there.
-    let message = host_trouble.or_else(|| list_trouble.filter(|_| window.page() != PackagePage::Browse)).map(ToString::to_string);
+    let list_message = list_trouble.filter(|_| window.page() != PackagePage::Browse).map(|trouble| trouble_text(window, trouble, app));
+    let message = host_trouble.map(ToString::to_string).or(list_message);
     json!({
         "document": window.path().to_string_lossy(),
         "project": window.project_name(),
@@ -149,7 +151,7 @@ fn window_state(window: &PackagesWindow, app: &App) -> Value {
         "leftOutCount": list.map(|known| known.left_out_count()),
         "consolidateCount": window.is_solution().then(|| window.divided().len()),
         "checkedProjectCount": window.is_solution().then(|| window.checked_projects().len()),
-        "projectTroubles": project_troubles_state(window),
+        "projectTroubles": project_troubles_state(window, app),
         "isRestored": list.map(|known| known.is_restored()),
         "isLoadingUpdates": window.is_loading_news(),
         "updateCount": is_open.then(|| window.update_count()),
@@ -157,7 +159,7 @@ fn window_state(window: &PackagesWindow, app: &App) -> Value {
         "hasWarnings": is_open.then(|| window.news().values().any(PackageNews::has_warning)),
         "isOptionsOpen": window.is_options_open(),
         "isChanging": window.is_changing(),
-        "change": window.change().filter(|_| is_open).map(|change| change_state(change.read(app))),
+        "change": window.change().filter(|_| is_open).map(|change| change_state(change.read(app), app)),
         "detailsPage": window.details_page().name(),
         "selected": window.selection().map(|selection| {
             withheld_selection(window, selection, app).unwrap_or_else(|| {
@@ -170,17 +172,20 @@ fn window_state(window: &PackagesWindow, app: &App) -> Value {
 }
 
 /// Returns how far `change` is, or how it ended (NUGET-091).
-fn change_state(change: &PackageChangeRun) -> Value {
+fn change_state(change: &PackageChangeRun, app: &App) -> Value {
     let end = change.end();
     json!({
         "step": change.step().map(ChangeStep::name),
         "result": end.map(|(result, _)| result.name()),
-        "message": end.map(|(_, message)| message),
+        "message": end.map(|(_, message)| AgentPermissions::read(app, message).cloned().unwrap_or_else(|withheld| withheld)),
     })
 }
 
 /// What an agent reads in the place of what a project outside its folders has (NUGET-100).
 const OUTSIDE_PACKAGE: &str = "A project outside the folders AI agents may use has this package, so more is not told.";
+
+/// What an agent reads in the place of why the packages of such a project are not known.
+const OUTSIDE_TROUBLE: &str = "The packages of a project outside the folders AI agents may use are not known, so more is not told.";
 
 /// Which projects use a package, for an agent that may not use every project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +196,12 @@ enum PackageReach {
     Shared,
     /// Only projects outside the folders of the reader.
     Outside,
+}
+
+/// Returns whether whoever is behind this now may be told that the solution of `window` has the package `name`: not when only projects that they may not use
+/// have it (NUGET-100).
+pub(crate) fn is_told_package(window: &PackagesWindow, name: &str, app: &App) -> bool {
+    reach_of(window, name, &outside_projects(window, app)) != PackageReach::Outside
 }
 
 /// Returns the places of the projects of the solution of `window` that whoever reads now may not use.
@@ -232,10 +243,23 @@ fn withheld_selection(window: &PackagesWindow, selection: &PackageSelection, app
     if selection.page == PackagePage::Browse { None } else { withheld_package(window, &selection.name, &outside_projects(window, app)) }
 }
 
-/// Returns the projects whose packages are not known, with the reasons (NUGET-094).
-fn project_troubles_state(window: &PackagesWindow) -> Vec<Value> {
-    let troubles = window.project_troubles().iter().take(StatePart::DEFAULT_COUNT);
-    troubles.map(|(project, trouble)| json!({ "project": project, "message": trouble.to_string() })).collect()
+/// Returns the projects whose packages are not known, with the reasons (NUGET-094). Of a project that the reader may not use there is the name alone
+/// (NUGET-100).
+fn project_troubles_state(window: &PackagesWindow, app: &App) -> Vec<Value> {
+    let access = FileAccess::now(app);
+    let state = |found: &ProjectTrouble| {
+        let message = access.check(&found.path, None).is_ok().then(|| found.trouble.to_string());
+        let withheld = message.is_none().then_some(OUTSIDE_TROUBLE);
+        json!({ "project": found.name, "message": message, "withheld": withheld })
+    };
+    window.project_troubles().iter().take(StatePart::DEFAULT_COUNT).map(state).collect()
+}
+
+/// Returns why the list of `window` is not there because of `trouble`. In the window of the solution that is the reason of its first project without packages.
+fn trouble_text(window: &PackagesWindow, trouble: &PackageTrouble, app: &App) -> String {
+    let access = FileAccess::now(app);
+    let is_told = window.first_trouble().is_none_or(|first| access.check(&first.path, None).is_ok());
+    if is_told { trouble.to_string() } else { OUTSIDE_TROUBLE.to_owned() }
 }
 
 /// Returns the sources that have failed with the reasons, for the page of `window`.

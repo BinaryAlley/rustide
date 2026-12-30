@@ -2,8 +2,13 @@
 
 use std::{collections::BTreeSet, path::PathBuf};
 
+use rustide_commands::ReadingNeeds;
+
 use super::*;
-use crate::central_versions::{CentralFollower, CentralVersions};
+use crate::{
+    central_versions::{CentralFollower, CentralVersions},
+    packages_permission::ASK_PACKAGE_SOURCES,
+};
 
 /// Returns the plan of a change in the project Shop, whose central file Bakery and Attic follow too. Only Bakery references Alpha in the central version.
 fn plan() -> PlannedChange {
@@ -32,9 +37,10 @@ fn effect(name: &str, before: Option<&str>, after: Option<&str>) -> PackageEffec
     PackageEffect { name: name.to_owned(), version_before: before.map(str::to_owned), version_after: after.map(str::to_owned), frameworks: Vec::new() }
 }
 
-/// Returns `item` as one that an agent reads only when it may know what a person has found.
+/// Returns `item` as one that an agent reads only when it may know what a person has found, and may use the files of the change.
 fn guarded(item: QuestionItem) -> QuestionItem {
-    item.guarded(Some(&ASK_PACKAGE_SOURCES), "A line of the preview")
+    let files = ["Shop.csproj", "Directory.Packages.props"].map(PathBuf::from);
+    item.guarded(ReadingNeeds::of_files(files).and(Some(&ASK_PACKAGE_SOURCES)), "A line of the preview")
 }
 
 /// Returns the line `text`.
