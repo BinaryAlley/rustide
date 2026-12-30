@@ -597,11 +597,11 @@ operations must look and work the same.
   - **The pointer** is the arrow alone for a move, with a small box beside it for a copy, which has a plus, and for a link, which has the arrow of
     linked files. Where nothing is possible it is the sign for that.
 - **FILEOP-151** (stage 7) — **Where it goes.** The folder or project under the pointer is the target and is marked
-  (THEMEDARK-281; observed); over a file it is the file's folder (inferred). Resting on a collapsed node for one second
-  expands it, and near the tree's upper or lower edge the tree scrolls (inferred).
+  (THEMEDARK-281; observed). Over a file, the file's folder is the target, and the file's own row is marked. Resting on a
+  collapsed node does not expand it. Near the tree's upper or lower edge the tree scrolls (observed 2026-12-30, question
+  20).
   - **In detail** (decision, 2026-12-30). A row is marked only where a drop does something. Near means within the height of a row of the edge, inside
-    of the tree or beyond it, and the tree goes on scrolling, 20 rows a second, while the pointer rests there. What was expanded stays expanded,
-    also when nothing is dropped.
+    of the tree or beyond it, and the tree goes on scrolling, 20 rows a second, while the pointer rests there.
 - **FILEOP-152** (stage 7) — **Move or copy** (public documentation: the modifier keys change the outcome, without
   saying which does what; the rest is inferred): inside one project it moves, into another project it copies. Ctrl
   copies, Shift moves, and Ctrl+Shift makes a link in the target project. Observed by the pointer inside one project,
@@ -620,7 +620,8 @@ operations must look and work the same.
     no system tells which keys are held while another program drags, so files are always copied there.
 - **FILEOP-154** (stage 7) — Esc, or dropping where nothing is possible, changes nothing. A drop does what cut or copy
   and paste would do, questions included. Dropping on the folder the item is in does nothing; with Ctrl it makes a copy
-  as FILEOP-123 says (inferred).
+  as FILEOP-123 says (decision; the observed product shows an error dialog when a file is dropped in its own folder,
+  question 20, which helps nobody, since nothing was to be done).
   - **In detail** (decision, 2026-12-30). A drop runs `solution-explorer.move-to`, `solution-explorer.copy-to` or `solution-explorer.link-to`
     (FILEOP-210). While an operation on files runs, nothing can be dropped (FILEOP-004). Several items of which only some are in the folder can be
     moved there, and those stay as they are. The clipboard and what was cut are left alone, but for what is moved (FILEOP-121).
@@ -998,17 +999,17 @@ Observed 2026-12-25 beside the questions above:
     - **After deleting the last file of a folder** the folder is selected (2026-12-30-04-36-42.png), as FILEOP-054 infers. It
       stays in the tree, without a chevron.
     - **Over a file** the file's own row is marked, not that of its folder (2026-12-30-04-35-34.png). Dropped there, the
-      dragged file goes into the folder of that file, as FILEOP-151 infers (2026-12-30-04-36-11.png). *Differs from FILEOP-151*
-      only in what is marked.
+      dragged file goes into the folder of that file, as FILEOP-151 says (2026-12-30-04-36-11.png), since
+      2026-12-30 with this row marked.
     - **Resting on a collapsed folder** did not expand it, neither with the pointer still for four seconds nor with small
-      movements for three more (2026-12-30-04-35-13.png, 2026-12-30-04-35-32.png). *Differs from FILEOP-151.*
+      movements for three more (2026-12-30-04-35-13.png, 2026-12-30-04-35-32.png). FILEOP-151 says so since 2026-12-30.
     - **At the lower edge** the tree scrolls while the pointer rests on the last visible rows, by itself and fast, more than 17
       rows in a second and a half (2026-12-30-04-37-58.png). Over the horizontal scroll bar below them it moved by one row and
       stood still (2026-12-30-04-37-36.png). At the upper edge it scrolled back up (2026-12-30-04-37-43.png).
     - **Over Dependencies** nothing is marked and the pointer shows that a drop is not possible (2026-12-30-04-35-44.png).
       Esc ends the drag at once, although the button is still down, and nothing is changed, as FILEOP-154 says.
     - **Dropped on a file of the same folder** a dialog with the red error mark says that the file cannot be moved, since it
-      is in that folder already (2026-12-30-04-36-47.png). *Differs from FILEOP-154*, by which nothing happens.
+      is in that folder already (2026-12-30-04-36-47.png). *Differs from FILEOP-154*, by which nothing happens: that stays so (decision).
     - The moved file's namespace was changed to that of its new folder without a question; a box with a progress bar named the
       file meanwhile (2026-12-30-04-36-11.png).
     - FILEOP-050 to FILEOP-053 have nothing inferred any more, and the keys of FILEOP-152 are answered under question 13.

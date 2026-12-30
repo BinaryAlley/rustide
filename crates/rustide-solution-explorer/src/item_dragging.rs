@@ -1,8 +1,8 @@
 //! Dragging files and folders over the tree (FILEOP-150 to FILEOP-154).
 //!
-//! The tree view follows the pointer. This says what a drop would do there, opens folders on which the pointer rests, and drops by command.
+//! The tree view follows the pointer. This says what a drop would do there, and drops by command.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc};
 
 use gpui::{AppContext as _, Context, Modifiers, Task};
 use rustide_commands::{CommandArguments, CommandId, list_argument_item};
@@ -13,12 +13,8 @@ use serde_json::{Value, json};
 use crate::{
     SolutionExplorer,
     dragged_items::{DraggedItems, DropKeys},
-    explorer_commands::EXPAND_NODE,
     item_transferring::command_for,
 };
-
-/// How long the pointer rests on a collapsed node until it expands (FILEOP-151).
-const EXPAND_AFTER: Duration = Duration::from_secs(1);
 
 /// What a person drags over the tree.
 #[derive(Debug, Default)]
@@ -38,8 +34,8 @@ struct ItemDrag {
     items: Option<Option<DraggedItems>>,
     /// Works that out.
     _looking: Task<()>,
-    /// The node under the pointer, with what expands it when the pointer rests there.
-    over: Option<(NodeKey, Option<Task<()>>)>,
+    /// The node under the pointer.
+    over: Option<NodeKey>,
     /// The keys that are held.
     keys: DropKeys,
     /// The node of the target and what a drop does there, where one is possible.
@@ -149,40 +145,18 @@ impl SolutionExplorer {
     /// Notes that the pointer is over the row `row` now, with the keys `modifiers` held.
     fn drag_over(&mut self, row: Option<usize>, modifiers: Modifiers, context: &mut Context<'_, Self>) {
         let over = row.and_then(|index| self.key_of_row(index));
-        let is_collapsed = over.as_ref().is_some_and(|key| self.is_collapsed(key));
         let Some(drag) = &mut self.dragging.drag else { return };
         drag.keys = DropKeys::of(modifiers, modifiers.secondary(context));
-        if drag.over.as_ref().map(|(known, _)| known) != over.as_ref() {
-            drag.over = over.map(|key| {
-                let expanding = is_collapsed.then(|| Self::expand_later(key.clone(), context));
-                (key, expanding)
-            });
-        }
+        drag.over = over;
         self.look_at_target(context);
     }
 
-    /// Returns whether the node with the key `key` has something below it that is not shown.
-    fn is_collapsed(&self, key: &NodeKey) -> bool {
-        self.shown_tree().is_some_and(|tree| tree.find(key).is_some_and(|node_id| tree.has_children(node_id) && !tree.is_expanded(node_id)))
-    }
-
-    /// Expands the node with the key `key` by command, once the pointer has rested on it.
-    fn expand_later(key: NodeKey, context: &Context<'_, Self>) -> Task<()> {
-        context.spawn(async move |explorer, app| {
-            app.background_executor().timer(EXPAND_AFTER).await;
-            let is_still_collapsed = explorer.read_with(app, |this, _| this.is_collapsed(&key));
-            if matches!(is_still_collapsed, Ok(true)) {
-                let arguments = CommandArguments::default().with("node", key.as_str());
-                let outcome = app.update(|run_app| CommandDispatcher::run(EXPAND_NODE, &arguments, run_app));
-                tracing::debug!(?outcome, "tree");
-            }
-        })
-    }
-
-    /// Finds what a drop does where the pointer is, and has the tree show it.
+    /// Finds what a drop does where the pointer is, and has the tree show it at the row under the pointer, also when that is a file and the drop goes to its
+    /// folder (FILEOP-151).
     fn look_at_target(&mut self, context: &mut Context<'_, Self>) {
         let target = self.target_of_drag(context);
-        let row = target.as_ref().and_then(|(key, _)| {
+        let over = self.dragging.drag.as_ref().and_then(|drag| drag.over.as_ref()).filter(|_| target.is_some());
+        let row = over.and_then(|key| {
             let tree = self.shown_tree()?;
             tree.rows().row_of(tree.find(key)?)
         });
@@ -199,7 +173,7 @@ impl SolutionExplorer {
         let drag = self.dragging.drag.as_ref()?;
         let items = drag.items.as_ref()?.as_ref()?;
         self.check_can_operate(context).ok()?;
-        let (over, _) = drag.over.as_ref()?;
+        let over = drag.over.as_ref()?;
         let (_, place) = self.place_for_files(Some(over.as_str()), context).ok()?;
         Some((place.node().clone(), items.effect_at(&place, drag.keys)?))
     }

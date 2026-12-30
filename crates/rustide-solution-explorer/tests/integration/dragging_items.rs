@@ -132,8 +132,8 @@ fn nowhere() -> Value {
     json!({ "count": 1, "target": null, "effect": null })
 }
 
-/// Covers FILEOP-151, FILEOP-152 and FILEOP-154: inside of a project a file moves, over a file its folder is the target and marked, and the clipboard has
-/// nothing to do with it.
+/// Covers FILEOP-151, FILEOP-152 and FILEOP-154: inside of a project a file moves, over a file its folder is the target while the row of the file is marked,
+/// and the clipboard has nothing to do with it.
 #[test]
 fn drop_when_the_target_is_in_the_same_project_should_move() {
     for over in [SERVICES, SERVICE] {
@@ -142,14 +142,16 @@ fn drop_when_the_target_is_in_the_same_project_should_move() {
 
         // Act
         drag.drag(CUSTOMER, over, Modifiers::none());
-        let (state, marked) = (drag.drag_state(), drag.row_of(SERVICES));
-        let look = look_of(&mut drag.window, row_selector(marked));
+        let state = drag.drag_state();
+        let rows = [SERVICES, SERVICE].map(|place| drag.row_of(place));
+        let fills = rows.map(|row| look_of(&mut drag.window, row_selector(row)).fill);
         let while_dragging = drag.desk.files.path_exists(CUSTOMER);
         drag.release(over, Modifiers::none());
 
         // Assert
         assert_eq!(state, drag.one_item(SERVICES, "move"), "{over}");
-        assert_eq!(look.fill, Some(to_color(Theme::dark().colors.drop_target_fill)), "{over}");
+        let marked = Some(to_color(Theme::dark().colors.drop_target_fill));
+        assert_eq!(fills.map(|fill| fill == marked), [over == SERVICES, over == SERVICE], "{over}: only the row under the pointer is marked");
         assert!(while_dragging, "{over}");
         assert_eq!([drag.desk.last("kind"), drag.desk.last("result")], [json!("move-to"), json!("succeeded")], "{over}");
         assert_eq!([CUSTOMER, "Sample.Library/Services/Customer.cs"].map(|name| drag.desk.files.path_exists(name)), [false, true], "{over}");
@@ -290,9 +292,9 @@ fn drag_when_esc_is_pressed_should_change_nothing() {
     assert_eq!(drag.desk.files.everything_on_disk(), before);
 }
 
-/// Covers FILEOP-151: a collapsed folder expands once the pointer has rested on it for a second, and not when it only passes; it stays expanded.
+/// Covers FILEOP-151: a collapsed folder stays collapsed however long the pointer rests on it, and a drop goes into it.
 #[test]
-fn drag_when_the_pointer_rests_on_a_collapsed_folder_should_expand_it() {
+fn drag_when_the_pointer_rests_on_a_collapsed_folder_should_leave_it_collapsed() {
     // Arrange
     let mut drag = DragDesk::new().expect("the shell can be set up");
     drag.desk.files.shell.run("solution-explorer.collapse-node", &[("node", &drag.desk.files.key(SERVICES))]);
@@ -300,23 +302,13 @@ fn drag_when_the_pointer_rests_on_a_collapsed_folder_should_expand_it() {
     drag.drag(CUSTOMER, SERVICES, Modifiers::none());
 
     // Act
-    wait(&drag.window, Duration::from_millis(900));
-    let too_early = is_expanded(&drag);
-    let elsewhere = drag.middle_of(MODELS);
-    drag.move_to(elsewhere, Modifiers::none());
-    wait(&drag.window, Duration::from_millis(900));
-    let after_passing = is_expanded(&drag);
-    let there = drag.middle_of(SERVICES);
-    drag.move_to(there, Modifiers::none());
-    wait(&drag.window, Duration::from_millis(1_100));
+    wait(&drag.window, Duration::from_secs(10));
     let after_resting = (is_expanded(&drag), drag.drag_state());
-    drag.window.simulate_keystrokes("escape");
-    drag.window.run_until_parked();
+    drag.release(SERVICES, Modifiers::none());
 
     // Assert
-    assert_eq!((too_early, after_passing), (false, false));
-    assert_eq!(after_resting, (true, drag.one_item(SERVICES, "move")));
-    assert!(is_expanded(&drag));
+    assert_eq!(after_resting, (false, drag.one_item(SERVICES, "move")));
+    assert!(drag.desk.files.path_exists("Sample.Library/Services/Customer.cs"));
 }
 
 /// Covers FILEOP-153: files and folders from the file manager are copied, with Shift moved, and linked with Ctrl and Shift.
