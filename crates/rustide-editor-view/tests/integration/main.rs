@@ -97,6 +97,7 @@ mod quick_actions_at_pointer_edge_cases;
 mod quick_actions_in_comparisons;
 mod reference_hints;
 mod reference_list;
+mod reference_list_limits;
 mod remembered_regions;
 mod rename;
 mod rename_box;
