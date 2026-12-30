@@ -367,7 +367,7 @@ fn remove_when_the_node_is_no_reference_should_be_disabled_and_refuse() {
 
         // Assert
         assert!(!is_enabled, "case: {node}");
-        assert!(failed_message(&outcome).ends_with("Only references to projects and packages can be removed so far."), "case: {node}: {outcome:?}");
+        assert!(failed_message(&outcome).ends_with("Only links and references to projects and packages can be removed so far."), "case: {node}: {outcome:?}");
     }
     assert_eq!((shell.files.everything_on_disk(), shell.files.operations().len()), (before, 0));
 }

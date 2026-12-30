@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 
 use crate::{
     context_menu::context_menu,
+    deletion_question::DELETE_ITEMS,
     expansion::Expansion,
     explorer_commands::{
         ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
@@ -287,8 +288,10 @@ impl SolutionExplorer {
         if let Err(name) = SettingsRegistry::register(app, &COLUMNS_SETTING) {
             tracing::warn!(name, "the setting for the columns of the dialog for references is already registered");
         }
-        if let Err(error) = QuestionService::register(app, SAVE_PROJECT_FILE) {
-            tracing::warn!(%error, "nobody can be asked about unsaved edits of a project file");
+        for kind in [SAVE_PROJECT_FILE, DELETE_ITEMS] {
+            if let Err(error) = QuestionService::register(app, kind) {
+                tracing::warn!(%error, "nobody can be asked about unsaved edits of a project file or about a deletion");
+            }
         }
         let items = [ADD_PROJECT_REFERENCE, SET_AS_STARTUP_PROJECT, CONFIGURE_STARTUP_PROJECTS, MANAGE_PROJECT_PACKAGES].map(MenuItem::Command).to_vec();
         let group = MenuGroup { id: "solution-explorer.references", menu: &["Project"], place: GroupPlace::new(100), items };
@@ -341,7 +344,7 @@ impl SolutionExplorer {
             StateRegistry::register(
                 app,
                 "solution-explorer.file-operations",
-                "The last operations that made or renamed files and folders or changed references, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with the item and the reason. When references were changed and the packages could not be restored after it, restoreRefusal says why.",
+                "The last operations that made, renamed or deleted files and folders, took links out of projects or changed references, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with each item that failed and the reason. When references were changed and the packages could not be restored after it, restoreRefusal says why.",
                 Rc::new(move |reader_app| operations_explorer.read(reader_app).operations.to_json_for(&FileAccess::now(reader_app))),
             ),
         ];
@@ -360,8 +363,10 @@ impl SolutionExplorer {
         }
         let checked = explorer.clone();
         CommandDispatcher::set_run_check(app, HOME, Rc::new(move |checked_app| checked.read(checked_app).check_can_go_home(checked_app)));
-        let renaming = explorer.clone();
-        CommandDispatcher::set_run_check(app, RENAME, Rc::new(move |asked_app| renaming.read(asked_app).check_can_operate(asked_app)));
+        for id in [RENAME, DELETE] {
+            let changing = explorer.clone();
+            CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| changing.read(asked_app).check_can_operate(asked_app)));
+        }
         let checks: [(CommandId, ExplorerCheck); 5] = [
             (ADD_NEW_ITEM, Self::check_can_add_item),
             (ADD_NEW_FOLDER, Self::check_can_operate),
@@ -402,8 +407,8 @@ impl SolutionExplorer {
             (SET_RENAME_TEXT, |this, _enabled_app| this.is_editing_name()),
             (CONFIRM_RENAME, |this, _enabled_app| this.is_editing_name()),
             (CANCEL_RENAME, |this, _enabled_app| this.is_editing_name()),
-            // Both have the shortcut Del, and what can be done with a reference is to remove it.
-            (DELETE, |this, _enabled_app| !this.is_reference_selected()),
+            // Both have the shortcut Del, and what can be done with a reference or a link is to remove it.
+            (DELETE, Self::can_delete_here),
             (FILE_NESTING, |this, _enabled_app| this.full_tree.is_some()),
             (FILE_NESTING_LIST, |this, _enabled_app| this.full_tree.is_some()),
             (SELECT_FILE_NESTING_SET, Self::can_choose_file_nesting_set),
@@ -1310,6 +1315,11 @@ fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: 
             app,
             command,
             Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.rename(arguments, context))),
+        ),
+        DELETE => CommandDispatcher::register_starting(
+            app,
+            command,
+            Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.delete(arguments, context))),
         ),
         CONFIRM_RENAME => {
             CommandDispatcher::register_maybe_starting(app, command, Rc::new(move |_, run_app| adding.update(run_app, SolutionExplorer::confirm_rename)))

@@ -112,6 +112,12 @@ impl ItemsToDelete {
         self
     }
 
+    /// Returns whether `other` has the same items, with the same on the disk and the same recycle bins, so that an answer about these holds for it too.
+    pub fn has_same(&self, other: &Self) -> bool {
+        let is_same = |(one, another): (&FoundItem, &FoundItem)| one.path == another.path && one.has_bin == another.has_bin && one.entries == another.entries;
+        self.found().count() == other.found().count() && self.found().zip(other.found()).all(is_same)
+    }
+
     /// Returns the open documents of the files that are deleted, each once.
     pub fn documents(&self, app: &App) -> Vec<DocumentEntry> {
         let mut documents: Vec<DocumentEntry> = Vec::new();
@@ -160,6 +166,11 @@ impl FoundItem {
     /// Returns whether it is a folder, and no link to one.
     pub fn is_folder(&self) -> bool {
         self.entries.first().is_some_and(|entry| entry.kind == EntryKind::Folder)
+    }
+
+    /// Returns whether it is a link, which goes without what it leads to (FILEOP-056).
+    pub fn is_link(&self) -> bool {
+        self.entries.first().is_some_and(|entry| entry.kind == EntryKind::Link)
     }
 
     /// Returns whether the recycle bin takes it as far as anybody knows.

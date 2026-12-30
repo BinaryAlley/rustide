@@ -393,7 +393,7 @@ impl SolutionExplorer {
     }
 
     /// Records that the running operation has made `done` items.
-    fn count_made(&mut self, done: usize, context: &mut Context<'_, Self>) {
+    pub(crate) fn count_made(&mut self, done: usize, context: &mut Context<'_, Self>) {
         self.operations.set_done(done);
         self.show_progress(context);
     }

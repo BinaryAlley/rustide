@@ -19,6 +19,8 @@ pub struct DeletionPlan {
     files: Vec<PathBuf>,
     /// The folders without files that the projects have, as far as they go.
     folders: Vec<PathBuf>,
+    /// The files that a project does not link to any more, which stay on the disk.
+    links: Vec<PathBuf>,
 }
 
 /// One of the files and folders that somebody wants to delete, which goes as a whole or not at all (FILEOP-002).
@@ -64,7 +66,18 @@ impl DeletionPlan {
             list.sort_unstable();
             list.dedup();
         }
-        Ok(Self { items, project_files, files, folders })
+        Ok(Self { items, project_files, files, folders, links: Vec::new() })
+    }
+
+    /// Creates the plan that deletes nothing and only takes the entries of the files at `links` out of the project at `project_path` (FILEOP-170). It has no
+    /// project file when that one does not name them itself. This reads project files, so it belongs on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns the file that is in the way, as [`Self::new`] does.
+    pub fn of_links(session: &SolutionSession, project_path: &Path, links: Vec<PathBuf>, detection: EncodingDetection) -> Result<Self, ItemPlanError> {
+        let project_files = ProjectFileChange::of_removed_links(session, project_path, &links, detection)?.into_iter().collect();
+        Ok(Self { items: Vec::new(), project_files, files: Vec::new(), folders: Vec::new(), links })
     }
 
     /// Returns what is deleted, one after the other.
@@ -85,6 +98,11 @@ impl DeletionPlan {
     /// Returns the paths of the folders that go, as far as they are items or were chosen.
     pub fn folder_paths(&self) -> &[PathBuf] {
         &self.folders
+    }
+
+    /// Returns the files that a project does not link to any more, which stay on the disk.
+    pub fn links(&self) -> &[PathBuf] {
+        &self.links
     }
 
     /// Returns the projects of `session` whose files lie in one of the folders that go.

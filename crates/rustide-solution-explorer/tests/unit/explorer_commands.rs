@@ -179,3 +179,17 @@ fn explorer_commands_when_called_should_have_the_commands_that_add_items() {
         assert_eq!(command.and_then(|command| command.shortcut_context), None, "case: {id}: works everywhere in the main window");
     }
 }
+
+/// Covers FILEOP-210: Delete works, on one node or several, and an agent needs Delete Files for it.
+#[test]
+fn explorer_commands_when_called_should_have_delete_with_its_permission() {
+    // Act
+    let command = explorer_commands().into_iter().find(|command| command.id == command_id("delete"));
+
+    // Assert
+    let command = command.expect("the command is listed");
+    let parameters: Vec<(&str, bool)> = command.parameters.iter().map(|parameter| (parameter.name, parameter.is_required)).collect();
+    assert_eq!((command.id.as_str(), command.availability, command.shortcut), ("solution-explorer.delete", CommandAvailability::Available, Some("Del")));
+    assert_eq!(command.agent_access, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]));
+    assert_eq!(parameters, [("node", false), ("nodes", false)]);
+}

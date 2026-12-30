@@ -7,7 +7,7 @@ use rustide_workspace::NodeId;
 
 use crate::{
     SolutionExplorer,
-    explorer_commands::{COLLAPSE_NODE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, REMOVE, SELECT_NODE, STOP_FILE_OPERATION},
+    explorer_commands::{COLLAPSE_NODE, DELETE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, REMOVE, SELECT_NODE, STOP_FILE_OPERATION},
     explorer_tree::{ArrowStep, ExplorerTree},
     search_box::run_later,
     typed_word::TypedWord,
@@ -73,6 +73,8 @@ impl SolutionExplorer {
             "escape" => return self.escape_from_tree(window, context),
             // The shortcut does nothing while the command is disabled, so this is a reference that cannot go. The command says why (REFS-021).
             "delete" if self.is_reference_selected() => self.run_on_selected(REMOVE, context),
+            // The same for what can be neither deleted nor removed.
+            "delete" if self.shown_tree().is_some() => run_later(DELETE, context),
             _ => return false,
         }
         true

@@ -59,8 +59,8 @@ registered as not implemented and red (NOTDONE-001).
 | 9 | Rename projects | rename a project and the solution | 4, 8 |
 | 10 | Later | the requirements marked so, each with what it waits for | |
 
-Of stage 4, renaming is built: the entries of the project files follow. Adding a file or a folder still does not write a
-project file. Such an operation (FILEOP-091) does not run, and the status bar says "This would change Sample.Library.csproj, which Rustide cannot do yet." (AGENTS.md rule 30).
+Of stage 4, renaming and deleting are built: the entries of the project files follow. Of stage 6, deleting several items is
+built, and of stage 8 Remove on links. Adding a file or a folder still does not write a project file. Such an operation (FILEOP-091) does not run, and the status bar says "This would change Sample.Library.csproj, which Rustide cannot do yet." (AGENTS.md rule 30).
 
 ## Requirements
 
@@ -285,7 +285,10 @@ operations must look and work the same.
 - **FILEOP-057** (stage 2) — **What the question showed is what goes** (decision, 2026-12-30):
   - **Looked at again.** Between the question and the deletion each file and folder is looked at once more. It stays when
     it is another file by then, a folder has more or fewer files in it or became a link, or a file was changed. The reason
-    is "it has changed since the question". The same holds for unsaved edits that the question did not name.
+    is "it has changed since the question". The same holds for unsaved edits that the question did not name. What changed
+    while the question was open is asked about again instead.
+  - **An empty folder**: "The folder Models, which has no files in it, will be deleted." **Several files** without a folder:
+    "These 3 files will be deleted." **A link**: "The link Models will be deleted. What it leads to stays."
   - **No recycle bin for some.** When one of several items has none, the question says for all that nothing will bring them
     back. Those that have one go there all the same.
   - **Refused by the recycle bin.** Rustide asks again (FILEOP-053) when the item is too large for it, or the system gives
@@ -563,7 +566,8 @@ operations must look and work the same.
 - **FILEOP-170** (stage 8) — **Remove** (Del; capture) on a link, a file in a solution folder or an empty solution
   folder takes the entry away without a question; the file stays on disk (public documentation for the file staying,
   decision for not asking; the product does not ask for a file either, but for an empty solution folder it does,
-  observed).
+  observed). The operation has the kind `remove-links`. A link that the project file does not name in an entry of its own,
+  such as one from an imported file, stays, and the status bar says so (decision, 2026-12-30).
 - **FILEOP-172** (stage 8) — **Remove on a project, or a solution folder with something in it**, asks (decision; the
   product's message only says that the item is removed, not what that means for the files, with OK as the default,
   observed):

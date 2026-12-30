@@ -1515,6 +1515,7 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("memory-profiler.end-program", Some(&[("end", &[&RUN_PROGRAMS]), ("cancel", &[])])),
     ("new-project.save-solution-file", Some(&[("save", &[&OPEN_SOLUTIONS]), ("cancel", &[])])),
     ("packages.accept-licenses", None),
+    ("solution-explorer.delete", Some(&[("delete", &[&DELETE_FILES]), ("delete-unsaved", &[&DELETE_FILES, &DISCARD_UNSAVED_WORK]), ("cancel", &[])])),
     ("solution-explorer.save-project-file", Some(&[("save", &[]), ("cancel", &[])])),
     ("solutions.remove-missing", Some(&[("remove", &[]), ("keep", &[])])),
     ("variables.value-not-set", Some(&[("edit-again", &[&READ_PROGRAM_OUTPUT, &RUN_PROGRAMS]), ("keep", &[])])),

@@ -208,3 +208,21 @@ fn of_removed_links_when_two_projects_have_the_file_should_change_one() {
     let change = change.expect("the entry can go").expect("the file has the entry");
     assert_eq!((change.path(), change.after()), (path_in(&folder, "B/B.csproj").as_path(), "<Project></Project>"));
 }
+
+/// Covers FILEOP-170: a plan of links deletes nothing, and has the project file only when that names them.
+#[test]
+fn of_links_when_the_project_file_names_the_link_should_only_change_that() {
+    for (project_text, expected_count) in [(LISTING, 1), (PLAIN, 0)] {
+        // Arrange
+        let (folder, session) = desk(false, (project_text, PLAIN));
+        let links = vec![path_in(&folder, "Program.cs")];
+
+        // Act
+        let plan = DeletionPlan::of_links(&session, &path_in(&folder, PROJECT), links.clone(), EncodingDetection::default());
+
+        // Assert
+        let plan = plan.expect("nothing is in the way");
+        assert_eq!((plan.items().len(), plan.file_paths().len(), plan.project_files().len()), (0, 0, expected_count));
+        assert_eq!(plan.links(), links);
+    }
+}

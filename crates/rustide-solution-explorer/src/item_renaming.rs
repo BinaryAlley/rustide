@@ -9,88 +9,22 @@ use std::{iter, path::PathBuf, sync::Arc};
 use gpui::{App, Context};
 use rustide_commands::CommandArguments;
 use rustide_user_interface::{CommandDispatcher, FileAccess, StatusMessage};
-use rustide_workspace::{NodeId, NodeKind, ProjectState, SolutionNode, SolutionTree, item_name_of};
+use rustide_workspace::{NodeId, NodeKind, SolutionNode, SolutionTree, item_name_of};
 
 use crate::{
     SolutionExplorer,
     file_operations::{FileOperationKind, NOT_RENAMED, OperationResult},
     item_creation::CreationFailure,
     name_field::key_and_stem,
-    reference_change::file_name,
-    renaming_work::{RenamingProblem, RenamingWork},
+    project_file_question::ItemProblem,
+    project_item::{NoProjectItem, ProjectItem, check_loaded},
+    renaming_work::RenamingWork,
     solution_explorer::no_selection,
     tree_paths::{item_in, path_at_or_above},
 };
 
 /// Why nothing can be renamed while no solution is open.
 const NO_SOLUTION: &str = "No solution is open.";
-
-/// A file or folder that can get another name.
-#[derive(Debug)]
-struct RenameableItem {
-    /// Its path.
-    path: PathBuf,
-    /// Its name.
-    name: String,
-    /// Whether it is a folder.
-    is_folder: bool,
-    /// The node of the folder or project that it is in.
-    container: NodeId,
-    /// The names of its project, of the folders and of itself, with `/` between them.
-    place: String,
-}
-
-impl RenameableItem {
-    /// Returns what the node `node_id` of `tree` stands for, when that is a file or folder of a project with a name of its own.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the node has none that Rustide can change (FILEOP-007, FILEOP-082).
-    fn of_node(tree: &SolutionTree, node_id: NodeId) -> Result<(Self, PathBuf), String> {
-        let node = tree.node(node_id).ok_or_else(|| "The node is not there any more.".to_owned())?;
-        let name = node.text().to_owned();
-        let not_yet = || format!("Rustide cannot rename {name} yet.");
-        let is_folder = match node.kind() {
-            NodeKind::File(_) if node.is_linked() => return Err(link_text(&name)),
-            NodeKind::File(_) => false,
-            NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder => true,
-            NodeKind::Solution | NodeKind::SolutionFolder | NodeKind::Project(_) | NodeKind::FailedProject => return Err(not_yet()),
-            NodeKind::UnloadedProjectText | NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => {
-                return Err(format!("{name} cannot be renamed."));
-            }
-        };
-        let mut container = None;
-        let mut names = vec![name.as_str()];
-        let mut above = node.parent().and_then(|parent| Some((parent, tree.node(parent)?)));
-        while let Some((parent_id, parent)) = above {
-            match parent.kind() {
-                // A file can be shown under another one.
-                NodeKind::File(_) => {}
-                NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder => {
-                    container = container.or(Some(parent_id));
-                    names.push(parent.text());
-                }
-                NodeKind::Project(_) | NodeKind::FailedProject => {
-                    let project_path = parent.path().ok_or_else(not_yet)?.clone();
-                    names.push(parent.text());
-                    names.reverse();
-                    let path = node.path().ok_or_else(not_yet)?.clone();
-                    let place = names.join("/");
-                    return Ok((Self { path, is_folder, container: container.unwrap_or(parent_id), place, name }, project_path));
-                }
-                // The file belongs to the solution itself.
-                NodeKind::Solution
-                | NodeKind::SolutionFolder
-                | NodeKind::UnloadedProjectText
-                | NodeKind::Dependencies
-                | NodeKind::DependencyGroup(_)
-                | NodeKind::Dependency(_) => return Err(not_yet()),
-            }
-            above = parent.parent().and_then(|next| Some((next, tree.node(next)?)));
-        }
-        Err(not_yet())
-    }
-}
 
 /// Why a rename was not made, for the status bar and the state of the operations.
 #[derive(Debug)]
@@ -118,7 +52,7 @@ impl SolutionExplorer {
     /// # Errors
     ///
     /// Returns the message that says why the name cannot be used (FILEOP-073 to FILEOP-075).
-    fn check_new_name(&self, item: &RenameableItem, typed: &str) -> Result<String, String> {
+    fn check_new_name(&self, item: &ProjectItem, typed: &str) -> Result<String, String> {
         let name = item_name_of(typed).map_err(|error| error.to_string())?;
         let new_path = item.path.with_file_name(name);
         let tree = self.shown_tree().ok_or_else(|| NO_SOLUTION.to_owned())?.solution_tree();
@@ -131,18 +65,20 @@ impl SolutionExplorer {
     }
 
     /// Returns the file or folder of the node with the key `key`, or of the selected one (FILEOP-006).
-    fn item_to_rename(&self, key: Option<&str>, app: &App) -> Result<RenameableItem, String> {
+    fn item_to_rename(&self, key: Option<&str>, app: &App) -> Result<ProjectItem, String> {
         let session = self.solution.read(app).session().ok_or_else(|| NO_SOLUTION.to_owned())?;
         let (tree, node_id) = self.node_to_rename(key)?;
-        let (item, project_path) = RenameableItem::of_node(tree, node_id)?;
-        let project = file_name(&project_path);
-        match session.project_state(&project_path) {
-            Some(ProjectState::Loaded(_)) => Ok(item),
-            Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) => {
-                Err(format!("Nothing can be renamed in {project}, because it could not be loaded."))
-            }
-            Some(ProjectState::Loading) | None => Err(format!("{project} is still loading.")),
+        let name = tree.node(node_id).map(SolutionNode::text).unwrap_or_default();
+        let item = ProjectItem::of_node(tree, node_id).map_err(|reason| match reason {
+            NoProjectItem::Gone => "The node is not there any more.".to_owned(),
+            NoProjectItem::OfSolution => format!("Rustide cannot rename {name} yet."),
+            NoProjectItem::Other => format!("{name} cannot be renamed."),
+        })?;
+        if item.is_link {
+            return Err(link_text(name));
         }
+        check_loaded(session, &item.project_path, "renamed")?;
+        Ok(item)
     }
 
     /// Returns the node with the key `key`, or the selected one, with its tree.
@@ -188,7 +124,7 @@ impl SolutionExplorer {
     }
 
     /// Starts giving `item` the path `new_path`, whose name can be used, and returns the operation's number.
-    fn start_renaming(&mut self, item: RenameableItem, new_path: PathBuf, context: &mut Context<'_, Self>) -> u64 {
+    fn start_renaming(&mut self, item: ProjectItem, new_path: PathBuf, context: &mut Context<'_, Self>) -> u64 {
         let stop = Arc::default();
         let number = self.begin_operation(FileOperationKind::Rename, item.place, 1, Arc::clone(&stop), context);
         self.operations.set_target_file(item.path.clone());
@@ -199,8 +135,8 @@ impl SolutionExplorer {
             .spawn(async move |explorer, task_context| {
                 let outcome = match work.run(task_context).await {
                     Ok(()) => Ok(()),
-                    Err(RenamingProblem::Stopped) => Err(None),
-                    Err(RenamingProblem::Refused { message, file }) => {
+                    Err(ItemProblem::Stopped) => Err(None),
+                    Err(ItemProblem::Refused { message, file }) => {
                         let files = [work.old_path, work.new_path].into_iter().chain(file).collect();
                         Err(Some(RenameFailure { failure: CreationFailure { item: old_name, reason: message.clone(), message }, files }))
                     }

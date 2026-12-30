@@ -55,8 +55,9 @@ pub type DeletionProgress = Rc<dyn Fn(usize, &mut App)>;
 
 /// Deletes what `items` has, one after the other: into the recycle bin that was handed in ([`RecycleBinInUse`]), or for good what that does not take, as far as
 /// `consent` has it. The entries of the project files go before that, and those of what could not be deleted come back (FILEOP-098). Right before each file or
-/// folder goes, it is looked at again, and it stays when it is not the same as in the question. The documents of what is gone are closed without a question
-/// (FILEOP-054). What another program uses is tried again for a second (FILEOP-181). `progress` hears of each item that was tried.
+/// folder goes, it is looked at again, and it stays when it is not the same as in the question. A plan of links only takes their entries away (FILEOP-170). The
+/// documents of what is gone are closed without a question (FILEOP-054). What another program uses is tried again for a second (FILEOP-181). `progress` hears
+/// of each item that was tried.
 ///
 /// An agent needs [`DELETE_FILES`], and [`DISCARD_UNSAVED_WORK`] for unsaved edits, and everything has to be in its folders, wherever links lead. That is asked
 /// for whoever is behind what runs now. Setting `stop` ends it after the current item. It goes on when the task is dropped, so that nothing is left half done.
@@ -173,7 +174,8 @@ impl ItemsDeletion {
     fn hold(&self, project_files: &[FileOnDisk], app: &mut App) -> Result<FileHold, FileChangesError> {
         let written = project_files.iter().map(|project| FileKey::clone(project.file.key())).collect();
         let deleted = self.items.found().map(|item| FileKey::clone(item.key())).collect();
-        let path = self.items.found().next().map_or_else(PathBuf::new, |item| item.path().to_path_buf());
+        let mut paths = self.items.found().map(FoundItem::path).chain(project_files.iter().map(|project| project.file.path()));
+        let path = paths.next().map(Path::to_path_buf).unwrap_or_default();
         let busy = |_| FileChangesError::File { path, reason: "or something with it is being changed by something else in Rustide right now".to_owned() };
         FilesInChange::of(app).try_hold_with_renames(written, deleted).map_err(busy)
     }
@@ -204,7 +206,8 @@ impl ItemsDeletion {
         let stop = Arc::clone(&self.stop);
         app.update(|write_app| self.on_disk(project_files, stop, write_app)).write(&executor).await.map_err(not_renamed)?;
         let mut deleted = self.delete_all(app).await;
-        let removal = EntryRemoval::new(deleted.gone.iter().cloned());
+        // What a project only links to stays, but its entry does not.
+        let removal = EntryRemoval::new(deleted.gone.iter().chain(self.items.plan().links()).cloned());
         let not_corrected = self.correct_project_files(&removal, app).await;
         deleted.outcome.failed.extend(not_corrected);
         app.update(|follow_app| self.follow(&removal, follow_app));

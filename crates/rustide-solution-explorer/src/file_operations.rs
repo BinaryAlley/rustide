@@ -30,6 +30,9 @@ const OUTSIDE_ITEM: &str = "an item outside the folders AI agents may use";
 /// What an agent reads in the place of the reason why something was not renamed that it may not use (FILEOP-217).
 pub(crate) const NOT_RENAMED: &str = "The item could not be renamed.";
 
+/// The same for something that was not deleted, or not taken out of its project.
+pub(crate) const NOT_DELETED: &str = "The item could not be deleted.";
+
 /// What an agent reads in the place of the reason for that.
 pub(crate) const NOT_ADDED: &str = "The item could not be added.";
 
@@ -63,9 +66,11 @@ struct FileOperation {
     total: usize,
     /// How it ended, or that it runs.
     result: OperationResult,
-    /// The item that failed, and why.
-    failure: Option<CreationFailure>,
-    /// The project files that the failure names, or the folder that has the item, of which an agent is told only when it may use them all (REFS-056,
+    /// Whether it has begun to change something. A deletion waits for an answer first.
+    has_begun: bool,
+    /// The items that failed, and why.
+    failures: Vec<CreationFailure>,
+    /// The project files that the failures name, or the folder that has the item, of which an agent is told only when it may use them all (REFS-056,
     /// FILEOP-217).
     failure_files: Vec<PathBuf>,
     /// Why the packages were not restored after it, if they should have been (REFS-011).
@@ -81,6 +86,10 @@ pub(crate) enum FileOperationKind {
     AddNewFolder,
     /// It gives a file or folder another name.
     Rename,
+    /// It deletes files and folders (FILEOP-050).
+    Delete,
+    /// It takes files out of a project that only links to them (FILEOP-170).
+    RemoveLinks,
     /// It adds references between projects to a project file, and removes some (REFS-013).
     ChangeProjectReferences,
 }
@@ -123,7 +132,8 @@ impl FileOperations {
             done: 0,
             total,
             result: OperationResult::Running,
-            failure: None,
+            has_begun: false,
+            failures: Vec::new(),
             failure_files: Vec::new(),
             restore_refusal: None,
         });
@@ -188,6 +198,14 @@ impl FileOperations {
         }
     }
 
+    /// Records that the running operation begins to change something, with `total` items.
+    pub(crate) fn begin(&mut self, total: usize) {
+        if let Some(operation) = self.operations.back_mut() {
+            operation.has_begun = true;
+            operation.total = total;
+        }
+    }
+
     /// Returns how far the last operation came, as the status bar says it, such as "3 of 10 items".
     pub(crate) fn progress_text(&self) -> String {
         let (done, total) = self.operations.back().map_or((0, 0), |operation| (operation.done, operation.total));
@@ -200,6 +218,9 @@ impl FileOperations {
         match self.operations.back() {
             Some(FileOperation { kind: FileOperationKind::ChangeProjectReferences, target, .. }) => format!("Changing {target}..."),
             Some(FileOperation { kind: FileOperationKind::Rename, target, .. }) => format!("Renaming {target}..."),
+            Some(FileOperation { kind: FileOperationKind::Delete, has_begun: true, .. }) => format!("Deleting {}...", self.progress_text()),
+            Some(FileOperation { kind: FileOperationKind::Delete, target, .. }) => format!("Looking at {target}..."),
+            Some(FileOperation { kind: FileOperationKind::RemoveLinks, target, .. }) => format!("Removing {target}..."),
             Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder, .. }) | None => {
                 format!("Adding {}...", self.progress_text())
             }
@@ -211,7 +232,11 @@ impl FileOperations {
         match self.operations.back() {
             Some(FileOperation { kind: FileOperationKind::ChangeProjectReferences, .. }) => format!("Changing {OUTSIDE_PROJECT}..."),
             Some(FileOperation { kind: FileOperationKind::Rename, .. }) => format!("Renaming {OUTSIDE_ITEM}..."),
-            Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder, .. }) | None => self.long_text(),
+            Some(FileOperation { kind: FileOperationKind::Delete, has_begun: false, .. }) => format!("Looking at {OUTSIDE_ITEM}..."),
+            Some(FileOperation { kind: FileOperationKind::RemoveLinks, .. }) => format!("Removing {OUTSIDE_ITEM}..."),
+            Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder | FileOperationKind::Delete, .. }) | None => {
+                self.long_text()
+            }
         }
     }
 
@@ -220,7 +245,7 @@ impl FileOperations {
         self.running = None;
         if let Some(operation) = self.operations.back_mut() {
             operation.result = result;
-            operation.failure = failure;
+            operation.failures.extend(failure);
         }
     }
 
@@ -231,6 +256,15 @@ impl FileOperations {
             operation.failure_files = files;
         }
         self.finish(OperationResult::Failed, Some(failure));
+    }
+
+    /// Records that items of the running operation failed because of `failures`, which name `files`.
+    pub(crate) fn fail_several(&mut self, failures: Vec<CreationFailure>, files: Vec<PathBuf>) {
+        if let Some(operation) = self.operations.back_mut() {
+            operation.failures = failures;
+            operation.failure_files = files;
+        }
+        self.finish(OperationResult::Failed, None);
     }
 
     /// Records that the last operation has succeeded, but the packages were not restored after it because of `refusal` (REFS-011).
@@ -263,11 +297,12 @@ impl FileOperation {
         let (is_about_item, unnamed_target, reason) = match self.kind {
             FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder => (true, OUTSIDE_FOLDER, NOT_ADDED),
             FileOperationKind::Rename => (true, OUTSIDE_ITEM, NOT_RENAMED),
+            FileOperationKind::Delete | FileOperationKind::RemoveLinks => (true, OUTSIDE_ITEM, NOT_DELETED),
             FileOperationKind::ChangeProjectReferences => (false, OUTSIDE_PROJECT, NOT_CHANGED),
         };
         let target = if self.target_file.iter().any(|file| is_hidden(&file)) { unnamed_target.to_owned() } else { self.target.clone() };
         let hidden: Vec<&PathBuf> = self.failure_files.iter().filter(is_hidden).collect();
-        let failure = self.failure.clone().map(|failure| {
+        let told = |failure: CreationFailure| {
             if hidden.is_empty() {
                 return failure;
             }
@@ -277,19 +312,22 @@ impl FileOperation {
             let is_item_hidden = hidden.iter().any(|file| failure.item == project_name(file) || failure.item == file_name(file));
             let item = if is_item_hidden { OUTSIDE_PROJECT.to_owned() } else { failure.item };
             CreationFailure { item, reason: reason.to_owned(), message: reason.to_owned() }
-        });
-        Self { target, failure, target_file: None, failure_files: Vec::new(), restore_refusal: self.restore_refusal.clone(), ..*self }
+        };
+        let failures = self.failures.iter().cloned().map(told).collect();
+        Self { target, failures, target_file: None, failure_files: Vec::new(), restore_refusal: self.restore_refusal.clone(), ..*self }
     }
 
     /// Returns the operation as state.
     fn to_json(&self) -> Value {
-        let failures: Vec<Value> = self.failure.iter().map(|failure| json!({ "item": failure.item, "reason": failure.reason })).collect();
+        let failures: Vec<Value> = self.failures.iter().map(|failure| json!({ "item": failure.item, "reason": failure.reason })).collect();
         let state = json!({
             "number": self.number,
             "kind": match self.kind {
                 FileOperationKind::AddNewItem => "add-new-item",
                 FileOperationKind::AddNewFolder => "add-new-folder",
                 FileOperationKind::Rename => "rename",
+                FileOperationKind::Delete => "delete",
+                FileOperationKind::RemoveLinks => "remove-links",
                 FileOperationKind::ChangeProjectReferences => "change-project-references",
             },
             "target": self.target,

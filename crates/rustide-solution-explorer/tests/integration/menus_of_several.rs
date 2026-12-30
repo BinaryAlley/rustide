@@ -34,7 +34,7 @@ Exclude From Project
 ---
 Cut (Ctrl+X)
 Copy (Ctrl+C)
-Delete (Del)
+Delete (Del) [works]
 Rename (F2) [works] [dimmed]
 ---
 Copy Full Path [works]
@@ -52,7 +52,7 @@ Exclude From Project
 ---
 Cut (Ctrl+X)
 Copy (Ctrl+C)
-Delete (Del)
+Delete (Del) [works]
 ---
 Copy Full Path [works]
 Open Containing Folder
@@ -80,7 +80,7 @@ Exclude From Project
 ---
 Cut (Ctrl+X)
 Copy (Ctrl+C)
-Delete (Del)
+Delete (Del) [works]
 Rename (F2) [works] [dimmed]
 ---
 Copy Full Path [works]
@@ -161,7 +161,7 @@ fn state_when_some_rows_would_be_deleted_and_others_removed_should_disable_delet
 
     // Assert
     let lines = menu(&shell);
-    assert!(lines.contains("Delete (Del) [dimmed]"), "{lines}");
+    assert!(lines.contains("Delete (Del) [works] [dimmed]"), "{lines}");
     assert!(!lines.contains("Remove") && !lines.contains("Exclude"), "{lines}");
 }
 

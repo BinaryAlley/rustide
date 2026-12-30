@@ -48,8 +48,8 @@ pub(crate) const SAVE_PROJECT_FILE: QuestionKind = QuestionKind {
     user_only: None,
 };
 
-/// What Remove says about everything but a reference to a project and a package (REFS-023).
-const ONLY_REFERENCES: &str = "Only references to projects and packages can be removed so far.";
+/// What Remove says about everything but a link, a reference to a project and a package (REFS-023, FILEOP-170).
+const ONLY_REFERENCES: &str = "Only links and references to projects and packages can be removed so far.";
 
 /// What is known about the selected reference to a project: whether its project file names it itself (REFS-021).
 #[derive(Debug)]
@@ -200,11 +200,9 @@ impl SolutionExplorer {
     /// Does what [`Self::remove`] says.
     fn begin_removing(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let shown = self.shown_tree().ok_or_else(no_solution)?;
-        let node_id = match arguments.get("node") {
-            Some(key) => self.find_node(key)?,
-            None => shown.only_selected()?,
-        };
-        let node = shown.node(node_id).ok_or_else(no_selection)?;
+        let nodes = self.nodes_or_selected(arguments)?;
+        let [node_id] = nodes.as_slice() else { return Err("Several items can only be removed together when all are links.".to_owned()) };
+        let node = shown.node(*node_id).ok_or_else(no_selection)?;
         if node.kind() != NodeKind::Dependency(DependencyGroupKind::Projects) {
             return Err(format!("{} cannot be removed. {ONLY_REFERENCES}", node.text()));
         }
@@ -226,10 +224,13 @@ impl SolutionExplorer {
     }
 
     /// Returns whether Remove can take out what is selected: a package, or a reference to a project that the project file names itself, as far as is known
-    /// (REFS-021, REFS-023).
+    /// (REFS-021, REFS-023), or files that projects only link to (FILEOP-141, FILEOP-170).
     pub(crate) fn can_remove(&self, app: &App) -> bool {
         if self.package_at(None).is_some() {
             return can_uninstall_packages(app);
+        }
+        if self.can_remove_links_here(app) {
+            return true;
         }
         self.check_can_operate(app).is_ok() && self.selected_reference.as_ref().is_some_and(|reference| !reference.is_from_elsewhere)
     }
@@ -384,14 +385,19 @@ impl SolutionExplorer {
 }
 
 /// Removes what the node named by `arguments` stands for, or the selected one, in `explorer`: a reference to a project, or a package, which the feature with
-/// the NuGet windows uninstalls (REFS-020, REFS-023). Returns the number of the operation, if this started one.
+/// the NuGet windows uninstalls (REFS-020, REFS-023), or files that projects only link to (FILEOP-170). Returns the number of the operation, if this started
+/// one.
 ///
 /// # Errors
 ///
 /// Returns why nothing is removed.
 pub(crate) fn remove_node(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
     let key = arguments.get("node");
-    let Some(package) = explorer.read(app).package_at(key) else {
+    if explorer.read(app).are_links(arguments) {
+        return explorer.update(app, |this, context| this.remove_links(arguments, context)).map(Some);
+    }
+    // Several nodes are named by another argument, and no package is meant then.
+    let Some(package) = explorer.read(app).package_at(key).filter(|_| arguments.get("nodes").is_none()) else {
         return explorer.update(app, |this, context| this.remove(arguments, context));
     };
     let project = explorer.read(app).project_file_of(key, app)?;
@@ -401,7 +407,8 @@ pub(crate) fn remove_node(explorer: &Entity<SolutionExplorer>, arguments: &Comma
 /// Returns what an agent needs to remove what the node named by `arguments` stands for, or the selected one, in `explorer`: for a package what uninstalling it
 /// needs, and Delete Files for everything else (REFS-023, REFS-051).
 pub(crate) fn needs_of_removing(explorer: &SolutionExplorer, arguments: &CommandArguments, app: &App) -> Result<Vec<&'static AgentPermission>, &'static str> {
-    explorer.package_at(arguments.get("node")).map_or_else(|| Ok(vec![&DELETE_FILES]), |package| needs_of_uninstalling(&package, app))
+    let package = explorer.package_at(arguments.get("node")).filter(|_| arguments.get("nodes").is_none());
+    package.map_or_else(|| Ok(vec![&DELETE_FILES]), |package| needs_of_uninstalling(&package, app))
 }
 
 /// Returns the one of `projects` that `word` names, by its path or by its name in any letter case.

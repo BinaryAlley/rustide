@@ -3,6 +3,7 @@
 mod adding_outside;
 mod comparing_files;
 mod context_menus;
+mod deleting_items;
 mod existing_projects;
 mod explorer_search;
 mod file_nesting;
@@ -22,6 +23,7 @@ mod reference_limits;
 mod reference_reading;
 mod reference_restoring;
 mod reference_shell;
+mod removing_links;
 mod renamed_files;
 mod renaming_field;
 mod renaming_items;

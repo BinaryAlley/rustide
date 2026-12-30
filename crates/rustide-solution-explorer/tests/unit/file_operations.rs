@@ -126,3 +126,38 @@ fn to_json_when_an_item_is_renamed_should_name_the_kind() {
     // Assert
     assert_eq!((last(&operations, "kind"), last(&operations, "target")), (json!("rename"), json!("Sample.Library/Order.cs")));
 }
+
+/// Covers FILEOP-143 and FILEOP-213: a deletion tells of each item that failed, and that it only looks before somebody has agreed.
+#[test]
+fn to_json_when_several_items_could_not_be_deleted_should_name_each_with_its_reason() {
+    // Arrange
+    let failure = |name: &str| CreationFailure { item: name.to_owned(), reason: format!("{name} is in use."), message: String::new() };
+    let mut operations = FileOperations::default();
+    operations.start(FileOperationKind::Delete, "3 items".to_owned(), 3, Arc::default(), Task::ready(()));
+    let before = operations.long_text();
+
+    // Act
+    operations.begin(2);
+    let after = operations.long_text();
+    operations.fail_several(vec![failure("A.cs"), failure("B.cs")], Vec::new());
+
+    // Assert
+    assert_eq!((before.as_str(), after.as_str()), ("Looking at 3 items...", "Deleting 0 of 2 items..."));
+    assert_eq!((last(&operations, "kind"), last(&operations, "total"), last(&operations, "result")), (json!("delete"), json!(2), json!("failed")));
+    let expected = json!([{ "item": "A.cs", "reason": "A.cs is in use." }, { "item": "B.cs", "reason": "B.cs is in use." }]);
+    assert_eq!(last(&operations, "failures"), expected);
+    assert!(!operations.is_running());
+}
+
+/// Covers FILEOP-170: taking links out of a project is an operation with a kind of its own.
+#[test]
+fn to_json_when_links_are_removed_should_name_the_kind() {
+    // Arrange
+    let mut operations = FileOperations::default();
+
+    // Act
+    operations.start(FileOperationKind::RemoveLinks, "Sample.Library/Order.cs".to_owned(), 1, Arc::default(), Task::ready(()));
+
+    // Assert
+    assert_eq!((last(&operations, "kind"), operations.long_text()), (json!("remove-links"), "Removing Sample.Library/Order.cs...".to_owned()));
+}

@@ -109,7 +109,7 @@ pub(crate) const SEARCH_REFERENCES: CommandId = CommandId::new("solution-explore
 pub(crate) const CONFIRM_REFERENCES: CommandId = CommandId::new("solution-explorer.confirm-references");
 /// Cancel in the dialog for references, Esc and closing its window (REFS-006).
 pub(crate) const CANCEL_REFERENCES: CommandId = CommandId::new("solution-explorer.cancel-references");
-/// Del and Remove on a reference to a project (REFS-020) and on a package. Nothing else can be removed so far (REFS-023).
+/// Del and Remove on a reference to a project (REFS-020), on a package (REFS-023) and on files that a project only links to (FILEOP-170).
 pub(crate) const REMOVE: CommandId = CommandId::new("solution-explorer.remove");
 /// Context menus and F2: gives a file or folder another name (FILEOP-070, FILEOP-210).
 pub(crate) const RENAME: CommandId = CommandId::new("solution-explorer.rename");
@@ -121,7 +121,7 @@ pub(crate) const SET_RENAME_TEXT: CommandId = CommandId::new("solution-explorer.
 pub(crate) const CONFIRM_RENAME: CommandId = CommandId::new("solution-explorer.confirm-rename");
 /// Esc in that field (FILEOP-072).
 pub(crate) const CANCEL_RENAME: CommandId = CommandId::new("solution-explorer.cancel-rename");
-/// Context menus: Delete.
+/// Context menus and Del: deletes files and folders (FILEOP-050, FILEOP-210).
 pub(crate) const DELETE: CommandId = CommandId::new("solution-explorer.delete");
 
 /// The key context of the Solution Explorer.
@@ -356,7 +356,7 @@ const FOCUSED_SHORTCUTS: [&str; 12] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 52] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 51] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -377,7 +377,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 52] = [
     ("solution-explorer.scope-to-this", "Scope to This", None, None),
     ("solution-explorer.cut", "Cut", Some("Ctrl+X"), Some("cut")),
     ("solution-explorer.copy", "Copy", Some("Ctrl+C"), Some("copy")),
-    ("solution-explorer.delete", "Delete", Some("Del"), Some("remove")),
     ("solution-explorer.rename-in-solution", "Rename", Some("F2"), Some("rename")),
     ("solution-explorer.reload-project", "Reload Project", None, None),
     ("solution-explorer.unload-project", "Unload Project", None, None),
@@ -458,6 +457,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         CONFIRM_REFERENCES,
         CANCEL_REFERENCES,
         REMOVE,
+        DELETE,
         RENAME,
         SET_RENAME_TEXT,
         CONFIRM_RENAME,
@@ -583,7 +583,7 @@ fn project_commands() -> [Command; 2] {
 }
 
 /// Returns the commands for references between projects (REFS-051).
-fn reference_commands() -> [Command; 7] {
+fn reference_commands() -> [Command; 8] {
     [
         Command::new(ADD_PROJECT_REFERENCE, "Project Reference...")
             .with_long_label("Add Project Reference...")
@@ -596,8 +596,13 @@ fn reference_commands() -> [Command; 7] {
         Command::new(REMOVE, "Remove")
             .with_shortcut("Del")
             .with_icon("remove")
-            .with_parameters(OPTIONAL_NODE_PARAMETERS)
+            .with_parameters(OPTIONAL_NODES_PARAMETERS)
             .with_agent_access(AgentAccess::DependsOnState { explanation: REMOVE_NEEDS }),
+        Command::new(DELETE, "Delete")
+            .with_shortcut("Del")
+            .with_icon("remove")
+            .with_parameters(OPTIONAL_NODES_PARAMETERS)
+            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)])),
     ]
 }
 
@@ -631,7 +636,6 @@ fn agent_access(id: &str) -> AgentAccess {
             AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)])
         }
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
-        "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
         "solution-explorer.rename-in-solution" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
         "solution-explorer.paste" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
         "solution-explorer.reload-project"

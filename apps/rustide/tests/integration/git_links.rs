@@ -373,13 +373,12 @@ fn run_when_a_file_operation_is_tried_should_not_stage_or_start_a_git_operation(
     let is_implemented = commands.map(|command| shell.shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new(command))));
 
     // Assert
-    assert_eq!(
-        outcomes.each_ref().map(|outcome| matches!(outcome, CommandOutcome::NotImplemented { .. })),
-        [false, true],
-        "deleting does nothing yet, and renaming begins with the name: {outcomes:?}"
+    assert!(
+        outcomes.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })),
+        "a file that the solution names can be neither renamed nor deleted yet: {outcomes:?}"
     );
-    assert_eq!(is_implemented, [true, false], "and only deleting is shown as not implemented");
-    assert!(matches!(removed, CommandOutcome::Failed { .. }), "only references to projects can be removed: {removed:?}");
+    assert_eq!(is_implemented, [true, true]);
+    assert!(matches!(removed, CommandOutcome::Failed { .. }), "nor can it be removed: {removed:?}");
     assert!(shell.operations.next_operation().is_none(), "no Git operation, such as staging, is started");
     assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("class Changed {}\n"), "the file stays where it was");
     assert_eq!(shell.status_of("Changed.cs"), json!("modified"), "and Git still shows its change");

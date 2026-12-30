@@ -5424,6 +5424,7 @@ dependencies = [
  "proptest",
  "rustide-commands",
  "rustide-editor-view",
+ "rustide-host-protocol",
  "rustide-language",
  "rustide-platform",
  "rustide-testkit",

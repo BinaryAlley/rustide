@@ -27,6 +27,8 @@ async-channel.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 parking_lot.workspace = true
 proptest.workspace = true
+rustide-host-protocol.workspace = true
+rustide-platform = { workspace = true, features = ["fixtures"] }
 rustide-testkit.workspace = true
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }

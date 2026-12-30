@@ -357,7 +357,8 @@ fn file_menu(kind: FileKind, facts: MenuFacts) -> Vec<Row> {
 pub(crate) fn menu_of_several(common: CommonFacts) -> Vec<MenuItem> {
     let removal: &[Row] = match common.removal {
         CommonRemoval::Delete => &[Run("delete")],
-        CommonRemoval::Remove => &[Dimmed("remove")],
+        // Several links can be removed, but not yet several files of the solution.
+        CommonRemoval::Remove => &[Run("remove")],
         CommonRemoval::Mixed => &[Dimmed("delete")],
     };
     let exclusion = rows_if(common.can_all_be_excluded, &[Run("exclude-from-project")]);
