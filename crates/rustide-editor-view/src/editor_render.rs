@@ -33,6 +33,7 @@ use crate::{
     editor_geometry::{EditorGeometry, horizontal_thumb, marked_part},
     editor_marks::EditorMarks,
     editor_painter::{ChangeMarkMetrics, EditorPaint, PaintedPlace, ScrollBarPresence, paint_editor, text_area},
+    editor_view::PointerDrag,
     embedded_editor::EMBEDDED_KEY_CONTEXT,
     followed_settings::EditorSwitch,
     invisible_characters::InvisibleCharacterMarks,
@@ -40,6 +41,7 @@ use crate::{
     quick_action_menu::WAITING_KEY_CONTEXT,
     reference_hint_button::{HintHitboxes, hint_font, hint_glyph},
     rename_box_commands::{OPEN_RENAME_KEY_CONTEXT, RENAME_OF_AGENT_KEY_CONTEXT},
+    scroll_thumb::VerticalThumb,
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
 };
 
@@ -495,7 +497,10 @@ impl EditorView {
     fn render_horizontal_scroll_bar(&self, model: &EditorModel, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let scroll_left = self.scroll_left;
         let (total_columns, shown_columns) = self.scrolled_columns(model);
-        let thumb_color = to_color(theme.colors.scroll_bar_thumb);
+        let lit_color = to_color(theme.colors.scroll_bar_thumb_lit);
+        let is_held = matches!(self.drag, Some(PointerDrag::HorizontalThumb(_))) && self.holds_focused_pane();
+        let thumb_color = if is_held { lit_color } else { to_color(theme.colors.scroll_bar_thumb) };
+        let thumb_id = self.name_in_pane("editor-horizontal-scroll-thumb");
         let thumb_height = to_pixels(theme.metrics.editor_horizontal_thumb_height);
         // Each pane of a split editor has a bar, so the place of this one goes with a press on it.
         let drawn_place = Rc::new(Cell::new(Bounds::default()));
@@ -506,8 +511,8 @@ impl EditorView {
                 drawn_place.set(bounds);
                 let (left, width) = horizontal_thumb(scroll_left, total_columns, shown_columns, f32::from(bounds.size.width));
                 let origin = point(bounds.origin.x + px(left), bounds.origin.y + (bounds.size.height - thumb_height) / 2.0);
-                let shape = div().debug_selector(|| "editor-horizontal-scroll-thumb".to_owned()).w(px(width)).h(thumb_height).bg(thumb_color);
-                let mut drawn = shape.into_any_element();
+                let shape = div().id(thumb_id).debug_selector(|| "editor-horizontal-scroll-thumb".to_owned()).w(px(width)).h(thumb_height).bg(thumb_color);
+                let mut drawn = shape.hover(move |style| style.bg(lit_color)).into_any_element();
                 drawn.prepaint_as_root(origin, size(px(width), thumb_height).map(AvailableSpace::Definite), prepaint_window, app);
                 drawn
             },
@@ -533,9 +538,9 @@ impl EditorView {
             .h_full()
             .flex()
             .overflow_hidden()
-            .child(Self::render_horizontal_arrow(ScrollArrow::Left, theme, context))
+            .child(self.render_horizontal_arrow(ScrollArrow::Left, theme, context))
             .child(track)
-            .child(Self::render_horizontal_arrow(ScrollArrow::Right, theme, context))
+            .child(self.render_horizontal_arrow(ScrollArrow::Right, theme, context))
             .into_any_element()
     }
 
@@ -834,15 +839,16 @@ fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>
             let text_part = Bounds::new(point(area.origin.x + margins, area.origin.y), size(area.size.width - margins, text_height));
             let text_hitbox = prepaint_window.insert_hitbox(text_part, HitboxBehavior::Normal);
             let hint_hitboxes = HintHitboxes::new(&placed, area.left(), text_part, prepaint_window);
-            (text_hitbox, hint_hitboxes)
+            (text_hitbox, hint_hitboxes, VerticalThumb::new(bounds, &placed, prepaint_window))
         },
-        move |bounds, (text_hitbox, hint_hitboxes), paint_window, app| {
+        move |bounds, (text_hitbox, hint_hitboxes, thumb), paint_window, app| {
             paint_window.set_cursor_style(CursorStyle::IBeam, &text_hitbox);
             // The box about the symbol under the pointer shows over the pane with the focus (SPLIT-015).
             if let Some(watched_view) = &watched_view {
                 watch_pointer(watched_view, &text_hitbox, paint_window);
             }
-            paint_editor(bounds, &paint, paint_window, app);
+            paint_editor(bounds, &paint, thumb.is_lit(&paint, paint_window, app), paint_window, app);
+            thumb.watch(&paint, paint_window);
             hint_hitboxes.paint(&paint, paint_window);
         },
     )

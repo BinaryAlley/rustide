@@ -90,8 +90,11 @@ const fn dark_colors() -> ThemeColors {
         inheritance_menu_scroll_arrow: ThemeColor::rgb(0x99, 0x99, 0x99), // THEMEDARK-334
         scroll_bar_track: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
         scroll_bar_thumb: ThemeColor::rgb(0x4D, 0x4D, 0x4D),
-        scroll_bar_arrow: ThemeColor::rgb(0x99, 0x99, 0x99),  // THEMEDARK-017
-        scroll_bar_corner: ThemeColor::rgb(0x66, 0x66, 0x66), // THEMEDARK-126
+        scroll_bar_thumb_lit: ThemeColor::rgb(0x99, 0x99, 0x99),      // THEMEDARK-813
+        scroll_bar_arrow: ThemeColor::rgb(0x99, 0x99, 0x99),          // THEMEDARK-017
+        scroll_bar_arrow_lit: ThemeColor::rgb(0x1F, 0x1F, 0x1F),      // THEMEDARK-812
+        scroll_bar_arrow_lit_fill: ThemeColor::rgb(0x99, 0x99, 0x99), // THEMEDARK-812
+        scroll_bar_corner: ThemeColor::rgb(0x66, 0x66, 0x66),         // THEMEDARK-126
         badge_fill: ThemeColor::rgb(0x42, 0x42, 0x42),
         status_bar_fill: ThemeColor::rgb(0x42, 0x42, 0x42),
         status_bar_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),
@@ -778,8 +781,8 @@ const fn dark_metrics() -> ThemeMetrics {
         scroll_arrow_length: LogicalPixels::new(5.0),
         scroll_arrow_breadth: LogicalPixels::new(9.0),
         scroll_arrow_inset: LogicalPixels::new(6.0),
-        scroll_arrow_row_step: LogicalPixels::new(19.0), // SCROLLBAR-010
-        scroll_arrow_side_step: LogicalPixels::new(8.0), // SCROLLBAR-010
+        scroll_arrow_row_step: LogicalPixels::new(19.0),  // SCROLLBAR-010
+        scroll_arrow_side_step: LogicalPixels::new(12.0), // SCROLLBAR-010
         editor_horizontal_thumb_height: LogicalPixels::new(9.0),
         editor_horizontal_scroll_bar_room: LogicalPixels::new(120.0),
         editor_scroll_caret_mark: LogicalPixels::new(2.0),

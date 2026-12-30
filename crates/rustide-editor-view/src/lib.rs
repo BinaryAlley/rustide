@@ -155,6 +155,7 @@ mod rename_preview;
 mod rename_type_file;
 mod rich_copy;
 mod scroll_arrows;
+mod scroll_thumb;
 mod scrolled_rows;
 mod scrolling_sensitivity;
 mod selected_quick_action;

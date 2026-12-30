@@ -1,8 +1,10 @@
 //! The arrows at the ends of the editor's scroll bars, and the track that they leave between them (EDITOR-036, EDITOR-039, EDITOR-138).
 
-use gpui::{AnyElement, App, Axis, Bounds, Context, Div, InteractiveElement as _, IntoElement, Pixels, Point, Styled as _, Window, px, relative};
+use gpui::{
+    AnyElement, App, Axis, Bounds, Context, Div, InteractiveElement as _, IntoElement, Pixels, Point, SharedString, Stateful, Styled as _, Window, px, relative,
+};
 use rustide_theme::{Theme, ThemeMetrics};
-use rustide_user_interface::{DocumentVisibility, ScrollArrow, ScrollTrack};
+use rustide_user_interface::{ActiveTheme, DocumentVisibility, ScrollArrow, ScrollTrack};
 
 use crate::{EditorView, editor_view::PointerDrag, held_track::HeldTrack, split_editor::SplitPane};
 
@@ -42,29 +44,40 @@ impl EditorView {
 
     /// Returns the arrows of the vertical scroll bar, which is `width` wide at the right of the text, over what paints the bar.
     pub(crate) fn render_vertical_arrows(&self, width: f32, theme: &Theme, context: &Context<'_, Self>) -> Vec<AnyElement> {
-        let place = |arrow: Div| arrow.absolute().right_0().w(px(width)).h(px(ScrollArrow::room(&theme.metrics))).max_h(relative(0.5));
-        let up = self.vertical_arrows(&theme.metrics, context).has_up.then(|| place(Self::scroll_arrow(ScrollArrow::Up, theme, context)).top_0());
-        let down = place(Self::scroll_arrow(ScrollArrow::Down, theme, context)).bottom_0();
+        let place = |arrow: Stateful<Div>| arrow.absolute().right_0().w(px(width)).h(px(ScrollArrow::room(&theme.metrics))).max_h(relative(0.5));
+        let up = self.vertical_arrows(&theme.metrics, context).has_up.then(|| place(self.scroll_arrow(ScrollArrow::Up, theme, context)).top_0());
+        let down = place(self.scroll_arrow(ScrollArrow::Down, theme, context)).bottom_0();
         up.into_iter().chain([down]).map(IntoElement::into_any_element).collect()
     }
 
     /// Returns `arrow` of the horizontal scroll bar, which gives way in a narrow one.
-    pub(crate) fn render_horizontal_arrow(arrow: ScrollArrow, theme: &Theme, context: &Context<'_, Self>) -> Div {
-        Self::scroll_arrow(arrow, theme, context).h_full().w(px(ScrollArrow::room(&theme.metrics))).min_w_0()
+    pub(crate) fn render_horizontal_arrow(&self, arrow: ScrollArrow, theme: &Theme, context: &Context<'_, Self>) -> Stateful<Div> {
+        self.scroll_arrow(arrow, theme, context).h_full().w(px(ScrollArrow::room(&theme.metrics))).min_w_0()
     }
 
     /// Returns `arrow` with what a press on it does.
-    fn scroll_arrow(arrow: ScrollArrow, theme: &Theme, context: &Context<'_, Self>) -> Div {
+    fn scroll_arrow(&self, arrow: ScrollArrow, theme: &Theme, context: &Context<'_, Self>) -> Stateful<Div> {
         let pressed =
             context.listener(move |view, place: &Bounds<Pixels>, window, press_context| view.press_scroll_arrow(arrow, *place, window, press_context));
-        arrow.element(theme, pressed).debug_selector(move || arrow_selector(arrow).to_owned())
+        let id = self.name_in_pane(arrow_selector(arrow));
+        arrow.element(id, self.holds_arrow(arrow), theme, pressed).debug_selector(move || arrow_selector(arrow).to_owned())
+    }
+
+    /// Returns `name` with the pane that the editor's own fields are about, since the panes of a split editor have the same parts.
+    pub(crate) fn name_in_pane(&self, name: &str) -> SharedString {
+        self.held_pane().map_or_else(|| name.to_owned().into(), |pane| format!("{name}-{pane:?}").into())
+    }
+
+    /// Returns whether `arrow` is held in the pane that the editor's own fields are about.
+    pub(crate) fn holds_arrow(&self, arrow: ScrollArrow) -> bool {
+        matches!(self.drag, Some(PointerDrag::Arrow(held)) if held.arrow == arrow) && self.holds_focused_pane()
     }
 
     /// Presses `arrow`, which is at `place`: gives this editor the keyboard, scrolls one step, and goes on while the button is held (EDITOR-138).
     pub(crate) fn press_scroll_arrow(&mut self, arrow: ScrollArrow, place: Bounds<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
         window.focus(&self.focus_handle, context);
         self.take_keyboard(context);
-        self.scroll_by_arrow(arrow);
+        self.scroll_by_arrow(arrow, context);
         self.drag = Some(PointerDrag::Arrow(HeldArrow { arrow, place, is_over: true }));
         self.arrow_repeat.start(Self::repeat_scroll_arrow, context);
         context.notify();
@@ -98,24 +111,32 @@ impl EditorView {
         if !held.is_over {
             return true;
         }
-        let has_scrolled = self.scroll_by_arrow(held.arrow);
+        let has_scrolled = self.scroll_by_arrow(held.arrow, context);
         context.notify();
         has_scrolled
     }
 
-    /// Scrolls one row or one column to where `arrow` points, to the right no further than the thumb goes (EDITOR-137). Returns whether the view moved.
-    fn scroll_by_arrow(&mut self, arrow: ScrollArrow) -> bool {
+    /// Returns how many columns an arrow scrolls to the side, which is a fixed distance at 100% (SCROLLBAR-010).
+    fn columns_of_side_step(&self, app: &App) -> f32 {
+        let step = ActiveTheme::of(app).metrics.scroll_arrow_side_step.get();
+        self.geometry.map_or(1.0, |geometry| step * geometry.scale / geometry.character_width)
+    }
+
+    /// Scrolls one row, or a little to the side, to where `arrow` points, to the right no further than the thumb goes (EDITOR-137). Returns whether the view
+    /// moved.
+    fn scroll_by_arrow(&mut self, arrow: ScrollArrow, app: &App) -> bool {
         let before = (self.scroll_top, self.scroll_left);
+        let side_step = self.columns_of_side_step(app);
         let (top, left) = match arrow {
             ScrollArrow::Up => (before.0 - 1.0, before.1),
             ScrollArrow::Down => (before.0 + 1.0, before.1),
-            ScrollArrow::Left => (before.0, before.1 - 1.0),
+            ScrollArrow::Left => (before.0, before.1 - side_step),
             ScrollArrow::Right => {
                 let furthest = self.model().map_or(0.0, |model| {
                     let (columns, shown) = self.scrolled_columns(model);
                     columns - shown
                 });
-                (before.0, (before.1 + 1.0).min(furthest).max(before.1))
+                (before.0, (before.1 + side_step).min(furthest).max(before.1))
             }
         };
         self.scroll_to(top, left);

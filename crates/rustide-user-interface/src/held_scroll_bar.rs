@@ -110,6 +110,16 @@ impl HeldScrollBar {
         }
     }
 
+    /// Returns whether the thumb is held.
+    pub(crate) const fn holds_thumb(&self) -> bool {
+        matches!(self.part, HeldPart::Thumb { .. })
+    }
+
+    /// Returns whether the arrow that points in `direction` is held, also while the pointer is off it.
+    pub(crate) fn holds_arrow(&self, direction: ScrollDirection) -> bool {
+        matches!(self.part, HeldPart::Arrow { direction: held, .. } if held == direction)
+    }
+
     /// Returns how long the bar is.
     fn length(&self) -> f32 {
         f32::from(self.place.size.along(self.axis))

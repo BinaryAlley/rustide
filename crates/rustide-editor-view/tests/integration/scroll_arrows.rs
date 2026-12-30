@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, point, px, size};
-use rustide_theme::Theme;
+use rustide_theme::{Theme, ThemeColor, ThemeColors};
 use serde_json::{Value, json};
 
 use crate::{
@@ -82,7 +82,52 @@ fn marks_beside(shell: &mut SurfaceShell, area: Bounds<Pixels>) -> (Spans, Spans
         let painted = shell.painted(color).into_iter().map(|quad| quad.bounds).filter(|quad| quad.left().as_f32() / scale >= bar_left - 1.0);
         painted.map(|quad| (quad.top().as_f32() / scale, quad.bottom().as_f32() / scale)).collect::<Vec<_>>()
     };
-    (beside(|colors| colors.scroll_bar_caret_mark), beside(|colors| colors.scroll_bar_thumb))
+    let marks = beside(|colors| colors.scroll_bar_caret_mark);
+    // A thumb under the pointer is lighter (SCROLLBAR-001).
+    let thumbs = beside(|colors| colors.scroll_bar_thumb);
+    (marks, if thumbs.is_empty() { beside(|colors| colors.scroll_bar_thumb_lit) } else { thumbs })
+}
+
+/// Returns how many parts are painted in `color` that hold `place`.
+fn painted_at(shell: &mut SurfaceShell, place: Point<Pixels>, color: fn(&ThemeColors) -> ThemeColor) -> usize {
+    let scale = shell.window.update(|window, _| window.scale_factor());
+    shell.painted(color).into_iter().filter(|quad| quad.bounds.contains(&place.scale(scale))).count()
+}
+
+/// Covers SCROLLBAR-001, THEMEDARK-812 and THEMEDARK-813: in an editor as elsewhere, an arrow is filled and a thumb is lighter while the pointer is on it, and
+/// while it is held with the pointer elsewhere.
+#[test]
+fn scroll_bar_part_when_under_the_pointer_or_held_should_be_lit() {
+    // Arrange
+    let mut shell = wide_shell("in-bottom-bar").expect("the window can be opened");
+    let text = bounds(&mut shell, "editor-text-area");
+    let up = bounds(&mut shell, UP).center();
+    let vertical_thumb = point(up.x, px(marks_beside(&mut shell, text).1[0].0 + 4.0));
+    let arrows = [UP, DOWN, LEFT, RIGHT].map(|arrow| bounds(&mut shell, arrow).center());
+    let horizontal_thumb = bounds(&mut shell, THUMB).center();
+    let lit: fn(&ThemeColors) -> ThemeColor = |colors| colors.scroll_bar_arrow_lit_fill;
+    let lit_thumb: fn(&ThemeColors) -> ThemeColor = |colors| colors.scroll_bar_thumb_lit;
+    let parts = arrows.map(|place| (place, lit)).into_iter().chain([(vertical_thumb, lit_thumb), (horizontal_thumb, lit_thumb)]);
+
+    for (place, color) in parts {
+        // Act
+        let before = painted_at(&mut shell, place, color);
+        shell.window.simulate_mouse_move(place, None, Modifiers::none());
+        shell.draw();
+        let under_the_pointer = painted_at(&mut shell, place, color);
+        shell.window.simulate_mouse_down(place, MouseButton::Left, Modifiers::none());
+        // Just beside the bar, so that a thumb that follows stays where it is.
+        let elsewhere = if place.y > text.bottom() { point(place.x, text.center().y) } else { point(text.center().x, place.y) };
+        shell.window.simulate_mouse_move(elsewhere, Some(MouseButton::Left), Modifiers::none());
+        shell.draw();
+        let held = painted_at(&mut shell, place, color);
+        release(&mut shell, elsewhere);
+        shell.window.simulate_mouse_move(elsewhere, None, Modifiers::none());
+        shell.draw();
+
+        // Assert
+        assert_eq!([before, under_the_pointer, held, painted_at(&mut shell, place, color)], [0, 1, 1, 0], "{place:?}");
+    }
 }
 
 /// Covers EDITOR-036, EDITOR-039 and PEEK-005: both bars have an arrow at each end, with the track of the horizontal one between them, in both places of that
@@ -141,11 +186,12 @@ fn vertical_track_when_the_text_is_at_an_end_should_lie_between_the_arrows() {
     assert!(last_marks[0].0 > first_marks[0].0);
 }
 
-/// Covers EDITOR-138: a press on each arrow scrolls by one line or one column, gives the editor the keyboard and moves no caret.
+/// Covers EDITOR-138: a press on each arrow scrolls by one line, or by the same distance to either side, gives the editor the keyboard and moves no caret.
 #[test]
 fn arrow_when_pressed_should_scroll_one_step() {
     for place in ["in-bottom-bar", "above-bottom-bar"] {
-        for (arrow, change) in [(UP, (-1.0, 0.0)), (DOWN, (1.0, 0.0)), (LEFT, (0.0, -1.0)), (RIGHT, (0.0, 1.0))] {
+        let mut side_steps = Vec::new();
+        for (arrow, change, side) in [(UP, -1.0, 0.0), (DOWN, 1.0, 0.0), (LEFT, 0.0, -1.0), (RIGHT, 0.0, 1.0)] {
             // Arrange
             let mut shell = wide_shell(place).expect("the window can be opened");
             turn_wheel(&mut shell, 10.0, 20.0);
@@ -158,10 +204,16 @@ fn arrow_when_pressed_should_scroll_one_step() {
             wait(&mut shell, 1_000);
 
             // Assert
-            assert!(is_same(after.0, before.0 + change.0) && is_same(after.1, before.1 + change.1), "{place}, {arrow}: {after:?} after {before:?}");
+            assert!(is_same(after.0, before.0 + change), "{place}, {arrow}: {after:?} after {before:?}");
+            if is_same(side, 0.0) {
+                assert!(is_same(after.1, before.1), "{place}, {arrow}: {after:?} after {before:?}");
+            } else {
+                side_steps.push((after.1 - before.1) * side);
+            }
             assert_eq!(scrolled(&shell), after, "{place}, {arrow}: nothing goes on after the release");
             assert_eq!(shell.fixture.selection(), caret, "{place}, {arrow}: the caret stays");
         }
+        assert!(side_steps[0] > 0.0 && is_same(side_steps[0], side_steps[1]), "{place}: as far to the left as to the right: {side_steps:?}");
     }
 }
 
@@ -175,7 +227,8 @@ fn arrow_when_held_should_scroll_on_while_the_pointer_is_over_it() {
 
         // Act
         let place = hold(&mut shell, arrow);
-        wait(&mut shell, 300);
+        let first = steps(&shell);
+        wait(&mut shell, 200);
         let in_the_pause = steps(&shell);
         wait(&mut shell, 600);
         let held = steps(&shell);
@@ -191,7 +244,7 @@ fn arrow_when_held_should_scroll_on_while_the_pointer_is_over_it() {
         wait(&mut shell, 600);
 
         // Assert
-        assert!(is_same(in_the_pause, 1.0), "{arrow}: one step before the pause ends: {in_the_pause}");
+        assert!(first > 0.0 && is_same(in_the_pause, first), "{arrow}: one step before the pause ends: {first}, {in_the_pause}");
         assert!(held > in_the_pause + 3.0, "{arrow}: it goes on: {held}");
         assert!(is_same(off_the_arrow, held), "{arrow}: it rests while the pointer is elsewhere: {off_the_arrow}, {held}");
         assert!(back > off_the_arrow + 1.0, "{arrow}: it goes on again: {back}");
@@ -304,7 +357,7 @@ fn track_when_held_should_page_until_the_thumb_is_there() {
         // Act
         drag(&mut shell, pressed, &[], false);
         let first = steps(&shell);
-        wait(&mut shell, 300);
+        wait(&mut shell, 200);
         let in_the_pause = steps(&shell);
         wait(&mut shell, 20_000);
         let rested = steps(&shell);

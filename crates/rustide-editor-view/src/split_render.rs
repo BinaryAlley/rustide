@@ -83,7 +83,10 @@ impl EditorView {
         let metrics = &theme.metrics;
         let (button_width, gap) = (to_pixels(metrics.navigation_split_button_width), to_pixels(metrics.navigation_split_gap));
         match self.split().map(EditorSplit::direction) {
-            Some(SplitDirection::Stacked) => render_upper_scroll_bar_end(view, theme),
+            Some(SplitDirection::Stacked) => {
+                let is_held = self.held_pane() == Some(SplitPane::Upper) && self.holds_arrow(ScrollArrow::Up);
+                render_upper_scroll_bar_end(view, is_held, theme)
+            }
             Some(SplitDirection::SideBySide) => (div().flex_none().w(button_width).into_any_element(), gap),
             None => {
                 let button = self.render_split_button(SplitDirection::Stacked, view, theme, window);
@@ -144,12 +147,12 @@ impl EditorView {
 }
 
 /// Returns the up arrow of the upper pane's scroll bar in the row of the navigation bar, where the split button was, and how far it is from the third box
-/// (SPLIT-009). `view` is the editor.
-fn render_upper_scroll_bar_end(view: WeakEntity<EditorView>, theme: &Theme) -> (AnyElement, Pixels) {
+/// (SPLIT-009). `view` is the editor, and `is_held` says whether that arrow is held.
+fn render_upper_scroll_bar_end(view: WeakEntity<EditorView>, is_held: bool, theme: &Theme) -> (AnyElement, Pixels) {
     let metrics = &theme.metrics;
     let width = metrics.navigation_split_gap.get() + metrics.navigation_split_button_width.get() - metrics.navigation_split_scroll_bar_gap.get();
     // The press gives the upper pane the focus, as one on the rest of its scroll bar does.
-    let up = ScrollArrow::Up.element(theme, move |place, press_window, press_app| {
+    let up = ScrollArrow::Up.element("navigation-split-scroll-arrow", is_held, theme, move |place, press_window, press_app| {
         let pressed = view.update(press_app, |editor, press_context| {
             editor.focus_pane(SplitPane::Upper, press_context);
             editor.press_scroll_arrow(ScrollArrow::Up, *place, press_window, press_context);

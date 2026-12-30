@@ -210,8 +210,21 @@ pub(crate) fn text_area(bounds: Bounds<Pixels>, scroll_bar_width: f32) -> Bounds
     Bounds::new(bounds.origin, size((bounds.size.width - px(scroll_bar_width)).max(px(0.0)), bounds.size.height))
 }
 
-/// Paints `paint` in `bounds`.
-pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+/// Returns where the thumb of the vertical scroll bar is that `paint` paints at the right of `bounds`, or `None` when that has no bar or no room for a thumb.
+pub(crate) fn vertical_thumb_place(bounds: Bounds<Pixels>, paint: &EditorPaint) -> Option<Bounds<Pixels>> {
+    let height = f32::from(bounds.size.height);
+    let track = paint.scroll_arrows.track(height);
+    if paint.scroll_bar_presence != ScrollBarPresence::Drawn || paint.place == PaintedPlace::OverOtherText || track.length <= 0.0 {
+        return None;
+    }
+    let (bar_width, thumb_width) = paint.scroll_bar;
+    let (top, length) = vertical_thumb(paint.rows.0, paint.scrolled_height, paint.geometry.rows_in(height), track.length);
+    let left = text_area(bounds, bar_width).right() + px((bar_width - thumb_width) / 2.0);
+    Some(Bounds::new(point(left, bounds.origin.y + px(track.start + top)), size(px(thumb_width), px(length))))
+}
+
+/// Paints `paint` in `bounds`, with a lighter thumb in the vertical scroll bar when `is_thumb_lit` says so (SCROLLBAR-001).
+pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, is_thumb_lit: bool, window: &mut Window, app: &mut App) {
     let area = text_area(bounds, paint.scroll_bar.0);
     if paint.is_pane_with_focus {
         match &paint.typing_receiver {
@@ -267,7 +280,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         }
     });
     if paint.scroll_bar_presence == ScrollBarPresence::Drawn {
-        paint_scroll_bar(bounds, area, paint, window);
+        paint_scroll_bar(bounds, area, paint, is_thumb_lit, window);
     }
 }
 
@@ -586,9 +599,9 @@ fn paint_outline(outline: FrameOutline, at: &impl Fn(f32, f32) -> gpui::Point<Pi
 
 /// Paints the vertical scroll bar at the right of `bounds` without its arrows, with the marks of features over the thumb (THEMEDARK-325) and the caret's mark
 /// over these (EDITOR-036, EDITOR-037).
-fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &EditorPaint, window: &mut Window) {
-    let (bar_width, thumb_width) = paint.scroll_bar;
-    let (scroll_top, caret_offset) = paint.rows;
+fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &EditorPaint, is_thumb_lit: bool, window: &mut Window) {
+    let (bar_width, _) = paint.scroll_bar;
+    let (_, caret_offset) = paint.rows;
     let track = paint.scroll_arrows.track(f32::from(bounds.size.height));
     let bar_left = area.origin.x + area.size.width;
     if paint.place == PaintedPlace::OverOtherText {
@@ -603,12 +616,9 @@ fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &Editor
     }
     let track_top = bounds.origin.y + px(track.start);
     let visible = paint.geometry.rows_in(f32::from(bounds.size.height));
-    let (thumb_top, thumb_height) = vertical_thumb(scroll_top, paint.scrolled_height, visible, track.length);
-    let thumb_left = bar_left + px((bar_width - thumb_width) / 2.0);
-    window.paint_quad(fill(
-        Bounds::new(point(thumb_left, track_top + px(thumb_top)), size(px(thumb_width), px(thumb_height))),
-        to_color(paint.colors.scroll_bar_thumb),
-    ));
+    if let Some(thumb) = vertical_thumb_place(bounds, paint) {
+        window.paint_quad(fill(thumb, to_color(if is_thumb_lit { paint.colors.scroll_bar_thumb_lit } else { paint.colors.scroll_bar_thumb })));
+    }
     let change_at = |x: f32, y: f32| point(bar_left + px(x), track_top + px(y));
     paint_difference_marks(paint, &change_at, window);
     for mark in paint.scroll_bar_change_marks.iter() {

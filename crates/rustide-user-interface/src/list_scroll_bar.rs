@@ -9,8 +9,8 @@ use gpui::{
 use rustide_theme::Theme;
 
 use crate::{
-    HeldRepeat, ScrollArrow, ScrollBarSizes, ScrollExtent, ScrollSource, Scrolled, held_scroll_bar::HeldScrollBar, pointer_capture, scroll_source::extent_of,
-    to_color,
+    HeldRepeat, ScrollArrow, ScrollBarSizes, ScrollDirection, ScrollExtent, ScrollSource, Scrolled, held_scroll_bar::HeldScrollBar, pointer_capture,
+    scroll_source::extent_of, to_color,
 };
 
 /// How often something is repeated without the bar being drawn before the repetition ends. The bar is not on the screen any more then, and nobody hears of the
@@ -132,11 +132,11 @@ impl ListScrollBar {
         sizes: ScrollBarSizes,
         theme: &Theme,
     ) -> impl IntoElement + use<V, S> {
-        let (axis, scroll, theme, unseen) = (self.axis, scroll.clone(), theme.clone(), Rc::clone(&self.repeated_unseen));
+        let (axis, held, scroll, theme, unseen) = (self.axis, self.held, scroll.clone(), theme.clone(), Rc::clone(&self.repeated_unseen));
         canvas(
             move |bounds, window, app| {
                 place.set(bounds);
-                let mut parts = parts_of_bar(scroll.extent(axis, app)?, (axis, bounds), sizes, &selector, &theme).into_any_element();
+                let mut parts = parts_of_bar(scroll.extent(axis, app)?, (axis, bounds), sizes, held, &selector, &theme).into_any_element();
                 parts.prepaint_as_root(bounds.origin, bounds.size.into(), window, app);
                 Some(parts)
             },
@@ -224,21 +224,31 @@ fn render_capture<V: 'static, S: ScrollSource<V>>(
     )
 }
 
-/// Returns the track, the arrows and the thumb of a bar along `axis` at `bounds`, whose list is scrolled as `extent` says. Tests call the bar `selector`.
-fn parts_of_bar(extent: ScrollExtent, (axis, bounds): (Axis, Bounds<Pixels>), sizes: ScrollBarSizes, selector: &str, theme: &Theme) -> Div {
+/// Returns the track, the arrows and the thumb of a bar along `axis` at `bounds`, whose list is scrolled as `extent` says. An arrow or the thumb is lit under
+/// the pointer, and while it is what `held` holds (SCROLLBAR-001). Tests call the bar `selector`.
+fn parts_of_bar(
+    extent: ScrollExtent,
+    (axis, bounds): (Axis, Bounds<Pixels>),
+    sizes: ScrollBarSizes,
+    held: Option<HeldScrollBar>,
+    selector: &str,
+    theme: &Theme,
+) -> Div {
     let (arrows, length) = match axis {
         Axis::Vertical => ([ScrollArrow::Up, ScrollArrow::Down], bounds.size.height),
         Axis::Horizontal => ([ScrollArrow::Left, ScrollArrow::Right], bounds.size.width),
     };
     let track = sizes.track(f32::from(length));
     let thumb = sizes.thumb(extent, track);
-    let named = |part: &str| {
-        let name = part_name(selector, part);
-        div().debug_selector(move || name).absolute()
-    };
-    let color = to_color(theme.colors.scroll_bar_arrow);
     let drawn_arrows = arrows.map(|arrow| {
-        let place = named(arrow.part_name()).child(arrow.shape(sizes.arrow_length, sizes.arrow_breadth, color).size_full());
+        let direction = match arrow {
+            ScrollArrow::Up | ScrollArrow::Left => ScrollDirection::Back,
+            ScrollArrow::Down | ScrollArrow::Right => ScrollDirection::Onward,
+        };
+        let is_held = held.is_some_and(|bar| bar.holds_arrow(direction));
+        let name = part_name(selector, arrow.part_name());
+        let drawn = arrow.lit_element(arrow.part_name(), is_held, (sizes.arrow_length, sizes.arrow_breadth), theme);
+        let place = drawn.debug_selector(move || name).absolute();
         let room = px(sizes.arrow_room());
         match arrow {
             ScrollArrow::Up => place.top_0().left_0().w_full().h(room).max_h(relative(0.5)),
@@ -248,7 +258,10 @@ fn parts_of_bar(extent: ScrollExtent, (axis, bounds): (Axis, Bounds<Pixels>), si
         }
     });
     let drawn_thumb = (thumb.length > 0.0).then(|| {
-        let shape = named("thumb").bg(to_color(theme.colors.scroll_bar_thumb));
+        let name = part_name(selector, "thumb");
+        let (color, lit) = (to_color(theme.colors.scroll_bar_thumb), to_color(theme.colors.scroll_bar_thumb_lit));
+        let is_held = held.is_some_and(|bar| bar.holds_thumb());
+        let shape = div().id("thumb").debug_selector(move || name).absolute().bg(if is_held { lit } else { color }).hover(move |style| style.bg(lit));
         let (start, aside) = (px(track.start + thumb.start), px((sizes.width - sizes.thumb_width) / 2.0));
         match axis {
             Axis::Vertical => shape.top(start).left(aside).w(px(sizes.thumb_width)).h(px(thumb.length)),

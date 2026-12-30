@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui::{Context, Task};
 
 /// How long a button is held before what the press did is done again (EDITOR-138).
-const PAUSE: Duration = Duration::from_millis(400);
+const PAUSE: Duration = Duration::from_millis(250);
 
 /// How long it takes from one repetition to the next (EDITOR-138).
 const INTERVAL: Duration = Duration::from_millis(50);

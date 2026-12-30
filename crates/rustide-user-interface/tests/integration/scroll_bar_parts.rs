@@ -3,11 +3,11 @@
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Pixels, Point, Render,
-    ScrollHandle, StatefulInteractiveElement as _, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Pixels, Point, Quad,
+    Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
 };
-use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, ListScrollBar, RowScrollBar, ScrollArea, ScrollBarSizes, Scrolled as _};
+use rustide_theme::{Theme, ThemeColor};
+use rustide_user_interface::{ActiveTheme, ListScrollBar, RowScrollBar, ScrollArea, ScrollBarSizes, Scrolled as _, to_color};
 
 /// The height of a row.
 const ROW: f32 = 25.0;
@@ -218,7 +218,7 @@ fn simulate_mouse_down_when_an_arrow_is_held_should_repeat_until_it_is_released(
 
     // Act
     hold(window, arrow);
-    wait(window, 300);
+    wait(window, 200);
     let in_the_pause = place_of(&view, window).1;
     wait(window, 700);
     let held = place_of(&view, window).1;
@@ -238,6 +238,67 @@ fn simulate_mouse_down_when_an_arrow_is_held_should_repeat_until_it_is_released(
     assert_eq!(rested, left, "the pointer was off the arrow");
     assert!(returned > rested, "{rested:?} {returned:?}");
     assert_eq!(place_of(&view, window).1, returned, "the button was released");
+}
+
+/// Returns whether the part called `selector` is filled with `color`.
+fn is_filled(window: &mut VisualTestContext, selector: &'static str, color: ThemeColor) -> bool {
+    let part = window.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn"));
+    let (quads, scale) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
+    let place = part.scale(scale);
+    let is_part = |quad: &Quad| place.contains(&quad.bounds.center()) && (quad.bounds.size.height - place.size.height).as_f32().abs() <= 1.0;
+    quads.iter().any(|quad| is_part(quad) && quad.background.as_solid() == Some(to_color(color)))
+}
+
+/// Covers SCROLLBAR-001: the square of an arrow is filled and the thumb is lighter while the pointer is on it, and only then.
+#[test]
+fn simulate_mouse_move_when_a_part_is_under_the_pointer_should_light_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (_view, window) = opened(&mut context);
+    let colors = Theme::dark().colors;
+    let parts = [
+        ("picture-scroll-arrow-up", colors.scroll_bar_arrow_lit_fill),
+        ("picture-scroll-arrow-down", colors.scroll_bar_arrow_lit_fill),
+        ("picture-horizontal-scroll-arrow-left", colors.scroll_bar_arrow_lit_fill),
+        ("picture-horizontal-scroll-arrow-right", colors.scroll_bar_arrow_lit_fill),
+        ("picture-scroll-thumb", colors.scroll_bar_thumb_lit),
+        ("picture-horizontal-scroll-thumb", colors.scroll_bar_thumb_lit),
+    ];
+    let elsewhere = point(px(50.0), px(50.0));
+    for (part, lit) in parts {
+        // Act
+        let position = center(window, part);
+        let before = is_filled(window, part, lit);
+        window.simulate_mouse_move(position, None, Modifiers::none());
+        window.run_until_parked();
+        let under_the_pointer = is_filled(window, part, lit);
+        window.simulate_mouse_move(elsewhere, None, Modifiers::none());
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!([before, under_the_pointer, is_filled(window, part, lit)], [false, true, false], "{part}");
+    }
+}
+
+/// Covers SCROLLBAR-001: an arrow that is held and a thumb that is dragged stay lit while the pointer is elsewhere, until the button is released.
+#[test]
+fn simulate_mouse_down_when_a_part_is_held_should_keep_it_lit_beside_the_bar() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (_view, window) = opened(&mut context);
+    let colors = Theme::dark().colors;
+    let elsewhere = point(px(50.0), px(50.0));
+    for (part, lit) in [("picture-scroll-arrow-down", colors.scroll_bar_arrow_lit_fill), ("picture-scroll-thumb", colors.scroll_bar_thumb_lit)] {
+        // Act
+        let position = center(window, part);
+        hold(window, position);
+        drag(window, elsewhere);
+        let held = is_filled(window, part, lit);
+        release(window, elsewhere);
+
+        // Assert
+        assert_eq!([held, is_filled(window, part, lit)], [true, false], "{part}");
+    }
 }
 
 /// Covers SCROLLBAR-011 and SCROLLBAR-012: a press beside the thumb scrolls by what is in view, and held it goes on until the thumb is under the pointer.

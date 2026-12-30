@@ -43,9 +43,9 @@ fn start_when_called_should_repeat_after_a_pause_until_it_is_over() {
 
     // Act
     view.update(&mut app, |counting, context| counting.repeat.start(Counting::step, context));
-    wait(&app, 300);
-    let in_the_pause = count(&app);
     wait(&app, 200);
+    let in_the_pause = count(&app);
+    wait(&app, 150);
     let after_the_pause = count(&app);
     wait(&app, 2_000);
 
@@ -67,9 +67,9 @@ fn start_when_called_again_should_begin_with_the_pause_again() {
 
     // Act
     start(&mut app);
-    wait(&app, 300);
+    wait(&app, 200);
     start(&mut app);
-    wait(&app, 300);
+    wait(&app, 200);
 
     // Assert
     assert_eq!(view.read_with(&app, |counting, _| counting.count), 0);

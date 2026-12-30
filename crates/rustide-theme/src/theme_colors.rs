@@ -125,8 +125,14 @@ pub struct ThemeColors {
     pub scroll_bar_track: ThemeColor,
     /// The scroll bar thumb.
     pub scroll_bar_thumb: ThemeColor,
+    /// The thumb of a scroll bar under the pointer and while it is dragged (THEMEDARK-813).
+    pub scroll_bar_thumb_lit: ThemeColor,
     /// The arrows at the ends of a scroll bar.
     pub scroll_bar_arrow: ThemeColor,
+    /// An arrow under the pointer and while it is held (THEMEDARK-812).
+    pub scroll_bar_arrow_lit: ThemeColor,
+    /// The square around such an arrow (THEMEDARK-812).
+    pub scroll_bar_arrow_lit_fill: ThemeColor,
     /// The square between the vertical and the horizontal scroll bar of a tree (THEMEDARK-126).
     pub scroll_bar_corner: ThemeColor,
     /// The fill of the solution name badge.

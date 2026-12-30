@@ -1308,6 +1308,23 @@ fn dark_theme_when_called_should_size_and_color_the_inheritance_margin_and_its_l
     assert_eq!(colors.menu_border, ThemeColor::rgb(0x42, 0x42, 0x42), "the hover box and list use the menu border");
 }
 
+/// Covers THEMEDARK-812, THEMEDARK-813 and SCROLLBAR-010: the arrows and the thumb of a scroll bar have the observed colors under the pointer, in which they
+/// can be told from what they are otherwise, and an arrow goes as far to the side as observed.
+#[test]
+fn dark_theme_when_called_should_have_the_look_of_a_scroll_bar_under_the_pointer() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let colors = theme.colors;
+    assert_eq!(colors.scroll_bar_arrow_lit_fill, ThemeColor::rgb(0x99, 0x99, 0x99));
+    assert_eq!(colors.scroll_bar_arrow_lit, ThemeColor::rgb(0x1F, 0x1F, 0x1F));
+    assert_eq!(colors.scroll_bar_thumb_lit, ThemeColor::rgb(0x99, 0x99, 0x99));
+    assert_ne!(colors.scroll_bar_arrow_lit, colors.scroll_bar_arrow);
+    assert_ne!(colors.scroll_bar_thumb_lit, colors.scroll_bar_thumb);
+    assert_eq!(theme.metrics.scroll_arrow_side_step, LogicalPixels::new(12.0));
+}
+
 /// Covers THEMEDARK-126: the square between the scroll bars of a tree has the measured color, which is neither that of the tracks nor of the thumbs.
 #[test]
 fn dark_theme_when_called_should_have_the_color_of_the_square_between_scroll_bars() {
