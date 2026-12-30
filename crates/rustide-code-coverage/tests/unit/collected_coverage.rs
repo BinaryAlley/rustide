@@ -4,6 +4,8 @@ use std::path::Path;
 
 use crate::collected_coverage::{CollectedCoverage, CollectedMember};
 
+mod collected_coverage_limits;
+
 /// Returns the results of a test project for one member on line 3 of `file`, which ran `hits` times and took its branches as `branches` says.
 fn collected(file: &str, hits: i64, branches: &[bool]) -> CollectedCoverage {
     let mut collected = CollectedCoverage::default();

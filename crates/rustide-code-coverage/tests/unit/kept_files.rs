@@ -10,6 +10,8 @@ use tempfile::TempDir;
 
 use crate::kept_files::{MARK_OF_COLLECTOR, PutBack, put_back_kept_files};
 
+mod kept_files_limits;
+
 /// Returns the smallest assembly that is whole, with `content` in its only section.
 fn assembly(content: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0_u8; 128];
