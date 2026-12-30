@@ -26,12 +26,14 @@ internal sealed class KeptFiles
     /// <param name="assemblyNames">Their names, without an extension.</param>
     /// <param name="folder">The folder for the copies, which is created.</param>
     /// <returns>What was copied.</returns>
+    /// <exception cref="IOException">Something cannot be copied, or a built file is a link, behind which nothing may be changed (COVERAGE-015).</exception>
     public static KeptFiles Keep(string builtFolder, IEnumerable<string> assemblyNames, string folder)
     {
         Directory.CreateDirectory(folder);
         List<(string Path, string Copy)> files = [];
         foreach (string path in assemblyNames.SelectMany(name => new[] { ".dll", ".exe", ".pdb" }, (name, extension) => Path.Combine(builtFolder, name + extension)).Where(File.Exists))
         {
+            RefuseLink(path);
             string copy = $"{files.Count}{Path.GetExtension(path)}";
             // A copy has the time of the original.
             File.Copy(path, Path.Combine(folder, copy), overwrite: true);
@@ -69,8 +71,10 @@ internal sealed class KeptFiles
     {
         try
         {
-            foreach ((string path, string copy) in _files)
+            // The symbols go first: while their assembly is changed, whoever finds the list later puts back both (COVERAGE-015).
+            foreach ((string path, string copy) in _files.AsEnumerable().Reverse())
             {
+                RefuseLink(path);
                 FileInfo original = new(Path.Combine(_folder, copy));
                 FileInfo current = new(path);
                 if (!current.Exists || current.Length != original.Length || current.LastWriteTimeUtc != original.LastWriteTimeUtc)
@@ -84,6 +88,15 @@ internal sealed class KeptFiles
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return exception.Message;
+        }
+    }
+
+    /// <summary>Throws when there is a link at <paramref name="path"/>.</summary>
+    private static void RefuseLink(string path)
+    {
+        if (new FileInfo(path).LinkTarget is not null)
+        {
+            throw new IOException($"{path} is a link, and nothing is changed behind one.");
         }
     }
 }
