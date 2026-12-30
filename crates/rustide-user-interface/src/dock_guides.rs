@@ -123,6 +123,59 @@ pub(crate) fn plate_outline(plate: Bounds<Pixels>, metrics: &ThemeMetrics, inset
     .map(|(x, y)| point(center.x + px(x), center.y + px(y)))
 }
 
+/// What a window looks like once it is a tab: its page, and its tab beside that. The drop preview has this shape over a row of tabs (DOCK-074).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageWithTab {
+    /// The area of the page, without the row of tabs.
+    pub page: Bounds<Pixels>,
+    /// The area of the tab, which touches the page and does not reach beyond its ends.
+    pub tab: Bounds<Pixels>,
+    /// The side of the page that the tab is on.
+    pub tab_side: DockSide,
+}
+
+impl PageWithTab {
+    /// Returns the corners of the one outline around the page and the tab, in order, moved inwards by `inset`. Where the tab begins or ends with the page,
+    /// there is no corner between the two.
+    pub(crate) fn outline(&self, inset: f32) -> Vec<Point<Pixels>> {
+        let Self { page, tab, tab_side } = *self;
+        let axis = tab_side.axis();
+        let inset = px(inset);
+        // Along the row of tabs, and across it.
+        let (along, across) = match axis {
+            SplitAxis::Column => ([page.left(), page.right(), tab.left(), tab.right()], [page.top(), page.bottom(), tab.top(), tab.bottom()]),
+            SplitAxis::Row => ([page.top(), page.bottom(), tab.top(), tab.bottom()], [page.left(), page.right(), tab.left(), tab.right()]),
+        };
+        let [page_start, page_end, tab_start, tab_end] = along;
+        let (page_start, page_end, tab_start, tab_end) = (page_start + inset, page_end - inset, tab_start + inset, tab_end - inset);
+        let [page_low, page_high, tab_low, tab_high] = across;
+        let (far, joint, tip) = if tab_side.comes_first() {
+            (page_high - inset, page_low + inset, tab_low + inset)
+        } else {
+            (page_low + inset, page_high - inset, tab_high - inset)
+        };
+        let corners = [
+            (page_start, far),
+            (page_end, far),
+            (page_end, joint),
+            (tab_end, joint),
+            (tab_end, tip),
+            (tab_start, tip),
+            (tab_start, joint),
+            (page_start, joint),
+        ];
+        let mut outline: Vec<Point<Pixels>> = corners
+            .into_iter()
+            .map(|(along, across)| match axis {
+                SplitAxis::Column => point(along, across),
+                SplitAxis::Row => point(across, along),
+            })
+            .collect();
+        outline.dedup();
+        outline
+    }
+}
+
 /// Returns half the width of an arm of the cross's plate.
 fn half_arm(metrics: &ThemeMetrics) -> f32 {
     metrics.dock_target_size.get() / 2.0 + metrics.dock_plate_margin.get()
