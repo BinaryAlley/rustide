@@ -75,7 +75,9 @@ Each requirement names its source: **operator**, **documented** (public document
   are sorted by themselves. None moves from one place to another.
 - **USINGS-024** — **Preprocessor directives** (Roslyn). Where one, such as `#if` or `#region`, stands between directives of one place,
   these keep their order, and the status bar says so (USINGS-032). One above the first or below the last does not matter: a `#region`
-  around all of them stays around them. Unnecessary directives are removed in every case, and the lines with `#` stay.
+  around all of them stays around them. Unnecessary directives are removed in every case, and the lines with `#` stay. The status bar speaks
+  of them only when something really stayed undone: when the directives that are left would be in another order without the lines with `#`
+  (decision).
 
 ### What stays
 
@@ -101,14 +103,16 @@ Each requirement names its source: **operator**, **documented** (public document
 - **USINGS-032** — **The status bar** (decision) says while the command waits "Sorting using directives..." or "Removing and sorting using
   directives...", and then how it went: "No using directive had to be changed.", "The using directives were sorted.",
   "1 using directive was removed." or "3 using directives were removed.". When something was left undone, a sentence with the
-  reason follows, one for each of USINGS-011, USINGS-012, USINGS-013 and USINGS-024.
+  reason follows, one for each of USINGS-011, USINGS-012, USINGS-013 and USINGS-024. Of the message of an answer that `failed` it shows
+  the first line, cut as other messages of the language host are (DIAG-042).
 - **USINGS-033** — **While it waits** (decision; AGENTS.md rules 24 and 25) the editor stays usable. The commands share their place with
   Format Document (FORMAT-016): a new run of any of them in a document takes the place of the one that waits, and a change of
   the text cancels it. The answer is used only for the text that it was made for. When it fails, nothing changes and the
   status bar says why.
 - **USINGS-034** — **Automation** (decision). Each command returns the number of its operation at once. The state `editor.formatting`
   (FORMAT-017) has these operations too, with `changedLineCount` and with two more fields once they are finished: `removedCount`, how many
-  directives were removed, and `leftUndone`, a list of the reasons of USINGS-042.
+  directives were removed, and `leftUndone`, a list of the reasons of USINGS-042. As for Format Document, an agent also reads there how a
+  person's run on a file that is closed to it ended: the counts and reasons name no file and quote nothing.
 
 ### Messages of the language host
 
@@ -116,7 +120,7 @@ All of this is a decision (AGENTS.md rules 25, 26 and 48). Places are UTF-16 off
 answer may change only white space (FORMAT-022).
 
 - **USINGS-040** — `organizeUsingsRequest` asks for the edits of one open document. It has `requestId`, `path`, `version`, and
-  - `action`: `sort` or `removeAndSort`;
+  - `action`: `sort` or `removeAndSort`; any other text is answered `failed`;
   - `systemFirst` and `separateGroups`, both `true` or `false`: what the settings of USINGS-022 say. They count only as far as no
     `.editorconfig` file says something, which is the host's to find.
 - **USINGS-041** — `organizeUsingsResponse` has `requestId` and an `outcome`, whose `kind` is one of:
@@ -135,10 +139,14 @@ answer may change only white space (FORMAT-022).
   | `otherProjects` | none removed: the projects of the file need different ones (USINGS-013) | `removeAndSort` |
   | `preprocessorDirectives` | some not sorted: preprocessor directives stand between them (USINGS-024) | both |
 
-  At most one of the first four is there. A file without directives has nothing left undone. A file in no project is still sorted by the host; only the editor asks for a project.
+  At most one of the first four is there; `missingReferences` goes before `errors`. A file without directives has nothing left undone. A file in no project is still sorted by the host; only the editor asks for a project.
 - **USINGS-043** — **Bad answers** (as FORMAT-022). The frontend applies an answer as a whole or not at all. It refuses one with an edit that does
   not fit the text of its version, that overlaps another or is out of order, or that lies inside a character. The text stays as it is then,
   and the status bar says that the directives could not be changed. An answer nobody asked for is ignored.
+  - An answer that contradicts itself is refused in the same way: a `removedCount` above 0 for `sort` or beside one of the first four names of
+    USINGS-042, a reason for removing nothing after `sort`, more than one of these four, and names in `leftUndone` that are there twice or in
+    another order than there.
+  - Whether the edits touch using directives only is not checked. The host is a part of Rustide and is trusted here as it is for formatting.
 - **USINGS-044** — **Large files** (decision). A file of 100,000 lines and one with 1,000 directives are answered as any other. A request can be
   cancelled at any time, and work in the background of the host gives way to it.
 

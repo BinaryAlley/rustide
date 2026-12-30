@@ -253,7 +253,7 @@ commit details reuse it.
   | Action | What the question names | Spec |
   |---|---|---|
   | Undo changes | the file, or the number of files; how many of them are new and will be deleted | GITCHANGES-062 |
-  | Undo one difference in a comparison, or some of its lines | this change, or the lines, and the file | COMPARE-108 |
+  | Undo one difference in a comparison, or some of its lines, or revert the selected lines of a document | this change, or the lines, and the file | COMPARE-108, GITLINK-046 |
   | Amend a commit that is already on the server | the branch, and that others may have the old commit | GITCHANGES-074 |
   | Delete a branch, local or on the server | the branch; the commits that are on no other branch | GITBRANCH-052 |
   | Delete a tag | the tag | GITHISTORY-064 |
@@ -278,7 +278,8 @@ commit details reuse it.
 - **GITBASE-062** (stage 2) — There is no "do not ask again" for these questions (decision).
 - **GITBASE-063** (stage 2) — What the question named is checked again when it is answered. If it has changed since,
   for example because a file was edited or the branch moved, nothing happens and the question is shown again with the
-  new facts (decision).
+  new facts (decision). The question before undoing differences is the exception: it does not come again when the text has
+  changed (COMPARE-108; decision, 2026-12-30).
 - **GITBASE-064** (stage 1) — **All dialogs follow the active theme.** Every dialog, question, list and control of the
   Git feature is drawn by Rustide with theme tokens (AGENTS.md rule 23), its title bar included, and changes with the
   theme. Some published screenshots show the product's questions as white system dialogs; only their labels and
@@ -427,7 +428,8 @@ All of this is a decision of 2026-12-18.
   - **An answer and links** (decision, 2026-12-23). An agent's answer is checked by the names before the question closes,
     and a document that it would save also by where its path led when it was read. Where the other paths lead is looked
     up after the question has closed and before anything is saved or done. When one leads outside, nothing is done, the
-    agent is told as for a command, and a person's question is asked again as it was, under a new number.
+    agent is told as for a command, and a person's question is asked again as it was, under a new number. The question of
+    COMPARE-108 is asked again also when an agent caused it (decision, 2026-12-30).
 - **GITBASE-087** (stage 1) — **Dangerous Git actions are off for agents** unless the user has turned them on, which
   cannot be done yet (operator, 2026-12-18; AGENTS.md rule 63, ADR 0006). An agent that runs one gets a result that says
   that it did not run, which permission is missing and that only the user can turn it on; nothing changes and no

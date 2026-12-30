@@ -231,7 +231,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - Stage Selected Range, Revert Selected Range and Copy Permalink are dimmed there, because the lines are not those of the
     file; Undo Changes and Blame (Annotate) are dimmed in a comparison that does not have the working file on any side.
   - On the side of the working file Stage Selected Range and Revert Selected Range act on the selected lines, or the
-    caret's line, as GITLINK-046 says.
+    caret's line, as GITLINK-046 says. Revert Selected Range asks first, with the question of COMPARE-108.
   - Breakpoint is dimmed on every side that is not the open document (COMPARE-036).
 - **COMPARE-037** (CMP-2) — **Rows of different height** (published for hints). When one side has something above a line,
   such as a reference hint, the other side leaves the same room there, so lines stay level. Text is not wrapped in a
@@ -933,19 +933,28 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     each with `path`, `title`, `isDirty`, `diskState` and `state`. What is closed to an agent stays closed there
     (MCPOPTIONS-054).
 - **COMPARE-108** (CMP-5) — **The question before undoing** (operator, 2026-12-30; the texts are a decision). It comes from
-  the button over the text, the menu, the view under a mark and every other place that runs `git.undo-difference`. Its
-  kind is `git.undo-difference`, with the answers `undo` and `cancel`.
+  the button over the text, the menu, the view under a mark and every other place that runs `git.undo-difference`, and
+  before Revert Selected Range (GITLINK-046). Its kind is `git.undo-difference`, with the answers `undo` and `cancel`.
   - The title is "Undo Change". The question names what is undone and the file: "This change to Cart.cs will be undone.",
-    "The change to line 10 of Cart.cs will be undone." or "The change to lines 12-13 of Cart.cs will be undone." The list
-    has the file with its folder. The note says that Undo brings the text back while the document is open.
+    "The change to line 10 of Cart.cs will be undone." or "The change to lines 12-13 of Cart.cs will be undone." When
+    Revert Selected Range takes several differences, it names the selected lines: "The changes in lines 3-40 of Cart.cs
+    will be undone." The list has the file with its folder. The note says that Undo brings the text back while the
+    document is open.
   - The buttons are "Undo Change", "Undo Line 10" or "Undo Lines 12-13", and "Cancel", which is the default button and
     what Esc gives, as in the question of GITCHANGES-062.
-  - Nothing changes before the answer. When a text has changed by then, or the comparison is closed, nothing is undone and
-    the message of COMPARE-086 says so; the question does not come again.
+  - Nothing changes before the answer. When a text has changed by then, nothing is undone and the message of COMPARE-086
+    says so; the question does not come again, which is the exception to GITBASE-063. When the comparison, or the document
+    of Revert Selected Range, was closed meanwhile, a sentence of its own says that nothing was undone for that reason.
+  - The answer is for the comparison that asked, also when another tab is active by then. A second `git.undo-difference`
+    while a question is open is refused, as every command that asks is (QUESTION-037).
   - Ctrl+Z asks nothing, and neither do staging and unstaging.
   - An agent needs Discard Unsaved Work for the command and for the answer `undo` (GITBASE-087). The operation of its
     command has finished once the question is open; nothing is undone by then, and `shell.question` has the question.
-    Where the paths lead is looked up before the question and again after the answer of an agent (COMPARE-105).
+    Where the paths lead is looked up before the question and again after the answer of an agent (COMPARE-105). When the
+    agent's answer is refused then, because of a link or because the permission was switched off meanwhile, nothing is
+    undone and the question opens again for the person as it was, whoever ran the command (GITBASE-085).
+  - When MCP is switched off while the question of an agent is open, it stays for the person, who can answer it; no agent
+    can.
 
 ### Speed
 

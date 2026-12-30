@@ -44,6 +44,8 @@ Each requirement names its source: **observed** or **decision**.
   open comes back with the solution (SOLSTATE-020). Files on Rustide's command line stay beside the
   solution there, because they are opened with it (SOLSTATE-029). In the same way a solution that is opened with recovered documents (RECOVER-042) closes
   no document and asks nothing. A new file that was never saved closes with the solution too while it has a text to lose, after the question (decision).
+  Comparisons of files close as well, and unsaved text that only they show is in the one question (COMPARE-109). Close Document Tabs closes the same
+  tabs, comparisons of files too, after one question (decision, 2026-12-30).
 - **RECENTSLN-009** — **One question for everything that is not saved**, the save prompt (EDITOR-121), of the kind
   `documents.save-changes-before-closing-solution`, because its answers need more of an agent than those before a single document closes (RECENTSLN-012).
   It is the same whether the solution only closes or another one is opened. It lists the documents with unsaved changes, new files that were never saved

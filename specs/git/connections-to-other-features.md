@@ -148,22 +148,33 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   (EDITOR-135), and with several carets.
   - Staging does what COMPARE-080 and COMPARE-086 say, for all lines together or for none; lines that are staged already
     are passed over, and when all of them are, that is said. An unsaved document is asked about first as for every
-    staging (GITBASE-050).
-  - Reverting puts the lines of the last commit back into the document, as one step that can be undone, and writes
-    nothing to the disk.
-  - The version of the last commit is read in the background. When the text has changed by then, nothing happens, and it is
-    said.
+    staging (GITBASE-050). After Don't Save the file on the disk counts: when the selected lines are not the same there,
+    nothing is staged, and it is said.
+  - Reverting asks first (operator, 2026-12-30), with the question of COMPARE-108: the same kind, answers, buttons and
+    permission, and the same checks when it is answered. It comes once the version of the last commit is read. When the
+    lines are of several differences, it names the selected lines.
+  - Then it puts the lines of the last commit back into the document, as one step that can be undone, and writes nothing to
+    the disk. When nothing differs from the last commit any more, the document is also written like that version, with its
+    encoding and line endings, as COMPARE-082 says for Undo Change, and Undo takes that back with the step.
+  - The version of the last commit is read in the background. When the text has changed by then, when the branch has moved
+    to another commit, or when the document was closed, nothing happens, and it is said. For reverting that holds until the
+    question is answered.
   - An agent needs for reverting the permission Discard Unsaved Work, as for `git.undo-difference`, and none for staging.
-    Both files, by their names and by where they lead, must be open to it (COMPARE-105). It gets the number of an
-    operation, under which `editor.agent-commands` says how it ended; staging then goes on as an operation of Git
-    (`git.operations`).
+    Both files, by their names and by where they lead, must be open to it (COMPARE-105). For a file outside its folders,
+    also behind a link, it gets the sentence of MCPOPTIONS-059, and for one in `.git` that of the closed folder
+    (MCPOPTIONS-054), before any other reason, also where the command would be dimmed anyway; Copy Permalink does the same.
+    It gets the number of an operation, under which `editor.agent-commands` says how it ended; that of reverting ends once
+    the question is open. Staging then goes on as an operation of Git (`operations` in the state `git.repository`).
 - **GITLINK-047** (L2) — **Copy Permalink** (place from the operator's capture 2026-12-30-11-23-30; the rest is
   decision). `git.copy-permalink` puts on the clipboard the address of the lines of the selection, or of the caret's line,
   at the hosting service, for the commit that is checked out, so that the link shows the same lines for good. The service
-  is that of the remote that the branch follows, or else of the only one, or of `origin`. The form is that of the service,
-  which the host of the address tells: `github` or `gitlab` in one of the names of the host, `bitbucket.org` (a Bitbucket
+  is that of the remote that the branch follows, or else of the only one, or of `origin`. Its address is the one that Git
+  really uses, after `insteadOf` in Git's settings. The form is that of the service, which the host of the address tells:
+  `github` or `gitlab` is one of the names that the host consists of, as in `github.com` and `gitlab.example.org` but not in
+  `mygithub.com`, or it is `bitbucket.org` (a Bitbucket
   server of one's own has other addresses, so there is no link), and Azure DevOps at `dev.azure.com`, `ssh.dev.azure.com`
-  and below `visualstudio.com`. The path is that in the commit, with everything
+  and below `visualstudio.com`. The link always goes to the host of the remote itself. It keeps the port of an `https`
+  address; the port of an SSH address is left out, because it is not that of the pages. The path is that in the commit, with everything
   escaped that has a meaning in an address. Lines are counted as the commit has them: the ones that were added since are
   left out, and when all of them were, the link is that of the file. It is disabled without such a remote, without a
   commit, and for a file that the commit does not have. The version of the commit is read in the background, and an agent

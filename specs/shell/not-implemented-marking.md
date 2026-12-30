@@ -25,7 +25,8 @@ implemented.
   row in that submenu, at any depth, is implemented, which includes a submenu with no command rows at all, since
   opening it offers nothing that works (revised 2026-12-18 after the first build showed empty submenus such as File >
   New drawn as usual, against the operator's "if I click it and nothing happens, it is red"). When at least one command
-  row inside is implemented it is drawn as usual. The submenu arrow takes the same mark as the label. A menu title of
+  row inside is implemented it is drawn as usual. The submenu arrow takes the same mark as the label. A red submenu with
+  no rows at all does not open; one with red rows opens and shows them (decision, 2026-12-30). A menu title of
   the menu strip (File, Edit, ...) follows the same rule for its menu: red when no command row in it, at any depth, is
   implemented, including a menu with no rows.
 - **NOTDONE-003** — **Toolbar buttons and icons**: a toolbar button whose command is not implemented, in the main
