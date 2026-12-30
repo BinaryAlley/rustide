@@ -130,6 +130,7 @@ mod expression_target;
 mod failed_save;
 mod file_access;
 mod file_clipboard;
+mod file_drag_keys;
 mod file_key;
 mod file_rename;
 mod file_searches;
@@ -575,6 +576,7 @@ pub use expression_service::{EffectsRule, ExpressionNeed, ExpressionRequest, Exp
 pub use expression_target::{EXPRESSIONS_LABEL, Expression, ExpressionTarget};
 pub use file_access::{FileAccess, GIT_FOLDER_REFUSAL, OUTSIDE_PROJECT, OUTSIDE_REFUSAL};
 pub use file_clipboard::{FileClipboard, FileClipboardInUse, LocalFileClipboard, SystemFileClipboard};
+pub use file_drag_keys::FileDragKeys;
 pub use file_key::FileKey;
 pub use file_rename::FileRename;
 pub use file_searches::{FileSearchEnd, FileSearchFollower, FileSearchOutcome, FileSearches};

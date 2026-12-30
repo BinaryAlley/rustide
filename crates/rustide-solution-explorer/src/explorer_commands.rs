@@ -579,14 +579,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(FORWARD, "Forward").with_icon("navigate-forward"),
         Command::new(HOME, "Home").with_icon("home"),
     ];
-    commands.extend(folder_commands());
-    commands.extend(renaming_commands());
-    commands.extend(copying_commands());
-    commands.extend(transferring_commands());
-    commands.extend(item_commands());
-    commands.extend(project_commands());
-    commands.extend(reference_commands());
-    commands.extend(forwarded_commands());
+    commands.extend(commands_of_parts());
     for (id, label, shortcut, icon) in NOT_IMPLEMENTED {
         let mut command = Command::new(CommandId::new(id), label).with_agent_access(agent_access(id)).not_implemented();
         if let Some(shortcut) = shortcut {
@@ -604,6 +597,20 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         .into_iter()
         .map(|command| if FOCUSED_SHORTCUTS.contains(&command.id.as_str()) { command.with_shortcut_context(TREE_CONTEXT) } else { command })
         .collect()
+}
+
+/// Returns the commands that belong together with others.
+fn commands_of_parts() -> Vec<Command> {
+    let mut commands = Vec::new();
+    commands.extend(folder_commands());
+    commands.extend(renaming_commands());
+    commands.extend(copying_commands());
+    commands.extend(transferring_commands());
+    commands.extend(item_commands());
+    commands.extend(project_commands());
+    commands.extend(reference_commands());
+    commands.extend(forwarded_commands());
+    commands
 }
 
 /// Returns the commands that rename a file or folder, at once or through the field in the tree (FILEOP-210).

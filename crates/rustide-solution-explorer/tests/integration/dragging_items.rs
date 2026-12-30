@@ -1,11 +1,12 @@
 //! Integration tests for dragging files and folders in the tree (specs/solution-explorer/file-operations.md, FILEOP-150 to FILEOP-154 and FILEOP-214), in a
 //! headless window. The files, the recycle bin and the clipboard are those of the test alone.
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
-use gpui::{Modifiers, MouseButton, Pixels, Point, VisualTestContext};
+use gpui::{ExternalPaths, FileDropEvent, InputEvent as _, Modifiers, MouseButton, Pixels, Point, VisualTestContext};
+use rustide_platform::HeldKeys;
 use rustide_theme::Theme;
-use rustide_user_interface::to_color;
+use rustide_user_interface::{FileDragKeys, to_color};
 use serde_json::{Value, json};
 
 use crate::{
@@ -91,6 +92,23 @@ impl DragDesk {
         self.window.simulate_mouse_up(position, MouseButton::Left, modifiers);
         self.window.run_until_parked();
         self.desk.wait_a_moment();
+    }
+
+    /// Lets another program drag `paths` over the row of `place`, with the keys `keys` held if the system tells them. Returns what the state says then.
+    fn drag_files(&mut self, paths: Vec<PathBuf>, place: &str, keys: Option<HeldKeys>) -> Value {
+        let position = self.middle_of(place);
+        self.window.update(|_, app| FileDragKeys::use_reader(app, move || keys));
+        self.tell(FileDropEvent::Entered { position, paths: ExternalPaths(paths.into_iter().collect()) });
+        self.tell(FileDropEvent::Pending { position });
+        self.drag_state()
+    }
+
+    /// Lets the system tell `event` of the drag of another program.
+    fn tell(&mut self, event: FileDropEvent) {
+        self.window.update(|window, app| {
+            window.dispatch_event(event.to_platform_input(), app);
+        });
+        self.window.run_until_parked();
     }
 
     /// Returns the keys that copy.
@@ -299,6 +317,56 @@ fn drag_when_the_pointer_rests_on_a_collapsed_folder_should_expand_it() {
     assert_eq!((too_early, after_passing), (false, false));
     assert_eq!(after_resting, (true, drag.one_item(SERVICES, "move")));
     assert!(is_expanded(&drag));
+}
+
+/// Covers FILEOP-153: files and folders from the file manager are copied, with Shift moved, and linked with Ctrl and Shift.
+#[test]
+fn drop_when_files_come_from_the_file_manager_should_copy_move_or_link() {
+    let held = |is_command_held, is_shift_held| Some(HeldKeys { is_command_held, is_shift_held });
+    for (keys, effect, is_left, is_there) in [
+        (None, "copy", true, true),
+        (held(false, false), "copy", true, true),
+        (held(false, true), "move", false, true),
+        (held(true, true), "link", true, false),
+    ] {
+        // Arrange
+        let mut drag = DragDesk::new().expect("the shell can be set up");
+        let source = drag.desk.write("elsewhere/Other.cs", "other");
+        let position = drag.middle_of(MODELS);
+
+        // Act
+        let state = drag.drag_files(vec![source.clone()], MODELS, keys);
+        drag.tell(FileDropEvent::Submit { position });
+        drag.desk.wait_a_moment();
+
+        // Assert
+        assert_eq!(state, drag.one_item(MODELS, effect), "{keys:?}");
+        assert_eq!([drag.desk.last("kind"), drag.desk.last("result")], [json!(format!("{effect}-to")), json!("succeeded")], "{keys:?}");
+        assert_eq!((source.exists(), drag.desk.files.path_exists("Sample.Library/Models/Other.cs")), (is_left, is_there), "{keys:?}");
+        assert_eq!(drag.drag_state(), Value::Null, "{keys:?}");
+    }
+}
+
+/// Covers FILEOP-153: a folder from the file manager comes with everything in it, and nothing happens when the files leave the window again.
+#[test]
+fn drop_when_a_folder_comes_or_leaves_should_copy_it_or_change_nothing() {
+    for is_dropped in [true, false] {
+        // Arrange
+        let mut drag = DragDesk::new().expect("the shell can be set up");
+        let inside = drag.desk.write("elsewhere/Parts/Wheel.cs", "wheel");
+        let folder = inside.parent().expect("it is in a folder").to_path_buf();
+        let position = drag.middle_of(MODELS);
+
+        // Act
+        drag.drag_files(vec![folder], MODELS, None);
+        drag.tell(if is_dropped { FileDropEvent::Submit { position } } else { FileDropEvent::Exited });
+        drag.desk.wait_a_moment();
+
+        // Assert
+        assert_eq!(drag.desk.files.path_exists("Sample.Library/Models/Parts/Wheel.cs"), is_dropped);
+        assert_eq!(drag.drag_state(), Value::Null);
+        assert!(inside.exists());
+    }
 }
 
 /// Covers FILEOP-154: a drop asks what Paste asks before it replaces a file.

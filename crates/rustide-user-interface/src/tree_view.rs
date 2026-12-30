@@ -715,16 +715,8 @@ impl Render for TreeView {
             .child(in_step)
             .children(side_in_step)
             .children(scroll_bar);
-        // The square is there only when both scroll bars are (SETREE-039).
-        let square = (right_inset > px(0.0)).then(|| {
-            let selector = format!("{name}-scroll-bar-corner");
-            div().debug_selector(move || selector).absolute().top_0().right_0().h_full().w(right_inset).bg(to_color(theme.colors.scroll_bar_corner))
-        });
-        let side_scroll_bar = self
-            .side_scroll
-            .render_bar(&name, right_inset, |view: &mut Self| &mut view.side_scroll.bar, &theme, context)
-            .map(|bar| div().relative().flex_none().w_full().child(bar).children(square));
-        div()
+        let side_scroll_bar = self.render_side_scroll_bar(right_inset, &theme, context);
+        let view = div()
             .id(SharedString::from(format!("{name}-view")))
             .flex()
             .flex_col()
@@ -740,7 +732,8 @@ impl Render for TreeView {
             .children(headings)
             .child(frame)
             .children(side_scroll_bar)
-            .children(self.render_drag(&theme, window, context))
+            .children(self.render_drag(&theme, window, context));
+        self.with_files_from_outside(view, context)
     }
 }
 
@@ -748,6 +741,19 @@ impl TreeView {
     /// Returns whether rows that are wider than the tree can be scrolled to the side.
     fn scrolls_to_the_side(&self) -> bool {
         self.wide_rows == WideRows::ScrollToTheSide
+    }
+
+    /// Returns the scroll bar at the bottom when it is needed, beside which the other one takes `right_inset`.
+    fn render_side_scroll_bar(&self, right_inset: Pixels, theme: &Theme, context: &mut Context<'_, Self>) -> Option<Div> {
+        let name = &self.name;
+        // The square is there only when both scroll bars are (SETREE-039).
+        let square = (right_inset > px(0.0)).then(|| {
+            let selector = format!("{name}-scroll-bar-corner");
+            div().debug_selector(move || selector).absolute().top_0().right_0().h_full().w(right_inset).bg(to_color(theme.colors.scroll_bar_corner))
+        });
+        self.side_scroll
+            .render_bar(name, right_inset, |view: &mut Self| &mut view.side_scroll.bar, theme, context)
+            .map(|bar| div().relative().flex_none().w_full().child(bar).children(square))
     }
 
     /// Returns the list of the rows in view, which stand out as `marks` say.

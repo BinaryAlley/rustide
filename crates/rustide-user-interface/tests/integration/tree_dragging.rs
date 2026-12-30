@@ -1,9 +1,9 @@
 //! Integration tests for dragging the rows of a [`TreeView`], drawn in a headless window (specs/solution-explorer/file-operations.md, FILEOP-150 to
 //! FILEOP-154).
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
-use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+use gpui::{Entity, ExternalPaths, FileDropEvent, InputEvent as _, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 use rustide_theme::Theme;
 use rustide_user_interface::{DRAG_THRESHOLD, DropEffect, SelectionChange, TreeDragEvent, TreeRow, TreeRowMark, TreeView, TreeViewEvent, to_color};
 
@@ -71,7 +71,10 @@ impl DraggedTree {
     fn last_row(&self) -> Option<usize> {
         self.told.borrow().iter().rev().find_map(|told| match told {
             Told::Drag(TreeDragEvent::Moved { row, .. }) => Some(*row),
-            Told::Click(_) | Told::Drag(TreeDragEvent::Pressed(_) | TreeDragEvent::Began | TreeDragEvent::Dropped | TreeDragEvent::Cancelled) => None,
+            Told::Click(_)
+            | Told::Drag(
+                TreeDragEvent::Pressed(_) | TreeDragEvent::Began | TreeDragEvent::FilesEntered(_) | TreeDragEvent::Dropped | TreeDragEvent::Cancelled,
+            ) => None,
         })?
     }
 }
@@ -259,6 +262,39 @@ fn set_drop_look_when_a_row_is_dragged_should_show_the_target_and_the_effect() {
     let nothing = (Vec::new(), [false, false]);
     assert_eq!(looks, [(vec![true], [true, false]), (vec![true], [false, true]), (vec![true], [false, false])]);
     assert_eq!([before, impossible, after], [nothing.clone(), nothing.clone(), nothing]);
+}
+
+/// Covers FILEOP-153: files from another program are told with their paths once, then each row they are over, and at the end whether they were dropped or
+/// have left. A tree without drags takes none.
+#[test]
+fn dispatch_event_when_files_come_from_another_program_should_tell_their_way() {
+    let paths = vec![PathBuf::from("One.cs"), PathBuf::from("Two.cs")];
+    let entered = Told::Drag(TreeDragEvent::FilesEntered(paths.clone()));
+    let on_the_way = [entered, moved_to(1), moved_to(3)];
+    let cases = [
+        (dragging_tree(), FileDropEvent::Submit { position: middle_of(3) }, Some(TreeDragEvent::Dropped)),
+        (dragging_tree(), FileDropEvent::Exited, Some(TreeDragEvent::Cancelled)),
+        (TreeView::new(), FileDropEvent::Submit { position: middle_of(3) }, None),
+    ];
+    for (tree_view, last, end) in cases {
+        // Arrange
+        let mut tree = DraggedTree::new(tree_view, 10, &[]);
+        let external = ExternalPaths(paths.iter().cloned().collect());
+        let events = [FileDropEvent::Entered { position: middle_of(1), paths: external }, FileDropEvent::Pending { position: middle_of(3) }, last];
+
+        // Act
+        for event in events {
+            tree.window.update(|window, app| {
+                window.dispatch_event(event.to_platform_input(), app);
+            });
+            tree.window.run_until_parked();
+        }
+
+        // Assert
+        let expected: Vec<Told> = end.map_or_else(Vec::new, |event| on_the_way.iter().cloned().chain([Told::Drag(event)]).collect());
+        assert_eq!(tree.take_told(), expected);
+        assert_eq!(tree.window.debug_bounds("tree-drag-copy-badge"), None);
+    }
 }
 
 /// Covers FILEOP-150: a tree that does not ask for it has no drags, and tells each click at once.

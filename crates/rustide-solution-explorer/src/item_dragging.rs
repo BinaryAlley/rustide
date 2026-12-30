@@ -2,7 +2,7 @@
 //!
 //! The tree view follows the pointer. This says what a drop would do there, opens folders on which the pointer rests, and drops by command.
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{AppContext as _, Context, Modifiers, Task};
 use rustide_commands::{CommandArguments, CommandId, list_argument_item};
@@ -44,6 +44,8 @@ struct ItemDrag {
     keys: DropKeys,
     /// The node of the target and what a drop does there, where one is possible.
     target: Option<(NodeKey, DropEffect)>,
+    /// Whether it was dropped before anything was known about it, which can take a while on a slow disk. The drop follows then.
+    is_dropped: bool,
 }
 
 /// Where dragged files and folders come from.
@@ -51,6 +53,8 @@ struct ItemDrag {
 enum DragSource {
     /// They are nodes of the tree, with these keys.
     Nodes(Vec<NodeKey>),
+    /// Another program lets them be dragged, and they have these paths (FILEOP-153).
+    Files(Vec<PathBuf>),
 }
 
 impl DragSource {
@@ -58,15 +62,20 @@ impl DragSource {
     const fn count(&self) -> usize {
         match self {
             Self::Nodes(keys) => keys.len(),
+            Self::Files(paths) => paths.len(),
         }
     }
 
-    /// Returns `arguments` with the items, or `None` when one of them has a key that no list can hold.
+    /// Returns `arguments` with the items, or `None` when one of them has a name that no list can hold.
     fn add_to(&self, arguments: CommandArguments) -> Option<CommandArguments> {
         match self {
             Self::Nodes(keys) => {
                 let nodes: Option<Vec<String>> = keys.iter().map(|key| list_argument_item(key.as_str())).collect();
                 Some(arguments.with("nodes", nodes?.join(";")))
+            }
+            Self::Files(paths) => {
+                let files: Option<Vec<String>> = paths.iter().map(|path| list_argument_item(path.to_str()?)).collect();
+                Some(arguments.with("paths", files?.join(";")))
             }
         }
     }
@@ -78,6 +87,10 @@ impl SolutionExplorer {
         match event {
             TreeDragEvent::Pressed(index) => self.dragging.pressed = self.key_of_row(*index),
             TreeDragEvent::Began => self.begin_dragging_nodes(context),
+            TreeDragEvent::FilesEntered(paths) => {
+                let files = paths.clone();
+                self.begin_drag(DragSource::Files(paths.clone()), move || DraggedItems::of_paths(&files), context);
+            }
             TreeDragEvent::Moved { row, modifiers } => self.drag_over(*row, *modifiers, context),
             TreeDragEvent::Dropped => self.drop_items(context),
             TreeDragEvent::Cancelled => self.dragging.drag = None,
@@ -122,12 +135,15 @@ impl SolutionExplorer {
                     drag.items = Some(items);
                 }
                 this.look_at_target(update_context);
+                if this.dragging.drag.as_ref().is_some_and(|drag| drag.is_dropped) {
+                    this.drop_items(update_context);
+                }
             });
             if known.is_err() {
                 tracing::debug!("the Solution Explorer was gone while files were dragged");
             }
         });
-        self.dragging.drag = Some(ItemDrag { source, items: None, _looking: looking, over: None, keys: DropKeys::None, target: None });
+        self.dragging.drag = Some(ItemDrag { source, items: None, _looking: looking, over: None, keys: DropKeys::None, target: None, is_dropped: false });
     }
 
     /// Notes that the pointer is over the row `row` now, with the keys `modifiers` held.
@@ -190,10 +206,15 @@ impl SolutionExplorer {
 
     /// Does what the last look at the target said, by command, and ends the drag (FILEOP-154).
     fn drop_items(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(drag) = self.dragging.drag.as_mut().filter(|drag| drag.items.is_none()) {
+            drag.is_dropped = true;
+            return;
+        }
         let Some(drag) = self.dragging.drag.take() else { return };
         let Some((target, effect)) = drag.target else { return };
         let Some(arguments) = drag.source.add_to(CommandArguments::default().with("target", target.as_str())) else {
-            tracing::warn!("a dragged item has a name that no command can take");
+            let reason = "Nothing was dropped, because one of the names has characters that Rustide cannot pass on.";
+            context.defer(move |app| CommandDispatcher::tell_reason(app, reason.to_owned()));
             return;
         };
         let command: CommandId = command_for(effect);

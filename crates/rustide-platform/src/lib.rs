@@ -33,6 +33,7 @@ mod free_space;
 #[cfg(windows)]
 mod handle_wait;
 mod held_folder;
+mod held_keys;
 mod hidden_folder;
 mod letter_case;
 mod local_connection;
@@ -124,6 +125,7 @@ pub use folder_watch_events::FolderWatchEvents;
 pub use free_memory::free_memory;
 pub use free_space::free_space;
 pub use held_folder::HeldFolder;
+pub use held_keys::{HeldKeys, held_keys};
 pub use hidden_folder::{hide_folder, is_hidden_folder};
 pub use letter_case::ignores_letter_case;
 pub use local_connection::LocalConnection;

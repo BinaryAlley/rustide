@@ -181,16 +181,7 @@ impl SolutionExplorer {
             let focus_handle = context.focus_handle();
             let tree_view =
                 context.new(|_| TreeView::new().with_side_scrolling().with_several_selected().with_row_dragging().with_focus_handle(focus_handle.clone()));
-            let subscriptions = vec![
-                context.observe(solution, |this, changed_solution, context| {
-                    this.show_tree(changed_solution.read(context).tree(), context);
-                    this.follow_references(context);
-                }),
-                context.subscribe(solution, |this, _, event: &SolutionEvent, context| this.follow_added_project(event, context)),
-                context.subscribe(&tree_view, |this, _, event: &TreeViewEvent, context| this.handle_tree_event(*event, context)),
-                context.subscribe(&tree_view, |this, _, event: &TreeDragEvent, context| this.handle_tree_drag(event, context)),
-                context.observe(&providers, |this, _, context| this.refresh_sources(context)),
-            ];
+            let subscriptions = Self::subscribe(solution, &tree_view, &providers, context);
             Self {
                 solution: solution.clone(),
                 full_tree: None,
@@ -241,6 +232,25 @@ impl SolutionExplorer {
         Self::follow_renames(&explorer, app);
         Self::follow_startup_mark(&explorer, app);
         Ok(explorer)
+    }
+
+    /// Follows `solution`, `providers`, and what the user does in `tree_view`.
+    fn subscribe(
+        solution: &Entity<SolutionService>,
+        tree_view: &Entity<TreeView>,
+        providers: &Entity<SolutionExplorerProviders>,
+        context: &mut Context<'_, Self>,
+    ) -> Vec<Subscription> {
+        vec![
+            context.observe(solution, |this, changed_solution, context| {
+                this.show_tree(changed_solution.read(context).tree(), context);
+                this.follow_references(context);
+            }),
+            context.subscribe(solution, |this, _, event: &SolutionEvent, context| this.follow_added_project(event, context)),
+            context.subscribe(tree_view, |this, _, event: &TreeViewEvent, context| this.handle_tree_event(*event, context)),
+            context.subscribe(tree_view, |this, _, event: &TreeDragEvent, context| this.handle_tree_drag(event, context)),
+            context.observe(providers, |this, _, context| this.refresh_sources(context)),
+        ]
     }
 
     /// Registers what stands for the commands of other features in the menus until those bring them (BUILD-005, RESTORE-022, REFS-040, PROJPROP-001).

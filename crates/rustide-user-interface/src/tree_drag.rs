@@ -3,16 +3,16 @@
 //! The tree view follows the pointer and says which row it is over. What is dragged, where it can be dropped and what a drop does only the owner knows: it
 //! answers with [`TreeView::set_drop_look`].
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use gpui::{
-    AnyElement, Context, CursorStyle, EventEmitter, IntoElement as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Styled as _, Task, Window, canvas, point,
+    AnyElement, Context, CursorStyle, Div, DragMoveEvent, EventEmitter, ExternalPaths, InteractiveElement as _, IntoElement as _, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Stateful, Styled as _, Task, Window, canvas, point,
 };
 use rustide_theme::Theme;
 
 use crate::{
-    DropEffect, TreeView, TreeViewEvent, copy_badge,
+    DropEffect, FileDragKeys, TreeView, TreeViewEvent, copy_badge,
     copy_badge::link_badge,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
 };
@@ -28,6 +28,8 @@ pub enum TreeDragEvent {
     Pressed(usize),
     /// The pointer has moved far enough with the button down, so the row that was pressed last is dragged now.
     Began,
+    /// Another program lets these files and folders be dragged over the tree now (FILEOP-153).
+    FilesEntered(Vec<PathBuf>),
     /// The pointer is over another row, or other keys are held, or other rows are shown.
     Moved {
         /// The index of the row, or `None` over no row.
@@ -72,9 +74,20 @@ enum TreeDragStep {
     Moving,
 }
 
-/// A row on which the button is down.
+/// What is dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TreeDragSource {
+    /// A row, for which the tree view follows the pointer and draws what a drop does.
+    Row,
+    /// Files from another program, for which the system does that.
+    Files,
+}
+
+/// A row on which the button is down, or files from another program.
 #[derive(Debug)]
 struct TreeDrag {
+    /// Which of the two.
+    source: TreeDragSource,
     /// How far the drag is.
     step: TreeDragStep,
     /// What a click on the row means, when it is told only once the button is released without a drag, because it would change which rows are dragged.
@@ -155,6 +168,7 @@ impl TreeView {
             context.emit(click);
         }
         self.dragging.drag = Some(TreeDrag {
+            source: TreeDragSource::Row,
             step: TreeDragStep::Pressed(event.position),
             click: waits.then_some(click),
             pointer: event.position,
@@ -307,9 +321,62 @@ impl TreeView {
         }
     }
 
+    /// Returns whether files from another program are over the tree.
+    fn has_files_over(&self) -> bool {
+        self.dragging.drag.as_ref().is_some_and(|drag| drag.source == TreeDragSource::Files)
+    }
+
+    /// Follows files that another program lets be dragged over the window.
+    fn drag_files(&mut self, event: &DragMoveEvent<ExternalPaths>, _window: &mut Window, context: &mut Context<'_, Self>) {
+        // This is told wherever in the window they are.
+        if !event.bounds.contains(&event.event.position) {
+            self.leave_with_files(context);
+            return;
+        }
+        if !self.has_files_over() {
+            self.dragging.drag = Some(TreeDrag {
+                source: TreeDragSource::Files,
+                step: TreeDragStep::Moving,
+                click: None,
+                pointer: event.event.position,
+                modifiers: event.event.modifiers,
+                told: None,
+                scrolling: None,
+            });
+            context.emit(TreeDragEvent::FilesEntered(event.drag(context).paths().to_vec()));
+        }
+        self.follow_drag(event.event.position, FileDragKeys::held(context, event.event.modifiers), context);
+    }
+
+    /// Drops the files from another program where the pointer is in `window`.
+    fn drop_files(&mut self, window: &Window, context: &mut Context<'_, Self>) {
+        if self.has_files_over() {
+            self.follow_drag(window.mouse_position(), FileDragKeys::held(context, window.modifiers()), context);
+            self.finish_drag(TreeDragEvent::Dropped, context);
+        }
+    }
+
+    /// Ends the drag of files from another program, which have left the tree.
+    fn leave_with_files(&mut self, context: &mut Context<'_, Self>) {
+        if self.has_files_over() {
+            self.finish_drag(TreeDragEvent::Cancelled, context);
+        }
+    }
+
+    /// Returns `element`, which holds the tree, taking files from other programs if rows can be dragged.
+    pub(crate) fn with_files_from_outside(&self, element: Stateful<Div>, context: &Context<'_, Self>) -> Stateful<Div> {
+        if !self.dragging.is_on {
+            return element;
+        }
+        element
+            .on_drag_move::<ExternalPaths>(context.listener(Self::drag_files))
+            .on_drop::<ExternalPaths>(context.listener(|tree_view, _, window, drop_context| tree_view.drop_files(window, drop_context)))
+            .on_file_drop_exit(context.listener(|tree_view, _, _, exit_context| tree_view.leave_with_files(exit_context)))
+    }
+
     /// Returns what follows the pointer while the button is down on a row, with the look of the pointer, for the tree view drawn in `window`.
     pub(crate) fn render_drag(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Vec<AnyElement> {
-        let Some(drag) = &self.dragging.drag else { return Vec::new() };
+        let Some(drag) = self.dragging.drag.as_ref().filter(|drag| drag.source == TreeDragSource::Row) else { return Vec::new() };
         let (moved, released, cancelled) = (context.entity(), context.entity(), context.entity());
         let mut parts = vec![cancellable_pointer_capture(
             move |event, _, app| moved.update(app, |tree_view, move_context| tree_view.drag_row(event, move_context)),
