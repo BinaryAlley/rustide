@@ -1,5 +1,7 @@
 //! Unit tests for [`FileTransfer`]. Every file is in the temporary folder of the test, and so is the recycle bin.
 
+use std::cell::{Cell, RefCell};
+
 use rustide_platform::fixtures::recycle_bin_in;
 use tempfile::TempDir;
 
@@ -11,6 +13,9 @@ const NEW: &str = "new text";
 
 /// The text of the file that is there already.
 const OLD: &str = "old text, which is longer";
+
+/// What another program writes while a file is copied or moved.
+const WRITTEN: &str = "written by another program meanwhile";
 
 /// A folder with the file `from.txt`, and another one with a recycle bin.
 struct Desk {
@@ -52,6 +57,13 @@ impl Desk {
     /// Returns the text of the file `name`, if it is there.
     fn text(&self, name: &str) -> Option<String> {
         fs::read_to_string(self.path(name)).ok()
+    }
+
+    /// Returns the texts of all files in the folder and in the recycle bin.
+    fn all_texts(&self) -> Vec<String> {
+        let folders = [self.path(""), self.path("Trash").join("files")];
+        let entries = folders.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten().filter_map(Result::ok);
+        entries.filter_map(|entry| fs::read_to_string(entry.path()).ok()).collect()
     }
 
     /// Returns the names of the files in the folder, sorted.
@@ -180,4 +192,117 @@ fn is_same_content_when_one_byte_differs_should_tell_them_apart() {
 
     // Assert
     assert_eq!(compared, [Some(true), Some(false), Some(false)]);
+}
+
+/// Covers FILEOP-002, FILEOP-003 and FILEOP-125: another program writes the original or the file at the target between two steps of the transfer. What it has
+/// written is still somewhere afterwards, and so is each text that it did not write over.
+#[test]
+fn make_by_when_a_file_changes_between_two_steps_should_lose_no_text() {
+    for (changed, change_at) in [("from.txt", 1), ("from.txt", 2), ("from.txt", 3), ("to.txt", 1), ("to.txt", 2), ("to.txt", 3)] {
+        for (has_target, is_other_drive) in [(false, false), (false, true), (true, false), (true, true)] {
+            // Arrange
+            let case = format!("{changed} at {change_at}, with a target: {has_target}, another drive: {is_other_drive}");
+            let desk = Desk::new(has_target);
+            let transfer = desk.transfer(TransferKind::Move, true);
+            let (original, step, over) = (desk.path("from.txt"), Cell::new(0), RefCell::new(None));
+            let rename = |from: &Path, to: &Path| {
+                step.set(step.get() + 1);
+                if step.get() == change_at {
+                    *over.borrow_mut() = Some(desk.text(changed));
+                    fs::write(desk.path(changed), WRITTEN)?;
+                }
+                if is_other_drive && (from == original || to == original) { other_drive(from, to) } else { rename_without_replacing(from, to) }
+            };
+
+            // Act
+            let outcome = transfer.make_by(rename, &desk.bin(), false);
+
+            // Assert
+            let written_over = over.take();
+            let texts = desk.all_texts();
+            let is_kept = |text: &str| texts.iter().any(|kept| kept == text);
+            let is_written_over = |text: &str| written_over.as_ref().is_some_and(|old| old.as_deref() == Some(text));
+            assert!(written_over.is_none() || is_kept(WRITTEN), "case: {case}: {outcome:?}, {texts:?}");
+            assert!(is_kept(NEW) || is_written_over(NEW), "case: {case}: {outcome:?}, {texts:?}");
+            assert!(!has_target || is_kept(OLD) || is_written_over(OLD), "case: {case}: {outcome:?}, {texts:?}");
+        }
+    }
+}
+
+/// Covers FILEOP-125: when the copy on the other drive is complete and the original cannot be deleted, both are there, and the outcome says so. What was
+/// replaced is in the recycle bin.
+#[cfg(windows)]
+#[test]
+fn make_by_when_the_original_cannot_be_deleted_should_keep_both_and_say_so() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    for has_target in [false, true] {
+        // Arrange
+        let desk = Desk::new(has_target);
+        let transfer = desk.transfer(TransferKind::Move, true);
+        let original = desk.path("from.txt");
+        let held = OpenOptions::new().read(true).share_mode(3).open(&original).expect("the file can be opened");
+        let rename = |from: &Path, to: &Path| if from == original { other_drive(from, to) } else { rename_without_replacing(from, to) };
+
+        // Act
+        let outcome = transfer.make_by(rename, &desk.bin(), false);
+
+        // Assert
+        drop(held);
+        assert!(matches!(outcome, Err(TransferError::OriginalLeft { .. })), "with a target: {has_target}: {outcome:?}");
+        assert_eq!((desk.text("from.txt"), desk.text("to.txt")), (Some(NEW.to_owned()), Some(NEW.to_owned())), "with a target: {has_target}");
+        assert_eq!(desk.names(), ["from.txt", "to.txt"], "with a target: {has_target}");
+        assert_eq!(desk.all_texts().iter().any(|text| text == OLD), has_target, "with a target: {has_target}");
+    }
+}
+
+/// Covers FILEOP-002 and FILEOP-122: another program holds the file that would be replaced, so it cannot go. Everything is as it was, and nothing is left
+/// beside it.
+#[cfg(windows)]
+#[test]
+fn make_when_the_old_file_is_in_use_should_take_everything_back() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    for (kind, is_for_good) in [(TransferKind::Copy, false), (TransferKind::Copy, true), (TransferKind::Move, false), (TransferKind::Move, true)] {
+        // Arrange
+        let desk = Desk::new(true);
+        let transfer = desk.transfer(kind, true);
+        let held = OpenOptions::new().read(true).share_mode(3).open(desk.path("to.txt")).expect("the file can be opened");
+
+        // Act
+        let outcome = transfer.make(&desk.bin(), is_for_good);
+
+        // Assert
+        drop(held);
+        assert!(matches!(outcome, Err(TransferError::NotReplaced(_))), "{kind:?}, for good: {is_for_good}: {outcome:?}");
+        assert_eq!((desk.text("from.txt"), desk.text("to.txt")), (Some(NEW.to_owned()), Some(OLD.to_owned())), "{kind:?}, for good: {is_for_good}");
+        assert_eq!(desk.names(), ["from.txt", "to.txt"], "{kind:?}, for good: {is_for_good}");
+    }
+}
+
+/// Covers FILEOP-125 and FILEOP-183: a write-protected file moves, also to another drive.
+#[test]
+fn make_by_when_the_original_is_write_protected_should_move_it() {
+    for is_other_drive in [false, true] {
+        // Arrange
+        let desk = Desk::new(false);
+        let before = fs::metadata(desk.path("from.txt")).expect("the file is there").permissions();
+        let mut protected = before.clone();
+        protected.set_readonly(true);
+        fs::set_permissions(desk.path("from.txt"), protected).expect("the file can be protected");
+        let transfer = desk.transfer(TransferKind::Move, true);
+        let original = desk.path("from.txt");
+        let rename = |from: &Path, to: &Path| if is_other_drive && from == original { other_drive(from, to) } else { rename_without_replacing(from, to) };
+
+        // Act
+        let outcome = transfer.make_by(rename, &desk.bin(), false);
+
+        // Assert
+        let names = desk.names();
+        for name in &names {
+            fs::set_permissions(desk.path(name), before.clone()).expect("the protection can be taken away");
+        }
+        assert_eq!((outcome, names), (Ok(()), vec!["to.txt".to_owned()]), "another drive: {is_other_drive}");
+        assert_eq!(desk.text("to.txt").as_deref(), Some(NEW), "another drive: {is_other_drive}");
+    }
 }
