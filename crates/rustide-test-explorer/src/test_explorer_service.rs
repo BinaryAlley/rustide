@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 use crate::{
     TestItem, TestReport,
+    folded_groups::FoldedGroups,
     result_text::{ResultTexts, kept_part},
     test_commands::{
         CLEAR_ALL_RESULTS, CLEAR_ALL_RESULTS_IN_VIEW, CLEAR_RESULTS, COLLAPSE, COLLAPSE_ALL, EXPAND, EXPAND_ALL, GO_TO_TEST, NOTHING_TO_ACT_ON, OPEN_TEST_LOG,
@@ -141,6 +142,13 @@ impl TestExplorerService {
     /// Takes the results `reports`. One for a test that is not there is left out.
     pub fn report(&self, reports: Vec<TestReport>) {
         self.change(move |model| model.report(reports));
+    }
+
+    /// Folds the groups `folded` and unfolds all others, as they were when the solution was closed (SOLSTATE-043).
+    pub(crate) fn put_back(&mut self, folded: FoldedGroups) {
+        // What is remembered is taken from the rows, and may be asked for before the model has made new ones.
+        self.rows = self.rows.clone().with_folded(folded.clone());
+        self.change(move |model| model.put_back(folded));
     }
 
     /// Returns the rows that the list shows.

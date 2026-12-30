@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use gpui::{App, Entity};
 
 use crate::{
-    AgentPermissions, DocumentWell, Evaluations, FileAccess, OPEN_SOLUTIONS, SolutionDocuments, SolutionService, check_no_program_is_debugged,
-    main_document_well, saving_before_closing::Leaving, saving_documents::SavePurpose,
+    AgentPermissions, DocumentWell, Evaluations, FileAccess, OPEN_SOLUTIONS, RememberedWindows, SolutionDocuments, SolutionService,
+    check_no_program_is_debugged, main_document_well, saving_before_closing::Leaving, saving_documents::SavePurpose,
 };
 
 /// The solution that is to close, with what follows. The documents close with it, also those that are open without a solution.
@@ -132,6 +132,7 @@ impl ClosingSolution {
             next = Some((path.clone(), Evaluations::clear_opening(app, path)?));
         }
         SolutionDocuments::solution_closes(app);
+        RememberedWindows::solution_closes(app);
         documents.update(app, DocumentWell::close_files);
         self.solution.update(app, |service, context| match next {
             Some((path, clearance)) => service.open_checked(path, clearance, context),

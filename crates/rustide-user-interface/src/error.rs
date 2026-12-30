@@ -704,6 +704,12 @@ pub enum RegistrationError {
         /// The name.
         name: &'static str,
     },
+    /// A window with this name takes part already in what comes back with a solution.
+    #[error("a window named {name} is already remembered with the solution")]
+    DuplicateRememberedWindow {
+        /// The name.
+        name: &'static str,
+    },
     /// A setting with this name is already registered.
     #[error("a setting named {name} is already registered")]
     DuplicateSetting {

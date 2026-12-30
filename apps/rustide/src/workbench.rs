@@ -42,10 +42,10 @@ use rustide_text::TextEncoding;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, PathDialog, ProgramIcon,
-    RecoveryService, SolutionDocuments, SolutionService, StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, configuration_folder, exit_progress,
-    exit_rustide, exit_rustide_unasked, install_key_bindings, program_window_options, register_application_menu_entry, register_docking_commands,
-    register_documents_page, register_environment_general_page, register_mcp, register_recovery_page, register_shell_commands, register_shell_states,
-    register_unfinished_saves,
+    RecoveryService, RememberedWindows, SolutionDocuments, SolutionService, StatusMessage, SystemEncoding, UnsavedWork, WindowLayout, configuration_folder,
+    exit_progress, exit_rustide, exit_rustide_unasked, install_key_bindings, program_window_options, register_application_menu_entry,
+    register_docking_commands, register_documents_page, register_environment_general_page, register_mcp, register_recovery_page, register_shell_commands,
+    register_shell_states, register_unfinished_saves,
 };
 use rustide_variables_window::register_variables_windows;
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient, MemoryProfiler};
@@ -280,6 +280,7 @@ pub fn start_desktop(
     app.set_quit_mode(QuitMode::Explicit);
     WindowLayout::follow(app, &workbench.docking);
     SolutionDocuments::start(app, &workbench.solution, &workbench.documents);
+    RememberedWindows::start(app);
     UnsavedWork::start(app, &workbench.solution, &workbench.documents);
     workbench.memory_profiler.update(app, |profiler, context| profiler.start(context));
     let layout_loaded = WindowLayout::loaded(app);

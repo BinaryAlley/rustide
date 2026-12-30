@@ -21,8 +21,8 @@ use rustide_workspace::{
 
 use crate::{
     AgentFolders, AgentPermissions, CommandDispatcher, DebugService, ErrorListService, Evaluations, ExitWork, FileAccess, FolderPlace, LanguageHost,
-    LanguageKnowledge, NavigationService, OPEN_SOLUTIONS, OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState,
-    StatusMessage, TextByReader, UnfinishedSaves, check_no_program_is_debugged,
+    LanguageKnowledge, NavigationService, OPEN_SOLUTIONS, OpenSolutionSaves, OutputService, RecentSolutions, RememberedWindows, SolutionBuilds,
+    SolutionDocuments, SolutionState, StatusMessage, TextByReader, UnfinishedSaves, check_no_program_is_debugged,
     disk_showing::{DiskShowing, read_changed_folders},
     drop_in_background,
     language_knowledge::SolutionGap,
@@ -799,6 +799,7 @@ impl SolutionService {
         AgentFolders::set_solution(context, None);
         OpenSolutionSaves::set_solution(context, None);
         SolutionDocuments::solution_closes(context);
+        RememberedWindows::solution_closes(context);
         SolutionState::set_solution(context, None);
         let closed = self.session.take().map(|session| (session, self.tree.take()));
         StatusMessage::set(context, StatusMessage::READY);
@@ -1374,6 +1375,7 @@ impl SolutionService {
         OpenSolutionSaves::set_solution(context, Some(solution.path()));
         SolutionState::set_solution(context, Some(solution.path()));
         SolutionDocuments::solution_opened(context, self.opener);
+        RememberedWindows::solution_opened(context, self.opener);
         RecentSolutions::note_opened(context, solution.path());
         let (configuration, platform) = solution.configurations().default_pair();
         self.configuration = Some(configuration);

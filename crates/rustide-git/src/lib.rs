@@ -37,6 +37,7 @@ mod changed_file_telling;
 mod changes_commands;
 mod changes_filter;
 mod changes_model;
+mod changes_place;
 mod changes_questions;
 mod changes_rows;
 mod changes_selection;

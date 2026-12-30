@@ -538,6 +538,27 @@ impl TreeView {
         state.base_handle.set_offset(offset);
     }
 
+    /// Returns the index of the first row in view, of which a part may be hidden. For [`Self::show_row_at_top`].
+    pub fn first_row_in_view(&self, app: &App) -> usize {
+        // A little more than nothing, because the offset of a row is not always exact.
+        let scrolled = (-self.scroll_offset().y + px(0.5)).max(px(0.));
+        usize::from(px(scrolled / self.height_of_rows(app)))
+    }
+
+    /// Scrolls so that the row at `index` is the first in view, or as far as the rows go. How far they are scrolled to the side stays.
+    pub fn show_row_at_top(&self, index: usize, app: &App) {
+        self.set_scroll_offset(point(self.scroll_offset().x, -self.height_of_rows(app) * index));
+    }
+
+    /// Scrolls so that the row at `to`, which was at `from` before others came or went above it, stays where it is in view.
+    pub fn keep_row_in_place(&self, (from, to): (usize, usize), app: &App) {
+        if from != to {
+            let offset = self.scroll_offset();
+            let height = self.height_of_rows(app);
+            self.set_scroll_offset(point(offset.x, offset.y + height * from - height * to));
+        }
+    }
+
     /// Returns how many whole rows fit in the tree as it was drawn last, and at least one. Page Up and Page Down go as far in [`Self::key_down`]; an owner that
     /// handles these keys itself can go another way.
     pub fn rows_in_view(&self, app: &App) -> usize {

@@ -68,6 +68,11 @@ impl SolutionStateFolder {
         &self.shared.path
     }
 
+    /// Returns the path of the solution file.
+    pub fn solution_path(&self) -> PathBuf {
+        self.shared.solution_folder.join(self.shared.solution_name.as_deref().unwrap_or_default())
+    }
+
     /// Returns the content of `file`, or `None` when it is not there or its mark does not fit (SOLSTATE-005). The log says why.
     pub fn read(&self, file: &StateFileName) -> Option<Vec<u8>> {
         self.read_at_most(file, u64::MAX)

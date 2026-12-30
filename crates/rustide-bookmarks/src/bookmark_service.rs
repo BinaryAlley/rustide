@@ -221,6 +221,11 @@ impl BookmarkService {
         }));
     }
 
+    /// Returns whether the bookmarks that the open solution kept are still being read.
+    pub(crate) fn is_reading(&self) -> bool {
+        self.solution.as_ref().is_some_and(|solution| solution.reading.is_some())
+    }
+
     /// Writes the bookmarks for the open solution. Without one they are not kept, and until the kept ones are read, writing would lose those.
     fn write(&self) {
         if let Some(solution) = self.solution.as_ref().filter(|solution| solution.reading.is_none()) {

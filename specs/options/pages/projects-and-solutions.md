@@ -32,7 +32,7 @@ page is built in a round of its own. How to read the tables is explained in [env
   | none | Prompt before moving files to a new location | check box | off | — | asks before a move in Solution Explorer | as off (FILEOP-126) |
   | none | Allow parallel project initialization | check box | on | — | a solution opened before loads faster | not decided |
   | none | Reopen documents on solution load | check box | on | — | opens the documents that were open when the solution was closed | setting exists (SOLSTATE-020, SOLSTATE-050) |
-  | none | Restore Solution Explorer project hierarchy state on solution load | check box | on | — | expanded nodes are expanded again | planned as on (SOLSTATE-040) |
+  | none | Restore Solution Explorer project hierarchy state on solution load | check box | on | — | expanded nodes are expanded again; also the selection and the place of the tree | setting exists (SOLSTATE-040, SOLSTATE-050) |
   | none | Open project files with double-click or the Enter key when supported | check box | on | — | off only expands and collapses the project | as on (SETREE-034) |
   | frame without heading | Enable symbolic renaming when renaming files | check box | on | — | renames the type with its file | planned as on (FILEOP-081) |
   | same frame | ↳ Prompt for symbolic renaming when renaming files | check box | off | depends on the one above (inferred) | asks before that | planned as off (FILEOP-081) |

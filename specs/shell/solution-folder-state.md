@@ -2,7 +2,7 @@
 
 Observed in: not operated for this spec; two captured options of the options window name the behavior
 Observer: none; the coordinating session wrote it from the operator's decisions of 2026-12-19
-Sources: the operator; two operator-provided captures of the page Projects and Solutions > General (not kept in the
+Sources: the operator (2026-12-19; for the windows 2026-12-30); two operator-provided captures of the page Projects and Solutions > General (not kept in the
 repository); [../options/pages/projects-and-solutions.md](../options/pages/projects-and-solutions.md)
 
 ## Summary
@@ -18,7 +18,7 @@ project, 2026-12-19).
 | Stage | What the user gets |
 |---|---|
 | 1 | the folder, and the open documents with their places |
-| 2 | the expanded nodes and the place of the tree; the active configuration and platform, once they can be chosen |
+| 2 | the windows as they were: the tree of the Solution Explorer, Git Changes, and which groups are closed; the active configuration and platform, once they can be chosen |
 
 ## Requirements
 
@@ -76,6 +76,8 @@ project, 2026-12-19).
 - **SOLSTATE-015** (stage 1) — **The projects that show all their files are in `all-files.json`** (decision, 2026-12-30; SETOOL-026), with paths
   relative to the solution's folder. What is no project of the solution any more is left out. An unloaded project keeps its entry, so its
   files are all shown again once it is loaded.
+- **SOLSTATE-016** (stage 2) — **What the windows showed is in the folder `windows`** (decision, 2026-12-30), one file for each window that takes
+  part, such as `windows/solution-explorer.json` (SOLSTATE-040 to SOLSTATE-046). So one that is damaged costs nothing but its own window.
 - **SOLSTATE-019** (stage 1) — **Which `#region` blocks the user has expanded is in `regions.json`** (operator, 2026-12-30), for each file, as
   [../editor/text-editor.md](../editor/text-editor.md) says (EDITOR-151, EDITOR-152); with the setting off, those that the user has collapsed. The
   rest is a decision of 2026-12-30:
@@ -174,11 +176,45 @@ project, 2026-12-19).
   and an older Rustide that reads a newer one opens those documents as tabs. A document that is open already when the
   solution opens stays where it is, floating or not (decision).
 
-### The tree
+### The windows
 
-- **SOLSTATE-040** (stage 2) — The nodes that were expanded are expanded again, and the tree is at the same place
-  (capture: "Restore Solution Explorer project hierarchy state on solution load" is on). Nodes that are gone are left
-  out. A project is not read earlier only because its node was expanded (decision).
+- **SOLSTATE-040** (stage 2) — **The Solution Explorer** is as it was when the solution was closed (operator, 2026-12-30; capture: "Restore Solution
+  Explorer project hierarchy state on solution load" is on): the nodes that were expanded are expanded again, those that were selected are
+  selected, and the same row is the first in view.
+  - Nodes that are gone are left out, and the others are not affected. What was expanded in a project that is unloaded or could not be loaded
+    stays remembered (SECTX-056).
+  - A project is not read earlier only because its node was expanded. What belongs to a project comes back once the project is loaded (decision).
+  - Selecting a node this way opens nothing, not in the preview tab either (decision).
+  - It is the whole tree that comes back. What was searched for and whether the filter for pending changes was on is not remembered (decision).
+- **SOLSTATE-041** (stage 2) — **The user goes first** (decision, 2026-12-30, as SOLSTATE-026). What the user expands, selects or scrolls to while the
+  tree comes back stays. As soon as the user presses a key or a mouse button in the Solution Explorer or turns the wheel there, the tree is not
+  scrolled to the remembered row any more. From then on, the row that is the first in view stays the first until the solution is loaded, whatever
+  comes in above it.
+- **SOLSTATE-042** (stage 2) — **Git Changes** is as it was (operator, 2026-12-30): which sections and folders are collapsed, Stashes among them, what is
+  selected in each section, and how far each list and the whole window are scrolled.
+  - It belongs to the repository that was shown. When another one is shown, the window begins as it does without this (GITCHANGES-055). The
+    repository is found again when it was moved together with the solution (decision).
+  - It comes back once the repository was read, unless the user has expanded, collapsed or selected something there before (decision).
+  - A folder that is new is expanded, and a selected file that is gone is not selected, as today. The text of the filter is not remembered
+    (decision).
+  - Whether the files show as a list or as a tree is a setting for all solutions (GITCHANGES-081), and the unfinished message is kept for each
+    repository (GITCHANGES-031). Neither needs anything here.
+- **SOLSTATE-043** (stage 2) — **Groups that were closed** are closed again in the Test Explorer, once their tests are there, in Bookmarks and in
+  Breakpoints (operator, 2026-12-30, "etc"; which windows: decision). Test projects are found again when they were moved together with the
+  solution (decision).
+- **SOLSTATE-044** (stage 2) — **What the windows do not bring back** (decision, 2026-12-30): the results of searches, of builds and of tests, output, and
+  the lists of errors and tasks come from work that is done again, and so do the selection and the place in them. Which window of a group is in
+  front is kept with the layout, for all solutions (DOCK-049).
+- **SOLSTATE-045** (stage 2) — **When and for whom** (decision, 2026-12-30): what the windows show is remembered when the solution is closed, when Rustide
+  exits, and within ten seconds after something was expanded, collapsed or selected. Scrolling alone is written with the next of these. When an
+  agent opened the solution, nothing comes back and nothing is remembered anew until it is closed (SOLSTATE-031). A Rustide without a window does
+  neither. Nothing is created for windows that show what they show at first (SOLSTATE-004).
+- **SOLSTATE-046** (stage 2) — **Limits** (decision, 2026-12-30): at most 50,000 expanded nodes with 8 MiB of names, the ones with the shortest keys, and 1,000
+  selected ones, of more only the one selected last; in Git Changes 20,000 collapsed folders in each section; 20,000 closed groups in each other window. A file with more than 16 MiB
+  counts as not there. In what is read, anything that makes no sense is left out. Names in it are only compared with what the solution and the
+  repository have: nothing is opened, read or listed because it stands there.
+- **SOLSTATE-047** (stage 2) — **It holds nothing up** (decision, 2026-12-30). What is remembered is read, worked out and written in the background, for 1,000
+  projects with 20,000 expanded folders too. Opening a solution does not wait for it.
 
 ### Settings and automation
 
@@ -209,7 +245,7 @@ None.
 
 - Opening the last solution by itself when Rustide starts.
 - Keeping unsaved text over an exit. Over a crash it is kept ([recovering-unsaved-work.md](recovering-unsaved-work.md)).
-- The places of tool windows, which are the same for all solutions.
+- The places of tool windows, which are the same for all solutions (DOCK-049).
 - Breakpoints, which are kept in the user's own folder (BREAKPOINT-017).
 
 ## Open questions

@@ -346,7 +346,8 @@ appearance is recorded here.
   does not say whether its packages were restored.
 - **The References node** of a project of the older format (open question 18): the language host does not report such a
   project's references to assemblies.
-- Keeping expanded nodes between sessions (open question 8).
+- What comes back with a solution that is opened again: SOLSTATE-040 and SOLSTATE-041 in
+  [../shell/solution-folder-state.md](../shell/solution-folder-state.md).
 
 - The bold name of the startup project (open question 1): the tree gets no word of which project that is.
 
@@ -404,7 +405,8 @@ appearance is recorded here.
    been expanded, was collapsed. The scroll position and the selection are not: the tree stood at its top, with the startup
    project selected, where before it had been scrolled to its end with the last row selected. Show All Files of a project and
    a hidden solution folder are remembered as well (before: 2026-12-23-23-49-32.png, 2026-12-23-23-49-49.png; after:
-   2026-12-23-23-51-12.png).
+   2026-12-23-23-51-12.png). **Decided by the operator (2026-12-30):** Rustide brings back all of it, the selection and the scroll
+   position too (SOLSTATE-040).
 9. How does the tree look with no solution open, and while a solution is loading?
    **Observed 2026-12-23 (in part):** with no solution open the window has its title bar, the toolbar with only the wrench of
    Properties at its left end, no search box, and below them an empty area in the background color, without any text

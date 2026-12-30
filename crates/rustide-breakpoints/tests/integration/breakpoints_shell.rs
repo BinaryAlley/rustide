@@ -76,6 +76,13 @@ impl BreakpointsShell {
         Ok(Self { context, files, solution, documents, docking })
     }
 
+    /// Opens the solution again, after it was closed.
+    pub(crate) fn open_solution(&self) {
+        let load = self.files.load();
+        self.context.update(|app| self.solution.update(app, |service, service_context| service.open_load(load, service_context)));
+        self.context.run_until_parked();
+    }
+
     /// Returns the path of the file with [`CART`].
     pub(crate) fn cart(&self) -> PathBuf {
         self.files.path("Shop/Cart.cs")

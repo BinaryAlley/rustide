@@ -390,7 +390,7 @@ those of [running-and-stepping.md](running-and-stepping.md).
   name, and among the rows that are sorted by name in their place, otherwise behind the others (decision). The check box is
   checked when all of its breakpoints are on, unchecked when none is or it has none, and filled when some are; a click
   switches all of them on, or off when all are on (decision). A breakpoint is in one group or in none (decision). A group
-  may be empty. Which groups are closed is not kept (decision).
+  may be empty. Which groups are closed is remembered with the solution (SOLSTATE-043; revised 2026-12-30).
 - **BREAKPOINT-067** (stage 1) — **The dialog New Breakpoint Group** (operator's capture), drawn in Rustide's theme: "Name:"
   with a text box that has the focus, the check box "Only enable when the following breakpoint is hit:", which is red until
   a group can wait for a breakpoint, and OK and Cancel. OK is dimmed while the name cannot be used. A name is one line of 1 to 100 characters

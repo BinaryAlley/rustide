@@ -561,7 +561,11 @@ fn options_window_when_the_external_items_are_switched_on_should_do_the_same_as_
     // Assert
     assert_eq!(opened, CommandOutcome::Completed);
     let labels: Vec<&str> = contents.as_array().into_iter().flatten().map(|item| text(item, "label")).collect();
-    assert_eq!(labels, ["Reopen documents on solution load", "Search within external items"], "{contents}");
+    assert_eq!(
+        labels,
+        ["Reopen documents on solution load", "Restore Solution Explorer project hierarchy state on solution load", "Search within external items"],
+        "{contents}"
+    );
     assert_eq!(at_first, (Some(false), Some(false)));
     assert_eq!((before_accepting, after_accepting, when_opened_again), (Some(false), Some(true), Some(true)));
     assert_eq!(after_the_search_box, (Some(false), Some(false)));

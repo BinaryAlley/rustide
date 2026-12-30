@@ -1,6 +1,6 @@
 //! Unit tests for which nodes are expanded.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use rustide_workspace::NodeKey;
 
@@ -88,4 +88,34 @@ fn follow_rename_when_a_folder_is_renamed_should_expand_the_new_keys_as_the_old_
     changed.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     assert_eq!(changed, [key("New"), key("New/Gone"), key("New/Inner")]);
     assert_eq!(["New", "New/Inner", "New/Gone", "Newer", "Older"].map(|name| expansion.is_expanded(&key(name))), [true, true, false, false, true]);
+}
+
+#[test]
+fn expand_further_when_some_nodes_are_expanded_should_expand_the_others_too() {
+    for (case, mut expansion) in [("everything collapsed", Expansion::none()), ("everything expanded", Expansion::all())] {
+        // Arrange
+        expansion.set_expanded(&key("expanded"), true);
+        expansion.set_expanded(&key("collapsed"), false);
+        let shared = expansion.clone();
+
+        // Act
+        expansion.expand_further(Arc::new(HashSet::from([key("collapsed"), key("new")])));
+
+        // Assert
+        assert!(["expanded", "collapsed", "new"].iter().all(|name| expansion.is_expanded(&key(name))), "case: {case}");
+        assert!(!shared.is_expanded(&key("collapsed")), "case: {case}: a copy stays as it was");
+    }
+}
+
+#[test]
+fn expanded_keys_when_the_tree_starts_expanded_should_be_empty() {
+    // Arrange
+    let mut from_collapsed = Expansion::none();
+    from_collapsed.set_expanded(&key("a"), true);
+
+    // Act
+    let keys = [from_collapsed.expanded_keys(), Expansion::all().expanded_keys()];
+
+    // Assert
+    assert_eq!(keys.map(|listed| listed.iter().cloned().collect::<Vec<_>>()), [vec![key("a")], Vec::new()]);
 }

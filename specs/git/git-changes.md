@@ -58,8 +58,8 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   (observed). It cannot be dragged. At the right end are its buttons: "+" (Stage All) and "..." for Changes (capture),
   "−" (Unstage All) and "..." for Staged Changes (observed). The "+" and "−" are there only while the section holds
   something (public documentation; the product kept the "+" of an empty section, observed). Clicking the chevron or the
-  name expands or collapses the section (inferred); which are expanded is remembered while the solution is open
-  (decision). Changes and Staged Changes start expanded, Related Items and Stashes collapsed (inferred from the
+  name expands or collapses the section (inferred); which are expanded is remembered with the solution
+  (SOLSTATE-042). Changes and Staged Changes start expanded, Related Items and Stashes collapsed (inferred from the
   capture).
 - **GITCHANGES-007** (stage 1) — **A header button under the pointer** gets a lighter fill and a 1 px border, 18 × 18
   px (capture; THEMEDARK-168). All buttons of the window have tooltips with the look and timing of MAINWIN-042: "Stage
@@ -236,7 +236,7 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   gives it an ordinary tab (decision). A deleted file cannot be opened: the message bar then says
   that the file is deleted (decision). A double click on a folder expands or collapses it (inferred).
 - **GITCHANGES-055** (stage 1) — What is expanded and the scroll position stay when the state is read again
-  (GITBASE-015). When a staged or unstaged file leaves its section, the selection goes to the row after it, so that
+  (GITBASE-015), and come back with the solution (SOLSTATE-042). When a staged or unstaged file leaves its section, the selection goes to the row after it, so that
   several files can be staged one after the other with the keyboard (decision). The same holds when it goes because
   another program changed something. Without a row after it the selection goes to the one before it, and in a section
   that has become empty there is none. When a folder around the selected row is collapsed, the folder is selected

@@ -10,7 +10,7 @@ use std::{
 use gpui::{App, Context, Entity, Subscription};
 use rustide_commands::{AgentPermission, CommandOrigin};
 use rustide_user_interface::{
-    BreakpointId, BreakpointService, ColumnSorting, CommandDispatcher, DebugService, FileAccess, ListRows as _, ListSelection, ListedBreakpoint,
+    BreakpointId, BreakpointService, ClosedGroups, ColumnSorting, CommandDispatcher, DebugService, FileAccess, ListRows as _, ListSelection, ListedBreakpoint,
     SelectionChange, SettingsRegistry, drop_in_background,
 };
 use serde_json::Value;
@@ -365,6 +365,23 @@ impl BreakpointsView {
             let rows = self.rows(context);
             let replaced = self.selection.select(&rows, key, SelectionChange::Only);
             drop_in_background((rows, replaced), context);
+        }
+    }
+
+    /// Returns the names of the closed groups (SOLSTATE-043).
+    pub(crate) fn closed_groups(&self) -> ClosedGroups {
+        ClosedGroups { names: self.numbers.names(&self.view.closed) }
+    }
+
+    /// Closes the groups that `closed` names and opens all others. One that is not there yet, because the breakpoints are still being read, is closed when it
+    /// comes (SOLSTATE-043).
+    pub(crate) fn put_back(&mut self, closed: &ClosedGroups, context: &mut Context<'_, Self>) {
+        self.numbers.number(closed.names.iter().map(String::as_str));
+        let numbers: HashSet<u32> = closed.names.iter().filter_map(|name| self.numbers.of(name)).collect();
+        if numbers != self.view.closed {
+            self.view.closed = numbers;
+            self.select_nothing(context);
+            self.change(context);
         }
     }
 

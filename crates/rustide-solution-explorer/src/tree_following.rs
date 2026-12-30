@@ -50,6 +50,18 @@ impl SolutionExplorer {
         }
     }
 
+    /// Shows the rows anew after nodes were expanded with [`ExplorerTree::expand_further`]: at once, or when many are as soon as the rows are built. Rows that
+    /// are being built already are built again when they are complete, because what was expanded is not listed.
+    pub(crate) fn follow_expansion(&mut self, context: &mut Context<'_, Self>) {
+        let Some(full_tree) = self.full_tree.as_ref().filter(|_| self.following.is_none()) else { return };
+        let tree = Arc::clone(full_tree.solution_tree());
+        if full_tree.expansion().listed_count() <= MOST_EXPANDED_AT_ONCE {
+            self.show_followed(tree, ExplorerTree::follow, context);
+        } else {
+            self.start_following(tree, context);
+        }
+    }
+
     /// Builds the rows of `tree` in the background.
     fn start_following(&mut self, tree: Arc<SolutionTree>, context: &mut Context<'_, Self>) {
         let Some(full_tree) = &mut self.full_tree else { return };
@@ -95,6 +107,7 @@ impl SolutionExplorer {
         context: &mut Context<'_, Self>,
     ) {
         let has_selected_row = self.shown_tree().and_then(ExplorerTree::selected_row).is_some();
+        let top = self.top_to_keep(context);
         let Some(full_tree) = &mut self.full_tree else { return };
         if tree.file_nesting() != full_tree.solution_tree().file_nesting() {
             self.is_selection_to_be_shown = has_selected_row || self.is_selection_to_be_shown;
@@ -104,6 +117,8 @@ impl SolutionExplorer {
             self.follow_selection(context);
             self.refresh_rows(context);
         }
+        self.keep_top(top, context);
+        self.go_on_returning(context);
         drop_in_background(replaced, context);
         // The pending changes filter shows what it showed until its rows of the new tree are worked out, and so do the results of a search in it.
         if !self.is_pending_changes_filter_on {

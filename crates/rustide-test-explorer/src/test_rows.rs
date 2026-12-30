@@ -4,7 +4,9 @@ use std::{collections::HashMap, sync::Arc};
 
 use rustide_user_interface::{ListRows, RowExpansion};
 
-use crate::{TestItem, TestState, left_out_tests::LeftOutTests, result_text::ResultTexts, run_tally::RunTally, test_progress::TestProgress};
+use crate::{
+    TestItem, TestState, folded_groups::FoldedGroups, left_out_tests::LeftOutTests, result_text::ResultTexts, run_tally::RunTally, test_progress::TestProgress,
+};
 
 /// What a row of the list stands for (TESTEXP-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -87,6 +89,8 @@ pub(crate) struct TestRows {
     left_out: LeftOutTests,
     /// The serial of the work whose host named tests last, and how many different ones it has named.
     found: (u64, usize),
+    /// The groups that are folded, those without tests among them too.
+    folded: FoldedGroups,
 }
 
 /// What the clones of a [`TestRows`] share.
@@ -109,7 +113,17 @@ impl TestRows {
     /// `tally` says.
     pub(crate) fn new(sequence: u64, rows: Vec<TestRow>, counts: [usize; 4], tally: RunTally) -> Self {
         let positions = rows.iter().enumerate().map(|(position, row)| (row.key, position)).collect();
-        Self { shared: Arc::new(SharedRows { sequence, rows, positions, counts, tally }), left_out: LeftOutTests::default(), found: (0, 0) }
+        Self { shared: Arc::new(SharedRows { sequence, rows, positions, counts, tally }), ..Self::default() }
+    }
+
+    /// Returns the rows as those that the model has while the groups `folded` are folded.
+    pub(crate) fn with_folded(self, folded: FoldedGroups) -> Self {
+        Self { folded, ..self }
+    }
+
+    /// Returns the groups that are folded, those without tests among them too.
+    pub(crate) const fn folded(&self) -> &FoldedGroups {
+        &self.folded
     }
 
     /// Returns the rows as those of a run that left out `left_out`.
