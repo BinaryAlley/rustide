@@ -91,6 +91,8 @@ pub struct ThemeColors {
     pub project_dialog_wrong_box: ThemeColor,
     /// The fill of the selected tree row while the tree does not have the focus (THEMEDARK-122).
     pub unfocused_selection_fill: ThemeColor,
+    /// The fill of the tree row that a dragged item would be dropped on (THEMEDARK-281).
+    pub drop_target_fill: ThemeColor,
     /// The fill of a highlighted row: a tree row with a context menu, a highlighted menu row or menu strip item.
     pub highlight_fill: ThemeColor,
     /// The border of a highlighted row.

@@ -5,6 +5,7 @@ mod comparing_files;
 mod context_menus;
 mod copying_items;
 mod deleting_items;
+mod dragging_items;
 mod existing_projects;
 mod explorer_search;
 mod file_nesting;

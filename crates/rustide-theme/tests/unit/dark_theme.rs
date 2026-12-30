@@ -720,7 +720,7 @@ fn dark_theme_when_called_should_draw_the_containers_window_with_its_measured_va
 #[test]
 fn dark_theme_when_called_should_color_the_solution_explorer_toolbar_and_search_with_their_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 24] = [
+    let cases: [(&str, ColorToken, ThemeColor); 25] = [
         ("THEMEDARK-007 checked button", |colors| colors.toolbar_checked_fill, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
         ("THEMEDARK-124 pressed button", |colors| colors.toolbar_pressed_fill, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
         ("THEMEDARK-125 checked button under the pointer", |colors| colors.toolbar_checked_hover_fill, ThemeColor::rgb(0x33, 0x33, 0x33)),
@@ -745,6 +745,7 @@ fn dark_theme_when_called_should_color_the_solution_explorer_toolbar_and_search_
         ("THEMEDARK-120 check box border under the pointer", |colors| colors.check_box_hover_border, ThemeColor::rgb(0x55, 0x93, 0xFF)),
         ("THEMEDARK-121 progress line", |colors| colors.accent, ThemeColor::rgb(0x71, 0x60, 0xE8)),
         ("THEMEDARK-122 selected row without the focus", |colors| colors.unfocused_selection_fill, ThemeColor::rgb(0x38, 0x38, 0x38)),
+        ("THEMEDARK-281 row that a dragged item would be dropped on", |colors| colors.drop_target_fill, ThemeColor::rgb(0x40, 0x35, 0x82)),
     ];
 
     // Act

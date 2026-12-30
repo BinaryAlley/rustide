@@ -188,6 +188,7 @@ mod tool_window_title_and_place;
 mod toolbar_groups;
 mod toolbar_menu_implemented;
 mod tree_column_list;
+mod tree_dragging;
 mod tree_name_field;
 mod tree_row_details;
 mod tree_status_glyphs;

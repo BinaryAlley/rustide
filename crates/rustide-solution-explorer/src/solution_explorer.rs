@@ -11,8 +11,8 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
-    Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ModifiersChangedEvent, MouseButton,
+    ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuCommandRow, MenuItem};
 use rustide_platform::is_same_path;
@@ -21,9 +21,9 @@ use rustide_user_interface::{
     MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast,
     QuestionService, REOPEN_DOCUMENTS, RegistrationError, RenamedFiles, SelectedKind, SelectionChange, Setting, SettingsRegistry, SolutionEvent,
     SolutionExplorerProviders, SolutionService, StartupMark, StatePart, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
-    ToolbarButton, ToolbarItem, ToolbarOverflow, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line,
-    outside_text, overflowing_toolbar, register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window,
-    show_in_preview, tool_window, toolbar_state,
+    ToolbarButton, ToolbarItem, ToolbarOverflow, TreeDragEvent, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background,
+    menu_rows_state, moving_line, outside_text, overflowing_toolbar, register_column_commands, register_exit_work, register_menu_group, register_options_page,
+    register_tool_window, show_in_preview, tool_window, toolbar_state,
 };
 use rustide_workspace::{LoadedProject, NodeId, NodeKey, NodeKind, ProjectState, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -52,6 +52,7 @@ use crate::{
     forwarded_commands::register_forwarded,
     item_adding::NewSelection,
     item_copying::CutItems,
+    item_dragging::ItemDragging,
     item_pasting::{limit_bringing, register_bringing},
     item_transferring::{limit_transferring, register_transferring},
     menu_facts::MenuFacts,
@@ -153,6 +154,8 @@ pub struct SolutionExplorer {
     pub(crate) cut: Option<CutItems>,
     /// The files on the clipboard, as far as they were seen.
     pub(crate) clipboard_view: ClipboardView,
+    /// What is dragged over the tree (FILEOP-150).
+    pub(crate) dragging: ItemDragging,
     /// The item that was added last, until the tree has it and it is selected.
     pub(crate) new_selection: Option<NewSelection>,
     /// The field for the name of a file or folder, while one is edited (FILEOP-070).
@@ -176,7 +179,8 @@ impl SolutionExplorer {
         let providers = SolutionExplorerProviders::global(app);
         let explorer = app.new(|context: &mut Context<'_, Self>| {
             let focus_handle = context.focus_handle();
-            let tree_view = context.new(|_| TreeView::new().with_side_scrolling().with_several_selected().with_focus_handle(focus_handle.clone()));
+            let tree_view =
+                context.new(|_| TreeView::new().with_side_scrolling().with_several_selected().with_row_dragging().with_focus_handle(focus_handle.clone()));
             let subscriptions = vec![
                 context.observe(solution, |this, changed_solution, context| {
                     this.show_tree(changed_solution.read(context).tree(), context);
@@ -184,6 +188,7 @@ impl SolutionExplorer {
                 }),
                 context.subscribe(solution, |this, _, event: &SolutionEvent, context| this.follow_added_project(event, context)),
                 context.subscribe(&tree_view, |this, _, event: &TreeViewEvent, context| this.handle_tree_event(*event, context)),
+                context.subscribe(&tree_view, |this, _, event: &TreeDragEvent, context| this.handle_tree_drag(event, context)),
                 context.observe(&providers, |this, _, context| this.refresh_sources(context)),
             ];
             Self {
@@ -216,6 +221,7 @@ impl SolutionExplorer {
                 operations: FileOperations::default(),
                 cut: None,
                 clipboard_view: ClipboardView::new(context),
+                dragging: ItemDragging::default(),
                 new_selection: None,
                 name_field: None,
                 closed_name_field: None,
@@ -280,7 +286,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount with whether each is selected, the node selected last, the row that the keys go on from, the name being edited with its node, text and the message why it cannot be used, the context menu of what is selected, whether nodes are still being expanded, and whether the rows of a changed solution are still being worked out.",
+            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount with whether each is selected, the node selected last, the row that the keys go on from, the name being edited with its node, text and the message why it cannot be used, the context menu of what is selected, whether nodes are still being expanded, what a person drags over the tree with the target and what a drop does there, or null, and whether the rows of a changed solution are still being worked out.",
             Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).state(part, reader_app)),
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -930,6 +936,7 @@ impl SolutionExplorer {
             "isContextMenuOpen": self.context_menu.is_some(),
             "isExpandingDescendants": self.expanding.is_some(),
             "isFollowingSolution": self.following.is_some(),
+            "drag": self.drag_state(),
         })
     }
 
@@ -1661,6 +1668,9 @@ impl Render for SolutionExplorer {
                 }
             })
             .on_key_down(context.listener(Self::tree_key_down))
+            .on_modifiers_changed(context.listener(|this, event: &ModifiersChangedEvent, _, context| {
+                this.tree_view.update(context, |tree_view, tree_context| tree_view.change_drag_keys(event.modifiers, tree_context));
+            }))
             .child(overflowing_toolbar(self.toolbar_items(context), self.toolbar_overflow.clone()))
             .child(self.render_search_box(window, context))
             .child(div().relative().flex_1().min_h_0().mt(px(2.0)).child(tree).children(progress_line))

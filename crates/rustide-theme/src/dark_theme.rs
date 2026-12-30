@@ -73,6 +73,7 @@ const fn dark_colors() -> ThemeColors {
         card_label_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),
         project_dialog_wrong_box: ThemeColor::rgb(0xFF, 0x99, 0xA4),
         unfocused_selection_fill: ThemeColor::rgb(0x38, 0x38, 0x38),
+        drop_target_fill: ThemeColor::rgb(0x40, 0x35, 0x82),
         highlight_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),
         highlight_border: ThemeColor::rgb(0x70, 0x70, 0x70),
         menu_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),

@@ -21,6 +21,7 @@ use crate::{
     list_scroll_bar::ListScrollBar,
     side_scroll::SideScroll,
     to_color, to_pixels,
+    tree_drag::TreeDragging,
     triangle::triangle,
 };
 
@@ -167,6 +168,8 @@ struct RowMarks {
     name_field: Option<TreeNameField>,
     /// Whether the row with that field was drawn.
     is_name_field_in_row: Rc<Cell<bool>>,
+    /// The row that something would be dropped on.
+    drop_target: Option<usize>,
 }
 
 /// Whether the rows of a [`TreeView`] reserve the status glyph slot (SETREE-008, GITCHANGES-045).
@@ -246,6 +249,8 @@ pub struct TreeView {
     name_field: Option<TreeNameField>,
     /// Whether clicks with Ctrl and Shift select several rows.
     selects_several: bool,
+    /// Whether and how rows are dragged (FILEOP-150).
+    pub(crate) dragging: TreeDragging,
 }
 
 impl EventEmitter<TreeViewEvent> for TreeView {}
@@ -287,6 +292,7 @@ impl TreeView {
             sorting: None,
             name_field: None,
             selects_several: false,
+            dragging: TreeDragging::default(),
         }
     }
 
@@ -441,6 +447,7 @@ impl TreeView {
         self.context_row = None;
         self.not_implemented = Rc::default();
         self.hovered_row = self.hovered_row.filter(|index| *index < row_count);
+        self.follow_rows_while_dragging(context);
         context.notify();
     }
 
@@ -548,7 +555,7 @@ impl TreeView {
     }
 
     /// Returns what the click `event` on the row at `index` means.
-    fn event_of_click(&self, index: usize, event: &MouseDownEvent, app: &App) -> TreeViewEvent {
+    pub(crate) fn event_of_click(&self, index: usize, event: &MouseDownEvent, app: &App) -> TreeViewEvent {
         match (event.modifiers.shift, event.modifiers.secondary(app)) {
             (true, _) if self.selects_several => TreeViewEvent::SelectionChanged { index, change: SelectionChange::Range },
             (false, true) if self.selects_several => TreeViewEvent::SelectionChanged { index, change: SelectionChange::Toggle },
@@ -592,19 +599,46 @@ impl TreeView {
 
     /// Updates the row under the pointer from `event`, for the tree drawn at the recorded viewport bounds.
     fn pointer_moved(&mut self, event: &MouseMoveEvent, _window: &mut Window, context: &mut Context<'_, Self>) {
-        let Some(bounds) = self.viewport_bounds.get() else { return };
-        if !bounds.contains(&event.position) {
-            self.set_hovered_row(None, context);
-            return;
+        if self.viewport_bounds.get().is_some() {
+            self.set_hovered_row(self.row_at(event.position, context), context);
         }
-        let row_height = self.row_geometry(&ActiveTheme::of(context)).row_height.get();
-        let from_top = f32::from(event.position.y - bounds.top() - self.scroll_offset().y);
+    }
+
+    /// Returns the row that is drawn at `position` in the window, if there is one.
+    pub(crate) fn row_at(&self, position: Point<Pixels>, app: &App) -> Option<usize> {
+        let bounds = self.viewport_bounds.get().filter(|bounds| bounds.contains(&position))?;
+        let row_height = f32::from(self.height_of_rows(app));
+        let from_top = f32::from(position.y - bounds.top() - self.scroll_offset().y);
         if from_top < 0.0 || row_height <= 0.0 {
-            self.set_hovered_row(None, context);
-            return;
+            return None;
         }
-        let index = usize::from(px(from_top / row_height));
-        self.set_hovered_row((index < self.rows.row_count).then_some(index), context);
+        Some(usize::from(px(from_top / row_height))).filter(|index| *index < self.rows.row_count)
+    }
+
+    /// Returns where the rows were drawn last in the window.
+    pub(crate) fn drawn_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.viewport_bounds.get()
+    }
+
+    /// Returns the height of a row.
+    pub(crate) fn height_of_rows(&self, app: &App) -> Pixels {
+        to_pixels(self.row_geometry(&ActiveTheme::of(app)).row_height)
+    }
+
+    /// Returns the height of all rows together.
+    pub(crate) fn height_of_all_rows(&self, app: &App) -> Pixels {
+        self.height_of_rows(app) * self.rows.row_count
+    }
+
+    /// Returns whether the row at `index` is one of several that are selected.
+    pub(crate) fn is_one_of_several(&self, index: usize, app: &App) -> bool {
+        let rows = (self.rows.build_rows)(index..index.saturating_add(1).min(self.rows.row_count), app);
+        rows.first().is_some_and(|row| row.mark == Some(TreeRowMark::Selected))
+    }
+
+    /// Returns whether the name of the row at `index` is being edited in a field.
+    pub(crate) fn is_name_edited_at(&self, index: usize) -> bool {
+        self.name_field.as_ref().is_some_and(|name_field| name_field.row == index)
     }
 
     /// Sets the row under the pointer to `hovered` and draws the tree again when it changed.
@@ -706,6 +740,7 @@ impl Render for TreeView {
             .children(headings)
             .child(frame)
             .children(side_scroll_bar)
+            .children(self.render_drag(&theme, window, context))
     }
 }
 
@@ -787,6 +822,7 @@ impl TreeView {
             columns,
             name_field: self.name_field.clone(),
             is_name_field_in_row: Rc::default(),
+            drop_target: self.dragging.target_row(),
         }
     }
 }
@@ -1200,10 +1236,7 @@ impl RowRenderer<'_> {
         let menu_entity = self.entity.clone();
         element
             .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, click_app| {
-                click_entity.update(click_app, |tree_view, context| {
-                    let tree_event = tree_view.event_of_click(index, event, context);
-                    context.emit(tree_event);
-                });
+                click_entity.update(click_app, |tree_view, context| tree_view.press_row(index, event, context));
             })
             .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, menu_app| {
                 menu_entity.update(menu_app, |_, context| context.emit(TreeViewEvent::ContextMenuRequested { index, position: event.position }));
@@ -1211,9 +1244,13 @@ impl RowRenderer<'_> {
     }
 
     /// Returns `element` with the look of a selected row or the context row, or of the row under the pointer when the tree marks it. The place of the keys,
-    /// when it is not selected, has the frame of a selected row without its fill.
+    /// when it is not selected, has the frame of a selected row without its fill. The row that something would be dropped on has a fill of its own, whatever
+    /// else it is (THEMEDARK-281).
     fn with_look(&self, mut element: Stateful<Div>, index: usize, row: &TreeRow, is_hovered: bool) -> Stateful<Div> {
         let colors = &self.theme.colors;
+        if self.marks.drop_target == Some(index) {
+            return element.bg(to_color(colors.drop_target_fill));
+        }
         if row.mark == Some(TreeRowMark::KeyboardPlace) && self.marks.is_focused {
             element = element.border_color(to_color(colors.highlight_border));
         }
