@@ -195,7 +195,7 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
     private async Task AnswerOpenWorkspaceAsync(OpenWorkspaceRequest request, CancellationToken cancellationToken)
     {
         EvaluationCompletion completion = await _workspace
-            .OpenSolutionAsync(request.SolutionPath, cancellationToken, request.Configuration, request.Platform)
+            .OpenSolutionAsync(request.SolutionPath, cancellationToken, request.Configuration, request.Platform, request.UnloadedProjectPaths)
             .ConfigureAwait(false);
         output.Write(new OpenWorkspaceResponse(request.RequestId, completion));
     }

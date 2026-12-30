@@ -26,6 +26,7 @@ internal sealed class BuildPlan
         IReadOnlyList<PlannedProject> projects,
         IReadOnlyList<IReadOnlyCollection<int>> needs,
         IReadOnlyList<PlannedProject> projectsLeftOut,
+        IReadOnlyList<string> neededUnloadedProjects,
         Dictionary<string, string> solutionProperties)
     {
         Configuration = configuration;
@@ -33,6 +34,7 @@ internal sealed class BuildPlan
         Projects = projects;
         Needs = needs;
         ProjectsLeftOut = projectsLeftOut;
+        NeededUnloadedProjects = neededUnloadedProjects;
         _solutionProperties = solutionProperties;
     }
 
@@ -51,21 +53,37 @@ internal sealed class BuildPlan
     /// <summary>The solution's projects that take no part in the configuration. Empty when only some projects were asked for.</summary>
     public IReadOnlyList<PlannedProject> ProjectsLeftOut { get; }
 
+    /// <summary>
+    /// The absolute paths of the unloaded projects that others need. They are not built, and are in no other list; the others take what earlier builds left of
+    /// them (SECTX-048).
+    /// </summary>
+    public IReadOnlyList<string> NeededUnloadedProjects { get; }
+
     /// <summary>Reads the solution and evaluates its projects, in parallel, and those they need in turn.</summary>
     /// <param name="solutionPath">The absolute path of the solution file.</param>
     /// <param name="requestedConfiguration">The solution configuration, or <see langword="null"/> for the default.</param>
     /// <param name="requestedPlatform">The solution platform, or <see langword="null"/> for the default.</param>
     /// <param name="cancellationToken">Stops starting new evaluations.</param>
+    /// <param name="unloadedProjects">The absolute paths of the projects that the user has unloaded.</param>
     /// <returns>The plan. Projects that cannot be read are part of it.</returns>
     /// <exception cref="InvalidProjectFileException">Thrown when the solution file cannot be read.</exception>
     /// <exception cref="InvalidDataException">Thrown when the solution does not have the configuration or platform.</exception>
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static BuildPlan Read(string solutionPath, string? requestedConfiguration, string? requestedPlatform, CancellationToken cancellationToken) =>
-        Read(solutionPath, requestedConfiguration, requestedPlatform, (reader, solution, pairs, pair) => reader.AddSolution(solution, pairs, pair, coversAllProjects: false), cancellationToken);
+    public static BuildPlan Read(
+        string solutionPath,
+        string? requestedConfiguration,
+        string? requestedPlatform,
+        CancellationToken cancellationToken,
+        IReadOnlyList<string>? unloadedProjects = null) =>
+        Read(
+            (solutionPath, requestedConfiguration, requestedPlatform),
+            unloadedProjects,
+            (reader, solution, pairs, pair) => reader.AddSolution(solution, pairs, pair, coversAllProjects: false),
+            cancellationToken);
 
     /// <summary>
-    /// Reads the solution as <see cref="Read(string, string?, string?, CancellationToken)"/> does, for some of its projects. They are covered even when they
+    /// Reads the solution as <see cref="Read(string, string?, string?, CancellationToken, IReadOnlyList{string}?)"/> does, for some of its projects. They are covered even when they
     /// take no part in the configuration, and nothing is said of the others (BUILD-015).
     /// </summary>
     /// <param name="request">The request, which names the projects.</param>
@@ -74,40 +92,50 @@ internal sealed class BuildPlan
     /// <returns>The plan. It covers what the projects need too, unless the task is to clean them.</returns>
     /// <exception cref="InvalidProjectFileException">Thrown when the solution file cannot be read.</exception>
     /// <exception cref="InvalidDataException">
-    /// Thrown when the solution does not have the configuration, the platform or one of the projects, or when one is a shared project.
+    /// Thrown when the solution does not have the configuration, the platform or one of the projects, or when one is a shared project or unloaded.
     /// </exception>
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static BuildPlan ReadForProjects(BuildSolutionRequest request, IReadOnlyList<string> projectPaths, CancellationToken cancellationToken) =>
         Read(
-            request.SolutionPath,
-            request.Configuration,
-            request.Platform,
+            (request.SolutionPath, request.Configuration, request.Platform),
+            request.UnloadedProjectPaths,
             (reader, solution, pairs, pair) => reader.AddChosen(solution, pairs, pair, projectPaths, request.Task != BuildTask.Clean),
             cancellationToken);
 
     /// <summary>
-    /// Reads the solution as <see cref="Read(string, string?, string?, CancellationToken)"/> does, for restoring packages. Projects that take no part in the
+    /// Reads the solution as <see cref="Read(string, string?, string?, CancellationToken, IReadOnlyList{string}?)"/> does, for restoring packages. Projects that take no part in the
     /// configuration are covered too: they are open like the others, and without their packages nothing is known about their code.
     /// </summary>
     /// <param name="solutionPath">The absolute path of the solution file.</param>
     /// <param name="requestedConfiguration">The solution configuration, or <see langword="null"/> for the default.</param>
     /// <param name="requestedPlatform">The solution platform, or <see langword="null"/> for the default.</param>
     /// <param name="cancellationToken">Stops starting new evaluations.</param>
+    /// <param name="unloadedProjects">The absolute paths of the projects that the user has unloaded.</param>
     /// <returns>The plan. Projects that cannot be read are part of it.</returns>
     /// <exception cref="InvalidProjectFileException">Thrown when the solution file cannot be read.</exception>
     /// <exception cref="InvalidDataException">Thrown when the solution does not have the configuration or platform.</exception>
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static BuildPlan ReadForRestoring(string solutionPath, string? requestedConfiguration, string? requestedPlatform, CancellationToken cancellationToken) =>
-        Read(solutionPath, requestedConfiguration, requestedPlatform, (reader, solution, pairs, pair) => reader.AddSolution(solution, pairs, pair, coversAllProjects: true), cancellationToken);
+    public static BuildPlan ReadForRestoring(
+        string solutionPath,
+        string? requestedConfiguration,
+        string? requestedPlatform,
+        CancellationToken cancellationToken,
+        IReadOnlyList<string>? unloadedProjects = null) =>
+        Read(
+            (solutionPath, requestedConfiguration, requestedPlatform),
+            unloadedProjects,
+            (reader, solution, pairs, pair) => reader.AddSolution(solution, pairs, pair, coversAllProjects: true),
+            cancellationToken);
 
-    private static BuildPlan Read(string solutionPath, string? requestedConfiguration, string? requestedPlatform, AddFirst addFirst, CancellationToken cancellationToken)
+    private static BuildPlan Read(
+        (string Path, string? Configuration, string? Platform) requested, IReadOnlyList<string>? unloadedProjects, AddFirst addFirst, CancellationToken cancellationToken)
     {
-        SolutionFile solution = SolutionFile.Parse(solutionPath);
+        SolutionFile solution = SolutionFile.Parse(requested.Path);
         SolutionPairs pairs = SolutionPairs.From(solution);
-        (string configuration, string platform) = pairs.ChooseForBuild(requestedConfiguration, requestedPlatform);
-        Reader reader = new(SolutionPropertiesOf(solutionPath));
+        (string configuration, string platform) = pairs.ChooseForBuild(requested.Configuration, requested.Platform);
+        Reader reader = new(SolutionPropertiesOf(requested.Path), new HashSet<string>((unloadedProjects ?? []).Select(Path.GetFullPath), ProjectPath.Comparer));
         addFirst(reader, solution, pairs, (configuration, platform));
         reader.AddWhatIsNeeded(cancellationToken);
         return reader.ToPlan(solution, configuration, platform);
@@ -115,6 +143,13 @@ internal sealed class BuildPlan
 
     // Gives a reader the projects of the solution that a plan starts with.
     private delegate void AddFirst(Reader reader, SolutionFile solution, SolutionPairs pairs, (string Configuration, string Platform) solutionPair);
+
+    /// <summary>
+    /// Has every project import the MSBuild file at <paramref name="targetsPath"/> behind the common targets, which works for whatever
+    /// <see cref="GlobalPropertiesOf"/> returns from then on.
+    /// </summary>
+    /// <param name="targetsPath">The absolute path of the file.</param>
+    public void ImportEverywhere(string targetsPath) => _solutionProperties["CustomAfterMicrosoftCommonTargets"] = targetsPath;
 
     /// <summary>Returns the global properties <paramref name="project"/> is built with, the same that a project which references it passes on.</summary>
     /// <param name="project">One of <see cref="Projects"/>.</param>
@@ -162,8 +197,14 @@ internal sealed class BuildPlan
     };
 
     // Collects the projects of a plan, starting with those of the solution.
-    private sealed class Reader(Dictionary<string, string> solutionProperties)
+    private sealed class Reader(Dictionary<string, string> solutionProperties, HashSet<string> unloaded)
     {
+        // The unloaded projects that others need, in the pair they have, each with the pair of the first project that needs it.
+        private readonly Dictionary<string, (PlannedProject Own, PlannedProject NeededBy)> _neededUnloaded = new(ProjectPath.Comparer);
+
+        // The unloaded projects of the solution, in the pair they have.
+        private readonly Dictionary<string, PlannedProject> _unloadedInSolution = new(ProjectPath.Comparer);
+
         private readonly List<PlannedProject> _projects = [];
         private readonly List<HashSet<int>> _needs = [];
         private readonly Dictionary<string, int> _positions = new(ProjectPath.Comparer);
@@ -179,6 +220,10 @@ internal sealed class BuildPlan
             foreach (ProjectInSolution project in ProjectsOf(solution))
             {
                 (PlannedProject planned, bool isBuilt) = Plan(project, pairs, solutionPair);
+                if (IsUnloaded(planned))
+                {
+                    continue;
+                }
                 if (project.ProjectType != SolutionProjectType.SharedProject && (isBuilt || coversAllProjects))
                 {
                     Add(planned with { IsChosen = true });
@@ -200,6 +245,10 @@ internal sealed class BuildPlan
             foreach (ProjectInSolution project in ProjectsOf(solution))
             {
                 (PlannedProject planned, bool isBuilt) = Plan(project, pairs, solutionPair);
+                if (IsUnloaded(planned))
+                {
+                    continue;
+                }
                 _leftOut.TryAdd(planned.Path, planned);
                 if (project.ProjectType == SolutionProjectType.SharedProject)
                 {
@@ -223,6 +272,10 @@ internal sealed class BuildPlan
                 if (sharedProjects.Contains(path))
                 {
                     throw new InvalidDataException($"{path} is a shared project. It is built only as a part of the projects that take in its files.");
+                }
+                if (unloaded.Contains(path))
+                {
+                    throw new InvalidDataException($"{path} is unloaded, so it cannot be built.");
                 }
                 if (!_leftOut.Remove(path, out PlannedProject? chosen))
                 {
@@ -260,6 +313,12 @@ internal sealed class BuildPlan
                     }
                     foreach (string path in evaluation.References.Concat(_solutionNeeds.GetValueOrDefault(_projects[position].Path, [])))
                     {
+                        if (unloaded.Contains(path))
+                        {
+                            PlannedProject neededBy = _projects[position];
+                            _neededUnloaded.TryAdd(path, (_unloadedInSolution.GetValueOrDefault(path, neededBy with { Path = path }), neededBy));
+                            continue;
+                        }
                         _needs[position].Add(PositionOf(path, _projects[position]));
                     }
                 }
@@ -275,7 +334,18 @@ internal sealed class BuildPlan
             {
                 properties["CurrentSolutionConfigurationContents"] = pairs;
             }
-            return new BuildPlan(configuration, platform, _projects, _needs, _coversWholeSolution ? [.. _leftOut.Values] : [], properties);
+            return new BuildPlan(configuration, platform, _projects, _needs, _coversWholeSolution ? [.. _leftOut.Values] : [], [.. _neededUnloaded.Keys], properties);
+        }
+
+        // Keeps an unloaded project out of every list, but remembers its pair for those that need it.
+        private bool IsUnloaded(PlannedProject project)
+        {
+            if (!unloaded.Contains(project.Path))
+            {
+                return false;
+            }
+            _unloadedInSolution.TryAdd(project.Path, project);
+            return true;
         }
 
         private static IEnumerable<ProjectInSolution> ProjectsOf(SolutionFile solution) =>
@@ -385,7 +455,8 @@ internal sealed class BuildPlan
             {
                 differing.UnionWith(_needs[position].Where(needed => !HasSamePair(_projects[needed], _projects[position])));
             }
-            if (differing.Count == 0)
+            PlannedProject[] differingUnloaded = [.. _neededUnloaded.Values.Where(needed => !HasSamePair(needed.Own, needed.NeededBy)).Select(needed => needed.Own)];
+            if (differing.Count == 0 && differingUnloaded.Length == 0)
             {
                 return null;
             }
@@ -396,7 +467,7 @@ internal sealed class BuildPlan
             }
             return new XElement(
                 "SolutionConfiguration",
-                differing.Select(position => _projects[position]).Select(project => new XElement(
+                differing.Select(position => _projects[position]).Concat(differingUnloaded).Select(project => new XElement(
                     "ProjectConfiguration",
                     new XAttribute("Project", identifiers.GetValueOrDefault(project.Path, "")),
                     new XAttribute("AbsolutePath", project.Path),

@@ -85,6 +85,50 @@ public sealed class SolutionLoaderTests : IDisposable
         Assert.Equal(["App: PAIR_Release_x64", "Models: PAIR_Debug_AnyCPU"], PairsOf(workspace));
     }
 
+    /// <summary>
+    /// SECTX-048: an unloaded project is not there. What needs it gets its built file, or nothing where there is none, while the others are there as before.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LoadAsync_WhenAProjectIsUnloaded_ShouldUseItsBuiltFile(bool isBuilt)
+    {
+        // Arrange
+        WriteSolution(["Models", "App"], ProjectWith(), ProjectWith("""<ProjectReference Include="..\Models\Models.csproj" />"""));
+        string modelsPath = _solution!.PathOf("Models/Models.csproj");
+        if (isBuilt)
+        {
+            using Workspace complete = await LoadAsync();
+            Project models = Assert.Single(complete.CurrentSolution.Projects, project => project.Name == "Models");
+            string builtPath = models.OutputRefFilePath ?? models.OutputFilePath!;
+            Directory.CreateDirectory(Path.GetDirectoryName(builtPath)!);
+            File.Copy(typeof(SolutionLoaderTests).Assembly.Location, builtPath);
+        }
+
+        // Act
+        using Workspace workspace = await LoadAsync(modelsPath);
+
+        // Assert
+        Project app = Assert.Single(workspace.CurrentSolution.Projects);
+        Assert.Equal("App", app.Name);
+        Assert.Empty(app.ProjectReferences);
+        Assert.Equal(isBuilt, app.MetadataReferences.Any(reference => Path.GetFileName(reference.Display) == "Models.dll"));
+    }
+
+    /// <summary>SECTX-048: an unloaded project that nobody needs is not there either, and with all of them unloaded there is an empty workspace.</summary>
+    [Fact]
+    public async Task LoadAsync_WhenAllProjectsAreUnloaded_ShouldLoadNone()
+    {
+        // Arrange
+        WriteSolution(["Models", "App"], ProjectWith(), ProjectWith());
+
+        // Act
+        using Workspace workspace = await LoadAsync(_solution!.PathOf("Models/Models.csproj"), _solution.PathOf("App/App.csproj"));
+
+        // Assert
+        Assert.Empty(workspace.CurrentSolution.Projects);
+    }
+
     private static string ProjectWith(string item = "") => $"""
         <Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
@@ -114,5 +158,6 @@ public sealed class SolutionLoaderTests : IDisposable
         Assert.True(MSBuildRegistration.TryRegister(_solution.SolutionFolder, out string? failure), failure);
     }
 
-    private Task<Workspace> LoadAsync() => new SolutionLoader(_solution!.PathOf("Mapped.slnx"), null, null).LoadAsync(TestContext.Current.CancellationToken);
+    private Task<Workspace> LoadAsync(params string[] unloadedProjects) =>
+        new SolutionLoader(_solution!.PathOf("Mapped.slnx"), null, null, unloadedProjects).LoadAsync(TestContext.Current.CancellationToken);
 }

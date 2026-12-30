@@ -127,6 +127,24 @@ public sealed class LanguageWorkspaceUnloadedProjectsTests : IDisposable
         Assert.Equal(new CountReferencesOutcome.Completed(1, false), outcome);
     }
 
+    /// <summary>Covers SECTX-048 and REFHINT-016: the user took the project out of the session, so its uses are not missed.</summary>
+    [Fact]
+    public async Task CountReferencesAsync_WhenTheUserUnloadedAProject_ShouldCountTheOthers()
+    {
+        // Arrange
+        BuildSolution solution = SolutionWith("Shop.Web/Shop.Web.csproj", null);
+        solution.WriteLibrary("Shop.Web", "public class Page { Customer _buyer; }\n", ["Shop.Core"]);
+        EvaluationCompletion completion = await _workspace.OpenSolutionAsync(
+            solution.SolutionPath, TestContext.Current.CancellationToken, unloadedProjects: [solution.PathOf("Shop.Web/Shop.Web.csproj")]);
+
+        // Act
+        CountReferencesOutcome outcome = await CountAsync(solution, 1);
+
+        // Assert
+        Assert.IsType<EvaluationCompletion.Completed>(completion);
+        Assert.Equal(new CountReferencesOutcome.Completed(0, false), outcome);
+    }
+
     private BuildSolution SolutionWith(string path, string? project)
     {
         BuildSolution solution = new("Shop.Core/Shop.Core.csproj", path);

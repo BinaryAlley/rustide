@@ -16,6 +16,7 @@ fn request(configuration: Option<&str>, platform: Option<&str>) -> BuildSolution
         restore: RestoreChoice::Only,
         task: BuildTask::Build,
         project_paths: None,
+        unloaded_project_paths: Vec::new(),
     }
 }
 
@@ -33,6 +34,11 @@ fn serialize_when_called_should_produce_the_wire_format() {
             "the solution's default",
             request(None, None),
             r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1,"restore":"only","task":"build","projectPaths":null}"#,
+        ),
+        (
+            "an unloaded project",
+            BuildSolutionRequest { unloaded_project_paths: vec!["C:/Shop/Old/Old.csproj".to_owned()], ..request(None, None) },
+            r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1,"restore":"only","task":"build","projectPaths":null,"unloadedProjectPaths":["C:/Shop/Old/Old.csproj"]}"#,
         ),
         (
             "a chosen pair",

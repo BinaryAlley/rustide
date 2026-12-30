@@ -89,12 +89,14 @@ internal sealed class LanguageWorkspace : IDisposable
     /// <param name="cancellationToken">Cancels the load.</param>
     /// <param name="configuration">The solution configuration whose symbols the language services use, or <see langword="null"/> for the default.</param>
     /// <param name="platform">The solution platform whose symbols the language services use, or <see langword="null"/> for the default.</param>
+    /// <param name="unloadedProjects">The absolute paths of the projects that the user has unloaded, whose code is not known (SECTX-048).</param>
     /// <returns>How the load ended.</returns>
     public async Task<EvaluationCompletion> OpenSolutionAsync(
         string solutionPath,
         CancellationToken cancellationToken,
         string? configuration = null,
-        string? platform = null)
+        string? platform = null,
+        IReadOnlyList<string>? unloadedProjects = null)
     {
         if (cancellationToken.IsCancellationRequested)
         {
@@ -119,9 +121,9 @@ internal sealed class LanguageWorkspace : IDisposable
         }
         try
         {
-            SolutionLoader loader = new(solutionPath, configuration, platform);
+            SolutionLoader loader = new(solutionPath, configuration, platform, unloadedProjects);
             Workspace workspace = await loader.LoadAsync(cancellationToken).ConfigureAwait(false);
-            string? reasonWithoutCounts = ReasonWithout(loader.UnloadedProjects);
+            string? reasonWithoutCounts = ReasonWithout(loader.UnknownProjects);
             if (reasonWithoutCounts is not null)
             {
                 await Console.Error.WriteLineAsync(reasonWithoutCounts).ConfigureAwait(false);

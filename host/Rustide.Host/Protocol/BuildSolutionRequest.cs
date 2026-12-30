@@ -17,6 +17,10 @@ namespace Rustide.Host.Protocol;
 /// The absolute paths of the project files that the task is for, at least one, or <see langword="null"/> for all projects
 /// that take part. Those that a named project needs are built before it when the task builds.
 /// </param>
+/// <param name="UnloadedProjectPaths">
+/// The absolute paths of the project files that the user has unloaded, or <see langword="null"/> for none. Nothing is done with them and nothing is said of
+/// them; a project that needs one is built with what earlier builds left of it (SECTX-048).
+/// </param>
 internal sealed record BuildSolutionRequest(
     ulong RequestId,
     string SolutionPath,
@@ -26,4 +30,5 @@ internal sealed record BuildSolutionRequest(
     uint MaximumPendingBatchCount,
     string Restore,
     string Task,
-    IReadOnlyList<string>? ProjectPaths) : IMessageToHost;
+    IReadOnlyList<string>? ProjectPaths,
+    IReadOnlyList<string>? UnloadedProjectPaths = null) : IMessageToHost;

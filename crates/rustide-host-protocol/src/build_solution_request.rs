@@ -33,6 +33,10 @@ pub struct BuildSolutionRequest {
     /// that a named project needs are built before it when the task builds. Nothing is said of the other projects of the solution (BUILD-015). With
     /// [`RestoreChoice::Only`] they are the projects whose packages are restored, with those of the projects that they need (NUGET-100).
     pub project_paths: Option<Vec<String>>,
+    /// The absolute paths of the project files that the user has unloaded. Nothing is done with them and nothing is said of them; a project that needs one is
+    /// built with what earlier builds left of it (SECTX-048).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unloaded_project_paths: Vec<String>,
 }
 
 #[cfg(test)]

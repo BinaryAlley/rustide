@@ -170,6 +170,48 @@ public sealed class BuildPlanTests : IDisposable
         Assert.Contains(_solution.PathOf(relativePath), exception.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>SECTX-048: an unloaded project is in no list of the plan, whoever needs it, and those that need it are built all the same.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Read_WhenAProjectIsUnloaded_ShouldOnlyNameItAsNeeded(bool isForRestoring)
+    {
+        // Arrange
+        _solution.WriteFile("Shop.slnx", """<Solution><Project Path="App/App.csproj" /><Project Path="Core/Core.csproj" /><Project Path="Tools/Tools.csproj" /></Solution>""");
+        string appPath = _solution.WriteLibrary("App", "", references: ["Core"]);
+        string corePath = _solution.WriteLibrary("Core", "");
+        string toolsPath = _solution.WriteLibrary("Tools", "");
+        Assert.True(MSBuildRegistration.TryRegister(_solution.Folder, out string? failure), failure);
+
+        // Act
+        BuildPlan plan = isForRestoring
+            ? BuildPlan.ReadForRestoring(_solution.SolutionPath, null, null, TestContext.Current.CancellationToken, [corePath, toolsPath])
+            : BuildPlan.Read(_solution.SolutionPath, null, null, TestContext.Current.CancellationToken, [corePath, toolsPath]);
+
+        // Assert
+        Assert.Equal(appPath, Assert.Single(plan.Projects).Path);
+        Assert.Empty(plan.Needs[0]);
+        Assert.Empty(plan.ProjectsLeftOut);
+        Assert.Equal([corePath], plan.NeededUnloadedProjects);
+    }
+
+    /// <summary>SECTX-058: an unloaded project cannot be built by itself, and the reason is given.</summary>
+    [Fact]
+    public void ReadForProjects_WhenTheProjectIsUnloaded_ShouldThrow()
+    {
+        // Arrange
+        _solution.WriteFile("Shop.slnx", """<Solution><Project Path="App/App.csproj" /></Solution>""");
+        string appPath = _solution.WriteLibrary("App", "");
+        Assert.True(MSBuildRegistration.TryRegister(_solution.Folder, out string? failure), failure);
+        BuildSolutionRequest request = BuildProgram.RequestFor(_solution) with { UnloadedProjectPaths = [appPath] };
+
+        // Act
+        void ReadProject() => BuildPlan.ReadForProjects(request, [appPath], TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Contains("unloaded", Assert.Throws<InvalidDataException>(ReadProject).Message, StringComparison.Ordinal);
+    }
+
     public void Dispose() => _solution.Dispose();
 
     private BuildPlan ReadForProjects(string task, params string[] projectPaths)
