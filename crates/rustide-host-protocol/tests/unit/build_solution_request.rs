@@ -57,6 +57,42 @@ fn serialize_when_called_should_produce_the_wire_format() {
     }
 }
 
+/// Covers SECTX-048: a request without the field, or with an empty list, names no unloaded project, and anything but a list of texts is refused.
+#[test]
+fn deserialize_when_the_unloaded_projects_are_missing_empty_or_no_list_of_texts_should_take_only_the_first_two() {
+    // Arrange
+    let json = serde_json::to_string(&request(None, None)).expect("a request always serializes");
+    let with_value = |value: &str| json.replace("\"projectPaths\":null", &format!("\"projectPaths\":null,\"unloadedProjectPaths\":{value}"));
+    let fitting = [json.clone(), with_value("[]")];
+    let others = ["null", r#""C:/a.csproj""#, "1", "{}", "[null]", "[1]", r#"["C:/a.csproj",null]"#, r#"["\ud834.csproj"]"#].map(with_value);
+
+    // Act
+    let taken = fitting.map(|line| serde_json::from_str::<BuildSolutionRequest>(&line).map(|request| request.unloaded_project_paths).ok());
+    let refused = others.map(|line| (serde_json::from_str::<BuildSolutionRequest>(&line).is_err(), line));
+
+    // Assert
+    assert_eq!(taken, [Some(Vec::new()), Some(Vec::new())]);
+    assert!(refused.iter().all(|(is_refused, _)| *is_refused), "{refused:?}");
+}
+
+/// Covers SECTX-048: the paths arrive as they were sent, also very many, twice the same, and such as no well-behaved caller sends.
+#[test]
+fn deserialize_when_unloaded_projects_are_many_or_hostile_should_keep_each_as_it_is() {
+    // Arrange
+    let hostile = ["", "C:/a.csproj", "C:/a.csproj", "relative.csproj", "C:/Shop/../../b.csproj", "a\0b\r\n\"\\\u{2028}\u{202E}.csproj", "é𝄞.csproj"];
+    let many = (0..20_000).map(|index| format!("C:/Shop/Project{index}/Project{index}.csproj"));
+    let unloaded_project_paths = hostile.into_iter().map(str::to_owned).chain(["a".repeat(1_000_000)]).chain(many).collect();
+    let sent = BuildSolutionRequest { unloaded_project_paths, ..request(None, None) };
+    let json = serde_json::to_string(&sent).expect("a request always serializes");
+
+    // Act
+    let round_tripped = serde_json::from_str::<BuildSolutionRequest>(&json).expect("serialized output always deserializes");
+
+    // Assert
+    assert!(!json.contains('\n'), "the message stays one line");
+    assert_eq!(round_tripped, sent);
+}
+
 #[test]
 fn deserialize_when_json_does_not_fit_should_name_the_problem() {
     // Arrange

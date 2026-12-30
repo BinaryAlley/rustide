@@ -46,6 +46,65 @@ public sealed class BuildMessageCodecTests
         Assert.Equal(["C:/a.csproj"], Assert.IsType<OpenWorkspaceRequest>(load).UnloadedProjectPaths);
     }
 
+    /// <summary>SECTX-048: a request that names no unloaded project, in whichever way, means that there is none.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData(",\"unloadedProjectPaths\":null")]
+    [InlineData(",\"unloadedProjectPaths\":[]")]
+    public void DecodeMessageToHost_WhenNoProjectIsUnloaded_ShouldNameNone(string field)
+    {
+        // Act
+        IMessageToHost build = MessageCodec.DecodeMessageToHost(BuildLineWith(field));
+        IMessageToHost load = MessageCodec.DecodeMessageToHost(LoadLineWith(field));
+
+        // Assert
+        Assert.Empty(Assert.IsType<BuildSolutionRequest>(build).UnloadedProjectPaths ?? []);
+        Assert.Empty(Assert.IsType<OpenWorkspaceRequest>(load).UnloadedProjectPaths ?? []);
+    }
+
+    /// <summary>SECTX-048: the paths arrive as they were sent, also very many, twice the same, and such as no well-behaved frontend sends.</summary>
+    [Fact]
+    public void DecodeMessageToHost_WhenUnloadedPathsAreManyOrHostile_ShouldKeepEachAsItIs()
+    {
+        // Arrange
+        string[] hostile = ["C:/a.csproj", "C:/a.csproj", "relative.csproj", "C:/Shop/../../b.csproj", "\\\\server\\share\\c.csproj", "a\0b\r\n\"\\\u2028\u202E.csproj", "é𝄞.csproj", new string('a', 1_000_000)];
+        string[] paths = [.. hostile, .. Enumerable.Range(0, 20_000).Select(index => $"C:/Shop/Project{index}/Project{index}.csproj")];
+        string field = $",\"unloadedProjectPaths\":{System.Text.Json.JsonSerializer.Serialize(paths)}";
+
+        // Act
+        IMessageToHost build = MessageCodec.DecodeMessageToHost(BuildLineWith(field));
+        IMessageToHost load = MessageCodec.DecodeMessageToHost(LoadLineWith(field));
+
+        // Assert
+        Assert.Equal(paths, Assert.IsType<BuildSolutionRequest>(build).UnloadedProjectPaths);
+        Assert.Equal(paths, Assert.IsType<OpenWorkspaceRequest>(load).UnloadedProjectPaths);
+    }
+
+    /// <summary>SECTX-048: anything but a list of texts is refused, also with half a character in a text.</summary>
+    [Theory]
+    [InlineData("\"C:/a.csproj\"")]
+    [InlineData("1")]
+    [InlineData("true")]
+    [InlineData("{}")]
+    [InlineData("[1]")]
+    [InlineData("[[\"C:/a.csproj\"]]")]
+    [InlineData("[\"C:/a.csproj\",null]")]
+    [InlineData("[\"\\ud834.csproj\"]")]
+    public void DecodeMessageToHost_WhenUnloadedPathsAreNoListOfTexts_ShouldThrowInvalidMessage(string value)
+    {
+        // Arrange
+        string field = $",\"unloadedProjectPaths\":{value}";
+
+        foreach (string line in (string[])[BuildLineWith(field), LoadLineWith(field)])
+        {
+            // Act
+            void Decode() => MessageCodec.DecodeMessageToHost(line);
+
+            // Assert
+            Assert.Throws<InvalidMessageException>(Decode);
+        }
+    }
+
     [Fact]
     public void DecodeMessageToHost_WhenLineIsBuildOutputTakenNotification_ShouldReturnTheNotification()
     {
@@ -175,6 +234,13 @@ public sealed class BuildMessageCodecTests
             + ""","succeededCount":1,"failedCount":2,"upToDateCount":3,"skippedCount":4,"errorCount":5,"warningCount":6,"durationMilliseconds":12400}}""" + "\n",
             line);
     }
+
+    /// <summary>Returns the line of a request to build, with <paramref name="field"/> after its last field.</summary>
+    private static string BuildLineWith(string field) =>
+        """{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":"run","task":"build","projectPaths":null""" + field + "}}";
+
+    /// <summary>Returns the line of a request to open the workspace, with <paramref name="field"/> after its last field.</summary>
+    private static string LoadLineWith(string field) => """{"type":"openWorkspaceRequest","body":{"requestId":4,"solutionPath":"a","platform":null""" + field + "}}";
 
     private static string Encode(IMessageFromHost message) => new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(MessageCodec.EncodeLine(message));
 }

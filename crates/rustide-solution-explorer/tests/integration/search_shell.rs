@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use async_channel::{Receiver, Sender};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement, Modifiers, Pixels, Point, Render,
     SharedString, Styled as _, Task, TestAppContext, TestDispatcher, VisualTestContext, Window, div, point, px,
@@ -75,14 +76,32 @@ pub(crate) struct BoxLook {
     pub(crate) border: Option<Hsla>,
 }
 
+/// What the saves of the documents wait for, while a test holds them: the end of the channel.
+type SaveGate = Rc<RefCell<Option<Receiver<()>>>>;
+
 /// A document view for any file, which shows nothing.
 struct SampleDocument {
     /// The document's file.
     path: PathBuf,
     /// The text that saving it writes, while it has unsaved edits.
     unsaved_text: Option<String>,
+    /// What saving it waits for.
+    save_gate: SaveGate,
     /// Its focus handle.
     focus_handle: FocusHandle,
+}
+
+impl SampleDocument {
+    /// Writes `text`, after which nothing is unsaved. When that fails, the document keeps its unsaved edits.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file could not be written.
+    fn write(&mut self, text: &str) -> Result<(), String> {
+        fs::write(&self.path, text).map_err(|error| error.to_string())?;
+        self.unsaved_text = None;
+        Ok(())
+    }
 }
 
 impl Focusable for SampleDocument {
@@ -110,9 +129,13 @@ impl DocumentView for SampleDocument {
         self.unsaved_text.is_some()
     }
 
-    fn save(&mut self, _context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
-        let text = self.unsaved_text.take();
-        Task::ready(text.map_or(Ok(()), |text| fs::write(&self.path, text).map_err(|error| error.to_string())))
+    fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        let Some(text) = self.unsaved_text.clone() else { return Task::ready(Ok(())) };
+        let Some(gate) = self.save_gate.borrow().clone() else { return Task::ready(self.write(&text)) };
+        context.spawn(async move |document, spawned| {
+            let _closed = gate.recv().await;
+            document.update(spawned, |saved, _| saved.write(&text)).map_err(|error| error.to_string())?
+        })
     }
 
     fn can_follow_rename(&self) -> bool {
@@ -147,6 +170,8 @@ pub(crate) struct SearchShell {
     opened: Rc<RefCell<Vec<(PathBuf, FocusHandle)>>>,
     /// Their views, in the same order.
     views: Rc<RefCell<Vec<Entity<SampleDocument>>>>,
+    /// What the saves of the documents wait for.
+    save_gate: SaveGate,
 }
 
 impl SearchShell {
@@ -170,6 +195,8 @@ impl SearchShell {
         let editor_opened = Rc::clone(&opened);
         let views: Rc<RefCell<Vec<Entity<SampleDocument>>>> = Rc::default();
         let editor_views = Rc::clone(&views);
+        let save_gate = SaveGate::default();
+        let editor_save_gate = Rc::clone(&save_gate);
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let (solution, documents, docking, explorer) = context
             .update(|app| {
@@ -187,7 +214,7 @@ impl SearchShell {
                         open: Rc::new(move |path, open_app| {
                             let focus_handle = open_app.focus_handle();
                             editor_opened.borrow_mut().push((path.clone(), focus_handle.clone()));
-                            let view = open_app.new(|_| SampleDocument { path, unsaved_text: None, focus_handle });
+                            let view = open_app.new(|_| SampleDocument { path, unsaved_text: None, save_gate: Rc::clone(&editor_save_gate), focus_handle });
                             editor_views.borrow_mut().push(view.clone());
                             DocumentEntry::new(&view, open_app)
                         }),
@@ -198,7 +225,7 @@ impl SearchShell {
                 Ok((solution, documents, docking, explorer))
             })
             .map_err(|error: rustide_commands::CommandError| error.to_string())?;
-        Ok(Self { context, load: SampleSolutionLoad::new(), solution, documents, docking, explorer, opened, views })
+        Ok(Self { context, load: SampleSolutionLoad::new(), solution, documents, docking, explorer, opened, views, save_gate })
     }
 
     /// Sets up the shell with the sample solution open and loaded.
@@ -348,6 +375,13 @@ impl SearchShell {
                 });
             }
         });
+    }
+
+    /// Lets every document that is saved from now on wait until what this returns is dropped, and write its file only then.
+    pub(crate) fn hold_saving(&self) -> Sender<()> {
+        let (sender, receiver) = async_channel::bounded(1);
+        *self.save_gate.borrow_mut() = Some(receiver);
+        sender
     }
 
     /// Returns the file names of the documents opened so far, in order.

@@ -27,7 +27,7 @@ const PAUSE: Duration = Duration::from_millis(10);
 const LOOK_COUNT: u32 = 3_000;
 
 /// Waits until `expected` is remembered as unloaded with the solution of `files`, and returns whether that happens.
-fn is_remembered(context: &TestAppContext, files: &SolutionOnDisk, expected: Option<&[PathBuf]>) -> bool {
+pub(crate) fn is_remembered(context: &TestAppContext, files: &SolutionOnDisk, expected: Option<&[PathBuf]>) -> bool {
     (0..LOOK_COUNT).any(|_| {
         context.run_until_parked();
         let remembered = RememberedUnloadedProjects::read(&files.state_folder());
@@ -40,7 +40,7 @@ fn is_remembered(context: &TestAppContext, files: &SolutionOnDisk, expected: Opt
 }
 
 /// Returns a service that remembers things about the solution of `files`, but has opened nothing.
-fn remembering_service(context: &TestAppContext, files: &SolutionOnDisk) -> Entity<SolutionService> {
+pub(crate) fn remembering_service(context: &TestAppContext, files: &SolutionOnDisk) -> Entity<SolutionService> {
     expect_other_threads(context);
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     context.update(|app| {
@@ -50,7 +50,7 @@ fn remembering_service(context: &TestAppContext, files: &SolutionOnDisk) -> Enti
 }
 
 /// Returns a solution with two projects on the disk.
-fn two_projects() -> SolutionOnDisk {
+pub(crate) fn two_projects() -> SolutionOnDisk {
     let mut files = SolutionOnDisk::new();
     files.add_project("Core", &[]);
     files.add_project("Site", &[]);
