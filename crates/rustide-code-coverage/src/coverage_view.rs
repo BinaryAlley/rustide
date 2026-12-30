@@ -210,9 +210,11 @@ impl CoverageView {
     ///
     /// # Errors
     ///
-    /// Returns that the table does not show the group.
+    /// Returns that the table, as whoever asks now is told of it, does not show the group.
     pub(crate) fn toggle_group(&mut self, name: GroupName, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let row = self.table.rows.row_of(row_key(&name, None)).ok_or_else(|| NOT_SHOWN.to_owned())?;
+        // An agent can have other groups before it, and what is folded at first depends on them.
+        let told = self.told(context).ok_or_else(|| NOT_SHOWN.to_owned())?;
+        let row = told.views.table.rows.row_of(row_key(&name, None)).ok_or_else(|| NOT_SHOWN.to_owned())?;
         // What was chosen while the rows are being made counts more than what they show.
         let is_folded = self.choices.folding.is_folded(&name, row.expansion == RowExpansion::Collapsed);
         self.choices.folding.set(name, !is_folded);
@@ -227,7 +229,8 @@ impl CoverageView {
     /// Returns that the table does not show the row.
     pub(crate) fn select_row(&mut self, name: &GroupName, class: Option<&str>, change: SelectionChange, context: &mut Context<'_, Self>) -> Result<(), String> {
         let key = row_key(name, class);
-        self.table.rows.position(key).ok_or_else(|| NOT_SHOWN.to_owned())?;
+        let is_told = self.told(context).is_some_and(|told| told.views.table.rows.position(key).is_some());
+        self.table.rows.position(key).filter(|_| is_told).ok_or_else(|| NOT_SHOWN.to_owned())?;
         if let Some(dropped) = self.selection.select(&self.table.rows, key, change) {
             drop_in_background(dropped, context);
         }
@@ -239,10 +242,16 @@ impl CoverageView {
     ///
     /// # Errors
     ///
-    /// Returns that the results have no such assembly.
+    /// Returns that the results have no such assembly, also when an agent asks that may not know of it.
     pub(crate) fn choose_assembly(&mut self, assembly: Option<String>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let is_known = |name: &String| self.run.as_ref().is_some_and(|run| run.results.assemblies().iter().any(|known| known.name == *name));
-        if assembly.as_ref().is_some_and(|name| !is_known(name)) {
+        let access = FileAccess::now(context);
+        let may_tell = |run: &RunCoverage, class: &ClassCoverage| Self::may_tell(run, class, &access, context);
+        let is_known = |name: &String| {
+            let run = self.run.as_ref()?;
+            let found = run.results.assemblies().iter().find(|known| known.name == *name)?;
+            Some(access.is_unrestricted() || found.classes.iter().any(|class| may_tell(run, class)))
+        };
+        if assembly.as_ref().is_some_and(|name| is_known(name) != Some(true)) {
             return Err("The coverage results have no such assembly.".to_owned());
         }
         self.hotspot_choices.assembly = assembly;
@@ -348,14 +357,14 @@ impl CoverageView {
             return Some(ToldViews { views: AgentViews::whole(source, self.table.clone(), self.hotspots.clone()), run });
         }
         let prepared = self.agent_views.as_ref().filter(|views| views.is_of(&source)).cloned();
-        let check = access.for_listed_texts(app);
+        let check = access.for_named_texts(app);
         Some(ToldViews { views: prepared.unwrap_or_else(|| AgentViews::new(source, &check, None)), run })
     }
 
     /// Makes in the background what the agent may be told of on whose behalf this is called. The task ends when [`Self::told`] has it.
     pub(crate) fn prepare(view: &Entity<Self>, app: &mut App) -> Task<()> {
         let Some(source) = view.read(app).source(app) else { return Task::ready(()) };
-        let (check, earlier) = (FileAccess::now(app).for_listed_texts(app), view.read(app).agent_views.clone());
+        let (check, earlier) = (FileAccess::now(app).for_named_texts(app), view.read(app).agent_views.clone());
         let making = app.background_spawn(async move { AgentViews::new(source, &check, earlier) });
         let told = view.downgrade();
         app.spawn(async move |task_context| {
@@ -386,12 +395,15 @@ impl CoverageView {
     /// Returns that there is no such class.
     fn known_class(&self, assembly: &str, class: &str, app: &App) -> Result<(&Arc<RunCoverage>, &ClassCoverage), String> {
         let access = FileAccess::now(app);
-        let may_tell = |run: &RunCoverage, found: &ClassCoverage| {
-            let mut paths = found.files.iter().filter_map(|file| run.results.file(*file)).map(|file| file.path.as_path());
-            paths.all(|path: &Path| access.check_listed_text(app, path).is_ok())
-        };
+
         let known = self.run.as_ref().and_then(|run| Some((run, run.results.class(assembly, class)?)));
-        known.filter(|(run, found)| may_tell(run, found)).ok_or_else(|| NO_SUCH_CLASS.to_owned())
+        known.filter(|(run, found)| Self::may_tell(run, found, &access, app)).ok_or_else(|| NO_SUCH_CLASS.to_owned())
+    }
+
+    /// Returns whether somebody with `access` may know of `class` in `run`: all of its files are open to them (COVERAGE-120).
+    fn may_tell(run: &RunCoverage, class: &ClassCoverage, access: &FileAccess, app: &App) -> bool {
+        let mut files = class.files.iter().filter_map(|file| run.results.file(*file));
+        files.all(|file| access.check_named_text(app, &file.path, &file.destination).is_ok())
     }
 
     /// Makes the rows anew when the results are others, or when more files were found to have changed. Another solution forgets what was chosen for this one.

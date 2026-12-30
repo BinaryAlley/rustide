@@ -345,3 +345,100 @@ fn commands_when_a_folder_is_closed_should_refuse_an_agent_as_for_an_unknown_cla
     assert_ne!(file, CommandOutcome::Completed);
     assert_eq!(open_text(&shell, &shell.files.path("Shop/Prices/Price.cs")), None);
 }
+
+/// Covers COVERAGE-054, COVERAGE-120, COVERAGE-121: what is folded and the levels to group by are worked out for an agent from the classes that it may see, and
+/// a group that it folds is folded for it.
+#[test]
+fn toggle_group_when_an_agent_sees_one_assembly_should_go_by_what_it_sees() {
+    // Arrange
+    let shell = shell_with_two_assemblies();
+    let closed = ClosedFolder::new(shell.files.path("Shop/Prices"), "This folder is closed.");
+    shell.context.update(|app| ClosedFolders::close(app, closed));
+    let count = |state: &Value, place: &str| state.pointer(place).and_then(Value::as_array).map(Vec::len);
+    let (told, of_person) = (state_for_agent(&shell, WINDOW), shell.state(WINDOW));
+
+    // Act
+    let outcome = run_for_agent(&shell, "code-coverage.toggle-group", &[("assembly", "Shop.Tests")]);
+    let after = state_for_agent(&shell, WINDOW);
+    let refused = ["Shop.Core", "Shop.Absent"].map(|assembly| run_for_agent(&shell, "code-coverage.toggle-group", &[("assembly", assembly)]));
+
+    // Assert
+    assert_eq!((count(&told, "/content/rows"), count(&of_person, "/content/rows")), (Some(2), Some(2)), "{told}");
+    assert_eq!((&told["content"]["rows"][0]["isExpanded"], &of_person["content"]["rows"][0]["isExpanded"]), (&json!(true), &json!(false)));
+    assert!(count(&told, "/content/groupings") < count(&of_person, "/content/groupings"), "{told}");
+    assert_eq!((outcome, &after["content"]["rows"][0]["isExpanded"]), (CommandOutcome::Completed, &json!(false)), "{after}");
+    assert_ne!(refused[0], CommandOutcome::Completed);
+    assert_eq!(refused[0], refused[1]);
+}
+
+/// Covers COVERAGE-070, COVERAGE-120, COVERAGE-121: an agent is not told that a person lists the hotspots of an assembly of which it may not know, and cannot
+/// choose it.
+#[test]
+fn choose_assembly_when_an_agent_may_not_know_of_it_should_be_as_if_there_were_none() {
+    // Arrange
+    let shell = shell_with_two_assemblies();
+    shell.run("code-coverage.set-view", &[("view", "risk-hotspots")]);
+    let closed = ClosedFolder::new(shell.files.path("Shop/Prices"), "This folder is closed.");
+    shell.context.update(|app| ClosedFolders::close(app, closed));
+    let before = state_for_agent(&shell, WINDOW);
+
+    // Act
+    let by_a_person = shell.run("code-coverage.choose-hotspots-assembly", &[("assembly", "Shop.Core")]);
+    let told = [WINDOW, HOTSPOTS].map(|id| state_for_agent(&shell, id));
+    let refused = ["Shop.Core", "Shop.Absent"].map(|name| run_for_agent(&shell, "code-coverage.choose-hotspots-assembly", &[("assembly", name)]));
+
+    // Assert
+    assert_eq!(by_a_person, CommandOutcome::Completed);
+    assert_eq!(shell.state(WINDOW)["content"]["assembly"], json!("Shop.Core"));
+    assert_eq!(told[0], before);
+    assert!(told.iter().all(|state| !state.to_string().contains("Shop.Core")), "{told:?}");
+    assert_ne!(refused[0], CommandOutcome::Completed);
+    assert_eq!(refused[0], refused[1]);
+}
+
+/// Covers COVERAGE-121: an agent gets the path of the chosen file only when that is open to it, measured or not. A closed one is like one without results.
+#[test]
+fn file_state_when_the_chosen_file_is_closed_should_not_tell_an_agent_which_one_it_is() {
+    // Arrange
+    let shell = shell_with_two_assemblies();
+    let [closed, open] = [shell.files.path("Shop/Prices/Price.cs"), shell.files.write("Shop/Shop.Tests/Unmeasured.cs", "class Unmeasured;\n")];
+    let folder = ClosedFolder::new(shell.files.path("Shop/Prices"), "This folder is closed.");
+    shell.context.update(|app| ClosedFolders::close(app, folder));
+
+    // Act
+    let [of_closed, of_open] = [&closed, &open].map(|path| {
+        shell.run("code-coverage.choose-file", &[("path", &path.to_string_lossy())]);
+        state_for_agent(&shell, "code-coverage.file")
+    });
+
+    // Assert
+    assert_eq!((&of_closed["path"], &of_open["path"]), (&Value::Null, &json!(open.to_string_lossy())));
+    let without_path = |mut state: Value| {
+        state.as_object_mut().and_then(|fields| fields.remove("path"));
+        state
+    };
+    assert_eq!(without_path(of_closed), without_path(of_open));
+}
+
+/// Covers COVERAGE-015, COVERAGE-120: a source file behind a link that leads out of the solution counts for a person. For an agent the place decides to which
+/// the link leads.
+#[test]
+fn states_when_a_link_leads_out_of_the_solution_should_count_the_file_for_a_person_only() {
+    // Arrange
+    let shell = CoverageShell::new();
+    shell.files.write("Outside/Ledger.cs", "class Ledger\n{\n}\n");
+    shell.files.link_folder("Shop/Linked", "Outside");
+    let linked = shell.files.path("Shop/Linked/Ledger.cs");
+    let mut results: Value = serde_json::from_str(&shell.results()).expect("the usual results are whole");
+    results["Shop.Tests.dll"][linked.to_string_lossy().as_ref()]["Shop.Tests.Ledger"]["Add()"] = json!({ "Lines": { "1": 1 }, "Branches": [] });
+    let collectors = shell.begin_run(1);
+    let collector = collectors.first().expect("the collector takes part");
+
+    // Act
+    shell.end_run(1, TestRunEnding::Completed, Some((collector, &results.to_string())));
+
+    // Assert
+    let told = state_for_agent(&shell, RESULTS);
+    assert_eq!((&shell.state(RESULTS)["classCount"], &told["classCount"]), (&json!(2), &json!(1)), "{told}");
+    assert!(!told.to_string().contains("Ledger"), "{told}");
+}

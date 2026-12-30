@@ -5,27 +5,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::json;
 use tempfile::TempDir;
 
-use crate::kept_files::{MARK_OF_COLLECTOR, PutBack, put_back_kept_files};
+use crate::{
+    kept_files::{MARK_OF_COLLECTOR, PutBack, put_back_kept_files},
+    sample_assembly::sample_assembly,
+};
 
 mod kept_files_limits;
 
-/// Returns the smallest assembly that is whole, with `content` in its only section.
+/// Returns a whole assembly called `Shop` with `content` in it.
 fn assembly(content: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![0_u8; 128];
-    bytes[..2].copy_from_slice(b"MZ");
-    bytes[60] = 64;
-    bytes[64..68].copy_from_slice(b"PE\0\0");
-    bytes[70] = 1;
-    let length = u32::try_from(content.len()).unwrap_or(u32::MAX);
-    // The table of sections begins behind the header, which has no optional part.
-    bytes.resize(88 + 40, 0);
-    bytes[88 + 16..88 + 20].copy_from_slice(&length.to_le_bytes());
-    bytes[88 + 20] = 128;
-    bytes.extend_from_slice(content);
-    bytes
+    sample_assembly("Shop", content)
 }
 
 /// A build output with an assembly and its symbols, and the folder in which the originals are kept.
@@ -94,7 +87,7 @@ fn put_back_kept_files_when_the_collector_has_changed_the_assembly_should_put_bo
         let outcome = put_back_kept_files(&output.kept());
 
         // Assert
-        assert_eq!(outcome, PutBack { restored: vec![output.path("Shop.dll"), output.path("Shop.pdb")], failures: Vec::new() });
+        assert_eq!(outcome, PutBack { restored: vec![output.path("Shop.dll"), output.path("Shop.pdb")], ..PutBack::default() });
         assert_eq!(output.files(), [assembly(b"original"), b"symbols".to_vec()]);
         assert!(!output.is_kept());
     }
@@ -115,7 +108,7 @@ fn put_back_kept_files_when_a_file_is_put_back_should_have_the_time_of_the_origi
     assert_eq!(time_of(&output.path("Shop.dll")), original);
 }
 
-/// Covers COVERAGE-011, COVERAGE-015: an assembly that was built again since stays as it is.
+/// Covers COVERAGE-011, COVERAGE-015: an assembly that was built again since stays as it is, and that is said.
 #[test]
 fn put_back_kept_files_when_the_assembly_was_built_again_should_leave_it() {
     // Arrange
@@ -125,14 +118,15 @@ fn put_back_kept_files_when_the_assembly_was_built_again_should_leave_it() {
     let outcome = put_back_kept_files(&output.kept());
 
     // Assert
-    assert_eq!(outcome, PutBack::default());
+    assert!(outcome.restored.is_empty() && outcome.failures.is_empty(), "{outcome:?}");
+    assert!(outcome.left_alone.iter().any(|sentence| sentence.contains("Shop.dll")), "{outcome:?}");
     assert_eq!(output.files(), [assembly(b"built again"), b"changed symbols".to_vec()]);
     assert!(!output.is_kept());
 }
 
-/// Covers COVERAGE-011: symbols of the collector beside an assembly that is the original again are put back.
+/// Covers COVERAGE-015: symbols are put back only together with their assembly, and others beside an unchanged one are named.
 #[test]
-fn put_back_kept_files_when_only_the_symbols_are_changed_should_put_them_back() {
+fn put_back_kept_files_when_only_the_symbols_are_changed_should_leave_and_name_them() {
     // Arrange
     let output = Output::new(&assembly(b"original"));
 
@@ -140,8 +134,91 @@ fn put_back_kept_files_when_only_the_symbols_are_changed_should_put_them_back() 
     let outcome = put_back_kept_files(&output.kept());
 
     // Assert
-    assert_eq!(outcome.restored, [output.path("Shop.pdb")]);
-    assert_eq!(output.files(), [assembly(b"original"), b"symbols".to_vec()]);
+    assert!(outcome.restored.is_empty(), "{outcome:?}");
+    assert!(outcome.left_alone.iter().any(|sentence| sentence.contains("Shop.pdb")), "{outcome:?}");
+    assert_eq!(output.files(), [assembly(b"original"), b"changed symbols".to_vec()]);
+}
+
+/// Covers COVERAGE-015: a changed assembly whose original is not known to be the one of it stays as it is, that is said, and what was kept stays too.
+#[test]
+fn put_back_kept_files_when_the_original_is_not_that_of_the_assembly_should_leave_it_and_say_so() {
+    // Arrange
+    let cases = [
+        ("another assembly", sample_assembly("Other", b"original")),
+        ("changed too", assembly(&[b"earlier ", MARK_OF_COLLECTOR].concat())),
+        ("only a part of an assembly", assembly(b"original").split_at(200).0.to_vec()),
+        ("a text", b"my notes".to_vec()),
+        ("nothing", Vec::new()),
+    ];
+
+    for (case, original) in cases {
+        let output = Output::new(&changed_assembly());
+        fs::write(output.kept().join("0/0.dll"), original).expect("the original is written");
+
+        // Act
+        let outcome = put_back_kept_files(&output.kept());
+
+        // Assert
+        assert!(outcome.restored.is_empty() && outcome.has_changed_files, "case: {case}: {outcome:?}");
+        assert!(outcome.failures.iter().any(|sentence| sentence.contains("Shop.dll")), "case: {case}: {outcome:?}");
+        assert_eq!(output.files(), [changed_assembly(), b"changed symbols".to_vec()], "case: {case}");
+        assert!(output.is_kept(), "case: {case}");
+    }
+}
+
+/// Covers COVERAGE-015: when the symbols cannot be put back, their assembly stays changed, so that the next try does both.
+#[test]
+fn put_back_kept_files_when_the_symbols_cannot_be_put_back_should_leave_the_assembly_too() {
+    // Arrange
+    let output = Output::new(&changed_assembly());
+    fs::remove_file(output.kept().join("0/1.pdb")).expect("the original of the symbols is deleted");
+
+    // Act
+    let outcome = put_back_kept_files(&output.kept());
+
+    // Assert
+    assert!(outcome.restored.is_empty() && outcome.has_changed_files, "{outcome:?}");
+    assert_eq!(output.files(), [changed_assembly(), b"changed symbols".to_vec()]);
+}
+
+/// Covers COVERAGE-015: below the folder of the build output nothing is put back through a link, also when a changed assembly is behind it.
+#[test]
+fn put_back_kept_files_when_a_folder_of_the_output_is_a_link_should_leave_what_is_behind_it() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let built = files.write("disk/bin/Shop.dll", changed_assembly());
+    let elsewhere = files.write("disk/mine/Shop.dll", changed_assembly());
+    files.link_folder("disk/bin/more", "disk/mine");
+    files.write("disk/kept/0/0.dll", assembly(b"original"));
+    let list = json!({ "files": [{ "path": built, "copy": "0.dll" }, { "path": files.path("disk/bin/more/Shop.dll"), "copy": "0.dll" }] });
+    files.write("disk/kept/0/kept.json", list.to_string());
+
+    // Act
+    let outcome = put_back_kept_files(&files.path("disk/kept"));
+
+    // Assert
+    assert_eq!((outcome.restored.as_slice(), outcome.failures.len()), ([built].as_slice(), 1), "{outcome:?}");
+    assert!(fs::read(elsewhere).is_ok_and(|bytes| bytes == changed_assembly()));
+}
+
+/// Covers COVERAGE-081: only what the host wrote goes with a folder that is done, and folders that it did not make are not looked at.
+#[test]
+fn put_back_kept_files_when_something_else_is_among_the_originals_should_leave_it() {
+    // Arrange
+    let output = Output::new(&changed_assembly());
+    fs::create_dir(output.kept().join("album")).expect("the folder is created");
+    let mine = ["0/photo.txt", "album/kept.json"].map(|name| output.kept().join(name));
+    for path in &mine {
+        fs::write(path, "mine").expect("the file is written");
+    }
+
+    // Act
+    let outcome = put_back_kept_files(&output.kept());
+
+    // Assert
+    assert_eq!((outcome.restored.len(), outcome.failures.len()), (2, 0), "{outcome:?}");
+    assert!(mine.iter().all(|path| path.exists()));
+    assert!(["0/kept.json", "0/0.dll", "0/1.pdb"].iter().all(|name| !output.kept().join(name).exists()));
 }
 
 /// Covers COVERAGE-015: a list that names other places or other files than it can changes nothing.

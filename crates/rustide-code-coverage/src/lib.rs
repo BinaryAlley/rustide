@@ -4,6 +4,7 @@
 //! It takes part in the runs of tests through [`rustide_user_interface::TestRuns`], with a collector that comes with Rustide. The behavior is specified in
 //! `specs/test/code-coverage.md`.
 
+mod assembly_image;
 mod built_views;
 mod class_names;
 mod class_place;
@@ -43,6 +44,9 @@ mod written_results;
 pub use code_coverage_options::CodeCoverageOptions;
 pub use code_coverage_registration::register_code_coverage;
 
+#[cfg(test)]
+#[path = "../tests/unit/sample_assembly.rs"]
+mod sample_assembly;
 #[cfg(test)]
 #[path = "../tests/unit/sample_results.rs"]
 mod sample_results;

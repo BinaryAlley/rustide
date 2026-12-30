@@ -9,7 +9,7 @@ use std::{
 };
 
 use rustide_host_protocol::TestsCollectedNotification;
-use rustide_platform::processor_count;
+use rustide_platform::{PathDestination, processor_count};
 
 use crate::{
     collected_coverage::CollectedCoverage,
@@ -65,14 +65,15 @@ fn facts_of_all(paths: &[PathBuf], tested_at: SystemTime) -> Vec<FileFacts> {
             .chunks(share)
             .map(|part| (part.len(), scope.spawn(move || part.iter().map(|path| facts_of(path, tested_at)).collect::<Vec<FileFacts>>())))
             .collect();
-        let unknown = FileFacts { line_count: None, is_changed: true };
-        readers.into_iter().flat_map(|(count, reader)| reader.join().unwrap_or_else(|_| vec![unknown; count])).collect()
+        // A path without a name leads nowhere, so no agent is told of the file.
+        let unknown = FileFacts { line_count: None, is_changed: true, destination: PathDestination::by_name(Path::new("")) };
+        readers.into_iter().flat_map(|(count, reader)| reader.join().unwrap_or_else(|_| vec![unknown.clone(); count])).collect()
     })
 }
 
 /// Returns what the disk says of the source file at `path`.
 fn facts_of(path: &Path, tested_at: SystemTime) -> FileFacts {
-    FileFacts { line_count: line_count(path).ok(), is_changed: is_changed_since(path, tested_at) }
+    FileFacts { line_count: line_count(path).ok(), is_changed: is_changed_since(path, tested_at), destination: PathDestination::of(path) }
 }
 
 /// Returns whether the file at `path` was written after `tested_at`, or cannot be found any more (COVERAGE-041).

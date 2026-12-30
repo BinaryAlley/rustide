@@ -3,7 +3,7 @@
 use std::{collections::HashSet, path::Path, sync::Arc};
 
 use rustide_commands::CommandOrigin;
-use rustide_platform::PathMap;
+use rustide_platform::{PathDestination, PathMap};
 
 use crate::{
     class_names::part_count,
@@ -14,6 +14,9 @@ use crate::{
     summary_rows::CoverageTotals,
     table_choices::TableChoices,
 };
+
+/// Says whether somebody may be told of a file, by its path and by where that leads.
+pub(crate) type FileCheck<'check> = dyn Fn(&Path, &PathDestination) -> Result<(), String> + 'check;
 
 /// The table of classes with what stands around it.
 #[derive(Debug, Clone, Default)]
@@ -85,14 +88,16 @@ pub(crate) struct AgentViews {
 impl AgentViews {
     /// Returns the views made of `source` for an agent that may read the files that `check` lets pass, or `earlier` when nothing is different. This goes
     /// through all classes, so it belongs on a background thread.
-    pub(crate) fn new(source: AgentSource, check: &dyn Fn(&Path) -> Result<(), String>, earlier: Option<Self>) -> Self {
+    pub(crate) fn new(source: AgentSource, check: &FileCheck<'_>, earlier: Option<Self>) -> Self {
         let closed = closed_files(&source.run.results, check);
         if let Some(known) = earlier.filter(|known| known.is_of(&source) && *known.closed == closed) {
             return known;
         }
         let files = FileMarks { changed: source.changed.clone(), closed };
         let table = BuiltTable::new(&source.run.results, &source.table, &files);
-        let hotspots = HotspotRows::new(&source.run.results, &source.hotspots, &files);
+        // An assembly of which the agent may not know was not chosen for it.
+        let assembly = source.hotspots.assembly.clone().filter(|name| table.assemblies.contains(name));
+        let hotspots = HotspotRows::new(&source.run.results, &HotspotChoices { assembly, ..source.hotspots.clone() }, &files);
         Self { source, closed: Arc::new(files.closed), table, hotspots }
     }
 
@@ -112,8 +117,8 @@ impl AgentViews {
 }
 
 /// Returns the numbers of the files of `results` that `check` does not let pass.
-fn closed_files(results: &CoverageResults, check: &dyn Fn(&Path) -> Result<(), String>) -> HashSet<u32> {
-    (0_u32..).zip(results.files()).filter(|(_, file)| check(&file.path).is_err()).map(|(number, _)| number).collect()
+fn closed_files(results: &CoverageResults, check: &FileCheck<'_>) -> HashSet<u32> {
+    (0_u32..).zip(results.files()).filter(|(_, file)| check(&file.path, &file.destination).is_err()).map(|(number, _)| number).collect()
 }
 
 #[cfg(test)]

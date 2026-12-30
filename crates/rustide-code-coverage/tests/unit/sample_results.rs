@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use rustide_platform::PathDestination;
+
 use crate::{
     collected_coverage::{CollectedCoverage, CollectedMember},
     coverage_results::{CoverageResults, FileFacts},
@@ -21,6 +23,7 @@ pub(crate) fn sample_results(members: &[SampleMember<'_>]) -> CoverageResults {
         let number = collected.number_of(Path::new(file)).expect("there are few files");
         collected.add(assembly, class, (number, format!("System.Void {class}::Run{place}()")), member);
     }
-    let facts = collected.files().iter().map(|_| FileFacts { line_count: Some(10), is_changed: false }).collect();
+    let facts =
+        collected.files().iter().map(|path| FileFacts { line_count: Some(10), is_changed: false, destination: PathDestination::by_name(path) }).collect();
     CoverageResults::new(collected, facts)
 }

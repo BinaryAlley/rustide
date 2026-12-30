@@ -28,7 +28,7 @@ pub(crate) fn window_state(window: &CoverageWindow, is_shown: bool, app: &App) -
     let (service, shown, told) = (view.service().read(app), view.shown(), view.told(app));
     let has_toolbar = SettingsRegistry::get(app, &SHOW_TOOLBAR);
     let failure = service.failure().map(|reason| format!("The last test run gave no code coverage. {reason}"));
-    let controls = view_controls(view, &ActiveTheme::of(app).metrics, window.opened_box(), None);
+    let controls = view_controls(view, told.as_ref().and_then(|known| told_assembly(view, known)), &ActiveTheme::of(app).metrics, window.opened_box(), None);
     let line =
         told.as_ref().map_or_else(|| failure.clone(), |known| notice_of(failure.clone(), shown, known.views.table.rows.hidden_count(), &known.views.hotspots));
     let content = match (&told, shown) {
@@ -93,10 +93,16 @@ fn row_state(row: &CoverageRow, is_selected: bool) -> Value {
     })
 }
 
+/// Returns the assembly whose hotspots the user has chosen to list, if `known` tells of it.
+fn told_assembly<'view>(view: &'view CoverageView, known: &ToldViews) -> Option<&'view String> {
+    view.hotspot_choices().assembly.as_ref().filter(|name| known.views.table.assemblies.contains(name))
+}
+
 /// Returns the list of hotspots as `known` tells it.
 fn hotspots_state(window: &CoverageWindow, view: &CoverageView, known: &ToldViews, app: &App) -> Value {
     let (list, hotspots, choices) = (window.lists.hotspots.read(app), &known.views.hotspots, view.hotspot_choices());
     let given = given_rows(hotspots, view.hotspot_selection());
+    let assembly = told_assembly(view, known);
     let rows = given.clone().filter_map(|position| hotspots.hotspots().get(position)).map(|hotspot| {
         let mut state = hotspot_state(hotspot, hotspots.limits());
         if let Some(fields) = state.as_object_mut() {
@@ -105,7 +111,7 @@ fn hotspots_state(window: &CoverageWindow, view: &CoverageView, known: &ToldView
         state
     });
     json!({
-        "assembly": choices.assembly.as_ref().filter(|name| known.views.table.assemblies.contains(name)),
+        "assembly": assembly,
         "assemblies": known.views.table.assemblies.as_ref(),
         "count": choices.count.name(),
         "filter": choices.filter,
@@ -114,7 +120,7 @@ fn hotspots_state(window: &CoverageWindow, view: &CoverageView, known: &ToldView
         "rowCount": hotspots.row_count(),
         "firstRow": given.start,
         "foundCount": hotspots.found_count(),
-        "message": hotspots_message(hotspots, !choices.filter.is_empty() || choices.assembly.is_some()),
+        "message": hotspots_message(hotspots, !choices.filter.is_empty() || assembly.is_some()),
     })
 }
 
