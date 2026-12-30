@@ -272,3 +272,31 @@ fn compare_when_a_file_that_is_out_was_renamed_should_not_take_it_in() {
     assert!(!project.items.contains(&new) && project.items.contains(&desk.path("Garden/Fruit/Plum.cs")));
     assert!(later.is_empty(), "{later:?}");
 }
+
+/// Covers FILEOP-223: a watch of the folders can report the new name before Rustide has taken in what it wrote into the project file, and the pattern takes the
+/// file then. The file is out again as soon as the entry is known, and what the project includes stays.
+#[test]
+fn compare_when_a_file_that_is_out_was_seen_before_its_entry_should_put_it_out_again() {
+    // Arrange
+    let mut desk = Desk::new();
+    let plan = desk.rename("Garden/Fruit/Pear.cs", "Apple.cs");
+    let new = desk.path("Garden/Fruit/Apple.cs");
+    let seen = ChangedFiles::new([new.clone()], [desk.path("Garden/Fruit/Pear.cs")]);
+    let has_new = |session: &SolutionSession, project: &Path| {
+        session.project_state(project).and_then(|state| state.last_evaluated()).is_some_and(|loaded| loaded.items.contains(&new))
+    };
+    for revision in desk.session.compare(&seen) {
+        assert!(desk.session.revise(&revision), "nothing else has changed the project");
+    }
+    let was_taken = has_new(&desk.session, &desk.path(GARDEN));
+
+    // Act
+    for revision in desk.session.compare(&seen.with_project_files(plan.project_files().iter().cloned())) {
+        assert!(desk.session.revise(&revision), "nothing else has changed the project");
+    }
+
+    // Assert
+    assert_eq!((was_taken, has_new(&desk.session, &desk.path(GARDEN))), (true, false));
+    let project = desk.session.project_state(&desk.path(GARDEN)).and_then(|state| state.last_evaluated()).expect("the project is loaded");
+    assert!(project.items.contains(&desk.path("Garden/Fruit/Plum.cs")) && project.items.contains(&desk.path("Garden/notes.txt")));
+}
