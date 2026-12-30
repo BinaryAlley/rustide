@@ -6,6 +6,11 @@ use rustide_workspace::FolderListing;
 use tempfile::TempDir;
 
 /// Returns a temporary folder with the empty files `files`, written with `/`.
+///
+/// # Panics
+///
+/// Panics when they cannot be made, which makes the test fail.
+#[expect(clippy::expect_used, reason = "files that cannot be made must fail the test")]
 fn folder_with(files: &[&str]) -> TempDir {
     let folder = tempfile::tempdir().expect("a temporary folder can be made");
     for name in files {

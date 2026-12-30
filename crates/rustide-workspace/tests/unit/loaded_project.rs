@@ -1,7 +1,7 @@
 //! Unit tests for [`LoadedProject`].
 
 use std::{
-    fs,
+    env, fs,
     path::{Path, PathBuf},
     ptr, slice,
     sync::Arc,
@@ -288,7 +288,7 @@ fn following_when_files_were_renamed_should_rename_the_items_of_entries() {
 #[test]
 fn leaves_folder_out_when_asked_should_go_by_the_patterns_or_by_the_items() {
     // Arrange
-    let project_path = std::env::temp_dir().join("Shop").join("Shop.csproj");
+    let project_path = env::temp_dir().join("Shop").join("Shop.csproj");
     let folder = |name: &str| project_path.with_file_name(name);
     let file = folder("Models").join("Order.cs");
     let by_pattern = LoadedProject::new(project_path.clone(), project_of(&[]));

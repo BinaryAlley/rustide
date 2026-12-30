@@ -49,5 +49,6 @@ fn read_when_a_path_makes_no_sense_should_leave_it_out() {
     let read = RememberedUnloadedProjects::read(&folder);
 
     // Assert
-    assert_eq!(read, Some(RememberedUnloadedProjects { projects: vec![files.path("Core/Core.csproj")] }));
+    // The paths start in the folder of the solution.
+    assert_eq!(read, Some(RememberedUnloadedProjects { projects: vec![files.path("Shop/Core/Core.csproj")] }));
 }

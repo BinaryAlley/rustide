@@ -62,7 +62,7 @@ impl Desk {
 
     /// Returns the names of `paths`, written with `/`, in order.
     fn names(&self, paths: Vec<PathBuf>) -> Vec<String> {
-        let name = |path: PathBuf| path.strip_prefix(self.folder.path()).unwrap_or(Path::new("")).to_string_lossy().replace('\\', "/");
+        let name = |path: PathBuf| path.strip_prefix(self.folder.path()).unwrap_or_else(|_| Path::new("")).to_string_lossy().replace('\\', "/");
         let mut names: Vec<String> = paths.into_iter().map(name).collect();
         names.sort();
         names

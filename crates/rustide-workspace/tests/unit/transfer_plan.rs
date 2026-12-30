@@ -242,11 +242,11 @@ fn new_when_something_cannot_follow_should_refuse_it() {
 fn new_when_the_folder_of_a_listing_project_is_outside_should_write_no_entry() {
     // Arrange
     let mut desk = Desk::new();
-    let into = |desk: &Desk, moved: &[(&str, &str)], copied: &[(&str, &str)]| Transfer {
-        project: desk.path(LISTING),
-        folder: desk.path("Listing/Old"),
-        moved: desk.paths(moved),
-        copied: desk.paths(copied),
+    let into = |files: &Desk, moved: &[(&str, &str)], copied: &[(&str, &str)]| Transfer {
+        project: files.path(LISTING),
+        folder: files.path("Listing/Old"),
+        moved: files.paths(moved),
+        copied: files.paths(copied),
         ..Transfer::default()
     };
     let copying = into(&desk, &[], &[("Pattern/Program.cs", "Listing/Old/Program.cs")]);

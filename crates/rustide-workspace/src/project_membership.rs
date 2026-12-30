@@ -88,7 +88,8 @@ impl TransferPlan {
     ///
     /// # Errors
     ///
-    /// Returns that the project file cannot be read (FILEOP-097).
+    /// Returns why the entries cannot change: a file that the project imports takes one of the items out (FILEOP-092), or the project file cannot be read
+    /// (FILEOP-097).
     pub fn of_inclusion(
         session: &SolutionSession,
         project_path: &Path,
@@ -98,8 +99,10 @@ impl TransferPlan {
         let change = MembershipChange::read(session, project_path, detection)?;
         let folder = change.folder();
         let excluding = |value: &str| items.iter().find(|(path, is_folder)| is_exclusion_of(value, folder, path, *is_folder)).map(|(path, _)| path);
+        change.check_imported_exclusions(items, excluding, detection)?;
         let (left, taken_back) = without_exclusions(&change.text, excluding);
-        // An exclusion that stands in an imported file still holds afterwards.
+        let left = if taken_back.is_empty() { left } else { with_single_tag(left) };
+        // One that a file of the SDK has by a pattern still holds afterwards.
         let is_gone = |value: &str| excluding(value).is_some_and(|path| taken_back.contains(path));
         let patterns = ProjectPatterns::of_kept(project_path, change.project, |exclusion| !is_gone(exclusion));
         let mut groups: Vec<EntryGroup> = Vec::new();
@@ -131,6 +134,30 @@ impl<'session> MembershipChange<'session> {
         let text = read_text(project_path, detection).ok().flatten().ok_or_else(unreadable)?.text;
         XmlElements::of(&text).check().map_err(|reason| EntryChangeError::NotAProject { path: project_path.to_path_buf(), reason })?;
         Ok(Self { path, project, text })
+    }
+
+    /// Checks that no file that the project imports has an entry that takes out exactly one of `items`, as `excluding` says for the value of an entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns which one does, and for what (FILEOP-092).
+    fn check_imported_exclusions<'items>(
+        &self,
+        items: &'items [(PathBuf, bool)],
+        excluding: impl Fn(&str) -> Option<&'items PathBuf>,
+        detection: EncodingDetection,
+    ) -> Result<(), ItemPlanError> {
+        let imported = self.project.input_files.as_deref().unwrap_or_default().iter().map(Path::new);
+        for file in imported.filter(|file| !is_same_path(file, self.path)) {
+            // What cannot be read as a project file has no entry.
+            let Some(text) = read_text(file, detection).ok().flatten().map(|read| read.text) else { continue };
+            let (_, named) = without_exclusions(&text, &excluding);
+            if let Some((path, _)) = items.iter().find(|(path, _)| named.contains(path)) {
+                let item = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                return Err(ItemPlanError::NamedInImport { item, path: file.to_path_buf() });
+            }
+        }
+        Ok(())
     }
 
     /// Returns the folder of the project.
@@ -214,7 +241,9 @@ impl<'session> MembershipChange<'session> {
             if let Some(known) = group_like(&elements, group, attribute, floor) {
                 for entry in group {
                     let neighbor = elements.children(known).filter(|(_, child)| child.name == entry.0).last();
-                    neighbor.iter().for_each(|(index, _)| elements.insert_after(&mut edits, *index, &line(entry)));
+                    if let Some((index, _)) = neighbor {
+                        elements.insert_after(&mut edits, index, &line(entry));
+                    }
                 }
                 continue;
             }
@@ -271,10 +300,10 @@ pub(crate) fn with_exclusions(
     let text = so_far.map_or(change.text.as_str(), ProjectFileChange::after);
     let folder = change.folder();
     let (left, _) = without_exclusions(text, |value| taken.iter().find(|path| is_exclusion_of(value, folder, path, false)).copied());
-    let patterns = patterns_after(&change.text, &left);
+    let left_patterns = patterns_after(&change.text, &left);
     let mut groups: Vec<EntryGroup> = Vec::new();
     for path in taken {
-        for kind in patterns.item_types_of(path) {
+        for kind in left_patterns.item_types_of(path) {
             add_to_group(&mut groups, (kind.to_owned(), change.value_of(path, "")?));
         }
     }
@@ -340,6 +369,19 @@ fn add_to_group(groups: &mut Vec<EntryGroup>, entry: (String, String)) {
     }
 }
 
+/// Returns `text`, that of a valid project file from which an entry was taken, with its first element written as one tag when nothing is in it any more, as it
+/// was before the first entry came (FILEOP-221).
+fn with_single_tag(text: String) -> String {
+    let elements = XmlElements::of(&text);
+    let Some((tag, end_tag)) = elements.get(0).and_then(|project| Some((project.tag.clone(), project.end_tag.clone()?))) else { return text };
+    if !elements.source(tag.end..end_tag.start).trim().is_empty() {
+        return text;
+    }
+    let opening = elements.source(0..tag.end).trim_end_matches('>').trim_end();
+    let closed = format!("{opening} />{}", elements.source(end_tag.end..text.len()));
+    closed
+}
+
 /// Returns `text`, that of a valid project file, without what `excluding` returns an item for in the entries that take something out, and these items. An entry
 /// with nothing left goes with its line, and a group that is then empty goes too.
 fn without_exclusions<'items>(text: &str, excluding: impl Fn(&str) -> Option<&'items PathBuf>) -> (String, PathSet) {
@@ -402,7 +444,7 @@ fn group_like(elements: &XmlElements<'_>, entries: &EntryGroup, attribute: &str,
     let groups = elements
         .all()
         .filter(|(index, element)| element.name == ITEM_GROUP && element.parent == Some(0) && elements.attribute_place(*index, CONDITION).is_none());
-    groups.map(|(index, _)| index).filter(|group| is_after(*group) && is_like(*group)).last()
+    groups.map(|(index, _)| index).rfind(|group| is_after(*group) && is_like(*group))
 }
 
 /// Returns the item of the type `kind` at `path`.
@@ -412,4 +454,9 @@ fn item_at(path: &Path, kind: &str) -> ProjectItem {
 
 #[cfg(test)]
 #[path = "../tests/unit/project_membership.rs"]
+#[expect(
+    clippy::map_unwrap_or,
+    clippy::redundant_closure_for_method_calls,
+    reason = "a Test author wrote these lines, and an Implementer changes none of them"
+)]
 mod tests;

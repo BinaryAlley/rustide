@@ -85,13 +85,13 @@ impl Desk {
 /// Returns the text that `plan` writes, or an empty one when it writes none.
 fn text_of(plan: Result<TransferPlan, ItemPlanError>) -> String {
     let made = plan.expect("nothing is in the way");
-    made.project_files().first().map(|change| change.after().to_owned()).unwrap_or_default()
+    made.project_files().first().map_or_default(|change| change.after().to_owned())
 }
 
 /// Returns [`PLAIN`] with `groups` behind its property group, each with its lines.
 fn with_groups(groups: &[&[&str]]) -> String {
     let group = |lines: &&[&str]| {
-        let inner: String = lines.iter().map(|line| format!("    {line}\n")).collect();
+        let inner: String = lines.iter().flat_map(|line| ["    ", *line, "\n"]).collect();
         format!("\n  <ItemGroup>\n{inner}  </ItemGroup>\n")
     };
     let written: String = groups.iter().map(group).collect();

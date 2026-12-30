@@ -4,6 +4,11 @@ use rustide_workspace::{RememberedShownFiles, SolutionFile, fixtures::SolutionOn
 use serde_json::json;
 
 /// Returns the solution of `files` with the projects `App` and `Tools`.
+///
+/// # Panics
+///
+/// Panics when it is not valid, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a solution that is not valid must fail the test")]
 fn solution_of(files: &SolutionOnDisk) -> SolutionFile {
     let text = r#"<Solution><Project Path="App/App.csproj" /><Project Path="Tools/Tools.csproj" /></Solution>"#;
     SolutionFile::parse(&files.solution_path(), text).expect("the solution is valid")

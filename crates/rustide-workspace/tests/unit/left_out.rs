@@ -84,7 +84,7 @@ impl Desk {
 
     /// Returns the plan that copies the files of `pairs`, of which `chosen` were chosen, into [`GARDEN`].
     fn copy(&self, pairs: &[(&str, &str)], chosen: &[&str]) -> TransferPlan {
-        self.transfer(Transfer {
+        self.transfer(&Transfer {
             project: self.path(GARDEN),
             copied: pairs.iter().map(|(old, new)| (self.path(old), self.path(new))).collect(),
             chosen: chosen.iter().map(|name| self.path(name)).collect(),
@@ -93,8 +93,8 @@ impl Desk {
     }
 
     /// Returns the plan for `transfer`.
-    fn transfer(&self, transfer: Transfer) -> TransferPlan {
-        TransferPlan::new(&self.session, &transfer, EncodingDetection::default()).expect("nothing is in the way")
+    fn transfer(&self, transfer: &Transfer) -> TransferPlan {
+        TransferPlan::new(&self.session, transfer, EncodingDetection::default()).expect("nothing is in the way")
     }
 
     /// Has [`GARDEN`] show all files.
@@ -106,7 +106,7 @@ impl Desk {
 
 /// Returns the text of a project file with `entries` in one group.
 fn text_with(entries: &[&str]) -> String {
-    let lines: String = entries.iter().map(|entry| format!("    {entry}\n")).collect();
+    let lines: String = entries.iter().flat_map(|entry| ["    ", *entry, "\n"]).collect();
     format!("<Project>\n  <ItemGroup>\n{lines}  </ItemGroup>\n</Project>\n")
 }
 
@@ -163,9 +163,9 @@ fn rename_when_the_folder_is_out_should_keep_it_out() {
     // Assert
     let text = desk.text_after(excluded.project_files(), GARDEN);
     assert_eq!(has_once(&text, &[r#"<Compile Remove="Herbs\**" />"#, "Plants"]), [true, false], "{text}");
-    let text = desk.text_after(output.project_files(), GARDEN);
+    let output_text = desk.text_after(output.project_files(), GARDEN);
     let entries = [r#"<Compile Remove="output\**" />"#, r#"<EmbeddedResource Remove="output\**" />"#, r#"<None Remove="output\**" />"#];
-    assert_eq!(has_once(&text, &entries), [true; 3], "{text}");
+    assert_eq!(has_once(&output_text, &entries), [true; 3], "{output_text}");
 }
 
 /// Covers FILEOP-223: a copy of what is out is out too, while the original keeps its entry; what the project includes comes in.
@@ -220,7 +220,7 @@ fn copy_when_the_file_was_chosen_elsewhere_should_take_it_in() {
     // Act
     let not_shown = desk.copy(&pair, &["Garden/Fruit/Pear.cs"]);
     desk.show_all();
-    let added = desk.transfer(Transfer {
+    let added = desk.transfer(&Transfer {
         project: desk.path(GARDEN),
         copied: vec![(desk.path("Garden/Fruit/Pear.cs"), desk.path("Garden/Pear.cs"))],
         chosen: vec![desk.path("Garden/Fruit/Pear.cs")],
@@ -240,7 +240,7 @@ fn copy_when_the_project_lists_its_files_should_write_no_entry() {
     desk.show_all();
 
     // Act
-    let plan = desk.transfer(Transfer {
+    let plan = desk.transfer(&Transfer {
         project: desk.path(LISTING),
         copied: ["Pear.cs", "Plum.cs"].map(|name| (desk.path(&format!("Garden/Fruit/{name}")), desk.path(&format!("Listing/{name}")))).to_vec(),
         chosen: ["Pear.cs", "Plum.cs"].map(|name| desk.path(&format!("Garden/Fruit/{name}"))).to_vec(),

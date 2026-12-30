@@ -322,7 +322,7 @@ fn unload_when_the_project_shows_all_files_should_keep_the_choice_and_forget_the
     let other = folder.with_file_name("src").join("Sample.App");
     session.show_all_files(&library_path());
     session.show_all_files(&other.join("Sample.App.csproj"));
-    let listed = |folder: &Path| (folder.to_path_buf(), FolderListing::read(folder));
+    let listed = |place: &Path| (place.to_path_buf(), FolderListing::read(place));
     session.set_folder_listings(vec![listed(&folder), listed(&folder.join("bin")), listed(&other)]);
 
     // Act
@@ -344,7 +344,7 @@ fn projects_made_from_when_a_project_is_unloaded_should_leave_it_out() {
     let mut session = SolutionSession::new(sample_solution());
     session.unload(&library_path());
     let shared = resolve_path(Path::new("/solutions"), "Directory.Build.props");
-    let files = ChangedFiles::on_disk([library_path().as_path(), shared.as_path()].into_iter());
+    let files = ChangedFiles::on_disk([library_path().as_path(), shared.as_path()]);
 
     // Act
     let projects = session.projects_made_from(&files);
