@@ -4,6 +4,8 @@ use std::fs;
 
 use crate::run_folder::{RunFolder, recover_runs};
 
+mod run_folder_limits;
+
 /// Covers COVERAGE-003: without a collector, or without an assembly to measure, the reason is told.
 #[test]
 fn collector_when_something_is_missing_should_say_what() {
