@@ -24,7 +24,7 @@ use crate::{
     MenuPopupEvent, Monitor, RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId, WindowActivation,
     cross_guides,
     dock_guides::DockGuides,
-    dock_overlay::{ShownGuides, render_dock_overlay},
+    dock_overlay::{DropPreview, ShownGuides, render_dock_overlay},
     docking_commands::{FLOATING_SIZE, SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER},
     drop_preview, edge_guides,
     floating_drag::FloatingDragWatch,
@@ -692,7 +692,7 @@ impl DockArea {
                 let outer = path.split_last().and_then(|(_, parent)| drawn.nodes.get(parent).copied()).unwrap_or(area);
                 (*pane, outer)
             });
-            drop_preview(guide.target, area, pane, outer, metrics.side_pane_width_fraction)
+            DropPreview::Area(drop_preview(guide.target, area, pane, outer, metrics.side_pane_width_fraction))
         });
         Some(ShownGuides { guides, preview, origin: area.origin })
     }

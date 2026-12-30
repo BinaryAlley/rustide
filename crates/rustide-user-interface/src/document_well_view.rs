@@ -10,15 +10,15 @@ use std::{
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseMoveEvent, MouseUpEvent,
     ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, deferred,
-    div, point, prelude::FluentBuilder as _, px,
+    div, point, prelude::FluentBuilder as _, px, size,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{Theme, ThemeColor};
 
 use crate::{
-    ACTIVATE_DOCUMENT, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT, DocumentEntry,
-    DocumentFocus, DocumentWell, DocumentWellEvent, FLOAT_DOCUMENT, FloatingHost, MOVE_TAB, SET_TAB_LAYOUT, SettingsRegistry, TAB_LIST, TabLayout, TooltipView,
-    WindowActivation,
+    ACTIVATE_DOCUMENT, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT, DockSide,
+    DocumentEntry, DocumentFocus, DocumentWell, DocumentWellEvent, FLOAT_DOCUMENT, FloatingHost, MOVE_TAB, PageWithTab, SET_TAB_LAYOUT, SettingsRegistry,
+    TAB_LIST, TabLayout, TooltipView, WindowActivation,
     docking_commands::USUAL_FLOATING_BOUNDS,
     document_tab::{DocumentTab, TabBounds, TabPlace, TabPress, TabState, run_with_path},
     document_well::OpenTab,
@@ -133,7 +133,7 @@ impl DocumentWellView {
                 }
             }),
         ];
-        let tab_bounds = if area == DocumentArea::Well { documents.read(context).tab_places() } else { TabBounds::default() };
+        let tab_bounds = if area == DocumentArea::Well { documents.read(context).tab_places() } else { documents.read(context).floating_tab_places() };
         Self {
             documents,
             area,
@@ -159,6 +159,35 @@ impl DocumentWellView {
             let activated = self.documents.update(context, |documents, well_context| documents.activate_with_focus(&path, DocumentFocus::Stays, well_context));
             tracing::trace!(?activated, "the focus came into another document");
         }
+    }
+
+    /// Forgets where the tabs were drawn. A floating document has its one tab always, and its places are shared with the other floating ones.
+    fn forget_tab_places(&self) {
+        if self.area == DocumentArea::Well {
+            self.tab_bounds.borrow_mut().clear();
+        }
+    }
+
+    /// Returns what the floating document at `path` looks like once it is docked at `index`, or where a new tab goes: its page below the row of tabs, and its
+    /// tab at that place in the row (DOCWELL-061). `None` before the first frame.
+    pub(crate) fn docked_shape(&self, path: &Path, index: Option<usize>, app: &App) -> Option<PageWithTab> {
+        let theme = ActiveTheme::of(app);
+        let whole = self.drawn.get().whole?;
+        let row_height = px(theme.metrics.document_tab_height.get());
+        let well = self.documents.read(app);
+        let place = well.place_when_docked(path, index, app);
+        let drawn = self.tab_bounds.borrow();
+        let tabs: Vec<Bounds<Pixels>> = well.tabs_in(self.area).filter(|tab| !tab.is_preview).filter_map(|tab| drawn.get(tab.entry.path()).copied()).collect();
+        let strip_bottom = self.drawn.get().strip.filter(|_| !tabs.is_empty()).map_or(whole.top() + row_height, |strip| strip.bottom());
+        let gap = px(theme.metrics.document_tab_gap.get());
+        let left = tabs.get(place).map(Bounds::left).or_else(|| tabs.last().map(|last| last.right() + gap)).unwrap_or(whole.left());
+        let own_width = well.floating_tab_places().borrow().get(path).map(|tab| tab.size.width);
+        let width = own_width.or_else(|| tabs.first().map(|tab| tab.size.width)).unwrap_or(whole.size.width / 4.0).min(whole.size.width);
+        Some(PageWithTab {
+            page: Bounds::from_corners(point(whole.left(), strip_bottom), whole.bottom_right()),
+            tab: Bounds::new(point(left.min(whole.right() - width), strip_bottom - row_height), size(width, row_height)),
+            tab_side: DockSide::Top,
+        })
     }
 
     /// Returns where the whole of it was drawn last, in its window.
@@ -255,7 +284,7 @@ impl DocumentWellView {
             context.notify();
         } else if drag.target() != before {
             // Until the next frame nothing is where the last one drew it.
-            self.tab_bounds.borrow_mut().clear();
+            self.forget_tab_places();
             context.notify();
         }
     }
@@ -284,7 +313,7 @@ impl DocumentWellView {
     fn dropped_bounds(&self, pointer: Point<Pixels>, app: &App) -> Bounds<Pixels> {
         let title = px(ActiveTheme::of(app).metrics.tool_window_title_height.get());
         let above = if self.documents.read(app).floating_host() == FloatingHost::OwnWindow { title / 2.0 } else { -title / 2.0 };
-        let usual = gpui::size(px(USUAL_FLOATING_BOUNDS.width), px(USUAL_FLOATING_BOUNDS.height));
+        let usual = size(px(USUAL_FLOATING_BOUNDS.width), px(USUAL_FLOATING_BOUNDS.height));
         Bounds::new(pointer + point(-title * 2.0, above), self.drawn.get().whole.map_or(usual, |whole| whole.size))
     }
 
@@ -639,7 +668,7 @@ impl Render for DocumentWellView {
             None => layout,
         };
         self.report_layout(&tabs, &layout, window, context);
-        self.tab_bounds.borrow_mut().clear();
+        self.forget_tab_places();
         let line_color =
             tabs.iter().find(|tab| tab.state().is_active).map(|tab| tab.state().color.map_or(theme.colors.accent, |color| color.value(&theme.colors)));
         let end_buttons = (!tabs.is_empty()).then(|| self.render_end_buttons(is_tab_list_open, !layout.hidden.is_empty(), &theme, window, context));

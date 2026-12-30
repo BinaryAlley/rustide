@@ -303,7 +303,7 @@ impl Render for FloatingPanels {
         let panels: Vec<AnyElement> = floating.iter().filter_map(|group| self.render_panel(group, window, context)).collect();
         let well = self.floating_documents.read(context).documents().read(context);
         let are_panels = well.floating_host() == FloatingHost::MainWindow;
-        let floating_documents: Vec<FloatingDocument> = well.floating().filter(|_| are_panels).map(|(_, floating)| floating.clone()).collect();
+        let floating_documents: Vec<FloatingDocument> = well.floating_by_use().filter(|_| are_panels).cloned().collect();
         let documents: Vec<AnyElement> = floating_documents.iter().filter_map(|floating| self.render_document(floating, window, context)).collect();
         let listener = self.drag.is_some().then(|| drag_listener(context.entity().downgrade()));
         div().absolute().inset_0().children(documents).children(panels).children(listener)

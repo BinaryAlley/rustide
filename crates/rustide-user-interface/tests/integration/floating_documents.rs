@@ -331,6 +331,26 @@ fn render_when_a_panel_is_dragged_onto_the_tabs_should_dock_it_at_that_place() {
     assert_eq!((floats.is_floating(&third), floats.shell.tabs().0.first()), (false, Some(&third)));
 }
 
+/// Covers DOCWELL-064: the close button of a panel closes its document, with the question about its changes.
+#[test]
+fn render_when_a_panel_is_closed_should_ask_about_the_changes_of_its_document() {
+    // Arrange
+    let mut floats = FloatShell::new(FloatingHost::MainWindow).expect("the shell can be set up");
+    let third = floats.paths[2].clone();
+    floats.float(&third);
+    floats.shell.change(&third);
+    let close = bounds_of(&mut floats.main, "floating-document-close-1".to_owned()).expect("the panel has a close button");
+
+    // Act
+    floats.main.simulate_click(close.center(), Modifiers::none());
+    floats.main.run_until_parked();
+
+    // Assert
+    assert_eq!((floats.is_asked(), floats.is_floating(&third)), (true, true));
+    floats.answer("cancel");
+    assert_eq!(floats.shell.changes_and_saves(&third), Some((true, 0)), "the changes stay");
+}
+
 /// Covers DOCWELL-065: a pinned document that floats is no longer pinned unless the setting keeps that.
 #[test]
 fn float_document_when_it_is_pinned_should_follow_the_setting() {

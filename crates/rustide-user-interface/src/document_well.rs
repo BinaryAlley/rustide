@@ -126,6 +126,8 @@ pub struct DocumentWell {
     drawn_place: Rc<Cell<Option<FloatingBounds>>>,
     /// The number of the last window of a floating document.
     last_floating: u64,
+    /// Where the tabs of the floating documents were drawn last.
+    floating_tab_places: TabBounds,
     /// What floating documents are in, once the main window has said it (DOCWELL-064).
     floating_host: Option<FloatingHost>,
     /// Whose list of documents is open, if one is (DOCWELL-016, DOCWELL-058).
@@ -587,13 +589,7 @@ impl DocumentWell {
         let shown = self.shown_in(DocumentArea::Well).cloned();
         let document = self.documents.remove(current);
         let is_pinned = document.is_pinned && SettingsRegistry::get(context, &KEEP_PINNED_WHEN_FLOATING);
-        let pinned_count = self.pinned_count();
-        let target = match index {
-            Some(wanted) if is_pinned => wanted.min(pinned_count),
-            Some(wanted) => wanted.max(pinned_count).min(self.ordinary_count()),
-            None if is_pinned => pinned_count,
-            None => self.index_of_new_tab(context),
-        };
+        let target = self.dock_index(is_pinned, index, context);
         if self.tab_list == Some(document.area()) {
             self.tab_list = None;
         }
@@ -602,6 +598,32 @@ impl DocumentWell {
         self.follow_shown(shown.as_ref(), context);
         context.notify();
         Ok(())
+    }
+
+    /// Returns the place among the tabs that the floating document at `path` gets when it is docked at `index`, or where a new tab goes.
+    pub(crate) fn place_when_docked(&self, path: &Path, index: Option<usize>, app: &App) -> usize {
+        self.dock_index(self.is_pinned(path) && SettingsRegistry::get(app, &KEEP_PINNED_WHEN_FLOATING), index, app)
+    }
+
+    /// Returns the place among the tabs for a document that comes back, asked for at `index`: a tab stays on its side of the pinned ones.
+    fn dock_index(&self, is_pinned: bool, index: Option<usize>, app: &App) -> usize {
+        let pinned_count = self.pinned_count();
+        match index {
+            Some(wanted) if is_pinned => wanted.min(pinned_count),
+            Some(wanted) => wanted.max(pinned_count).min(self.ordinary_count()),
+            None if is_pinned => pinned_count,
+            None => self.index_of_new_tab(app),
+        }
+    }
+
+    /// Returns the floating documents in the order in which their panels lie above each other: the one used last is the last (DOCWELL-064).
+    pub(crate) fn floating_by_use(&self) -> impl Iterator<Item = &FloatingDocument> {
+        self.recent.iter().rev().filter_map(|path| self.floating_place(path))
+    }
+
+    /// Returns where the tabs of the floating documents are drawn, each in its own window.
+    pub(crate) fn floating_tab_places(&self) -> TabBounds {
+        Rc::clone(&self.floating_tab_places)
     }
 
     /// Takes note that the user has moved or resized the window `id` of a floating document, which is at `place` now (DOCWELL-064).

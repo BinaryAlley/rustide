@@ -4,7 +4,9 @@
 use std::fs;
 
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
-use rustide_workspace::{DocumentPlace, PlacedSelection, RememberedDocument, RememberedDocuments, SolutionStateFolder, fixtures::SolutionOnDisk};
+use rustide_workspace::{
+    DocumentPlace, PlacedSelection, RememberedDocument, RememberedDocuments, RememberedFloatingPlace, SolutionStateFolder, fixtures::SolutionOnDisk,
+};
 use serde_json::{Value, json};
 
 /// Where the documents are remembered, for [`SolutionOnDisk`].
@@ -50,6 +52,25 @@ fn read_when_documents_were_written_should_return_them_as_they_were() {
     let content = fs::read_to_string(files.path(FILE)).expect("the file was written");
     let own_content = content.split_once('\n').map_or_default(|(_, rest)| rest);
     assert!(own_content.starts_with(r#"{"kind":"open-documents","format":1,"#), "{own_content}");
+}
+
+/// Covers SOLSTATE-036: where a document floated comes back, with the monitor or without one, and a place without a size is left out with the document kept.
+#[test]
+fn read_when_a_document_floated_should_return_its_place_when_that_makes_sense() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let place = |width: i16, monitor: Option<&str>| RememberedFloatingPlace { x: -640, y: 25, width, height: 700, monitor: monitor.map(str::to_owned) };
+    let floating = [place(900, Some("second")), place(900, None), place(0, None), place(-5, None)];
+    let documents = floating.into_iter().map(|found| RememberedDocument { floating: Some(found), ..document(&files, "Shop/a.txt", 0) });
+    let documents = documents.enumerate().map(|(index, floated)| RememberedDocument { path: files.path(&format!("Shop/{index}.txt")), ..floated }).collect();
+    RememberedDocuments { documents }.write(&files.state_folder()).expect("the folder is writable");
+
+    // Act
+    let read = RememberedDocuments::read(&files.state_folder()).unwrap_or_default().documents;
+
+    // Assert
+    let places: Vec<Option<RememberedFloatingPlace>> = read.into_iter().map(|found| found.floating).collect();
+    assert_eq!(places, [Some(place(900, Some("second"))), Some(place(900, None)), None, None]);
 }
 
 /// Covers the edge case "The solution's folder is renamed or moved": the documents inside it are found at the new place, the others where they were.

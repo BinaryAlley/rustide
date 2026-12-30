@@ -12,7 +12,7 @@ use crate::{
     ActiveTheme, CommandDispatcher, DOCK_DOCUMENT, DockTarget, DocumentWell, DocumentWellView, FloatingHost, FloatingMove, GroupPosition, Monitor,
     SolutionService,
     dock_guides::{DockGuides, document_cross},
-    dock_overlay::{ShownGuides, render_dock_overlay},
+    dock_overlay::{DropPreview, ShownGuides, render_dock_overlay},
     floating_document::{FloatingDocument, FloatingDocumentId, FloatingDocumentPlace},
     floating_document_window::{FloatingDocumentWindow, document_window_options, floating_entry, is_active},
     floating_drag::FloatingDragWatch,
@@ -261,11 +261,20 @@ impl FloatingDocuments {
         self.well_view.read(app).tab_place_at(position, app).map(DocumentDrop::TabAt)
     }
 
-    /// Returns what is shown while a document is dragged: the targets, and the area that it would take.
+    /// Returns what is shown while a document is dragged: the targets, and the page with its tab that it would be.
     fn shown_guides(&self, app: &App) -> Option<ShownGuides> {
         let (guides, _) = self.guides(app)?;
-        let area = self.well_view.read(app).drawn_bounds()?;
-        Some(ShownGuides { guides, preview: self.target(app).map(|_| area), origin: area.origin })
+        let view = self.well_view.read(app);
+        let origin = view.drawn_bounds()?.origin;
+        let dragged = self.drag.as_ref().and_then(|drag| floating_entry(&self.documents, drag.id, app));
+        let shape = dragged.zip(self.target(app)).and_then(|(entry, target)| {
+            let index = match target {
+                DocumentDrop::TabAt(place) => Some(place),
+                DocumentDrop::NewTab => None,
+            };
+            view.docked_shape(entry.path(), index, app)
+        });
+        Some(ShownGuides { guides, preview: shape.map(DropPreview::PageWithTab), origin })
     }
 
     /// Gives the document `id` its tab back, at `index` or where a new one goes.
@@ -291,6 +300,6 @@ impl Render for FloatingDocuments {
             let place = div().absolute().left(bounds.left()).top(bounds.top()).w(bounds.size.width).h(bounds.size.height);
             place.child(render_dock_overlay(&guides, &ActiveTheme::of(context)))
         });
-        div().children(overlay)
+        div().absolute().inset_0().children(overlay)
     }
 }
