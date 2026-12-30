@@ -125,6 +125,17 @@ impl SampleSolutionFolder {
         self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(project), outcome });
     }
 
+    /// Reports the project whose file is at `project_path`, wherever that lies, with the files that are in its folder now and the files at `linked` elsewhere.
+    pub fn evaluate_project_at(&self, project_path: &Path, linked: &[&Path]) {
+        let mut items = Vec::new();
+        if let Some(folder) = project_path.parent() {
+            add_items_in(folder, &mut items);
+        }
+        items.extend(project_of(linked).items);
+        let outcome = ProjectEvaluationOutcome::Evaluated { project: Box::new(EvaluatedProject { items, ..project_of(&[]) }) };
+        self.send(SolutionLoadEvent::ProjectEvaluated { project_path: project_path.to_path_buf(), outcome });
+    }
+
     /// Reports the end of the load.
     pub fn finish(&self) {
         self.send(SolutionLoadEvent::Finished);

@@ -4,6 +4,7 @@ mod adding_outside;
 mod comparing_files;
 mod context_menus;
 mod deleting_items;
+mod deletion_limits;
 mod existing_projects;
 mod explorer_search;
 mod file_nesting;
