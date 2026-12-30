@@ -68,6 +68,7 @@ mod dialog_frame;
 mod dialog_key;
 mod dialog_place;
 mod dialog_text_box;
+mod disk_showing;
 mod disk_state;
 mod dock_area;
 mod dock_guides;

@@ -305,8 +305,9 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   - While the solution loads the files wait, and they are compared once it is loaded. When a project was read again
     during the comparison, the files are compared once more.
   - Nobody has asked for this reading, so it is Rustide's own, whoever started the operation (MCPOPTIONS-065).
-  - What another program does, Git in a terminal included, is not noticed yet. The watcher that comes later (OUTSIDE-001)
-    hands its files over in the same way.
+  - What another program does, Git in a terminal included, is noticed only in the folders of projects that show all their files
+    (SETOOL-024; 2026-12-30), and there it only lets files join and leave projects. The watcher that comes later (OUTSIDE-001) hands
+    its files over in the same way.
 
 ### Project and solution files
 

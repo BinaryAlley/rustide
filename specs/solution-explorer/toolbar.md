@@ -91,20 +91,30 @@ does not include.
   above it in the tree that is still shown is selected (observed that the selection stays on a shown row; which one is a
   decision).
 - **SETOOL-008** — **Show All Files** is a toggle. When on, the tree also shows files and folders on disk that the
-  project does not include (public documentation). (How they look is an open question.)
+  project does not include (public documentation; SETOOL-024).
 - **SETOOL-024** — **What Show All Files shows** (observed 2026-12-30). It is on or off for each project by itself, and the
   button shows the state of the project the selection is in. For a project where it is on, the tree also has:
   - every file and folder below the project's folder that the project does not include: `bin` and `obj`, excluded files
     (FILEOP-220) and empty folders, the last without a chevron. The project file itself is not among them;
-  - an **Imports** node after Dependencies, in a .NET SDK-style project, with the files that the project file imports.
+  - an **Imports** node after Dependencies, in a .NET SDK-style project, with the files that the project file imports. *Waits:* the language host does not say yet which files these are.
 
   They stand in the alphabetical order of the other folders and files, with an outline of light gray dots as their icon,
   whatever their type, and the usual near-white text. A status glyph of source control stands before them as before other
   rows. Their menus are those of SECTX-041.
-- **SETOOL-025** — **Turning it off** takes these rows away again; if one of them was selected, the row above it is selected
+
+  In detail (decision, 2026-12-30):
+  - With the solution selected, the button is there and disabled. With several projects in the selection it turns all of them on, unless all
+    are on already: then it turns them off.
+  - The disk is read in the background, and only the folders that are open in the tree, so a `bin` with 100,000 files costs nothing
+    until it is opened. The search finds only what was read.
+  - These folders are followed (OUTSIDE-001): what another program makes or deletes there appears and goes.
+  - A link to a folder has no chevron and is not opened, since it can lead back to a folder above it.
+  - What the project does not include is no part of it for anything else: Save and a search in the files of the project leave it out.
+  - An agent can switch it for projects in the folders it may use. `solution-explorer.tree` says of each row whether it is outside the
+    project (`isExcluded`). A row whose file an agent may not use has no key and no text for it, only `isWithheld` (FILEOP-217).- **SETOOL-025** — **Turning it off** takes these rows away again; if one of them was selected, the row above it is selected
   (observed 2026-12-30).
 - **SETOOL-026** — **It is remembered** for each project: after opening the solution again the same projects show all their
-  files (observed 2026-12-30).
+  files (observed 2026-12-30). SOLSTATE-014 says where.
 - **SETOOL-009** — **File Nesting** is a toggle with a dropdown. While file nesting is on, the button is drawn in its
   checked state: a lighter fill and a one-pixel accent-colored border around the icon, but not its dropdown arrow. Its
   dropdown chooses the nesting settings (see `file-nesting.md`). *Revised (observed 2026-12-23):* the arrow is outside the

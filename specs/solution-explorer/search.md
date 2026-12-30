@@ -170,7 +170,7 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
   projects, folders, files, nested files, and the Dependencies node with its groups and entries (observed for analyzers,
   frameworks and project references; packages inferred). Whether an item is visible or inside a collapsed node makes no
   difference (observed). What the tree itself does not show, such as files outside the project while Show All Files is
-  off, is not searched (inferred).
+  off, is not searched (inferred). While it is on, what was read of the disk is searched (SETOOL-024).
 - **SESEARCH-037** — **Letter case** (observed). Text without a capital letter matches in any case: `customer` finds
   `Customer.cs`, `customer.json` and `CUSTOMERUPPER.txt`. Text with at least one capital letter must match exactly:
   `Customer` finds `Customer.cs` but neither of the other two, and `cUstomer` finds nothing. One capital letter makes

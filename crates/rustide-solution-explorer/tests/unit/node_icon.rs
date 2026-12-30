@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 
-use crate::node_icon::{LINKED_FILE_ARROW, node_icon};
+use crate::node_icon::{LINKED_FILE_ARROW, excluded_icon, node_icon};
 
 /// Every kind of node.
 fn every_kind() -> Vec<NodeKind> {
@@ -50,6 +50,21 @@ fn node_icon_when_called_for_any_kind_should_name_an_icon_we_drew() {
         // Assert
         assert!(sources.join(format!("{name}.pcraft")).is_file(), "case: {kind:?}, icon: {name}");
     }
+}
+
+/// Covers SETOOL-024: a folder and a file have an icon of their own that we drew, and a file has the same whatever its type.
+#[test]
+fn excluded_icon_when_called_for_a_folder_and_files_should_name_two_icons_we_drew() {
+    // Arrange
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/source");
+    let kinds = [NodeKind::Folder, NodeKind::File(FileKind::CSharp), NodeKind::File(FileKind::Other)];
+
+    // Act
+    let names = kinds.map(excluded_icon);
+
+    // Assert
+    assert!(names.iter().all(|name| sources.join(format!("{name}.pcraft")).is_file()), "icons: {names:?}");
+    assert!(names[0] != names[1] && names[1] == names[2], "icons: {names:?}");
 }
 
 /// Covers SETREE-043.

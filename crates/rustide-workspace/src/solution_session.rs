@@ -10,8 +10,8 @@ use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_platform::{PathMap, PathSet, is_in_rustide_folder, is_same_path, normalize_lexically, path_after_rename};
 
 use crate::{
-    ChangedFiles, FileKind, FileNestingChoice, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectRevision, SolutionEntry, SolutionFile,
-    SolutionNode, SolutionTree, is_build_file,
+    ChangedFiles, FileKind, FileNestingChoice, FolderListing, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectRevision, ShownDisk, SolutionEntry,
+    SolutionFile, SolutionNode, SolutionTree, is_build_file,
     name_order::NameOrder,
     project_entries::{EntriesProblem, ProjectEntries},
     project_tree_builder::add_project_contents,
@@ -33,6 +33,8 @@ pub struct SolutionSession {
     solution_files: SharedFiles,
     /// How the files of the projects nest.
     file_nesting: FileNestingChoice,
+    /// Which projects show all files of their folders, and what is known of those.
+    shown_disk: Arc<ShownDisk>,
     /// The version the next tree gets. It grows with every change.
     version: u64,
 }
@@ -79,7 +81,14 @@ impl SolutionSession {
     pub fn new(solution: SolutionFile) -> Self {
         let project_states = solution.project_paths().into_iter().map(|path| (path.into(), ProjectState::Loading)).collect();
         let solution_files = files_named_in(&solution);
-        Self { solution: Arc::new(solution), project_states, solution_files, file_nesting: FileNestingChoice::default(), version: 1 }
+        Self {
+            solution: Arc::new(solution),
+            project_states,
+            solution_files,
+            file_nesting: FileNestingChoice::default(),
+            shown_disk: Arc::default(),
+            version: 1,
+        }
     }
 
     /// Puts `solution`, which the same file holds now, in the place of the solution file as it was. What is known of the projects that both have stays; the
@@ -126,6 +135,37 @@ impl SolutionSession {
             self.file_nesting = file_nesting;
             self.version = self.version.saturating_add(1);
         }
+    }
+
+    /// Returns which projects show all files of their folders, and what is known of those (SETOOL-024).
+    pub const fn shown_disk(&self) -> &Arc<ShownDisk> {
+        &self.shown_disk
+    }
+
+    /// Has the project at `project_path` show all files of its folder, from the next tree on (SETOOL-024). Returns whether that is new.
+    pub fn show_all_files(&mut self, project_path: &Path) -> bool {
+        let is_new = Arc::make_mut(&mut self.shown_disk).show_all(project_path);
+        self.note_disk_change(is_new)
+    }
+
+    /// Has the project at `project_path` show only the files that it includes, from the next tree on (SETOOL-025). Returns whether that is new.
+    pub fn show_own_files(&mut self, project_path: &Path) -> bool {
+        let is_new = Arc::make_mut(&mut self.shown_disk).show_own(project_path);
+        self.note_disk_change(is_new)
+    }
+
+    /// Takes in what the folders in `listed` hold, for the next tree. Returns whether that changes anything.
+    pub fn set_folder_listings(&mut self, listed: Vec<(PathBuf, FolderListing)>) -> bool {
+        let is_new = Arc::make_mut(&mut self.shown_disk).set_listings(listed);
+        self.note_disk_change(is_new)
+    }
+
+    /// Gives the next tree another version when `is_changed`, which it returns.
+    const fn note_disk_change(&mut self, is_changed: bool) -> bool {
+        if is_changed {
+            self.version = self.version.saturating_add(1);
+        }
+        is_changed
     }
 
     /// Returns the state of the project at `project_path`, or `None` when the solution has no such project.
@@ -345,6 +385,7 @@ impl SolutionSession {
             SolutionTree::with_root(SolutionNode::new(root_key.clone(), NodeKind::Solution, text, Some(self.solution.path().to_path_buf())), self.version);
         tree.set_solution_files(SharedFiles::clone(&self.solution_files));
         tree.set_file_nesting(self.file_nesting);
+        tree.set_shown_disk(Arc::clone(&self.shown_disk));
         let root = tree.root();
         self.add_entries(&mut tree, root, &root_key, self.solution.entries());
         tree

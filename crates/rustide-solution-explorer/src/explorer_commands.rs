@@ -418,11 +418,10 @@ const FOCUSED_SHORTCUTS: [&str; 12] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 45] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 44] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
-    ("solution-explorer.show-all-files", "Show All Files", None, Some("show-all-files")),
     ("solution-explorer.refresh", "Refresh", None, Some("refresh")),
     ("solution-explorer.add-custom-file-nesting", "Add Custom Settings...", None, Some("plus")),
     ("solution-explorer.search-within-file-contents", "Search within file contents", None, None),
@@ -541,6 +540,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
 pub(crate) fn explorer_commands() -> Vec<Command> {
     let mut commands = vec![
         Command::new(COLLAPSE_ALL, "Collapse All").with_icon("collapse-all"),
+        Command::new(SHOW_ALL_FILES, "Show All Files").with_icon("show-all-files").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(FILE_NESTING, "File Nesting").with_icon("file-nesting"),
         Command::new(FILE_NESTING_LIST, "File Nesting Settings"),
         Command::new(CLOSE_FILE_NESTING_LIST, "Close File Nesting Settings"),

@@ -68,6 +68,7 @@ use crate::{
     selecting::{compare_selected, open_files},
     selection_saving::SelectionSaving,
     several_nodes::SeveralNodes,
+    showing_all_files::all_files_handler,
     shown_tree::ShownTree,
     tree_changes::TreeChanges,
     tree_following::TreeFollowing,
@@ -296,7 +297,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount with whether each is selected, the node selected last, the row that the keys go on from, the name being edited with its node, text and the message why it cannot be used, the context menu of what is selected, whether nodes are still being expanded, what a person drags over the tree with the target and what a drop does there, or null, and whether the rows of a changed solution are still being worked out.",
+            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount with whether each is selected and whether its project does not include it, or that it is withheld because it lies outside of the folders of the one who asks, the node selected last, the row that the keys go on from, the name being edited with its node, text and the message why it cannot be used, the context menu of what is selected, whether nodes are still being expanded, what a person drags over the tree with the target and what a drop does there, or null, and whether the rows of a changed solution are still being worked out.",
             Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).state(part, reader_app)),
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -413,7 +414,7 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 26] = [
+        let enablements: [(CommandId, ExplorerEnablement); 27] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
             // The same holds for the feature with the NuGet windows.
@@ -444,6 +445,7 @@ impl SolutionExplorer {
             (CUT, Self::can_copy_here),
             (COPY, Self::can_copy_here),
             (CANCEL_CUT, |this, _enabled_app| this.has_cut()),
+            (SHOW_ALL_FILES, Self::can_toggle_all_files),
             (FILE_NESTING, |this, _enabled_app| this.full_tree.is_some()),
             (FILE_NESTING_LIST, |this, _enabled_app| this.full_tree.is_some()),
             (SELECT_FILE_NESTING_SET, Self::can_choose_file_nesting_set),
@@ -715,6 +717,7 @@ impl SolutionExplorer {
             is_bold: is_started(node, StartupMark::now(app)),
             is_cut: self.is_cut(node.key()) && node.path().is_some_and(|path| FileAccess::now(app).check(path, None).is_ok()),
             tooltip: self.failure_reason(tree, node, app),
+            is_withheld: is_withheld(node, app),
         }
     }
 
@@ -793,6 +796,7 @@ impl SolutionExplorer {
             tree_view.set_row_source(row_count, build_rows, selected, tree_context);
         });
         self.follow_name_field(context);
+        self.read_open_folders(context);
     }
 
     /// Reacts to a click in the tree control by running the command a user's click stands for (AGENTS.md rule 22).
@@ -939,7 +943,7 @@ impl SolutionExplorer {
             "rows": rows,
             "firstRow": part.start(),
             "rowCount": tree.map_or(0, |shown| shown.rows().row_count()),
-            "selectedNode": selected.and_then(|(shown, node_id)| shown.node(node_id)).map(|node| node.key().as_str()),
+            "selectedNode": selected.and_then(|(shown, node_id)| shown.node(node_id)).filter(|node| !is_withheld(node, app)).map(|node| node.key().as_str()),
             "selectedRow": tree.and_then(ExplorerTree::keyboard_row),
             "editedName": self.edited_name_state(app),
             "contextMenu": selected.map(|(shown, node_id)| menu_rows_state(&self.context_menu_for(shown, node_id, app), app)),
@@ -1086,7 +1090,7 @@ impl SolutionExplorer {
         ]);
         items.extend(self.can_refresh_selected(app).then(|| plain_button(REFRESH, "refresh", "Refresh")));
         items.push(plain_button(COLLAPSE_ALL, "collapse-all", "Collapse All"));
-        items.extend(self.can_show_all_files(app).then(|| plain_button(SHOW_ALL_FILES, "show-all-files", "Show All Files")));
+        items.extend(self.can_show_all_files(app).then(|| ToolbarItem::Button(self.show_all_files_button(app))));
         items.extend([
             ToolbarItem::Separator,
             ToolbarItem::Button(self.file_nesting_button(app)),
@@ -1121,7 +1125,7 @@ impl SolutionExplorer {
     }
 
     /// Returns the project that `node` stands for, if it is one that is loaded.
-    fn loaded_project<'app>(&self, node: &SolutionNode, app: &'app App) -> Option<&'app LoadedProject> {
+    pub(crate) fn loaded_project<'app>(&self, node: &SolutionNode, app: &'app App) -> Option<&'app LoadedProject> {
         if !matches!(node.kind(), NodeKind::Project(_)) {
             return None;
         }
@@ -1442,6 +1446,7 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         STOP_FILE_OPERATION => Rc::new(move |arguments, app| explorer.read(app).stop_file_operation(arguments.get("number"))),
         TOOLBAR_OVERFLOW => Rc::new(move |_, app| overflow_of(&explorer, app).update(app, ToolbarOverflow::open)),
         CLOSE_TOOLBAR_OVERFLOW => close_overflow(explorer),
+        SHOW_ALL_FILES => all_files_handler(explorer),
         PENDING_CHANGES_FILTER => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::toggle_pending_changes_filter)),
         _ => return handler_for_selection(id, explorer),
     };
@@ -1687,6 +1692,12 @@ impl Render for SolutionExplorer {
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(self.file_nesting_list.popup())
     }
+}
+
+/// Returns whether nothing is told of `node` to whoever something happens for now: it was read from the disk, where an agent sees only its folders
+/// (FILEOP-217). The other rows are what the solution and its projects say of themselves.
+fn is_withheld(node: &SolutionNode, app: &App) -> bool {
+    node.is_excluded() && node.path().is_none_or(|path| FileAccess::now(app).check(path, None).is_err())
 }
 
 /// Returns whether `node` is what `mark` says is started: the solution, or the project with that file, whether it is loaded or not.

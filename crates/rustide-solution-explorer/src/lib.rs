@@ -50,6 +50,7 @@ mod search_history;
 mod selecting;
 mod selection_saving;
 mod several_nodes;
+mod showing_all_files;
 mod shown_tree;
 mod solution_explorer;
 mod transfer_work;

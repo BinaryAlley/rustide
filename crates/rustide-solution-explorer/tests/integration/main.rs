@@ -36,6 +36,7 @@ mod search_box;
 mod search_history;
 mod search_shell;
 mod selecting_several;
+mod showing_all_files;
 mod solution_explorer;
 mod source_control;
 mod source_control_shell;

@@ -69,6 +69,8 @@ project, 2026-12-19).
 - **SOLSTATE-013** (stage 1) — **Bookmarks and their folders are in `bookmarks.json`** (decision, 2026-12-29), as
   [../editor/bookmarks.md](../editor/bookmarks.md) says (BOOKMARK-050, BOOKMARK-051): where they stand in the files on the disk, with
   paths inside the solution's folder relative to it. What makes no sense and what is beyond the limits is left out.
+- **SOLSTATE-014** (stage 1) — **The projects that show all their files are in `all-files.json`** (decision, 2026-12-30; SETOOL-026), with paths
+  relative to the solution's folder. What is no project of the solution any more is left out.
 
 ### Open documents
 

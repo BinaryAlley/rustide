@@ -1,6 +1,12 @@
 //! The [`ExplorerTree`] type.
 
-use std::{collections::HashSet, iter, mem, ops::Range, path::Path, sync::Arc};
+use std::{
+    collections::HashSet,
+    iter, mem,
+    ops::Range,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui::SharedString;
 use rustide_user_interface::{RowExpansion, SelectionChange, StatePart, TreeRow, TreeRowMark, TreeStatus};
@@ -10,7 +16,7 @@ use serde_json::{Value, json};
 use crate::{
     expansion::Expansion,
     filtered_tree::FilteredTree,
-    node_icon::{LINKED_FILE_ARROW, node_icon},
+    node_icon::{LINKED_FILE_ARROW, excluded_icon, node_icon},
     node_selection::NodeSelection,
     shown_tree::ShownTree,
     solution_explorer::no_selection,
@@ -63,6 +69,8 @@ pub(crate) struct RowDetails {
     pub(crate) is_cut: bool,
     /// The tooltip, which shows also when the row's text is not cut off (SETREE-042).
     pub(crate) tooltip: Option<SharedString>,
+    /// Whether the one who asks for the row as state may not know what it is.
+    pub(crate) is_withheld: bool,
 }
 
 /// What Right Arrow or Left Arrow does in a tree (SETREE-034).
@@ -190,10 +198,47 @@ impl ExplorerTree {
             self.selected = self.key_of(left);
             return;
         }
+        if let Some(above) = self.key_above_hidden(before, gone) {
+            self.selected = Some(above);
+            return;
+        }
         let beside = iter::successors(Some(gone), |node_id| tree.parent(*node_id)).find_map(|node_id| self.key_beside(tree, node_id));
         if beside.is_some() {
             self.selected = beside;
         }
+    }
+
+    /// Returns the key of the node in the nearest row above that of the node `gone` in `before`, among those that this tree has too, when `gone` is hidden now
+    /// because its project shows only its own files again (SETOOL-025). Otherwise returns `None`.
+    fn key_above_hidden(&self, before: &VisibleRows, gone: NodeId) -> Option<NodeKey> {
+        let tree = before.tree();
+        let is_excluded = |node_id: NodeId| tree.solution_tree().node(node_id).is_some_and(SolutionNode::is_excluded);
+        let mut ancestors = iter::successors(tree.parent(gone), |node_id| tree.parent(*node_id)).filter_map(|node_id| tree.solution_tree().node(node_id));
+        let project = ancestors.find(|node| matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject))?.path()?;
+        if !is_excluded(gone) || self.solution_tree().shown_disk().is_shown_for(project) {
+            return None;
+        }
+        let mut hidden = gone;
+        loop {
+            // Everything in a hidden folder is hidden with it, so the row above the outermost one is next.
+            let outermost = iter::successors(Some(hidden), |node_id| tree.parent(*node_id)).take_while(|node_id| is_excluded(*node_id)).last()?;
+            let above = before.rows_from(before.row_of(outermost)?.checked_sub(1)?).next()?.node_id;
+            if !is_excluded(above) {
+                return tree.solution_tree().node(above).map(SolutionNode::key).filter(|key| self.find(key).is_some()).cloned();
+            }
+            hidden = above;
+        }
+    }
+
+    /// Returns the folders of the nodes that are expanded and hold something that was not read from the disk yet.
+    pub(crate) fn unread_open_folders(&self) -> Vec<PathBuf> {
+        let unread = self.solution_tree().unread_nodes().iter().filter_map(|node_id| self.node(*node_id));
+        let folder_of = |node: &SolutionNode| {
+            // The path of a project is that of its file.
+            let is_project = matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject);
+            node.path().and_then(|path| if is_project { path.parent().map(Path::to_path_buf) } else { Some(path.clone()) })
+        };
+        unread.filter(|node| self.expansion.is_expanded(node.key())).filter_map(folder_of).collect()
     }
 
     /// Returns whether the node `node_id` of the earlier tree `tree` was in a project that this one has, but knows no contents of.
@@ -398,13 +443,15 @@ impl ExplorerTree {
     pub(crate) fn arrow_step(&self, is_right: bool) -> Option<ArrowStep> {
         let selected = self.keyboard_node()?;
         let parent = self.rows.tree().parent(selected)?;
-        let first_child = self.rows.tree().children(selected).first().copied();
-        match (first_child, self.is_expanded(selected)) {
-            (Some(child), true) if is_right => Some(ArrowStep::Select(child)),
-            (Some(_), false) if is_right => Some(ArrowStep::Expand(selected)),
-            (None, _) if is_right => None,
-            (Some(_), true) => Some(ArrowStep::Collapse(selected)),
-            (Some(_) | None, _) => Some(ArrowStep::Select(parent)),
+        if !self.has_children(selected) {
+            return (!is_right).then_some(ArrowStep::Select(parent));
+        }
+        match (is_right, self.is_expanded(selected)) {
+            // What is in a folder that was just expanded can still be on its way.
+            (true, true) => self.rows.tree().children(selected).first().copied().map(ArrowStep::Select),
+            (true, false) => Some(ArrowStep::Expand(selected)),
+            (false, true) => Some(ArrowStep::Collapse(selected)),
+            (false, false) => Some(ArrowStep::Select(parent)),
         }
     }
 
@@ -513,8 +560,10 @@ impl ExplorerTree {
     }
 
     /// Returns whether the node `node_id` has children in this tree. In the results of a search only those that match or lead to a match count (SESEARCH-041).
+    /// Otherwise a folder counts too that holds something which was not read from the disk yet (SETOOL-024).
     pub(crate) fn has_children(&self, node_id: NodeId) -> bool {
-        !self.rows.tree().children(node_id).is_empty()
+        let is_unread = |tree: &SolutionTree| tree.node(node_id).is_some_and(SolutionNode::has_unread_contents);
+        !self.rows.tree().children(node_id).is_empty() || matches!(self.rows.tree(), ShownTree::Full(tree) if is_unread(tree))
     }
 
     /// Returns whether the tree has the children of the node `node_id` in rows below it once the node itself has one: it has children and is expanded. The
@@ -587,6 +636,7 @@ impl ExplorerTree {
 
     /// Returns the row `row`, which shows `node` with `details`, as the tree control draws it.
     fn tree_row(&self, row: VisibleNode, node: &SolutionNode, details: RowDetails) -> TreeRow {
+        let icon = if node.is_excluded() { Some(excluded_icon(node.kind())) } else { node_icon(node.kind()) };
         TreeRow {
             expansion: self.row_expansion(row),
             highlights: self.searched().and_then(|searched| searched.highlights(row.node_id)).unwrap_or_default().to_vec(),
@@ -596,7 +646,7 @@ impl ExplorerTree {
             tooltip: details.tooltip,
             icon_overlay: node.is_linked().then_some(LINKED_FILE_ARROW),
             mark: self.row_mark(row.node_id, node),
-            ..TreeRow::new(row.depth, node.text().to_owned(), node_icon(node.kind()))
+            ..TreeRow::new(row.depth, node.text().to_owned(), icon)
         }
     }
 
@@ -620,11 +670,13 @@ impl ExplorerTree {
         let highlight_states: Vec<Value> =
             highlights.unwrap_or_default().iter().map(|range| json!({ "start": range.start.get(), "end": range.end.get() })).collect();
         json!({
-            "key": node.key().as_str(),
-            "text": node.text(),
+            "key": Some(node.key().as_str()).filter(|_| !details.is_withheld),
+            "text": Some(node.text()).filter(|_| !details.is_withheld),
+            "isWithheld": details.is_withheld,
             "depth": row.depth,
             "kind": format!("{:?}", node.kind()),
             "isLinked": node.is_linked(),
+            "isExcluded": node.is_excluded(),
             "expansion": expansion,
             "isSelected": self.is_selected(row.node_id),
             "isMatch": highlights.is_some(),

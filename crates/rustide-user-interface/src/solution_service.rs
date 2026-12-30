@@ -13,7 +13,7 @@ use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{ProjectEvaluationOutcome, ProjectItem};
 use rustide_platform::{SaveRecovery, is_same_path};
 use rustide_workspace::{
-    ChangedFiles, EntryRemoval, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, FileNestingChoice, HostLaunchOptions,
+    ChangedFiles, EntryRemoval, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, FileNestingChoice, FolderListing, HostLaunchOptions,
     LanguageHostClient, LoadedProject, OutsideChange, PendingEvaluation, ProjectRevision, ProjectState, RecoveredSave, SolutionFile, SolutionLoad,
     SolutionLoadEvent, SolutionSession, SolutionTree, TransferPlan, WorkspaceError,
 };
@@ -21,7 +21,11 @@ use rustide_workspace::{
 use crate::{
     AgentFolders, AgentPermissions, CommandDispatcher, DebugService, ErrorListService, Evaluations, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge,
     NavigationService, OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState, StatusMessage, TextByReader,
-    UnfinishedSaves, check_no_program_is_debugged, drop_in_background, language_knowledge::SolutionGap, recent_solution_places::RecentSolutionPlaces,
+    UnfinishedSaves, check_no_program_is_debugged,
+    disk_showing::{DiskShowing, read_changed_folders},
+    drop_in_background,
+    language_knowledge::SolutionGap,
+    recent_solution_places::RecentSolutionPlaces,
     workspace_load::WorkspaceLoad,
 };
 
@@ -134,6 +138,10 @@ pub struct SolutionService {
     package_change_count: u64,
     /// How the files nest in each solution for which that was chosen since Rustide started, by the solution's file (SENEST-010).
     file_nesting: Vec<(PathBuf, FileNestingChoice)>,
+    /// What reads and follows the folders of the projects that show all their files (SETOOL-024).
+    pub(crate) disk_showing: DiskShowing,
+    /// Writes which projects those are.
+    pub(crate) shown_files_saving: Option<Task<()>>,
 }
 
 impl EventEmitter<SolutionEvent> for SolutionService {}
@@ -151,6 +159,30 @@ struct UnfollowedFiles {
     without_entry: Arc<[(PathBuf, EntryRemoval)]>,
     /// What project files have a new entry for, each project file with the items.
     with_entry: Arc<[(PathBuf, Vec<ProjectItem>)]>,
+    /// Who found out about them.
+    source: ChangeSource,
+}
+
+/// Who found out that files have changed, which decides what they can mean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChangeSource {
+    /// Rustide has changed them, or a Git operation: projects can also be made from them (OUTSIDE-070).
+    Operation,
+    /// They were seen in the folder of a project that shows all files. They can only join and leave projects.
+    Seen,
+}
+
+/// What comparing files with the projects gave.
+#[derive(Debug)]
+struct Compared {
+    /// What the files mean for the solution.
+    change: OutsideChange,
+    /// What the folders hold now that show everything in them.
+    listed: Vec<(PathBuf, FolderListing)>,
+    /// The session that the files were compared with.
+    session: SolutionSession,
+    /// The files.
+    files: Vec<UnfollowedFiles>,
 }
 
 impl SolutionService {
@@ -184,6 +216,8 @@ impl SolutionService {
             closing_count: 0,
             package_change_count: 0,
             file_nesting: Vec::new(),
+            disk_showing: DiskShowing::default(),
+            shown_files_saving: None,
         }
     }
 
@@ -200,6 +234,11 @@ impl SolutionService {
     /// Returns the open solution, if any.
     pub const fn session(&self) -> Option<&SolutionSession> {
         self.session.as_ref()
+    }
+
+    /// Returns the open solution, if any, to change it. Whoever does so has the tree follow with [`Self::catch_up`].
+    pub(crate) const fn session_mut(&mut self) -> Option<&mut SolutionSession> {
+        self.session.as_mut()
     }
 
     /// Returns the latest tree snapshot of the open solution, if any. While the solution loads it may be older than
@@ -556,6 +595,7 @@ impl SolutionService {
         self.put_off_projects.clear();
         self.unfollowed_files.clear();
         self.follow_task = None;
+        self.disk_showing = DiskShowing::default();
         self.forget_changed_projects();
         self.untold_projects = None;
         self.load = None;
@@ -589,6 +629,7 @@ impl SolutionService {
     /// in its project from the start (FILEOP-192). Then the language host reads the projects that changed, and no others, again, and what it finds replaces
     /// what was expected. Without a language host the expected change is all there is.
     pub fn add_items(&mut self, files: &[PathBuf], folders: &[PathBuf], context: &mut Context<'_, Self>) {
+        self.follow_seen_files(files.iter().chain(folders).cloned().collect(), context);
         let Some(session) = &mut self.session else { return };
         let changed = session.add_items(files, folders);
         if changed.is_empty() {
@@ -722,7 +763,8 @@ impl SolutionService {
         renames: Arc<[(PathBuf, PathBuf)]>,
         context: &mut Context<'_, Self>,
     ) {
-        self.follow_unfollowed(UnfollowedFiles { files, folders, renames, without_entry: Arc::default(), with_entry: Arc::default() }, context);
+        let (without_entry, with_entry) = (Arc::default(), Arc::default());
+        self.follow_unfollowed(UnfollowedFiles { files, folders, renames, without_entry, with_entry, source: ChangeSource::Operation }, context);
     }
 
     /// Does what [`Self::follow_files`] does, for the empty folders at `folders` too. Each project file of `without_entry` does not name the files and folders
@@ -734,7 +776,8 @@ impl SolutionService {
         without_entry: Arc<[(PathBuf, EntryRemoval)]>,
         context: &mut Context<'_, Self>,
     ) {
-        self.follow_unfollowed(UnfollowedFiles { files, folders, renames: Arc::default(), without_entry, with_entry: Arc::default() }, context);
+        let (renames, with_entry) = (Arc::default(), Arc::default());
+        self.follow_unfollowed(UnfollowedFiles { files, folders, renames, without_entry, with_entry, source: ChangeSource::Operation }, context);
     }
 
     /// Does what [`Self::follow_renamed_files`] does for files that came into a project, were moved or are linked to, whose project files were changed as
@@ -747,7 +790,24 @@ impl SolutionService {
         context: &mut Context<'_, Self>,
     ) {
         let (without_entry, with_entry) = (plan.without_entry().into(), plan.with_entry().into());
-        self.follow_unfollowed(UnfollowedFiles { files, folders, renames, without_entry, with_entry }, context);
+        self.follow_unfollowed(UnfollowedFiles { files, folders, renames, without_entry, with_entry, source: ChangeSource::Operation }, context);
+    }
+
+    /// Takes in that something has changed at `paths` in the folder of a project that shows all files, if there is one. The projects follow as far as their
+    /// patterns take the files.
+    pub(crate) fn follow_seen_files(&mut self, paths: Vec<PathBuf>, context: &mut Context<'_, Self>) {
+        if self.session.as_ref().is_none_or(|session| session.shown_disk().projects().next().is_none()) {
+            return;
+        }
+        let nothing = UnfollowedFiles {
+            files: paths.into(),
+            folders: Arc::default(),
+            renames: Arc::default(),
+            without_entry: Arc::default(),
+            with_entry: Arc::default(),
+            source: ChangeSource::Seen,
+        };
+        self.follow_unfollowed(nothing, context);
     }
 
     /// Lets the projects follow `unfollowed`, unless there is nothing in it or no solution.
@@ -764,7 +824,12 @@ impl SolutionService {
         if self.load.is_some() || self.follow_task.is_some() || self.unfollowed_files.is_empty() {
             return;
         }
-        let files = mem::take(&mut self.unfollowed_files);
+        let waiting = mem::take(&mut self.unfollowed_files);
+        let is_any_changed_by_operation = waiting.iter().any(|unfollowed| unfollowed.source == ChangeSource::Operation);
+        let source = if is_any_changed_by_operation { ChangeSource::Operation } else { ChangeSource::Seen };
+        // What was only seen means less, so it is compared by itself afterwards.
+        let (files, later): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|unfollowed| unfollowed.source == source);
+        self.unfollowed_files = later;
         let Some(session) = self.session.clone() else { return };
         let compared = context.background_spawn(async move {
             let changed = ChangedFiles::on_disk(files.iter().flat_map(|unfollowed| unfollowed.files.iter()).map(PathBuf::as_path));
@@ -774,34 +839,44 @@ impl SolutionService {
             let changed = without_entry.fold(changed, |known, (project, removal)| known.with_removed_entries(project, removal));
             let with_entry = files.iter().flat_map(|unfollowed| unfollowed.with_entry.iter().cloned());
             let changed = with_entry.fold(changed, |known, (project, items)| known.with_added_entries(project, items));
-            (OutsideChange::find(&session, &changed), session, files)
+            let change = match source {
+                ChangeSource::Operation => OutsideChange::find(&session, &changed),
+                ChangeSource::Seen => OutsideChange { revisions: session.compare(&changed), remade_projects: Vec::new(), solution: None },
+            };
+            let listed = read_changed_folders(session.shown_disk(), &changed_paths(&files));
+            Compared { change, listed, session, files }
         });
         self.follow_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let (change, compared_session, compared_files) = compared.await;
-            if service.update(task_context, |this, update_context| this.take_over(change, compared_session, compared_files, update_context)).is_err() {
+            let finished = compared.await;
+            if service.update(task_context, |this, update_context| this.take_over(finished, update_context)).is_err() {
                 tracing::debug!("files were compared with the projects after their service was gone");
             }
         }));
     }
 
-    /// Takes over the `change` that comparing `files` with `compared`, the session as it was then, gave, and has those projects read again that changed. When
+    /// Takes over what `compared` says, which comparing files with the session as it was then gave, and has those projects read again that changed. When
     /// one of them was read again meanwhile, or Rustide itself changed the solution file, the files are compared once more, which finds nothing new for the
     /// others.
-    fn take_over(&mut self, change: OutsideChange, compared: SolutionSession, files: Vec<UnfollowedFiles>, context: &mut Context<'_, Self>) {
+    fn take_over(&mut self, compared: Compared, context: &mut Context<'_, Self>) {
         self.follow_task = None;
+        let Compared { change, listed, session: compared, files } = compared;
         let OutsideChange { revisions, remade_projects, solution } = change;
         let is_same_solution = self.session.as_ref().is_some_and(|session| session.has_solution_of(&compared));
         if solution.is_some() && !is_same_solution {
             self.unfollowed_files.extend(files.iter().cloned());
         }
         self.follow_projects(remade_projects, solution.filter(|_| is_same_solution), context);
+        // Together with what the projects lose and get, so that no file shows for a moment as one that is not in its project.
         let Some(session) = &mut self.session else { return };
+        let is_disk_changed = session.set_folder_listings(listed);
         let (taken, outdated): (Vec<_>, Vec<_>) = revisions.into_iter().partition(|revision| session.revise(revision));
         if !outdated.is_empty() {
             self.unfollowed_files.extend(files);
         }
         if !taken.is_empty() {
             self.read_revised(&taken, context);
+        }
+        if !taken.is_empty() || is_disk_changed {
             self.catch_up(context);
             context.notify();
         }
@@ -1102,6 +1177,7 @@ impl SolutionService {
                     let mut session = SolutionSession::new(solution);
                     session.set_file_nesting(chosen.unwrap_or_default());
                     self.session = Some(session);
+                    self.recall_shown_files(context);
                 }
                 // The answers to the later reading count, whichever come first.
                 SolutionLoadEvent::ProjectEvaluated { .. } if self.is_load_outdated => {}
@@ -1162,7 +1238,7 @@ impl SolutionService {
 
     /// Starts building the session's tree when the latest one is older, and ends the load when nothing is left to build after
     /// its last event. While a build runs it does neither: the end of that build comes back here.
-    fn catch_up(&mut self, context: &mut Context<'_, Self>) {
+    pub(crate) fn catch_up(&mut self, context: &mut Context<'_, Self>) {
         if self.build_task.is_some() {
             return;
         }
@@ -1194,6 +1270,13 @@ impl SolutionService {
             drop_in_background(replaced, context);
         }
     }
+}
+
+/// Returns every path that `files` name, also those that something had before.
+fn changed_paths(files: &[UnfollowedFiles]) -> Vec<PathBuf> {
+    let named = files.iter().flat_map(|unfollowed| unfollowed.files.iter().chain(unfollowed.folders.iter()));
+    let renamed = files.iter().flat_map(|unfollowed| unfollowed.renames.iter()).flat_map(|(old, new)| [old, new]);
+    named.chain(renamed).cloned().collect()
 }
 
 /// Returns what the status bar says when the project at `project`, which has changed, cannot be evaluated because of `message` (OUTSIDE-072).

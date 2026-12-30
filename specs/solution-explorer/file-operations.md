@@ -881,7 +881,7 @@ A link's arrow on a file's icon: a small light arrow on a dark square at the low
 - The New Project dialog, adding existing projects, and adding references.
 - Undoing file operations (UNDOREDO-045).
 - The window with all templates (FILEOP-028), and templates that users bring.
-- Show All Files itself (SETOOL-008), and Open With....
+- Show All Files itself ([toolbar.md](toolbar.md), SETOOL-024), and Open With....
 - Choosing how files are nested ([file-nesting.md](file-nesting.md)).
 - Folders opened without a solution.
 

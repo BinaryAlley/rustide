@@ -6,6 +6,11 @@ use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind};
 /// The name of the arrow that lies over the icon of a linked file (SETREE-043).
 pub(crate) const LINKED_FILE_ARROW: &str = "linked-file-arrow";
 
+/// Returns the name of the icon of a file or folder that its project does not include, whatever its type (SETOOL-024). `kind` says which of the two it is.
+pub(crate) const fn excluded_icon(kind: NodeKind) -> &'static str {
+    if matches!(kind, NodeKind::File(_)) { "excluded-file" } else { "excluded-folder" }
+}
+
 /// Returns the name of the icon a node of `kind` shows, or `None` for the row below a project that is not loaded, which has none (SETREE-042).
 pub(crate) const fn node_icon(kind: NodeKind) -> Option<&'static str> {
     Some(match kind {

@@ -370,7 +370,7 @@ fn state_when_a_solution_is_open_should_list_the_toolbar_buttons_with_whether_ea
         ("solution-explorer.pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)", true),
         ("solution-explorer.sync-with-active-document", "Sync with Active Document (Ctrl+[, S)", false),
         ("solution-explorer.collapse-all", "Collapse All", true),
-        ("solution-explorer.show-all-files", "Show All Files", false),
+        ("solution-explorer.show-all-files", "Show All Files", true),
         ("solution-explorer.file-nesting", "File nesting: on. Settings: Default", true),
         ("solution-explorer.properties", "Properties (Alt+Enter)", false),
         ("solution-explorer.preview-selected-items", "Preview Selected Items", true),

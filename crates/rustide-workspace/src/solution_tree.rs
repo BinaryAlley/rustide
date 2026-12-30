@@ -9,7 +9,7 @@ use std::{
 
 use rustide_platform::normalize_lexically;
 
-use crate::{FileNestingChoice, NodeId, NodeKey, NodeKind, ProjectIndex, SolutionNode};
+use crate::{FileNestingChoice, NodeId, NodeKey, NodeKind, ProjectIndex, ShownDisk, SolutionNode};
 
 /// The normalized paths of files that belong together, shared by every tree built while they stay the same.
 pub(crate) type SharedFiles = Arc<HashSet<PathBuf>>;
@@ -32,6 +32,10 @@ pub struct SolutionTree {
     projects_by_name: Vec<NamedProject>,
     /// How the files of the projects nest.
     file_nesting: FileNestingChoice,
+    /// Which projects show all files of their folders, and what is known of those.
+    shown_disk: Arc<ShownDisk>,
+    /// The nodes whose folders hold something that was not read yet.
+    unread_nodes: Vec<NodeId>,
 }
 
 /// A project among the others of its solution. The order is that of the names, ignoring case, then of the paths.
@@ -57,6 +61,8 @@ impl SolutionTree {
             project_files: HashMap::new(),
             projects_by_name: Vec::new(),
             file_nesting: FileNestingChoice::default(),
+            shown_disk: Arc::default(),
+            unread_nodes: Vec::new(),
         }
     }
 
@@ -84,6 +90,16 @@ impl SolutionTree {
     /// Returns how the files of the projects nest in this tree.
     pub const fn file_nesting(&self) -> FileNestingChoice {
         self.file_nesting
+    }
+
+    /// Returns which projects show all files of their folders in this tree, and what is known of those (SETOOL-024).
+    pub const fn shown_disk(&self) -> &Arc<ShownDisk> {
+        &self.shown_disk
+    }
+
+    /// Returns the nodes whose folders hold something that was not read yet ([`SolutionNode::has_unread_contents`]).
+    pub fn unread_nodes(&self) -> &[NodeId] {
+        &self.unread_nodes
     }
 
     /// Returns the identifier of the node whose key is `key`, if this tree has one.
@@ -165,7 +181,8 @@ impl SolutionTree {
     }
 
     /// Returns the paths of the files below the node `node_id`, as the solution and its projects write them: those of a project, or of every project and
-    /// solution folder for the root. Project and solution files are not among them, and a file that two projects hold comes twice. It walks the tree, so it is
+    /// solution folder for the root. Project and solution files are not among them, and a file that two projects hold comes twice. Nor are those that a project
+    /// does not include and only shows (SETOOL-024). It walks the tree, so it is
     /// work for the background.
     pub fn files_below(&self, node_id: NodeId) -> impl Iterator<Item = &Path> {
         let mut waiting = vec![node_id];
@@ -174,7 +191,7 @@ impl SolutionTree {
             waiting.extend(node.children());
             Some(node)
         })
-        .filter(|node| matches!(node.kind(), NodeKind::File(_)))
+        .filter(|node| matches!(node.kind(), NodeKind::File(_)) && !node.is_excluded())
         .filter_map(|node| node.path().map(PathBuf::as_path))
     }
 
@@ -188,6 +205,11 @@ impl SolutionTree {
     /// Makes the files of the projects that are added from now on nest as `file_nesting` says.
     pub(crate) const fn set_file_nesting(&mut self, file_nesting: FileNestingChoice) {
         self.file_nesting = file_nesting;
+    }
+
+    /// Has the projects that are added from now on show what `shown_disk` says.
+    pub(crate) fn set_shown_disk(&mut self, shown_disk: Arc<ShownDisk>) {
+        self.shown_disk = shown_disk;
     }
 
     /// Records `files` as the files the solution file itself names.
@@ -204,6 +226,21 @@ impl SolutionTree {
     pub(crate) fn mark_linked(&mut self, node_id: NodeId) {
         if let Some(node) = self.nodes.get_mut(node_id.get()) {
             node.mark_linked();
+        }
+    }
+
+    /// Marks the node `node_id` as a file or folder that its project does not include (SETOOL-024).
+    pub(crate) fn mark_excluded(&mut self, node_id: NodeId) {
+        if let Some(node) = self.nodes.get_mut(node_id.get()) {
+            node.mark_excluded();
+        }
+    }
+
+    /// Notes that the folder of the node `node_id` holds something that was not read yet.
+    pub(crate) fn mark_unread(&mut self, node_id: NodeId) {
+        if let Some(node) = self.nodes.get_mut(node_id.get()) {
+            node.mark_unread();
+            self.unread_nodes.push(node_id);
         }
     }
 
