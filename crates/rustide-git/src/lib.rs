@@ -160,6 +160,7 @@ mod stored_text;
 mod tab_repository;
 mod taken_parts;
 mod taken_sides;
+mod undoable_change;
 mod untold_operations;
 mod work_tree_before;
 

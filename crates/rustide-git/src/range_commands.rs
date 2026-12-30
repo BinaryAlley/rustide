@@ -1,15 +1,20 @@
 //! Staging and reverting what has changed in the selected lines of the document (GITLINK-046). The lines are compared with the last commit in the background,
-//! in the same way in an editor and in a comparison.
+//! in the same way in an editor and in a comparison. Reverting asks as undoing a difference does.
 
 use std::{ops::Range, rc::Rc, sync::atomic::AtomicBool};
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, WeakEntity};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, PermissionNeed};
-use rustide_editor_view::{AGENT_OPERATION_NOTE, AgentOperations, EarlierText, TextInUse};
-use rustide_text::{ChosenLines, ComparedSide, LineIndex, TextComparison, TextDifference, TextSnapshot, WhiteSpaceAtEnds, edit_with_lines_of};
-use rustide_user_interface::{AgentPermissions, CommandDispatcher, DISCARD_UNSAVED_WORK, FileAccess, StatusMessage, TextStep};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, PermissionNeed};
+use rustide_editor_view::{
+    AGENT_OPERATION_NOTE, AgentOperations, ChosenDifference, EarlierText, ReadyText, TextInUse, WeakTextInUse, active_comparison, name_of_line_range,
+};
+use rustide_text::{ChosenLines, ComparedSide, LineIndex, TextComparison, TextDifference, WhiteSpaceAtEnds};
+use rustide_user_interface::{AgentPermissions, CommandDispatcher, DISCARD_UNSAVED_WORK, FileAccess, StatusMessage};
 
-use crate::{GitService, IndexPart, RepositoryPath, compare_commands::WantedComparison, git_service::set_check, operation_command::OperationCommand};
+use crate::{
+    GitService, IndexPart, RepositoryPath, changes_questions::UndoneLines, compare_commands::WantedComparison, git_service::set_check,
+    operation_command::OperationCommand, undoable_change::UndoableChange,
+};
 
 /// Stages what has changed in the selected lines.
 pub(crate) const STAGE_SELECTED_RANGE: CommandId = CommandId::new("git.stage-selected-range");
@@ -29,30 +34,44 @@ pub(crate) const NOT_COMMITTED: &str = "The last commit does not have this file.
 /// Why there is nothing to stage or to revert.
 const NOTHING_CHANGED: &str = "Nothing has changed in these lines since the last commit.";
 
-/// Lines of the document that has the keyboard, compared with the last commit.
+/// What a message says was not done when lines are not reverted.
+const REVERTED: &str = "reverted";
+
+/// Lines of the document that has the keyboard, compared with the last commit. They do not keep the document open.
 pub(crate) struct ComparedRange {
     /// The text of the document.
-    text: TextInUse,
+    pub(crate) text: WeakTextInUse,
     /// The lines of it.
     pub(crate) lines: Range<LineIndex>,
     /// The path of the file in the repository.
     path: RepositoryPath,
     /// The file and the commit.
     pub(crate) wanted: WantedComparison,
-    /// The last commit at the left and the document, as it was when the command ran, at the right.
+    /// The text of the last commit, with how it was written.
+    committed: ReadyText,
+    /// That text at the left and the document, as it was when the command ran, at the right.
     pub(crate) comparison: TextComparison,
 }
 
 impl ComparedRange {
-    /// Checks that the document still has the text that was compared.
+    /// Returns the document when it is still open and has the text that was compared.
     ///
     /// # Errors
     ///
-    /// Returns that it has changed, and that nothing was `done`.
-    fn check_unchanged(&self, done: &str, app: &App) -> Result<(), String> {
+    /// Returns what of both is not so, and that nothing was `done`.
+    fn check_unchanged(&self, done: &str, app: &App) -> Result<TextInUse, String> {
+        let text = self.text.upgrade().ok_or_else(|| format!("The document was closed meanwhile. Nothing was {done}."))?;
         let compared = self.comparison.text(ComparedSide::Right).version();
-        let is_unchanged = self.text.snapshot(app).is_some_and(|now| now.version() == compared);
-        if is_unchanged { Ok(()) } else { Err(format!("The text has changed since then. Nothing was {done}.")) }
+        let is_unchanged = text.snapshot(app).is_some_and(|now| now.version() == compared);
+        if is_unchanged { Ok(text) } else { Err(format!("The text has changed since then. Nothing was {done}.")) }
+    }
+
+    /// Returns what the question before reverting says of the lines: those of one difference as undoing it does, and otherwise the selected ones.
+    pub(crate) fn undone_lines(&self) -> UndoneLines {
+        match <[(usize, TextDifference); 1]>::try_from(self.parts()) {
+            Ok([(index, part)]) => UndoneLines::of(&ChosenDifference { comparison: self.comparison.clone(), index, part }),
+            Err(_) => UndoneLines::OfSeveral(name_of_line_range(&self.lines)),
+        }
     }
 
     /// Returns the differences that have some of the lines, with their numbers, each cut down to these lines.
@@ -85,9 +104,9 @@ fn parts_in(comparison: &TextComparison, lines: &Range<LineIndex>) -> Vec<(usize
 /// # Errors
 ///
 /// Returns why there is none to compare lines with.
-fn committed_text(earlier: EarlierText) -> Result<TextSnapshot, String> {
+fn committed_text(earlier: EarlierText) -> Result<ReadyText, String> {
     match earlier {
-        EarlierText::File(text) => Ok(text.snapshot().clone()),
+        EarlierText::File(text) => Ok(text),
         EarlierText::Missing => Err(NOT_COMMITTED.to_owned()),
         EarlierText::NotShown(_) => Err("The version of the last commit is no text that can be compared.".to_owned()),
         EarlierText::Unreadable { reason, .. } => Err(reason.to_string()),
@@ -109,7 +128,7 @@ pub(crate) fn register_range_commands(app: &mut App, service: &Entity<GitService
         let running = staging.upgrade().ok_or("The Git service has ended.")?;
         running.update(run_app, |git, context| {
             let range = git.check_changed_range(context)?;
-            git.compare_range(range, GitService::stage_range, context)
+            git.compare_range(range, |staging_git, compared, act_context| staging_git.stage_range(&compared, act_context), context)
         })
     };
     CommandDispatcher::register_maybe_starting(app, stage, Rc::new(run_stage))?;
@@ -126,7 +145,7 @@ pub(crate) fn register_range_commands(app: &mut App, service: &Entity<GitService
         let running = reverting.upgrade().ok_or("The Git service has ended.")?;
         running.update(run_app, |git, context| {
             let range = git.check_changed_range(context)?;
-            git.compare_range(range, |_, compared, act_context| revert_range(compared, act_context), context)
+            git.compare_range(range, GitService::ask_to_revert, context)
         })
     };
     CommandDispatcher::register_maybe_starting(app, revert, Rc::new(run_revert))?;
@@ -134,37 +153,41 @@ pub(crate) fn register_range_commands(app: &mut App, service: &Entity<GitService
     Ok(())
 }
 
-/// Puts the lines of the last commit back in the place of those of `range`, as one step of the document (GITLINK-046).
-///
-/// # Errors
-///
-/// Returns why nothing changed.
-fn revert_range(range: &ComparedRange, app: &mut App) -> Result<(), String> {
-    if matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
-        // The permission can have been taken back while the version was read (MCPOPTIONS-041).
-        AgentPermissions::check_waiting(app, &[&DISCARD_UNSAVED_WORK])?;
-    }
-    range.check_unchanged("reverted", app)?;
-    let [committed, now] = [ComparedSide::Left, ComparedSide::Right].map(|side| range.comparison.text(side));
-    let edits: Vec<_> = range.parts().into_iter().map(|(_, part)| edit_with_lines_of(now, part.right_lines, committed, part.left_lines)).collect();
-    if edits.is_empty() {
-        return Err(NOTHING_CHANGED.to_owned());
-    }
-    range.text.make_step(TextStep { name: REVERT_NAME.into(), version: now.version(), edits }, app)
-}
-
 impl GitService {
     /// Returns the document that has the keyboard, with the path of its file.
     ///
     /// # Errors
     ///
-    /// Returns why there is none that a command can act on: the text is a version of a file, or the file is closed to whoever asks.
+    /// Returns why there is none that a command can act on: the file is closed to whoever asks, which is said before anything else (MCPOPTIONS-059), or the
+    /// text is a version of a file.
     pub(crate) fn document_in_use(app: &App) -> Result<(TextInUse, String), String> {
-        let text = TextInUse::find(app).filter(|shown| shown.is_document(app)).ok_or_else(|| NO_DOCUMENT.to_owned())?;
-        let file = text.file(app);
-        FileAccess::now(app).check(&file, None)?;
-        let path = file.to_str().ok_or_else(|| "The name of the file is no text.".to_owned())?.to_owned();
+        if let Ok(comparison) = active_comparison(app) {
+            comparison.read(app).check_open_to_asker(app)?;
+        }
+        let text = TextInUse::find(app).ok_or_else(|| NO_DOCUMENT.to_owned())?;
+        text.check_open_to_asker(app)?;
+        if !text.is_document(app) {
+            return Err(NO_DOCUMENT.to_owned());
+        }
+        let path = text.file(app).to_str().ok_or_else(|| "The name of the file is no text.".to_owned())?.to_owned();
         Ok((text, path))
+    }
+
+    /// Checks that the commit with which `range` was compared is still the last one.
+    ///
+    /// # Errors
+    ///
+    /// Returns that another one is checked out, or another repository shown, and that nothing was `done`.
+    pub(crate) fn check_same_commit(&self, range: &ComparedRange, done: &str) -> Result<(), String> {
+        let snapshot = self.state().usable_snapshot()?;
+        if snapshot.top_folder != range.wanted.top_folder {
+            return Err(format!("Another repository is shown since then. Nothing was {done}."));
+        }
+        if snapshot.commit.as_ref() == Some(&range.wanted.commit) {
+            Ok(())
+        } else {
+            Err(format!("Another commit is checked out since then. Nothing was {done}."))
+        }
     }
 
     /// Returns the document that has the keyboard and the selected lines of it, or that of the caret, when something has changed there since the last commit.
@@ -193,7 +216,7 @@ impl GitService {
     pub(crate) fn compare_range(
         &self,
         (text, lines): (TextInUse, Range<LineIndex>),
-        act: impl FnOnce(&mut Self, &ComparedRange, &mut Context<'_, Self>) -> Result<(), String> + 'static,
+        act: impl FnOnce(&mut Self, ComparedRange, &mut Context<'_, Self>) -> Result<(), String> + 'static,
         context: &mut Context<'_, Self>,
     ) -> Result<Option<u64>, String> {
         let (origin, access) = (CommandDispatcher::origin(context), FileAccess::now(context));
@@ -206,13 +229,15 @@ impl GitService {
             return Err(NOT_COMMITTED.to_owned());
         }
         let now = text.snapshot(context).ok_or_else(|| "The text is not loaded yet.".to_owned())?;
+        // What waits here must not keep a document open that is closed meanwhile.
+        let text = text.downgrade();
         let operation = (!access.is_unrestricted()).then(|| AgentOperations::start(context));
         let reading = self.read_committed(wanted, access, context);
         let comparing = context.background_spawn(async move {
             let (read, earlier) = reading.await;
             let compared = earlier.and_then(committed_text).and_then(|committed| {
-                let found = TextComparison::try_new(&committed, &now, WhiteSpaceAtEnds::Counted, &AtomicBool::new(false));
-                found.ok_or_else(|| "The versions could not be compared.".to_owned())
+                let found = TextComparison::try_new(committed.snapshot(), &now, WhiteSpaceAtEnds::Counted, &AtomicBool::new(false));
+                found.map(|comparison| (committed, comparison)).ok_or_else(|| "The versions could not be compared.".to_owned())
             });
             (read, compared)
         });
@@ -220,9 +245,9 @@ impl GitService {
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                 let (wanted, compared) = comparing.await;
                 task_context.update(|app| {
-                    let done = compared.and_then(|comparison| {
-                        let range = ComparedRange { text, lines, path, wanted, comparison };
-                        let go_on = |origin_app: &mut App| service.update(origin_app, |git, update_context| act(git, &range, update_context));
+                    let done = compared.and_then(|(committed, comparison)| {
+                        let range = ComparedRange { text, lines, path, wanted, committed, comparison };
+                        let go_on = |origin_app: &mut App| service.update(origin_app, |git, update_context| act(git, range, update_context));
                         CommandDispatcher::run_for(app, origin, go_on).unwrap_or_else(|error| Err(error.to_string()))
                     });
                     if let Some(number) = operation {
@@ -244,15 +269,57 @@ impl GitService {
     /// Returns why nothing is staged.
     fn stage_range(&mut self, range: &ComparedRange, context: &mut Context<'_, Self>) -> Result<(), String> {
         range.check_unchanged("staged", context)?;
-        if self.state().usable_snapshot()?.top_folder != range.wanted.top_folder {
-            return Err("Another repository is shown since then. Nothing was staged.".to_owned());
-        }
+        self.check_same_commit(range, "staged")?;
         let part_of = |(index, part): (usize, TextDifference)| {
             let paths = (range.path.clone(), range.wanted.committed_place.clone());
             IndexPart::new(paths, &range.comparison, (index, &part), ComparedSide::Left, range.wanted.detection)
         };
         let part = IndexPart::joined(range.parts().into_iter().filter_map(part_of)).ok_or_else(|| NOTHING_CHANGED.to_owned())?;
         self.stage_lines(part, context)
+    }
+
+    /// Asks whether the lines of the last commit come back in the place of those of `range`, with the question before undoing a difference (GITLINK-046,
+    /// COMPARE-108).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nobody was asked.
+    fn ask_to_revert(&mut self, range: ComparedRange, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_still_revertible(&range, context)?;
+        self.ask_to_undo(UndoableChange::SelectedLines(Rc::new(range)), context)
+    }
+
+    /// Puts the lines of the last commit back in the place of those of `range`, as one step of the document (GITLINK-046).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed.
+    pub(crate) fn revert_range(&self, range: &ComparedRange, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let (text, parts) = self.check_still_revertible(range, context)?;
+        text.take_left_lines(&range.comparison, &parts, &range.committed, REVERT_NAME, context)
+    }
+
+    /// Returns the document of `range` when nothing has changed since its lines were compared.
+    ///
+    /// # Errors
+    ///
+    /// Returns what has: the document was closed or edited, or another commit is checked out.
+    pub(crate) fn check_unchanged_range(&self, range: &ComparedRange, app: &App) -> Result<TextInUse, String> {
+        let text = range.check_unchanged(REVERTED, app)?;
+        self.check_same_commit(range, REVERTED)?;
+        Ok(text)
+    }
+
+    /// Returns the document of `range` and what is reverted in it. Everything may be different from when somebody ran the command, the permission of an agent
+    /// too (MCPOPTIONS-041).
+    fn check_still_revertible(&self, range: &ComparedRange, app: &App) -> Result<(TextInUse, Vec<TextDifference>), String> {
+        AgentPermissions::check_going_on(app, &[&DISCARD_UNSAVED_WORK])?;
+        if let Some(shown) = range.text.upgrade() {
+            shown.check_open_to_asker(app)?;
+        }
+        let text = self.check_unchanged_range(range, app)?;
+        let parts: Vec<_> = range.parts().into_iter().map(|(_, part)| part).collect();
+        if parts.is_empty() { Err(NOTHING_CHANGED.to_owned()) } else { Ok((text, parts)) }
     }
 }
 

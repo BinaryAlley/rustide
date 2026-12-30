@@ -31,7 +31,7 @@ use crate::{
 };
 
 /// The answer that lets Revert Selected Range go on when it asks before it reverts. [`LineSession::finish_revert`] is the only place that gives it.
-const REVERT_ANSWER: &str = "revert";
+const REVERT_ANSWER: &str = "undo";
 
 /// Stages the selected lines.
 pub(crate) const STAGE: &str = "git.stage-selected-range";

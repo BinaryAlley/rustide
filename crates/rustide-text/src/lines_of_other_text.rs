@@ -89,22 +89,38 @@ pub fn edit_with_lines_of(text: &TextSnapshot, lines: Range<LineIndex>, source: 
 /// differ, `text` becomes `source` to the byte: every line break that is another one there changes too, so that taking one difference after the other ends with
 /// the same text as taking all of them at once (COMPARE-086).
 pub fn edits_with_lines_of(text: &TextSnapshot, lines: Range<LineIndex>, source: &TextSnapshot, source_lines: Range<LineIndex>) -> Vec<TextEdit> {
-    edits_to_same_text(text, &lines, source, &source_lines).unwrap_or_else(|| vec![edit_with_lines_of(text, lines, source, source_lines)])
+    edits_with_parts_of(text, source, &[(lines, source_lines)])
 }
 
-/// Returns the edits that make `text` into `source`, when apart from `lines` and `source_lines` both have the same lines.
-fn edits_to_same_text(text: &TextSnapshot, lines: &Range<LineIndex>, source: &TextSnapshot, source_lines: &Range<LineIndex>) -> Option<Vec<TextEdit>> {
+/// Returns the edits that put the second lines of each of `parts`, which are of `source`, in the place of the first ones, which are of `text`, as
+/// [`edits_with_lines_of`] does for one pair. The parts are in the order of the text and do not overlap.
+pub fn edits_with_parts_of(text: &TextSnapshot, source: &TextSnapshot, parts: &[(Range<LineIndex>, Range<LineIndex>)]) -> Vec<TextEdit> {
+    edits_to_same_text(text, source, parts).unwrap_or_else(|| {
+        let edit_of = |(lines, source_lines): &(Range<LineIndex>, Range<LineIndex>)| edit_with_lines_of(text, lines.clone(), source, source_lines.clone());
+        parts.iter().map(edit_of).collect()
+    })
+}
+
+/// Returns the edits that make `text` into `source`, when apart from `parts` both have the same lines.
+fn edits_to_same_text(text: &TextSnapshot, source: &TextSnapshot, parts: &[(Range<LineIndex>, Range<LineIndex>)]) -> Option<Vec<TextEdit>> {
+    let mut edits = Vec::new();
+    let (mut done, mut source_done) = (0_usize, 0_usize);
+    for (lines, source_lines) in parts {
+        let (first, end) = (lines.start.get(), lines.end.get());
+        let (source_first, source_end) = (source_lines.start.get(), source_lines.end.get());
+        if end < first || source_end < source_first || first.checked_sub(done)? != source_first.checked_sub(source_done)? {
+            return None;
+        }
+        add_other_breaks(&mut edits, text, done..first, source, source_done)?;
+        let coming = source.text_in(start_of(source, source_first)..start_of(source, source_end)).ok()?;
+        add_edit(&mut edits, start_of(text, first)..start_of(text, end), &coming);
+        (done, source_done) = (end, source_end);
+    }
     let (count, source_count) = (text.line_count(), source.line_count());
-    let (first, end) = (lines.start.get(), lines.end.get());
-    let source_end = source_lines.end.get();
-    if first != source_lines.start.get() || end < first || source_end < first || count.checked_sub(end)? != source_count.checked_sub(source_end)? {
+    if count.checked_sub(done)? != source_count.checked_sub(source_done)? {
         return None;
     }
-    let mut edits = Vec::new();
-    add_other_breaks(&mut edits, text, 0..first, source, 0)?;
-    let coming = source.text_in(start_of(source, first)..start_of(source, source_end)).ok()?;
-    add_edit(&mut edits, start_of(text, first)..start_of(text, end), &coming);
-    add_other_breaks(&mut edits, text, end..count, source, source_end)?;
+    add_other_breaks(&mut edits, text, done..count, source, source_done)?;
     Some(edits)
 }
 

@@ -66,7 +66,7 @@ pub use line_comparison::LineComparison;
 pub use line_ending::LineEnding;
 pub use line_index::LineIndex;
 pub use line_merge::LineMerge;
-pub use lines_of_other_text::{edit_with_lines_of, edits_with_lines_of};
+pub use lines_of_other_text::{edit_with_lines_of, edits_with_lines_of, edits_with_parts_of};
 pub use merge_block::{MergeBlock, MergeBlockKind};
 pub use merge_side::MergeSide;
 pub use reversible_edits::{ReversibleEdits, apply_edits};

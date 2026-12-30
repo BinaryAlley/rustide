@@ -44,7 +44,9 @@ impl HostingService {
         if web_host(host) == "bitbucket.org" {
             return Some(Self::Bitbucket);
         }
-        [("github", Self::GitHub), ("gitlab", Self::GitLab)].into_iter().find_map(|(name, service)| host.contains(name).then_some(service))
+        // A host that only has the name of a service inside one of its own names can be anything.
+        let is_called = |name: &str| host.split('.').any(|part| part == name);
+        [("github", Self::GitHub), ("gitlab", Self::GitLab)].into_iter().find_map(|(name, service)| is_called(name).then_some(service))
     }
 
     /// Returns the page of the repository at `host` with the path `repository`, or `None` when that is no path of one.
@@ -207,7 +209,8 @@ impl GitService {
     /// Returns why there is none.
     fn copy_permalink(&self, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let (text, lines, page) = self.check_permalink(context)?;
-        let copy = move |_: &mut Self, range: &ComparedRange, copy_context: &mut Context<'_, Self>| {
+        let copy = move |git: &mut Self, range: ComparedRange, copy_context: &mut Context<'_, Self>| {
+            git.check_same_commit(&range, "copied")?;
             let shown = committed_lines(&range.comparison, &range.lines);
             let link = permalink(&page, &range.wanted.commit, &range.wanted.committed_place, shown.as_ref()).ok_or_else(|| NO_SERVICE.to_owned())?;
             copy_to_clipboard(ClipboardItem::new_string(link), copy_context);

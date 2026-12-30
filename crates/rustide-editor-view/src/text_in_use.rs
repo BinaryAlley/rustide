@@ -2,24 +2,47 @@
 
 use std::{ops::Range, path::PathBuf};
 
-use gpui::{App, Entity};
+use gpui::{App, Entity, WeakEntity};
 use rustide_editor::EditorModel;
-use rustide_text::{ByteOffset, ComparedSide, LineIndex, TextSnapshot};
-use rustide_user_interface::{DocumentEntry, TextStep, active_document};
+use rustide_text::{ByteOffset, ComparedSide, LineIndex, TextComparison, TextDifference, TextSnapshot};
+use rustide_user_interface::{DocumentEntry, FileAccess, TextStep, active_document};
 
-use crate::{ComparisonDocument, EditorView, active_comparison, chosen_difference::selected_lines_of};
+use crate::{
+    ComparisonDocument, EditorView, ReadyText, active_comparison,
+    chosen_difference::{edits_with_left_lines, selected_lines_of, write_with_left_lines},
+};
 
 /// The text that has the keyboard in the active tab: that of a file, or one side of a comparison, also of one between the lines of a document. The rows that
 /// features give the editor's context menu are about it (EDCTX-011, COMPARE-107).
 ///
 /// A feature asks for it each time its rows are read or its command runs, and keeps it no longer than that, unless it checks afterwards that
-/// [`Self::snapshot`] is still the same text.
+/// [`Self::snapshot`] is still the same text. Whoever waits meanwhile keeps a [`WeakTextInUse`], so that the text can be closed.
 #[derive(Debug, Clone)]
 pub struct TextInUse {
     /// The editor that shows the text.
     editor: Entity<EditorView>,
     /// The comparison that the editor is a side of, with that side.
     comparison: Option<(Entity<ComparisonDocument>, ComparedSide)>,
+}
+
+/// A [`TextInUse`] that does not keep the text open.
+#[derive(Debug, Clone)]
+pub struct WeakTextInUse {
+    /// The editor that shows the text.
+    editor: WeakEntity<EditorView>,
+    /// The comparison that the editor is a side of, with that side.
+    comparison: Option<(WeakEntity<ComparisonDocument>, ComparedSide)>,
+}
+
+impl WeakTextInUse {
+    /// Returns the text, or `None` when it was closed meanwhile.
+    pub fn upgrade(&self) -> Option<TextInUse> {
+        let comparison = match &self.comparison {
+            Some((comparison, side)) => Some((comparison.upgrade()?, *side)),
+            None => None,
+        };
+        Some(TextInUse { editor: self.editor.upgrade()?, comparison })
+    }
 }
 
 impl TextInUse {
@@ -34,6 +57,25 @@ impl TextInUse {
         }
         let entry = active_document(app).filter(DocumentEntry::is_file_document)?;
         Some(Self { editor: entry.main_view(app).downcast::<EditorView>().ok()?, comparison: None })
+    }
+
+    /// Returns the text for whoever waits for something before going on with it.
+    pub fn downgrade(&self) -> WeakTextInUse {
+        let comparison = self.comparison.as_ref().map(|(comparison, side)| (comparison.downgrade(), *side));
+        WeakTextInUse { editor: self.editor.downgrade(), comparison }
+    }
+
+    /// Checks that whoever asks right now may use the file of the text, by its name and by where that was found to lead, and in a comparison both files
+    /// (COMPARE-105).
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent is told that may not.
+    pub fn check_open_to_asker(&self, app: &App) -> Result<(), String> {
+        match self.comparison() {
+            Some(comparison) => comparison.read(app).check_open_to_asker(app),
+            None => FileAccess::now(app).check(&self.file(app), self.editor.read(app).path_destination()),
+        }
     }
 
     /// Returns the path of the file that the text is of. A side of a comparison with another file has its own, and every version of a file has that of the
@@ -104,16 +146,32 @@ impl TextInUse {
         })
     }
 
-    /// Makes `step` in the document, as one step that can be undone.
+    /// Puts the left lines of `parts` in the place of the right ones in the document, as one step of its history that is called `name`. The parts are of
+    /// different differences of `comparison`, whose right text is that of the document and whose left one is `earlier`. When nothing differs any more, the text
+    /// and how it is written are those of `earlier`, as after undoing the last difference of a comparison (COMPARE-082, COMPARE-086).
     ///
     /// # Errors
     ///
-    /// Returns why nothing changed: the text is not the document, it was edited since the step was worked out, or it cannot be edited by whoever wants this.
-    pub fn make_step(&self, step: TextStep, app: &mut App) -> Result<(), String> {
+    /// Returns why nothing changed: the text is not the document, it was edited since it was compared, or it cannot be edited by whoever wants this.
+    pub fn take_left_lines(
+        &self,
+        comparison: &TextComparison,
+        parts: &[TextDifference],
+        earlier: &ReadyText,
+        name: &'static str,
+        app: &mut App,
+    ) -> Result<(), String> {
         if !self.is_document(app) {
             return Err("This text is a version of the file and cannot be edited.".to_owned());
         }
-        self.editor.update(app, |view, context| view.make_step(step, context)).map(drop)
+        let version = comparison.text(ComparedSide::Right).version();
+        let step = TextStep { name: name.into(), version, edits: edits_with_left_lines(comparison, parts) };
+        let made = self.editor.update(app, |view, context| view.make_step(step, context))?;
+        if let Some(step_id) = made {
+            let document = self.document(app).clone();
+            document.update(app, |view, _| write_with_left_lines(view, step_id, comparison, (earlier.encoding, earlier.first_line_ending)));
+        }
+        Ok(())
     }
 
     /// Returns the editor whose marks are those of the file: in a comparison the document, which the editor at its right shows.

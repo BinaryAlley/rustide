@@ -1,18 +1,24 @@
 //! The [`ChosenDifference`] type: which lines of which difference a command acts on (COMPARE-080 to COMPARE-086, COMPARE-103).
 
-use std::{ops::Range, path::Path};
+use std::{ops::Range, path::Path, slice};
 
 use gpui::{App, Context};
 use rustide_commands::{CommandArguments, CommandParameter, ParameterKind};
-use rustide_editor::EditorModel;
+use rustide_editor::{EditorModel, StepId};
 use rustide_platform::is_same_path;
-use rustide_text::{ChosenLines, ComparedSide, LineIndex, TextComparison, TextDifference, TextSnapshot, edit_with_lines_of, edits_with_lines_of};
+use rustide_text::{
+    ChosenLines, ComparedSide, LineEnding, LineIndex, TextComparison, TextDifference, TextEdit, TextEncoding, edit_with_lines_of,
+    edits_with_parts_of,
+};
 use rustide_user_interface::{FileAccess, TextStep};
 
 use crate::{
-    ComparisonDocument, comparison_document::file_name, comparison_state::lines_on, difference_actions::name_of_lines, earlier_text::EarlierSide,
+    ComparisonDocument, EditorView, comparison_document::file_name, comparison_state::lines_on, difference_actions::name_of_lines, earlier_text::EarlierSide,
     editor_view::WrittenAs,
 };
+
+/// How a left text was written: its encoding, and its line ending unless it has a single line.
+pub(crate) type LeftWrittenAs = (TextEncoding, Option<LineEnding>);
 
 /// The input of a command that acts on a difference of the active comparison (COMPARE-103). Without any, it acts on the difference with the caret, and on the
 /// selected lines when some are selected there.
@@ -150,41 +156,55 @@ impl ComparisonDocument {
             return Err("The text at the right cannot be edited.".to_owned());
         }
         let (left, right) = (chosen.comparison.text(ComparedSide::Left), chosen.comparison.text(ComparedSide::Right));
-        let (lines, left_lines) = (chosen.part.right_lines.clone(), chosen.part.left_lines.clone());
         let is_all = chosen.comparison.difference_count() == 1 && chosen.comparison.difference(0).as_ref() == Some(&chosen.part);
         let prepared = if is_all { self.take_prepared_left_text((left.version(), right.version()), context) } else { None };
         let editor = self.editor(ComparedSide::Right).clone();
         let made = if let Some(change) = prepared {
             editor.update(context, |view, editor_context| view.put_in_document(change, name.into(), editor_context))?
         } else {
-            let edits = if chosen.comparison.difference_count() > 1 {
-                // Others are left, so nothing has to be looked at but these lines.
-                vec![edit_with_lines_of(right, lines, left, left_lines)]
-            } else {
-                edits_with_lines_of(right, lines, left, left_lines)
-            };
+            let edits = edits_with_left_lines(&chosen.comparison, slice::from_ref(&chosen.part));
             let step = TextStep { name: name.into(), version: right.version(), edits };
             editor.update(context, |view, editor_context| view.make_step(step, editor_context))?
         };
         let Some(made) = made else { return Ok(()) };
-        self.document().clone().update(context, |document, _| {
-            let Some(before) = document.written_as() else { return };
-            let is_left_text = document.model().is_some_and(|model| model.snapshot().is_same_text(left));
-            document.write_after_step(made, self.written_with_lines(before, right, is_left_text));
-        });
+        let left_side = self.version(ComparedSide::Left);
+        if let Some(encoding) = left_side.and_then(EarlierSide::encoding) {
+            let left_written = (encoding, left_side.and_then(EarlierSide::line_ending));
+            self.document().clone().update(context, |document, _| write_with_left_lines(document, made, &chosen.comparison, left_written));
+        }
         Ok(())
     }
+}
 
-    /// Returns how the document is written after lines of the left version came into it, which was written like `before` and had the text `right`.
-    /// `is_left_text` says that its text is that of the left version now.
-    fn written_with_lines(&self, before: WrittenAs, right: &TextSnapshot, is_left_text: bool) -> WrittenAs {
-        let left = self.version(ComparedSide::Left);
-        let Some(encoding) = left.and_then(EarlierSide::encoding) else { return before };
-        if is_left_text {
-            return (encoding, left.and_then(EarlierSide::line_ending).unwrap_or(before.1));
-        }
-        (before.0.with_lines_from(right, encoding), before.1)
+/// Returns the edits that put the left lines of `parts`, which are of different differences of `comparison` in their order, in the place of the right ones.
+/// When nothing differs any more after them, the text is the left one to the byte (COMPARE-086).
+pub(crate) fn edits_with_left_lines(comparison: &TextComparison, parts: &[TextDifference]) -> Vec<TextEdit> {
+    let [left, right] = [ComparedSide::Left, ComparedSide::Right].map(|side| comparison.text(side));
+    if parts.len() < comparison.difference_count() {
+        // Others are left, so nothing has to be looked at but these lines.
+        return parts.iter().map(|part| edit_with_lines_of(right, part.right_lines.clone(), left, part.left_lines.clone())).collect();
     }
+    let pairs: Vec<_> = parts.iter().map(|part| (part.right_lines.clone(), part.left_lines.clone())).collect();
+    edits_with_parts_of(right, left, &pairs)
+}
+
+/// Lets the file of `document` be written as it has to be since the step `made` put left lines of `comparison`, whose left text was written like
+/// `left_written`, into its text, which was the right one: like the left version when it is that text now, and otherwise so that it can hold the lines
+/// (COMPARE-082, COMPARE-086).
+pub(crate) fn write_with_left_lines(
+    document: &mut EditorView,
+    made: StepId,
+    comparison: &TextComparison,
+    (left_encoding, left_line_ending): LeftWrittenAs,
+) {
+    let Some((encoding, line_ending)) = document.written_as() else { return };
+    let is_left_text = document.model().is_some_and(|model| model.snapshot().is_same_text(comparison.text(ComparedSide::Left)));
+    let after: WrittenAs = if is_left_text {
+        (left_encoding, left_line_ending.unwrap_or(line_ending))
+    } else {
+        (encoding.with_lines_from(comparison.text(ComparedSide::Right), left_encoding), line_ending)
+    };
+    document.write_after_step(made, after);
 }
 
 /// Returns the lines of `model` that have some of its selection, or `None` when nothing is selected. A line that the selection only comes to the start of has

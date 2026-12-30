@@ -10,25 +10,26 @@ use gpui::{App, Context, Entity, WeakEntity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, PermissionNeed};
 use rustide_editor_view::{AGENT_OPERATION_NOTE, ChosenDifference, ComparisonDocument, DIFFERENCE_ARGUMENTS, DifferenceAction, FileAction, active_comparison};
 use rustide_text::{ComparedSide, LineIndex};
-use rustide_user_interface::{AgentPermissions, CommandDispatcher, DISCARD_UNSAVED_WORK, FileAccess, QuestionService, StatusMessage, SystemEncoding};
+use rustide_user_interface::{AgentPermissions, CommandDispatcher, DISCARD_UNSAVED_WORK, FileAccess, SystemEncoding};
 
 use crate::{
     GitService, IndexPart,
-    agent_paths::{follow_after_answer, follow_as_operation},
+    agent_paths::follow_as_operation,
     changes_commands::{STAGE, UNDO_CHANGES, UNSTAGE},
-    changes_questions::{UNDO_ANSWER, undo_difference_question},
+
     compare_commands::OpenComparison,
     git_service::set_check,
     index_comparison::FollowedComparison,
     operation_command::OperationCommand,
     repository_snapshot::document_path_in,
+    undoable_change::UndoableChange,
 };
 
 /// Puts the left lines of a difference in the place of the right ones.
 const UNDO_DIFFERENCE: CommandId = CommandId::new("git.undo-difference");
 
 /// What the step in the history of the document is called.
-const UNDO_STEP: &str = "Undo Change";
+pub(crate) const UNDO_STEP: &str = "Undo Change";
 
 /// Which versions a comparison has whose differences can be staged, unstaged or undone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,77 +196,52 @@ impl GitService {
             let chosen = view.read(context).chosen_difference(arguments, DifferenceDeed::Undo.done(), context)?;
             let access = FileAccess::now(context);
             if access.is_unrestricted() {
-                return self.ask_to_undo(&view, chosen, context).map(|()| None);
+                return self.ask_to_undo(UndoableChange::Difference { view: view.downgrade(), chosen }, context).map(|()| None);
             }
             let (paths, view) = (compared_paths(&view, context), view.downgrade());
             Ok(Some(follow_as_operation(paths, access, context, move |this, _, checked, update_context| {
                 checked?;
-                let shown = this.check_still_undoable(&view, &chosen, update_context)?;
-                this.ask_to_undo(&shown, chosen, update_context)
+                this.check_still_undoable(&view, &chosen, update_context)?;
+                this.ask_to_undo(UndoableChange::Difference { view, chosen }, update_context)
             })))
         });
         self.tell_person(asked, context)
     }
 
-    /// Asks whether `chosen` is undone in the comparison `view`, on behalf of whoever this runs for (COMPARE-108).
-    fn ask_to_undo(&mut self, view: &Entity<ComparisonDocument>, chosen: ChosenDifference, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let file = view.read(context).document().read(context).file_path().to_path_buf();
-        let question = undo_difference_question(&file, chosen.name_of_lines().as_deref(), CommandDispatcher::origin(context));
-        let (service, checked_view, asked_view) = (context.weak_entity(), view.downgrade(), view.downgrade());
-        // An agent that may not use both files does not decide about them. A comparison that was closed has nothing to refuse.
-        let check =
-            move |_: &'static str, check_app: &mut App| checked_view.upgrade().map_or(Ok(()), |shown| shown.read(check_app).check_open_to_asker(check_app));
-        let answered = move |answer: &'static str, answer_app: &mut App| {
-            let followed = service.update(answer_app, |this, update_context| this.follow_undo_answer(asked_view, chosen, answer, update_context));
-            if followed.is_err() {
-                tracing::debug!("a question about a difference was answered after the Git service was gone");
-            }
-        };
-        self.question = Some(QuestionService::ask_with_check(context, question, check, answered).map_err(|error| error.to_string())?);
-        Ok(())
-    }
-
-    /// Undoes `chosen` in the comparison `view` when `answer` says so. For an agent it is looked up anew where the paths lead, since time has passed.
-    fn follow_undo_answer(&mut self, view: WeakEntity<ComparisonDocument>, chosen: ChosenDifference, answer: &str, context: &mut Context<'_, Self>) {
-        self.question = None;
-        if answer != UNDO_ANSWER {
-            return;
-        }
-        let access = FileAccess::now(context);
-        if !access.is_unrestricted()
-            && let Some(shown) = view.upgrade()
-        {
-            follow_after_answer(compared_paths(&shown, context), access, context, move |this, checked, update_context| {
-                checked?;
-                this.undo_now(&view, &chosen, update_context)
-            });
-            return;
-        }
-        if let Err(problem) = self.undo_now(&view, &chosen, context) {
-            if matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
-                StatusMessage::set(context, problem);
-            } else {
-                self.show_information(problem, context);
-            }
-        }
-    }
-
-    /// Undoes `chosen` in the comparison `view`, when that can still be done.
-    fn undo_now(&self, view: &WeakEntity<ComparisonDocument>, chosen: &ChosenDifference, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let shown = self.check_still_undoable(view, chosen, context)?;
-        shown.update(context, |comparison, view_context| comparison.take_left_lines(chosen, UNDO_STEP, view_context))
-    }
-
     /// Returns the comparison `view` when `chosen` can still be undone in it. Everything may be different from when somebody ran the command: the permission of
     /// an agent, the comparison and its texts (COMPARE-086, MCPOPTIONS-041).
-    fn check_still_undoable(&self, view: &WeakEntity<ComparisonDocument>, chosen: &ChosenDifference, app: &App) -> Result<Entity<ComparisonDocument>, String> {
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing is undone.
+    pub(crate) fn check_still_undoable(
+        &self,
+        view: &WeakEntity<ComparisonDocument>,
+        chosen: &ChosenDifference,
+        app: &App,
+    ) -> Result<Entity<ComparisonDocument>, String> {
         AgentPermissions::check_going_on(app, &[&DISCARD_UNSAVED_WORK])?;
-        let view = view.upgrade().ok_or_else(|| "The comparison was closed meanwhile. Nothing was undone.".to_owned())?;
-        let shown = view.read(app);
-        shown.check_open_to_asker(app)?;
-        shown.check_unchanged(&chosen.comparison, DifferenceDeed::Undo.done(), app)?;
-        self.check_deed_in(&view, DifferenceDeed::Undo, app)?;
-        Ok(view)
+        if let Some(shown) = view.upgrade() {
+            shown.read(app).check_open_to_asker(app)?;
+        }
+        let unchanged = Self::check_unchanged_difference(view, chosen, app)?;
+        self.check_deed_in(&unchanged, DifferenceDeed::Undo, app)?;
+        Ok(unchanged)
+    }
+
+    /// Returns the comparison `view` when it is still open and has the texts in which `chosen` was found.
+    ///
+    /// # Errors
+    ///
+    /// Returns what of both is not so, and that nothing was undone.
+    pub(crate) fn check_unchanged_difference(
+        view: &WeakEntity<ComparisonDocument>,
+        chosen: &ChosenDifference,
+        app: &App,
+    ) -> Result<Entity<ComparisonDocument>, String> {
+        let shown = view.upgrade().ok_or_else(|| "The comparison was closed meanwhile. Nothing was undone.".to_owned())?;
+        shown.read(app).check_unchanged(&chosen.comparison, DifferenceDeed::Undo.done(), app)?;
+        Ok(shown)
     }
 
     /// Returns `outcome`, and says its problem in the message bar when a person has run the command.

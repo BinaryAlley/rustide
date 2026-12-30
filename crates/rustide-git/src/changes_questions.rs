@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, SharedString};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
+use rustide_editor_view::ChosenDifference;
 use rustide_platform::RecycleBin;
 use rustide_user_interface::{DISCARD_UNSAVED_WORK, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
 
@@ -54,10 +55,10 @@ const UNDO_CHANGES: QuestionKind = QuestionKind {
     user_only: None,
 };
 
-/// The question before undoing one difference of a comparison, or some of its lines (COMPARE-108).
+/// The question before undoing one difference of a comparison, some of its lines, or what has changed in the selected lines of a document (COMPARE-108).
 const UNDO_DIFFERENCE: QuestionKind = QuestionKind {
     id: UNDO_DIFFERENCE_KIND,
-    description: "Whether one change that a comparison shows, or some of its lines, is undone in the open document.",
+    description: "Whether one change that a comparison shows, some of its lines, or what has changed in the selected lines, is undone in the open document.",
     answers: &[UNDO, CANCEL],
     user_only: None,
 };
@@ -144,13 +145,32 @@ pub(crate) fn undo_question(snapshot: &RepositorySnapshot, facts: &UndoFacts, or
     }
 }
 
-/// Returns the question before undoing a difference of the file at `file`, or `lines` of it, which are called as in "Line 10" (COMPARE-108).
-pub(crate) fn undo_difference_question(file: &Path, lines: Option<&str>, origin: CommandOrigin) -> Question {
+/// What the question before undoing says of the lines, which are called as in "Line 10" (COMPARE-108).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UndoneLines {
+    /// They are a whole difference.
+    WholeDifference,
+    /// They are some lines of one difference.
+    PartOfOne(String),
+    /// They have lines of several differences.
+    OfSeveral(String),
+}
+
+impl UndoneLines {
+    /// Returns what the question says of `chosen`.
+    pub(crate) fn of(chosen: &ChosenDifference) -> Self {
+        chosen.name_of_lines().map_or(Self::WholeDifference, Self::PartOfOne)
+    }
+}
+
+/// Returns the question before undoing the changes in `lines` of the file at `file` (COMPARE-108).
+pub(crate) fn undo_difference_question(file: &Path, lines: &UndoneLines, origin: CommandOrigin) -> Question {
     let name = file.file_name().map_or_else(|| file.display().to_string(), |name| name.to_string_lossy().into_owned());
-    let text = lines.map_or_else(
-        || format!("This change to {name} will be undone."),
-        |called| format!("The change to {} of {name} will be undone.", called.to_lowercase()),
-    );
+    let (text, undone) = match lines {
+        UndoneLines::WholeDifference => (format!("This change to {name} will be undone."), "Change"),
+        UndoneLines::PartOfOne(called) => (format!("The change to {} of {name} will be undone.", called.to_lowercase()), called.as_str()),
+        UndoneLines::OfSeveral(called) => (format!("The changes in {} of {name} will be undone.", called.to_lowercase()), called.as_str()),
+    };
     let item = QuestionItem::new(SharedString::from(name)).with_path(file.to_path_buf());
     let item = match file.parent() {
         Some(folder) => item.with_detail(folder.display().to_string()),
@@ -163,7 +183,7 @@ pub(crate) fn undo_difference_question(file: &Path, lines: Option<&str>, origin:
         text: text.into(),
         items: vec![item],
         note: Some("While the file is open, Undo brings the text back.".into()),
-        labels: vec![(UNDO_ANSWER, format!("Undo {}", lines.unwrap_or("Change")).into()), (CANCEL_ANSWER, "Cancel".into())],
+        labels: vec![(UNDO_ANSWER, format!("Undo {undone}").into()), (CANCEL_ANSWER, "Cancel".into())],
     }
 }
 
