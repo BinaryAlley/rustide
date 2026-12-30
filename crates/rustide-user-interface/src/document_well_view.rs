@@ -51,7 +51,7 @@ pub struct DocumentWellView {
     /// Where the tab list button was drawn in the last frame.
     tab_list_button: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The tab pressed or dragged along the strip.
-    drag: Option<TabDrag>,
+    drag: Option<TabDrag<PathBuf>>,
     /// The open tab list and its subscription.
     tab_list: Option<(Entity<TabListPopup>, Subscription)>,
     /// The hint about the mouse wheel, created the first time it shows.
@@ -167,7 +167,7 @@ impl DocumentWellView {
     /// along the strip, leaving the tab where it was.
     fn drag_moved(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) {
         let strip_height = ActiveTheme::of(context).metrics.document_tab_height.get();
-        let Some(shown) = self.drag.as_ref().map(|drag| self.shown_tabs(drag.path(), context)) else { return };
+        let Some(shown) = self.drag.as_ref().map(|drag| self.shown_tabs(drag.item(), context)) else { return };
         let Some(drag) = self.drag.as_mut() else { return };
         let before = drag.target();
         if drag.follow(position, strip_height, &shown) == TabDragStep::LeftTheStrip {
@@ -185,7 +185,7 @@ impl DocumentWellView {
         let Some(drag) = self.drag.take() else { return };
         context.notify();
         if let Some(index) = drag.landing() {
-            let arguments = CommandArguments::default().with("path", drag.path().to_string_lossy()).with("index", index.to_string());
+            let arguments = CommandArguments::default().with("path", drag.item().to_string_lossy()).with("index", index.to_string());
             let outcome = CommandDispatcher::run(MOVE_TAB, &arguments, context);
             tracing::debug!(?outcome, "document tab dropped");
         }
@@ -213,12 +213,8 @@ impl DocumentWellView {
             })
             .collect();
         self.measurer.end_frame(tabs.len(), |path| well.find(path).is_some());
-        if let Some(drag) = &self.drag
-            && let Some(target) = drag.target()
-            && let Some(current) = tabs.iter().position(|tab| tab.path() == drag.path().as_path())
-        {
-            let dragged = tabs.remove(current);
-            tabs.insert(target.min(tabs.len()), dragged);
+        if let Some(drag) = &self.drag {
+            drag.arrange(&mut tabs, |tab, path| tab.path() == path.as_path());
         }
         tabs
     }

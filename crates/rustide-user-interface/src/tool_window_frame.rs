@@ -13,7 +13,7 @@ use rustide_theme::Theme;
 use crate::{
     AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, FloatingHost, GO_TO_ACTIVE_DOCUMENT, NavigationService,
     POSITION_MENU, RETURN_TO_MAIN_WINDOW, SHOW_TOOL_WINDOW, SettingsRegistry, ToolWindowGroup, ToolWindowId, ToolWindowInUse, TooltipMemory, UNDOCK_TO_WINDOW,
-    active_document, docking_commands::CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY, dot_grip, icon, pin::Pin, to_color,
+    active_document, docking_commands::CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY, dot_grip, icon, pin::Pin, tab_drag::TabDrag, to_color,
 };
 
 /// What gpui calls the kind of desktop that moves a window only when the program asks for it at a press.
@@ -25,19 +25,21 @@ const RETURN_TOOLTIP: &str = "Return to Main Window, where it can be docked by d
 /// The width of the title bar buttons of a tool window.
 const TITLE_BUTTON_WIDTH: f32 = 16.0;
 
-/// What a press on a title bar or on a tab does beyond the shell's own handling: the dock area and the floating panels start a drag from it. Without it, the
-/// title bar of a floating group moves the window of the desktop that the group has.
+/// What a press on a title bar or on a tab does beyond the shell's own handling: the dock area and whoever draws a floating group start a drag from it. The
+/// title bar of a group that has a window of the desktop moves that window instead.
 pub(crate) type HandlePress = Rc<dyn Fn(ToolWindowId, DragHandle, &MouseDownEvent, &mut Window, &mut App)>;
 
-/// Hears where the tabs of a group were drawn, in their order and in window coordinates.
-pub(crate) type TabsDrawn = Rc<dyn Fn(Vec<(ToolWindowId, Bounds<Pixels>)>)>;
+/// Hears where the tabs of a group were drawn, in the order that they show in, and the whole row of them, both in window coordinates.
+pub(crate) type TabsDrawn = Rc<dyn Fn(Vec<(ToolWindowId, Bounds<Pixels>)>, Bounds<Pixels>)>;
 
 /// What whoever has a group frame drawn wants to hear of it.
 pub(crate) struct FrameHooks {
     /// What a press on the title bar or on a tab does.
     pub(crate) on_press: HandlePress,
     /// Hears where the tabs are, each time that they are drawn. It hears nothing of a group without a row of tabs.
-    pub(crate) on_tabs_drawn: Option<TabsDrawn>,
+    pub(crate) on_tabs_drawn: TabsDrawn,
+    /// The tab that is dragged along the row, which is drawn where it stands now (DOCK-077).
+    pub(crate) dragged_tab: Option<TabDrag<ToolWindowId>>,
 }
 
 /// What a tool window is dragged by.
@@ -45,7 +47,7 @@ pub(crate) struct FrameHooks {
 pub(crate) enum DragHandle {
     /// The title bar (DOCK-026).
     TitleBar,
-    /// Its tab in a tab group (DOCK-063).
+    /// Its tab in a tab group (DOCK-063, DOCK-077).
     Tab,
 }
 
@@ -70,6 +72,14 @@ impl FramePlace {
         match self {
             Self::Floating | Self::Panel | Self::Undocked => true,
             Self::Docked | Self::SlidOut => false,
+        }
+    }
+
+    /// Returns whether the group has a window of the desktop, which its title bar moves.
+    const fn is_own_window(self) -> bool {
+        match self {
+            Self::Floating | Self::Undocked => true,
+            Self::Docked | Self::SlidOut | Self::Panel => false,
         }
     }
 }
@@ -117,8 +127,11 @@ pub(crate) fn render_group_frame(
     let shown = service.layout().shown_window(group)?;
     let entry = service.tool_window(shown)?.entry.clone();
     let open_windows = service.layout().open_windows(group);
-    let titles: Vec<(ToolWindowId, gpui::SharedString)> =
+    let mut titles: Vec<(ToolWindowId, gpui::SharedString)> =
         open_windows.iter().filter_map(|id| service.tool_window(*id).map(|registered| (*id, registered.entry.tab_title().clone()))).collect();
+    if let Some(drag) = hooks.and_then(|hooks| hooks.dragged_tab.as_ref()) {
+        drag.arrange(&mut titles, |(id, _), dragged| id == dragged);
+    }
     // The names of a hidden group are on the window's edge, right beside the one slid into view (DOCK-048).
     let has_tabs = titles.len() > 1 && place != FramePlace::SlidOut;
     let theme = crate::ActiveTheme::of(app);
@@ -143,7 +156,7 @@ pub(crate) fn render_group_frame(
         })
         .child(render_title_bar(
             TitleBar { id: shown, title: entry.title().clone(), is_active, place },
-            hooks.map(|hooks| Rc::clone(&hooks.on_press)),
+            hooks.filter(|_| !place.is_own_window()).map(|hooks| Rc::clone(&hooks.on_press)),
             &theme,
             window,
             app,
@@ -269,7 +282,7 @@ fn render_title_bar(bar: TitleBar, on_press: Option<HandlePress>, theme: &Theme,
         .pl(px(5.0))
         .pr(px(2.0))
         .text_color(to_color(title_color))
-        .when(matches!(place, FramePlace::Floating | FramePlace::Undocked), |row| row.window_control_area(WindowControlArea::Drag))
+        .when(place.is_own_window(), |row| row.window_control_area(WindowControlArea::Drag))
         .on_mouse_down(MouseButton::Left, move |event, press_window, press_app| {
             if event.click_count == 2 && event.modifiers.control {
                 let command = if place.is_floating() { DOCK } else { FLOAT };
@@ -404,9 +417,12 @@ fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: Too
     });
     let ids: Vec<ToolWindowId> = titles.iter().map(|(id, _)| *id).collect();
     div()
-        .when_some(hooks.and_then(|hooks| hooks.on_tabs_drawn.clone()), |strip, on_tabs_drawn| {
-            // The last child is the line behind the tabs, which has no window.
-            strip.on_children_prepainted(move |children, _, _| on_tabs_drawn(ids.iter().copied().zip(children).collect()))
+        .when_some(hooks.map(|hooks| Rc::clone(&hooks.on_tabs_drawn)), |strip, on_tabs_drawn| {
+            strip.on_children_prepainted(move |children, _, _| {
+                // The last child is the line behind the tabs, which has no window.
+                let row = children.iter().copied().reduce(|row, child| row.union(&child)).unwrap_or_default();
+                on_tabs_drawn(ids.iter().copied().zip(children).collect(), row);
+            })
         })
         .flex()
         .flex_row()

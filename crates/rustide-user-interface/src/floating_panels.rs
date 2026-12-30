@@ -1,11 +1,9 @@
 //! The [`FloatingPanels`] type: the floating tool windows inside the main window, where the desktop does not tell a program the places of its windows
 //! (DOCK-070).
 
-use std::rc::Rc;
-
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ResizeEdge, Styled as _,
-    Subscription, WeakEntity, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Point, Render,
+    ResizeEdge, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use rustide_commands::CommandArguments;
 
@@ -13,9 +11,10 @@ use crate::{
     ActiveTheme, CommandDispatcher, DockArea, DockingService, FloatingBounds, FloatingGroup, FloatingHost, FloatingMove, GroupId, PLACE_FLOATING_TOOL_WINDOW,
     ToolWindowInUse,
     floating_panel_place::FloatingPanelPlace,
+    floating_tab_rows::FloatingTabRows,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
     resize_edges::edge_strips,
-    tool_window_frame::{DragHandle, FrameHooks, FramePlace, HandlePress, render_group_frame},
+    tool_window_frame::{FramePlace, render_group_frame},
 };
 
 /// What the user does to a panel with the button down.
@@ -44,12 +43,14 @@ pub(crate) struct FloatingPanels {
     docking: Entity<DockingService>,
     /// The dock area, where a panel is docked.
     dock_area: Entity<DockArea>,
+    /// The rows of tabs of the panels, whose tabs can be dragged along them (DOCK-077).
+    tab_rows: Entity<FloatingTabRows>,
     /// The drag in progress.
     drag: Option<PanelDrag>,
     /// The arrangement that is drawn, as the number of switches up to it.
     switch_count: usize,
-    /// Keep the panels up to date with the layout and with the tool window in use.
-    _subscriptions: [Subscription; 2],
+    /// Keep the panels up to date with the layout, with the tool window in use and with a tab that is dragged.
+    _subscriptions: [Subscription; 3],
 }
 
 impl FloatingPanels {
@@ -65,8 +66,10 @@ impl FloatingPanels {
         });
         // The title bar of the tool window in use is marked (DOCK-072).
         let in_use_subscription = context.observe_global::<ToolWindowInUse>(|_, context| context.notify());
+        let tab_rows = context.new(|rows_context| FloatingTabRows::new(docking.clone(), rows_context));
+        let rows_subscription = context.observe(&tab_rows, |_, _, context| context.notify());
         let switch_count = docking.read(context).switch_count();
-        Self { docking, dock_area, drag: None, switch_count, _subscriptions: [subscription, in_use_subscription] }
+        Self { docking, dock_area, tab_rows, drag: None, switch_count, _subscriptions: [subscription, in_use_subscription, rows_subscription] }
     }
 
     /// Takes note of a press at `start` on the title bar of `group`, or on `edge` of its panel.
@@ -142,12 +145,9 @@ impl FloatingPanels {
         let place = room_of(window, context).shown(dragged.unwrap_or(floating.bounds));
         let panels = context.entity().downgrade();
         let title_panels = panels.clone();
-        let on_press: HandlePress = Rc::new(move |_, handle, event, press_window, app| match handle {
-            DragHandle::TitleBar => press_panel(&title_panels, group, None, event, press_window, app),
-            // A tab cannot be pulled out of a floating group yet, as in a window of its own.
-            DragHandle::Tab => {}
-        });
-        let hooks = FrameHooks { on_press, on_tabs_drawn: None };
+        let on_title_press =
+            move |event: &MouseDownEvent, press_window: &mut Window, app: &mut App| press_panel(&title_panels, group, None, event, press_window, app);
+        let hooks = FloatingTabRows::hooks(&self.tab_rows, group, on_title_press, context);
         let frame = render_group_frame(&floating.group, &self.docking, FramePlace::Panel, Some(&hooks), window, context)?;
         let raised_docking = self.docking.clone();
         let edge_docking = self.docking.clone();
@@ -185,7 +185,7 @@ impl Render for FloatingPanels {
         // The last one is drawn last, in front of the others.
         let panels: Vec<AnyElement> = floating.iter().filter_map(|group| self.render_panel(group, window, context)).collect();
         let listener = self.drag.is_some().then(|| drag_listener(context.entity().downgrade()));
-        div().absolute().inset_0().children(panels).children(listener)
+        div().absolute().inset_0().children(panels).children(listener).children(FloatingTabRows::listener(&self.tab_rows, context))
     }
 }
 

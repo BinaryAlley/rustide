@@ -69,6 +69,7 @@ mod floating_by_default;
 mod floating_drag;
 mod floating_panel_commands;
 mod floating_panels;
+mod floating_tab_rows;
 mod floating_tool_window;
 mod focus_after_closing;
 mod folder_programs;
