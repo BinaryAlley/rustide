@@ -47,6 +47,15 @@ pub(crate) const SHOW_TESTS: CommandId = CommandId::new("view.test-explorer");
 /// The state of the window (COVERAGE-121).
 const WINDOW_STATE: &str = "code-coverage.window";
 
+/// What the toolbar shows while a run of tests goes on.
+const RUNNING: &str = "Tests are running\u{2026}";
+
+/// What stands in place of the first three views before there are results.
+pub(crate) const BEGINNING: &str = "Run tests to see here which code they cover.";
+
+/// What the link beside [`BEGINNING`] says.
+pub(crate) const BEGINNING_LINK: &str = "Open Test Explorer";
+
 /// The four lists of the window, of which one is shown.
 #[derive(Debug)]
 pub(crate) struct WindowLists {
@@ -408,15 +417,6 @@ impl Render for CoverageWindow {
             .children(self.open_list.as_ref().map(|(_, popup, _)| popup.clone()))
     }
 }
-
-/// What the toolbar shows while a run of tests goes on.
-const RUNNING: &str = "Tests are running\u{2026}";
-
-/// What stands in place of the first three views before there are results.
-pub(crate) const BEGINNING: &str = "Run tests to see here which code they cover.";
-
-/// What the link beside [`BEGINNING`] says.
-pub(crate) const BEGINNING_LINK: &str = "Open Test Explorer";
 
 /// Returns what stands in place of a view before there are results: words, and a link to the window that runs tests, `inset` from the left.
 fn render_beginning(inset: Pixels, app: &App) -> Div {
