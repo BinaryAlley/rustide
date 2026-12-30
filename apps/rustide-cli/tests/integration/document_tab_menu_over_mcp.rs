@@ -25,7 +25,7 @@ fn titles(state: &Value) -> Vec<String> {
 fn serve_mcp_when_an_agent_uses_the_menu_of_a_tab_should_close_and_restore_tabs() {
     // Arrange
     let mut files = SolutionOnDisk::new();
-    let paths = ["Cart", "Shelf"].map(|name| files.write(&format!("Shop/App/{name}.cs"), &format!("class {name}\n{{\n}}\n")).display().to_string());
+    let paths = ["Cart", "Shelf"].map(|name| files.write(&format!("Shop/App/{name}.cs"), format!("class {name}\n{{\n}}\n")).display().to_string());
     files.add_project("App", &["Shop/App/Cart.cs", "Shop/App/Shelf.cs"]);
     let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
     for path in &paths {

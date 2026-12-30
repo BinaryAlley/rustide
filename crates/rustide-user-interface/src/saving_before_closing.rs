@@ -226,8 +226,8 @@ pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &
 /// # Errors
 ///
 /// Returns why nothing happened: a question is open, or a document is closed to the agent that wants this.
-pub(crate) fn close_several_or_ask(documents: &Entity<DocumentWell>, closed: Vec<DocumentEntry>, app: &mut App) -> Result<(), String> {
-    if let [only] = closed.as_slice() {
+pub(crate) fn close_several_or_ask(documents: &Entity<DocumentWell>, closed: &[DocumentEntry], app: &mut App) -> Result<(), String> {
+    if let [only] = closed {
         return close_or_ask(documents, only.path(), app);
     }
     QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;

@@ -181,7 +181,7 @@ repeated here.
   otherwise `upperShare`, `focusedPane` (`upper` or `lower`) and `panes`, the upper one first, each with `pane`,
   `isFocused`, `firstVisibleLine`, `scrollLeft`, `caret` (`line` and `character`, counted from 1), `selections`
   (written as the document's `selections` are) and `primarySelection`. The document's other fields about the caret and the
-  view (`selection`, `selections`, `caret`, `firstVisibleLine`) are those of the pane with the focus. *Revised
+  view (`selection`, `selections`, `caret`, `firstVisibleLine`, `scrollLeft`) are those of the pane with the focus. *Revised
   (2026-12-23):* each pane has its zoom too (SPLIT-025).
 - **SPLIT-025** — **State of the zoom** (AGENTS.md rule 61; it follows from SPLIT-022). Each pane in `panes`
   (SPLIT-021) has `zoomPercent`, its level in percent. The document's `zoomPercent` (EDITOR-085) is that of the pane

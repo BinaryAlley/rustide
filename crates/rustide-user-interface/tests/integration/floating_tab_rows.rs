@@ -81,7 +81,7 @@ impl FloatingTabs {
     fn tabs(&self) -> (Vec<ToolWindowId>, Option<ToolWindowId>) {
         self.shell.shell.context.read(|app| {
             let layout = self.shell.shell.docking.read(app).layout();
-            layout.group(self.group).map(|group| (layout.open_windows(group), layout.shown_window(group))).unwrap_or_default()
+            layout.group(self.group).map_or_default(|group| (layout.open_windows(group), layout.shown_window(group)))
         })
     }
 }

@@ -114,6 +114,17 @@ pub(crate) fn position_menu_items(service: &DockingService, id: ToolWindowId) ->
     first.into_iter().chain(change.map(MenuItem::Command)).chain(last).collect()
 }
 
+/// Returns the open windows of `group` with the titles of their tabs, in the order in which the tabs are drawn, also while one is dragged (DOCK-077).
+fn tab_titles(group: &ToolWindowGroup, service: &DockingService, hooks: Option<&FrameHooks>) -> Vec<(ToolWindowId, gpui::SharedString)> {
+    let open_windows = service.layout().open_windows(group);
+    let mut titles: Vec<(ToolWindowId, gpui::SharedString)> =
+        open_windows.iter().filter_map(|id| service.tool_window(*id).map(|registered| (*id, registered.entry.tab_title().clone()))).collect();
+    if let Some(drag) = hooks.and_then(|given| given.dragged_tab.as_ref()) {
+        drag.arrange(&mut titles, |(id, _), dragged| id == dragged);
+    }
+    titles
+}
+
 /// Returns the frame of `group`, or `None` when none of its windows is open or registered.
 pub(crate) fn render_group_frame(
     group: &ToolWindowGroup,
@@ -126,12 +137,7 @@ pub(crate) fn render_group_frame(
     let service = docking.read(app);
     let shown = service.layout().shown_window(group)?;
     let entry = service.tool_window(shown)?.entry.clone();
-    let open_windows = service.layout().open_windows(group);
-    let mut titles: Vec<(ToolWindowId, gpui::SharedString)> =
-        open_windows.iter().filter_map(|id| service.tool_window(*id).map(|registered| (*id, registered.entry.tab_title().clone()))).collect();
-    if let Some(drag) = hooks.and_then(|hooks| hooks.dragged_tab.as_ref()) {
-        drag.arrange(&mut titles, |(id, _), dragged| id == dragged);
-    }
+    let titles = tab_titles(group, service, hooks);
     // The names of a hidden group are on the window's edge, right beside the one slid into view (DOCK-048).
     let has_tabs = titles.len() > 1 && place != FramePlace::SlidOut;
     let theme = crate::ActiveTheme::of(app);

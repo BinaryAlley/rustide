@@ -766,7 +766,7 @@ impl DockArea {
             Some(Drag::Window { id, .. }) => vec![*id],
             Some(Drag::Floating { group, .. }) => {
                 let layout = self.docking.read(app).layout();
-                layout.group(*group).map(|found| layout.open_windows(found)).unwrap_or_default()
+                layout.group(*group).map_or_default(|found| layout.open_windows(found))
             }
             Some(Drag::Splitter { .. } | Drag::Pressed { .. } | Drag::Tab(_)) | None => Vec::new(),
         }
@@ -819,7 +819,7 @@ impl DockArea {
             tabs.iter().filter(|(id, _)| !dragged.contains(id)).take(place).fold(px(0.0), |sum, (_, bounds)| sum + bounds.size.width)
         } else {
             let layout = self.docking.read(app).layout();
-            drawn.tabs_width(&layout.group(group).map(|found| layout.open_windows(found)).unwrap_or_default())
+            drawn.tabs_width(&layout.group(group).map_or_default(|found| layout.open_windows(found)))
         };
         tool_window_with_tab(pane, before, drawn.tabs_width(&dragged), metrics)
     }

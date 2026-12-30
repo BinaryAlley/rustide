@@ -75,7 +75,7 @@ fn is_along_when_the_tab_was_pulled_away_should_ask_for_the_row_itself() {
     let row = in_row(0.0, 400.0);
     let (on, near, far) = (point(px(60.0), px(110.0)), point(px(60.0), px(85.0)), point(px(60.0), px(79.0)));
     tab.follow(on, &mut drawn.clone());
-    let places = |tab: &ToolWindowTabDrag| [on, near, far].map(|position| tab.is_along(row, position, 20.0));
+    let places = |dragged: &ToolWindowTabDrag| [on, near, far].map(|position| dragged.is_along(row, position, 20.0));
     let at_first = places(&tab);
 
     // Act

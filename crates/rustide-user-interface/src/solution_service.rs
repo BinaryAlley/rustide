@@ -1486,8 +1486,11 @@ impl SolutionService {
     fn show_tree(&mut self, tree: Arc<SolutionTree>, context: &mut Context<'_, Self>) {
         self.build_task = None;
         let replaced = self.tree.replace(tree);
-        self.find_project_places(context);
         self.catch_up(context);
+        if self.build_task.is_none() {
+            // While projects still arrive, the disk is not asked beside the builds. The last build comes back here.
+            self.find_project_places(context);
+        }
         context.notify();
         if let Some(replaced) = replaced {
             drop_in_background(replaced, context);

@@ -143,13 +143,31 @@ impl LoadedProject {
             self.with_renamed_entries(files.renames()).map_or((None, Vec::new()), |(renamed, sources)| (Some(renamed), sources));
         for change in files.project_files(&self.path) {
             // What an entry takes out from now on must not join by its pattern, and what none takes out any more can.
-            changed = changed.as_ref().unwrap_or(self).with_file_text(change.before(), change.after()).or(changed);
+            let known = changed.as_ref().unwrap_or(self);
+            changed = known.with_file_text(change.before(), change.after()).map(|project| project.without_excluded(known, files)).or(changed);
         }
         if let Some((followed, further_sources)) = changed.as_ref().unwrap_or(self).following_patterns(files) {
             new_sources.extend(further_sources);
             changed = Some(followed);
         }
         changed.map(|project| (project, new_sources))
+    }
+
+    /// Returns the project without the items that only a pattern of `before`, the project as it was, took and that no pattern takes any more. A watch of the
+    /// folders can have reported a file before the entry was known that takes it out (FILEOP-223). What `files` have a new entry for stays.
+    fn without_excluded(self, before: &Self, files: &ChangedFiles) -> Self {
+        let (patterns_before, patterns) = (ProjectPatterns::of(&before.path, before), ProjectPatterns::of(&self.path, &self));
+        let is_excluded = |item: &ProjectItem| {
+            let path = Path::new(&item.path);
+            patterns_before.item_type_of(path) == Some(item.item_type.as_str())
+                && patterns.item_type_of(path).is_none()
+                && !files.added_entries(&self.path).any(|added| is_same_path(Path::new(&added.path), path))
+        };
+        if !self.items.iter().any(is_excluded) {
+            return self;
+        }
+        let left = self.items.iter().filter(|item| !is_excluded(item)).cloned().collect();
+        Self::with_contents(self.path.clone(), self.contents.with_all_items(left))
     }
 
     /// Returns the project with the second path of each of `renames` for the items that it names itself and that had the first one, and those of them that it

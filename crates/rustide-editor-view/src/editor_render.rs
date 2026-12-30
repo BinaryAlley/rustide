@@ -559,8 +559,8 @@ impl EditorView {
         let is_shown = self.needs_horizontal_scroll_bar(model, self.scroll_left);
         let longest = longest_caret_position(model.snapshot().line_count(), model.widest_columns());
         self.caret_position_room.fit(longest, theme, window);
-        let Some(model) = self.model() else { return };
-        let (width, widths) = (self.bottom_bar_width(theme, window), self.bottom_bar_widths(model, theme, window));
+        let Some(measured) = self.model() else { return };
+        let (width, widths) = (self.bottom_bar_width(theme, window), self.bottom_bar_widths(measured, theme, window));
         self.bottom_bar_room = widths.room_in(width);
         self.bottom_bar_items = BottomBarItems::fitting(width, &widths);
         self.horizontal_scroll_bar.draw(is_shown, self.bottom_bar_room, &theme.metrics);

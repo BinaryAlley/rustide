@@ -142,8 +142,8 @@ impl FloatingDocuments {
         context
             .spawn(async move |this, task_context| {
                 let opened = opening.await;
-                let window = opened.as_ref().ok().copied();
-                if let Some(window) = window {
+                let new_window = opened.as_ref().ok().copied();
+                if let Some(window) = new_window {
                     put_at(window, bounds, scale_factor, task_context, FloatingDocumentWindow::placed);
                 }
                 let recorded = this.update(task_context, |this, this_context| {
@@ -162,7 +162,7 @@ impl FloatingDocuments {
                     }
                 });
                 if recorded.is_err()
-                    && let Some(window) = window
+                    && let Some(window) = new_window
                 {
                     // The main window closed meanwhile, and no other window outlives it (EXITING-002).
                     if window.update(task_context, |_, orphan, _| orphan.remove_window()).is_err() {

@@ -94,8 +94,9 @@ fn register_closing(
     let id = command.id;
     let close_documents = documents.clone();
     let close: CommandHandler = Rc::new(move |_, handler_app| {
-        let closed = close_documents.read(handler_app).tabs().filter(|tab| is_closed(tab, handler_app)).map(|tab| tab.entry.clone()).collect();
-        close_several_or_ask(&close_documents, closed, handler_app)
+        let closed: Vec<DocumentEntry> =
+            close_documents.read(handler_app).tabs().filter(|tab| is_closed(tab, handler_app)).map(|tab| tab.entry.clone()).collect();
+        close_several_or_ask(&close_documents, &closed, handler_app)
     });
     CommandDispatcher::register(app, command, Some(close))?;
     let enabled_documents = documents.clone();
@@ -112,8 +113,8 @@ fn register_close_others(app: &mut App, documents: &Entity<DocumentWell>) -> Res
         with_plain_path(&close_documents, &path, handler_app, |well, plain, close_app| {
             let opened = well.read(close_app);
             let kept = find(opened, plain)?.path();
-            let others = opened.tabs().map(|tab| tab.entry).filter(|entry| entry.path() != kept).cloned().collect();
-            close_several_or_ask(well, others, close_app)
+            let others: Vec<DocumentEntry> = opened.tabs().map(|tab| tab.entry).filter(|entry| entry.path() != kept).cloned().collect();
+            close_several_or_ask(well, &others, close_app)
         })
     });
     CommandDispatcher::register(app, Command::new(CLOSE_OTHER_TABS, "Close Other Tabs").with_parameters(OPTIONAL_DOCUMENT_PARAMETERS), Some(close))?;
@@ -143,8 +144,8 @@ fn restore_closed_tab(documents: &Entity<DocumentWell>, app: &mut App) -> Result
     let next = documents.read(app).closed_tab().map(|tab| tab.path.clone()).ok_or_else(|| "No tab was closed.".to_owned())?;
     let access = FileAccess::now(app);
     access.check(&next, None).map_err(|_| CLOSED_TO_AGENT.to_owned())?;
-    let (well, allowed) = (documents.clone(), next.clone());
-    open_if_allowed(&next, app, move |open_app| open_closed_tab(&well, &allowed, open_app))?;
+    let (open_documents, allowed) = (documents.clone(), next.clone());
+    open_if_allowed(&next, app, move |open_app| open_closed_tab(&open_documents, &allowed, open_app))?;
     Ok((!access.is_unrestricted()).then(|| documents.update(app, |well, _| well.next_restoring())))
 }
 
@@ -168,11 +169,17 @@ fn open_closed_tab(documents: &Entity<DocumentWell>, allowed: &Path, app: &mut A
     })
 }
 
+/// What a command does with the path of a file, or why it cannot.
+type FileAct = fn(&Path, &mut App) -> Result<(), String>;
+
 /// Registers the commands about the path of a document's file, which are enabled while a file is open (DOCWELL-061).
 fn register_path_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     let runs_programs = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
-    let commands: [(Command, fn(&Path, &mut App) -> Result<(), String>); 2] = [
-        (Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy"), copy_path),
+    let commands: [(Command, FileAct); 2] = [
+        (Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy"), |path, act_app| {
+            copy_path(path, act_app);
+            Ok(())
+        }),
         (Command::new(OPEN_CONTAINING_FOLDER, "Open Containing Folder").with_agent_access(runs_programs), open_folder_of),
     ];
     for (command, act) in commands {
@@ -205,11 +212,10 @@ fn file_of(entry: &DocumentEntry, app: &App) -> Result<PathBuf, String> {
 }
 
 /// Puts `path` on the clipboard, and says so in the status bar.
-fn copy_path(path: &Path, app: &mut App) -> Result<(), String> {
+fn copy_path(path: &Path, app: &mut App) {
     let text = path.display().to_string();
     copy_to_clipboard(ClipboardItem::new_string(text.clone()), app);
     StatusMessage::set_naming_files(app, format!("Copied {text}"), vec![path.to_path_buf()], PATH_COPIED);
-    Ok(())
 }
 
 /// Shows the folder of the file at `path` in the file manager of the system. The status bar says so when that fails later.
