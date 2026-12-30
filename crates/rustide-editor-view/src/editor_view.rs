@@ -32,7 +32,7 @@ use rustide_text::{
 };
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentSave, DocumentSaveAs, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup,
-    OpenSolutionSaves, ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField,
+    OpenSolutionSaves, PopupKeyboard, ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField,
     TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, UnsavedText,
     WaitingAccess, WritingStart, copy_to_clipboard, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
@@ -69,6 +69,7 @@ use crate::{
         bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, opening_brace_style_for, structure_provider_for,
     },
     last_zoom::{LAST_ZOOM, remember_zoom},
+    left_reference_lists::LeftReferenceLists,
     navigation_bar::NavigationBarState,
     parameter_info::ParameterInfo,
     peek_definition::PeekSession,
@@ -277,7 +278,9 @@ pub struct EditorView {
     /// The popup that shows the list open from an inheritance icon, while it has one.
     pub(crate) inheritance_menu: Option<(Entity<InheritanceMenu>, Subscription)>,
     /// The list of references that a hint of this editor has opened, while it is open (REFHINT-059).
-    pub(crate) reference_list: Option<Entity<SymbolResults>>,
+    pub(crate) reference_list: Option<(Entity<SymbolResults>, PopupKeyboard)>,
+    /// How the lists of references were left that were open here before (REFHINT-064).
+    pub(crate) left_reference_lists: LeftReferenceLists,
     /// The box that shows it, once it was drawn.
     pub(crate) reference_list_box: Option<Entity<ReferenceListBox>>,
     /// The request for the unnecessary code, which is faded, and the settings of that.
@@ -609,6 +612,7 @@ impl EditorView {
                 rename_marks: RenameMarks::default(),
                 inheritance_menu: None,
                 reference_list: None,
+                left_reference_lists: LeftReferenceLists::default(),
                 reference_list_box: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),
                 diagnostics: DiagnosticsRequests::default(),

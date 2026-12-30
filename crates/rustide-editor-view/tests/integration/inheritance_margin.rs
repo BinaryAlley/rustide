@@ -8,15 +8,17 @@ use std::{
     time::Duration,
 };
 
-use gpui::{Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, point, px};
-use rustide_commands::CommandOutcome;
+use gpui::{App, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, point, px};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_language::{
     CompletionItemKind, GlobalImports, InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, LanguageServiceError, Utf16Column,
     fixtures::FakeLanguageService,
 };
 use rustide_text::{ByteOffset, ComparedSide, LineIndex, TextVersion};
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
-use rustide_user_interface::{DocumentView as _, GroupPlace, LanguageKnowledge, OptionsEntry, StateRegistry, register_options_entry};
+use rustide_user_interface::{
+    AgentFolders, CommandDispatcher, DocumentView as _, FolderPlace, GroupPlace, LanguageKnowledge, OptionsEntry, StateRegistry, register_options_entry,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -480,7 +482,7 @@ fn commands_should_refuse_missing_icons_and_bad_arguments() {
     assert_eq!(command.agent_access, rustide_commands::AgentAccess::Harmless);
     let choose = fixture.command("editor.choose-inheritance-target").expect("the command is registered");
     assert_eq!(choose.agent_access, rustide_commands::AgentAccess::Harmless);
-    let enabled = fixture.context.read(|app| rustide_user_interface::CommandDispatcher::is_enabled(app, command.id));
+    let enabled = fixture.context.read(|app| CommandDispatcher::is_enabled(app, command.id));
     assert!(enabled, "the open command is enabled while a text editor is active");
 
     // With an icon the command opens the list without a window, and the state shows its rows.
@@ -951,6 +953,38 @@ fn command_without_pointer_should_open_below_the_icon_and_reopening_should_repla
     let replaced = bounds(&mut shell, "inheritance-menu");
     assert!((f32::from(replaced.size.width) - f32::from(panel.size.width)).abs() < 0.01);
     assert!(shell.window.debug_bounds("inheritance-menu-row-0").is_some());
+}
+
+/// Covers INHERIT-043: a list that an agent opens leaves the keyboard to the person who types, and one that a person opens takes it.
+#[test]
+fn command_when_an_agent_opens_the_list_should_leave_the_keyboard_in_the_text() {
+    let agent = CommandOrigin::Agent(Some(AgentConnectionId::new(1)));
+    for (origin, expected) in [(agent, format!("x{SAMPLE}")), (CommandOrigin::User, SAMPLE.to_owned())] {
+        // Arrange
+        let mut folder = PathBuf::new();
+        let (mut shell, _) = shell_with(|fixture| {
+            let base = fixture.file("Base.cs", "class BaseArtist {}\n")?;
+            folder = base.with_file_name("");
+            let targets = vec![target(InheritanceRelationship::BaseType, "BaseArtist", CompletionItemKind::Class, Some(place(&base, 0, 6)))];
+            Ok(vec![item(2, "Artist", CompletionItemKind::Class, None, targets)])
+        })
+        .expect("the shell and document open");
+        shell.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+        shell.fixture.context.update(|app| AgentFolders::give(app, AgentConnectionId::new(1), vec![FolderPlace::new(&folder).follow()]));
+
+        // Act
+        let named = CommandArguments::default().with("line", "3");
+        let open = |app: &mut App| CommandDispatcher::run(CommandId::new("editor.open-inheritance-menu"), &named, app);
+        shell.fixture.context.update(|app| CommandDispatcher::run_for(app, origin, open));
+        shell.draw();
+        let is_open = menu_state(&shell.fixture) != Value::Null;
+        shell.window.simulate_keystrokes("x");
+        shell.draw();
+
+        // Assert
+        assert!(is_open, "{origin:?}");
+        assert_eq!(shell.fixture.text(), expected, "{origin:?}");
+    }
 }
 
 /// Covers INHERIT-009: beside the file in a comparison there are its icons, in every mode that shows it, and a click opens the list there, also while the file

@@ -10,7 +10,8 @@ use gpui::{
 use rustide_language::{InheritanceMarginItem, InheritanceRelationship, InheritanceTarget};
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
-    ActiveTheme, PopupFocus, PressBeside, RowHighlight, RowScrollBar, ScrollBarSizes, icon_of_size, popup_backdrop, popup_panel, text_width, to_color,
+    ActiveTheme, PopupFocus, PopupKeyboard, PressBeside, RowHighlight, RowScrollBar, ScrollBarSizes, icon_of_size, popup_backdrop, popup_panel, text_width,
+    to_color,
 };
 
 use crate::{
@@ -320,16 +321,17 @@ struct RowDraw<'a, 'ctx> {
 }
 
 impl InheritanceMenu {
-    /// Creates the list of `rows` whose top left corner is at `origin`, and gives it the focus. A press beside it closes it and goes on to `press_beside`.
+    /// Creates the list of `rows` whose top left corner is at `origin`, and gives it the focus when `keyboard` says so. A press beside it closes it and goes on
+    /// to `press_beside`.
     pub(crate) fn new(
         generation: u64,
         rows: Vec<InheritanceMenuRow>,
         origin: Point<Pixels>,
-        press_beside: PressBeside,
+        (keyboard, press_beside): (PopupKeyboard, PressBeside),
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Self {
-        let focus = PopupFocus::take(window, context);
+        let focus = PopupFocus::open(keyboard, window, context);
         Self { generation, rows, origin, highlight: RowHighlight::default(), scroll_row: 0, visible_rows: 1, rows_width: None, focus, press_beside }
     }
 

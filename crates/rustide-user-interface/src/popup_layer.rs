@@ -7,9 +7,10 @@ use gpui::{
     AnyElement, App, BoxShadow, Context, Div, EventEmitter, FocusHandle, Global, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, Render, Styled as _, WeakFocusHandle, Window, anchored, deferred, div, point, px,
 };
+use rustide_commands::CommandOrigin;
 use rustide_theme::Theme;
 
-use crate::{MenuPopupEvent, to_color};
+use crate::{CommandDispatcher, MenuPopupEvent, to_color};
 
 /// The focus a popup holds while it is open, and what held the focus before it opened. A popup takes it when it opens, tracks [`Self::handle`] on its root
 /// element, and gives it back with [`Self::give_back`] when it closes.
@@ -21,15 +22,42 @@ pub struct PopupFocus {
     previous_focus: Option<FocusHandle>,
 }
 
+/// Whether a popup that opens gets the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopupKeyboard {
+    /// It does.
+    Taken,
+    /// It stays where it is, so that a person who types goes on typing there.
+    Left,
+}
+
+impl PopupKeyboard {
+    /// Returns what holds for a popup that is opened by whoever runs commands now: an agent leaves the keyboard to the person at the window.
+    pub fn now(app: &App) -> Self {
+        match CommandDispatcher::origin(app) {
+            CommandOrigin::Agent(_) => Self::Left,
+            CommandOrigin::User | CommandOrigin::Rustide => Self::Taken,
+        }
+    }
+}
+
 impl PopupFocus {
     /// Gives a new popup the focus, remembering what held it.
     pub fn take<V: 'static>(window: &mut Window, context: &mut Context<'_, V>) -> Self {
+        Self::open(PopupKeyboard::Taken, window, context)
+    }
+
+    /// Creates the focus of a new popup, which gets it when `keyboard` says so, remembering what holds it now. A popup that does not get it can be given it
+    /// later, through [`Self::handle`].
+    pub fn open<V: 'static>(keyboard: PopupKeyboard, window: &mut Window, context: &mut Context<'_, V>) -> Self {
         let focus_handle = context.focus_handle();
         let previous_focus = window.focused(context);
         let popups = context.default_global::<PopupFocusHandles>();
         popups.0.retain(|handle| handle.upgrade().is_some());
         popups.0.push(focus_handle.downgrade());
-        window.focus(&focus_handle, context);
+        if keyboard == PopupKeyboard::Taken {
+            window.focus(&focus_handle, context);
+        }
         Self { focus_handle, previous_focus }
     }
 

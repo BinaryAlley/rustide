@@ -1,12 +1,13 @@
 //! The list of references that a reference hint opens (REFHINT-050 to REFHINT-062): its commands, what the editor does for it, and its state.
 
-use std::{rc::Rc, sync::Arc};
+use std::{mem, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext as _, Context, Entity, Point, Window, point, px};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_editor::{EditorModel, ReferenceHint};
 use rustide_text::{ByteOffset, LineIndex};
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, CommandHandler, FileAccess, RegistrationError, StatePart, StateRegistry};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, CommandHandler, FileAccess, PopupKeyboard, RegistrationError, StatePart, StateRegistry};
+use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
 
 use crate::{
@@ -14,6 +15,7 @@ use crate::{
     completion_commands::PATH_PARAMETER,
     editor_commands::{KEY_CONTEXT, document_editor, target_editor},
     editor_geometry::to_float,
+    left_reference_lists::LeftReferenceList,
     listed_declaration::{ListedDeclaration, offset_of_place, place_of_offset},
     reference_hint_button::{hint_font, hint_width},
     reference_list_box::{HintPlace, ReferenceListBox},
@@ -28,6 +30,9 @@ pub(crate) const SHOW_REFERENCES: CommandId = CommandId::new("editor.show-refere
 pub(crate) const MOVE_TO_WINDOW: CommandId = CommandId::new("reference-list.move-to-window");
 /// Closes the open list (REFHINT-056).
 pub(crate) const CLOSE: CommandId = CommandId::new("reference-list.close");
+
+/// The key of [`SHOW_REFERENCES`] (REFHINT-058).
+pub(crate) const SHOW_REFERENCES_KEY: &str = "Alt+3";
 
 /// The state of the open list (REFHINT-062).
 const LIST_STATE: &str = "reference-list";
@@ -49,7 +54,8 @@ const SHOW_PARAMETERS: &[CommandParameter] = &[
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_reference_list(app: &mut App) -> Result<(), CommandError> {
-    let show = Command::new(SHOW_REFERENCES, "Show References").with_shortcut("Alt+2").with_shortcut_context(KEY_CONTEXT).with_parameters(SHOW_PARAMETERS);
+    let show = Command::new(SHOW_REFERENCES, "Show References");
+    let show = show.with_shortcut(SHOW_REFERENCES_KEY).with_shortcut_context(KEY_CONTEXT).with_parameters(SHOW_PARAMETERS);
     let run_show: CommandHandler = Rc::new(show_references);
     CommandDispatcher::register(app, show, Some(run_show))?;
     let run_move: CommandHandler = Rc::new(|_, run_app| move_to_window(run_app));
@@ -87,8 +93,26 @@ fn open_list(app: &App) -> Result<(Entity<SymbolResults>, Entity<EditorView>), S
     open.ok_or_else(|| "No list of references is open.".to_owned())
 }
 
+/// Lets the editor of the open list remember how it is now, for the next list of the same member (REFHINT-064).
+fn keep_open_list(app: &mut App) {
+    let Ok((results, editor)) = open_list(app) else { return };
+    let shown = results.read(app);
+    if let Some(listed) = shown.listed_now() {
+        let left = shown.as_left();
+        editor.update(app, |view, _| {
+            let mut lists = mem::take(&mut view.left_reference_lists);
+            let named = view.model().and_then(|model| Some((offset_of_place(&model.snapshot(), listed.place)?, model)));
+            if let Some((name, model)) = named {
+                lists.keep((name, model.version()), left, model);
+            }
+            view.left_reference_lists = lists;
+        });
+    }
+}
+
 /// Closes the open list, if there is one, which ends its search (REFHINT-055).
 pub(crate) fn close_reference_list(app: &mut App) {
+    keep_open_list(app);
     if let Ok((results, editor)) = open_list(app) {
         if let Some(windows) = SymbolResultsWindows::global(app) {
             windows.update(app, SymbolResultsWindows::close_box);
@@ -118,14 +142,17 @@ fn show_references(arguments: &CommandArguments, app: &mut App) -> Result<(), St
     let windows = SymbolResultsWindows::global(app).ok_or_else(not_available)?;
     let listed = editor.update(app, |view, context| view.declaration_to_list(line, context))?;
     close_reference_list(app);
+    let left = editor.read(app).left_list_of(&listed);
     let results = windows.update(app, |shown, context| shown.open_box(&editor, context));
-    if let Err(reason) = list_references_of(&results, listed, Vec::new(), app) {
+    if let Err(reason) = list_references_of(&results, listed, left.folded, app) {
         windows.update(app, SymbolResultsWindows::close_box);
         return Err(reason);
     }
+    results.update(app, |shown, _| shown.choose_when_complete(left.chosen));
+    let keyboard = PopupKeyboard::now(app);
     editor.update(app, |view, context| {
         view.reveal_listed_hint(&results, context);
-        view.reference_list = Some(results);
+        view.reference_list = Some((results, keyboard));
         context.notify();
     });
     Ok(())
@@ -159,6 +186,8 @@ fn move_to_window(app: &mut App) -> Result<(), String> {
     let (boxed, _) = open_list(app)?;
     let windows = SymbolResultsWindows::global(app).ok_or_else(not_available)?;
     let shown = windows.update(app, SymbolResultsWindows::for_kept_list)?;
+    // The window takes the list out of the box.
+    keep_open_list(app);
     let running = boxed.read(app).listed_now().filter(|_| boxed.read(app).is_searching());
     if let Some(listed) = running {
         // The search under way tells the list in the box what it finds, so the window has one of its own.
@@ -196,6 +225,23 @@ fn list_state(app: &App, part: StatePart) -> Value {
 }
 
 impl EditorView {
+    /// Returns how the list of the uses of `listed` was left when it was open here last (REFHINT-064).
+    fn left_list_of(&self, listed: &ListedDeclaration) -> LeftReferenceList {
+        let model = self.model();
+        let name = model.and_then(|model| Some((offset_of_place(&model.snapshot(), listed.place)?, model)));
+        name.and_then(|(start, model)| self.left_reference_lists.find(start, model)).cloned().unwrap_or_default()
+    }
+
+    /// Lets the hint of the declaration whose name begins at `place` say that there are `count` references, when it only knew that there are more than it said
+    /// (REFHINT-055).
+    pub(crate) fn complete_hint(&mut self, place: SourcePosition, count: usize, context: &mut Context<'_, Self>) {
+        let Ok(model) = self.model_mut() else { return };
+        if let Some((name, all)) = offset_of_place(&model.snapshot(), place).zip(u32::try_from(count).ok()) {
+            model.complete_reference_count(name, all);
+            context.notify();
+        }
+    }
+
     /// Closes the list that this editor has opened, because the document is not on the screen any more. It runs after the current update.
     pub(crate) fn close_own_reference_list(&self, context: &mut Context<'_, Self>) {
         if self.reference_list.is_some() {
@@ -221,6 +267,9 @@ impl EditorView {
         };
         if hint.count.is_none() {
             return Err("It is not known yet how often this is used.".to_owned());
+        }
+        if !hint.has_references() {
+            return Err("Nothing uses this, so there are no references to list.".to_owned());
         }
         let name = &hint.declaration.name;
         let place = place_of_offset(&model.snapshot(), name.start).ok_or_else(|| "The declaration is not there any more.".to_owned())?;
@@ -259,9 +308,9 @@ impl EditorView {
     /// Opens the box of the wanted list, moves it with its hint, or closes it once no list is wanted (REFHINT-053, REFHINT-059).
     pub(crate) fn sync_reference_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let wanted = self.reference_list.clone();
-        let place = wanted.as_ref().and_then(|results| self.listed_hint_place(results, window, context));
+        let place = wanted.as_ref().and_then(|(results, _)| self.listed_hint_place(results, window, context));
         if let Some(popup) = self.reference_list_box.clone() {
-            if wanted.as_ref().is_some_and(|results| popup.read(context).shows(results)) {
+            if wanted.as_ref().is_some_and(|(results, _)| popup.read(context).shows(results)) {
                 if let Some(place) = place {
                     popup.update(context, |shown, _| shown.set_place(place));
                 }
@@ -273,16 +322,18 @@ impl EditorView {
                 window.defer(context, move |deferred_window, app| focus.give_back(deferred_window, app));
             }
         }
-        let Some((results, place)) = wanted.zip(place) else { return };
+        let Some(((results, keyboard), place)) = wanted.zip(place) else { return };
         let view = context.weak_entity();
         window.defer(context, move |deferred_window, app| {
             let created = view.update(app, |editor, editor_context| {
-                if editor.reference_list.as_ref() != Some(&results) || editor.reference_list_box.is_some() {
+                if editor.reference_list.as_ref().map(|(shown, _)| shown) != Some(&results) || editor.reference_list_box.is_some() {
                     return;
                 }
-                deferred_window.focus(&editor.focus_handle, editor_context);
-                let press_beside = Self::press_beside_menus(editor_context);
-                let popup = editor_context.new(|popup_context| ReferenceListBox::new(&results, place, press_beside, deferred_window, popup_context));
+                if keyboard == PopupKeyboard::Taken {
+                    deferred_window.focus(&editor.focus_handle, editor_context);
+                }
+                let behavior = (keyboard, Self::press_beside_menus(editor_context));
+                let popup = editor_context.new(|popup_context| ReferenceListBox::new(&results, place, behavior, deferred_window, popup_context));
                 editor.reference_list_box = Some(popup);
                 editor_context.notify();
             });

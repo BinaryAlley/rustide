@@ -99,6 +99,7 @@ mod joined_selection;
 mod kept_view;
 mod language_support;
 mod last_zoom;
+mod left_reference_lists;
 mod line_spacing;
 mod listed_declaration;
 mod mark_note;

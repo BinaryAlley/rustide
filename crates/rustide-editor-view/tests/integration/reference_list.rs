@@ -6,14 +6,17 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{Modifiers, Pixels, Point, point, px};
-use rustide_commands::{CommandOutcome, CommandParameter};
+use gpui::{App, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, point, px};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome, CommandParameter};
+use rustide_editor_view::ComparisonWithFile;
 use rustide_language::{
     CompletionItemKind, DescriptionPart, FoundReferences, ReferenceCount, ReferenceDefinition, ReferenceKind, ReferencePlace, ReferenceSearchStep,
     fixtures::FakeLanguageService,
 };
-use rustide_text::ByteOffset;
-use rustide_user_interface::StateRegistry;
+use rustide_text::{ByteOffset, TextEncoding};
+use rustide_theme::Theme;
+use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, StateRegistry};
+use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
 use crate::{
@@ -44,8 +47,18 @@ impl ListShell {
     ///
     /// Returns why the window could not be set up or a file could not be written or opened.
     fn new() -> Result<Self, String> {
+        Self::with_uses_of_fill(ReferenceCount { count: 65, has_more: false })
+    }
+
+    /// Creates the window, in which the hint above `Fill` has the number `count`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the window could not be set up or a file could not be written or opened.
+    fn with_uses_of_fill(count: ReferenceCount) -> Result<Self, String> {
         let mut shell = SurfaceShell::new("Start.txt", "nothing\n")?;
         let service = count_in(&shell.fixture);
+        service.count_name("Fill", count);
         service.count_name("Clear", ReferenceCount { count: 0, has_more: false });
         service.find_references_in(Vec::new());
         let uses = shell.fixture.file("Uses.cs", USES)?;
@@ -150,6 +163,31 @@ impl ListShell {
         point(letter.x, letter.y - px(8.5) - px(6.0))
     }
 
+    /// Returns the middle of the row with the number `row` of the open box, counted from 0.
+    fn row_of_box(&mut self, row: u8) -> Result<Point<Pixels>, String> {
+        let panel = self.shell.window.debug_bounds("reference-list").ok_or("the box is not drawn")?;
+        let metrics = &Theme::dark().metrics;
+        let down = metrics.reference_list_padding.get() + metrics.reference_list_row_height.get() * (f32::from(row) + 0.5);
+        Ok(point(panel.center().x, panel.top() + px(1.0 + down)))
+    }
+
+    /// Clicks twice at `position` in the window.
+    fn double_click(&mut self, position: Point<Pixels>) {
+        for click_count in [1, 2] {
+            let (button, modifiers) = (MouseButton::Left, Modifiers::none());
+            self.shell.window.simulate_event(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });
+            self.shell.window.simulate_event(MouseUpEvent { button, position, modifiers, click_count });
+        }
+        self.shell.draw();
+    }
+
+    /// Returns what the hint above `line` says.
+    fn hint_text(&self, line: u64) -> Option<String> {
+        let hints = self.shell.fixture.state().get("referenceHints").and_then(Value::as_array).cloned().unwrap_or_default();
+        let hint = hints.into_iter().find(|hint| hint.get("line") == Some(&json!(line)))?;
+        Some(hint.get("text")?.as_str()?.to_owned())
+    }
+
     /// Clicks at `position` in the window.
     fn click(&mut self, position: Point<Pixels>) {
         self.shell.window.simulate_click(position, Modifiers::none());
@@ -190,7 +228,7 @@ fn command_when_show_references_is_looked_up_should_have_its_shortcut_and_argume
     let command = list.shell.fixture.command("editor.show-references").expect("the command is registered");
 
     // Assert
-    assert_eq!(command.shortcut, Some("Alt+2"));
+    assert_eq!(command.shortcut, Some("Alt+3"));
     let told = |parameter: &CommandParameter| (parameter.name, parameter.is_required);
     assert_eq!(command.parameters.iter().map(told).collect::<Vec<_>>(), [("path", false), ("line", false)]);
 }
@@ -223,10 +261,11 @@ fn show_references_when_places_come_should_list_them_by_file_while_the_search_go
     assert!(title.starts_with("References - ") && title.ends_with("Fill"), "{title}");
 }
 
-/// Covers REFHINT-006, REFHINT-058 and REFHINT-061: where there is no hint or its number is not known nothing opens, and the command says why.
+/// Covers REFHINT-006, REFHINT-058 and REFHINT-061: where there is no hint, its number is not known or nothing uses the declaration, nothing opens, and the
+/// command says why.
 #[test]
 fn show_references_when_there_is_nothing_to_list_should_fail_and_open_nothing() {
-    for line in ["5", "2", "99", "0", "-1", "two", ""] {
+    for line in ["4", "5", "2", "99", "0", "-1", "two", ""] {
         // Arrange
         let mut list = ListShell::new().expect("the shell can be set up");
 
@@ -244,30 +283,30 @@ fn show_references_when_there_is_nothing_to_list_should_fail_and_open_nothing() 
 fn show_references_when_no_line_is_given_should_take_the_declaration_at_the_caret() {
     // Arrange
     let mut list = ListShell::new().expect("the shell can be set up");
-    let caret = SHELF.find("Clear").unwrap_or_default().to_string();
+    let caret = SHELF.find("Fill").unwrap_or_default().to_string();
     list.run("editor.set-selection", &[("anchor", &caret), ("head", &caret)]);
 
     // Act
-    list.press("alt-2");
+    list.press("alt-3");
 
     // Assert
-    assert_eq!(list.field("line"), json!(4));
+    assert_eq!(list.field("line"), json!(3));
 }
 
-/// Covers REFHINT-050: a declaration without uses has a box that says so.
+/// Covers REFHINT-055: when the search finds none after all, the box says so.
 #[test]
 fn show_references_when_nothing_is_found_should_say_so() {
     // Arrange
     let mut list = ListShell::new().expect("the shell can be set up");
 
     // Act
-    let shown = list.show("4");
-    list.tell(0, ReferenceSearchStep::Finished { symbol: "Clear".to_owned(), has_more: false });
+    let shown = list.show("3");
+    list.finish(0);
 
     // Assert
     assert_eq!(shown, Ok(()));
     let message = list.field("message").as_str().unwrap_or_default().to_owned();
-    assert!(message.starts_with("No references to") && message.contains("Clear"), "{message}");
+    assert!(message.starts_with("No references to") && message.contains("Fill"), "{message}");
 }
 
 /// Covers REFHINT-006: a click on the text of a hint opens its list. Beside the text, and on a hint without a number, it does nothing.
@@ -285,6 +324,197 @@ fn click_when_it_is_on_the_text_of_a_hint_should_open_its_list() {
         // Assert
         assert_eq!(list.field("line"), expected, "{declaration}, {right} px to the right");
         assert_eq!(list.shell.fixture.selection(), caret, "{declaration}, {right} px to the right: the caret stays");
+    }
+}
+
+/// Covers REFHINT-006: a hint that says that nothing uses the declaration is no button. A click on it puts the caret into the line below it.
+#[test]
+fn click_when_nothing_uses_the_declaration_should_place_the_caret() {
+    // Arrange
+    let mut list = ListShell::new().expect("the shell can be set up");
+    let hint = list.hint_above("void Clear");
+
+    // Act
+    list.click(hint);
+
+    // Assert
+    let line = SHELF.lines().position(|line| line.contains("Clear")).unwrap_or_default();
+    let caret = usize::try_from(list.shell.fixture.selection().1).unwrap_or_default();
+    assert_eq!(SHELF.get(..caret).map(|before| before.matches('\n').count()), Some(line));
+    assert!(!list.is_open());
+}
+
+/// Covers REFHINT-063: a hint that is a button has a place for its tooltip, and the others have none.
+#[test]
+fn open_file_when_hints_are_drawn_should_have_tooltips_only_on_buttons() {
+    // Arrange
+    let mut list = ListShell::new().expect("the shell can be set up");
+
+    // Act
+    list.shell.draw();
+
+    // Assert
+    let drawn = ["editor-reference-hint-0", "editor-reference-hint-1", "editor-reference-hint-2", "editor-reference-hint-3"]
+        .map(|selector| list.shell.window.debug_bounds(selector).is_some());
+    assert_eq!(drawn, [true, true, false, false], "Shelf and Fill are used, Clear is not, and of Drop it is not known");
+}
+
+/// Covers REFHINT-006 and REFHINT-056: while the list is open, another click on its hint leaves it open, and the wheel over the text does nothing.
+#[test]
+fn click_and_wheel_when_the_list_is_open_should_leave_everything_as_it_is() {
+    // Arrange
+    let mut list = ListShell::new().expect("the shell can be set up");
+    let hint = list.hint_above("void Fill");
+    list.click(hint);
+    let is_open = list.is_open();
+    let hint = list.hint_above("void Fill");
+    let first_line = list.shell.lines_in_view().0;
+
+    // Act
+    list.click(hint);
+    let delta = ScrollDelta::Lines(point(0.0, -3.0));
+    let below = hint + point(px(0.0), px(300.0));
+    list.shell.window.simulate_event(ScrollEvent { position: below, delta, ..ScrollEvent::default() });
+    list.shell.draw();
+
+    // Assert
+    assert_eq!((is_open, list.is_open(), list.shell.lines_in_view().0), (true, true, first_line));
+    assert_eq!(list.service.reference_searches().len(), 1, "nothing was searched again");
+}
+
+/// Covers REFHINT-055: "99+ references" becomes the full number once the list has everything, and stays when it is closed.
+#[test]
+fn show_references_when_the_hint_knows_only_that_there_are_more_should_complete_its_number() {
+    // Arrange
+    let mut list = ListShell::with_uses_of_fill(ReferenceCount { count: 99, has_more: true }).expect("the shell can be set up");
+    let before = list.hint_text(3);
+    list.show("3").expect("the list opens");
+    let places = (1..=150).map(|line| place("Orchard.App", &list.uses, (line, 5), ("Fill();", 0))).collect();
+    list.tell(0, found_in(places));
+    let while_searching = list.hint_text(3);
+
+    // Act
+    list.finish(0);
+    let when_complete = list.hint_text(3);
+    list.run("reference-list.close", &[]);
+
+    // Assert
+    let more = Some("99+ references".to_owned());
+    let all = Some("150 references".to_owned());
+    assert_eq!((before, while_searching, when_complete, list.hint_text(3)), (more.clone(), more, all.clone(), all));
+}
+
+/// Covers REFHINT-064: the list of the same member comes back with the same files folded and the same row chosen, also after the member has moved.
+#[test]
+fn show_references_when_the_list_was_open_before_should_have_it_as_it_was_left() {
+    for should_fold in [true, false] {
+        // Arrange
+        let mut list = ListShell::with_list().expect("the list opens");
+        if should_fold {
+            list.run("symbol-results.collapse-all", &[]);
+        } else {
+            list.run("symbol-results.select", &[("row", "3")]);
+        }
+        let chosen = list.field("selectedRow");
+        list.run("reference-list.close", &[]);
+        list.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+        list.run("editor.insert-text", &[("text", "// one line more\n")]);
+        list.shell.fixture.wait_for_structure();
+
+        // Act
+        list.show("4").expect("the list opens");
+        list.tell(1, list.found());
+        list.finish(1);
+
+        // Assert
+        assert_eq!(list.groups("reference-list"), [(list.uses_id(), 3, should_fold)], "folded: {should_fold}");
+        assert_eq!((chosen == Value::Null, list.field("selectedRow")), (should_fold, chosen), "folded: {should_fold}");
+    }
+}
+
+/// Covers REFHINT-056: a list that an agent opens leaves the keyboard to the person who types, and one that a person opens takes it.
+#[test]
+fn show_references_when_an_agent_opens_it_should_leave_the_keyboard_in_the_text() {
+    let agent = CommandOrigin::Agent(Some(AgentConnectionId::new(1)));
+    for (origin, expected) in [(agent, format!("x{SHELF}")), (CommandOrigin::User, SHELF.to_owned())] {
+        // Arrange
+        let mut list = ListShell::new().expect("the shell can be set up");
+        list.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+        let folder = list.uses.with_file_name("");
+        list.shell.fixture.context.update(|app| AgentFolders::give(app, AgentConnectionId::new(1), vec![FolderPlace::new(&folder).follow()]));
+
+        // Act
+        let named = CommandArguments::default().with("line", "3");
+        let open = |app: &mut App| CommandDispatcher::run(CommandId::new("editor.show-references"), &named, app);
+        list.shell.fixture.context.update(|app| CommandDispatcher::run_for(app, origin, open));
+        list.shell.draw();
+        let is_open = list.is_open();
+        list.press("x");
+
+        // Assert
+        assert!(is_open, "{origin:?}");
+        assert_eq!(list.shell.fixture.text(), expected, "{origin:?}");
+    }
+}
+
+/// Covers REFHINT-057: a double click on a place goes there and closes the box, and one click only chooses the row.
+#[test]
+fn double_click_when_it_is_on_a_place_should_go_there() {
+    // Arrange
+    let mut list = ListShell::with_list().expect("the list opens");
+    let first_place = list.row_of_box(1).expect("the box is drawn");
+
+    // Act
+    list.click(first_place);
+    let after_one = (list.is_open(), list.field("selectedRow") == Value::Null);
+    list.double_click(first_place);
+
+    // Assert
+    assert_eq!(after_one, (true, false));
+    assert_eq!((list.is_open(), list.shell.fixture.active_path()), (false, Some(list.uses_id())));
+    let first_use = USES.find("Fill").and_then(|offset| u64::try_from(offset).ok());
+    assert_eq!(Some(list.shell.fixture.selection().1), first_use);
+}
+
+/// Covers REFHINT-059: the list opens in either pane of a split editor, for a document in a window of its own and beside the text of a comparison.
+#[test]
+fn show_references_when_the_text_is_shown_in_another_way_should_open_the_list() {
+    for way in ["upper pane", "lower pane", "floating", "comparison"] {
+        // Arrange
+        let mut list = ListShell::new().expect("the shell can be set up");
+        match way {
+            "upper pane" => {
+                list.run("window.split-editor", &[]);
+            }
+            "lower pane" => {
+                list.run("window.split-editor", &[]);
+                list.run("window.next-split-pane", &[]);
+            }
+            "floating" => {
+                list.run("window.float-document", &[]);
+            }
+            _ => {
+                let file = list.shell.fixture.file("Compared.cs", SHELF).expect("the file can be written");
+                let earlier_text = TextFile { text: SHELF.replace("Drop", "Lift"), encoding: TextEncoding::Utf8, line_ending: None }.into();
+                let versions = ("a1b2c3d4".into(), "Working tree".into());
+                let compared = ComparisonWithFile { earlier_path: file.clone(), file, earlier_version: versions.0, earlier_text, version: versions.1 };
+                list.shell.fixture.context.update(|app| compared.open(app)).expect("the comparison opens");
+                list.shell.fixture.wait_for_structure();
+                list.shell.fixture.wait_for_semantic_classifications();
+                list.shell.draw();
+            }
+        }
+
+        // Act
+        let shown = list.show("3");
+        list.tell(0, list.found());
+
+        // Assert
+        assert_eq!((shown, list.field("line")), (Ok(()), json!(3)), "{way}");
+        assert_eq!(list.groups("reference-list"), [(list.uses_id(), 3, false)], "{way}");
+        if way != "floating" {
+            assert!(list.shell.window.debug_bounds("reference-list").is_some(), "{way}");
+        }
     }
 }
 

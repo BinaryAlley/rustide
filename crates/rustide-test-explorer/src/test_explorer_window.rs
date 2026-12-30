@@ -15,11 +15,11 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
-    MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RememberedWindow, RowExpansion, ScrollArea, SelectionChange, SettingsRegistry, SolutionService,
-    SplitAxis, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarItem, ToolbarOverflow, ViewSplit, ViewSplitBorder, ViewSplitLayout,
-    ViewSplitStyle, copy_to_clipboard, follow_column_setting, icon, menu_rows_state, moving_line, open_main_at_place, overflowing_toolbar, pointer_capture,
-    register_column_commands, register_remembered_window, register_tool_window, severity_icon, share_argument, share_number, to_color, to_pixels, tool_window,
-    tool_window_toolbar, toolbar_state,
+    MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RememberedWindow, RowExpansion, ScrollArea, SelectionChange, SettingsRegistry,
+    SolutionService, SplitAxis, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarItem, ToolbarOverflow, ViewSplit, ViewSplitBorder,
+    ViewSplitLayout, ViewSplitStyle, copy_to_clipboard, follow_column_setting, icon, menu_rows_state, moving_line, open_main_at_place, overflowing_toolbar,
+    pointer_capture, register_column_commands, register_remembered_window, register_tool_window, severity_icon, share_argument, share_number, to_color,
+    to_pixels, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{Severity, SourcePosition};
 use serde_json::{Value, json};

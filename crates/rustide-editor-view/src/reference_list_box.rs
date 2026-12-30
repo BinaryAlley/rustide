@@ -2,12 +2,12 @@
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
-    PathBuilder, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, canvas, deferred, div, point, px,
+    PathBuilder, Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, canvas, deferred, div, point, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, CommandDispatcher, ListRows as _, PopupFocus, PressBeside,
+    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnListPointerEvent, CommandDispatcher, ListRows as _, PopupFocus, PopupKeyboard, PressBeside,
     SelectionChange, TooltipView, icon_of_size, popup_backdrop, popup_panel, progress_line, to_color, to_pixels,
 };
 
@@ -41,6 +41,14 @@ pub(crate) struct HintPlace {
     pub(crate) top: Pixels,
     /// The bottom of its line.
     pub(crate) bottom: Pixels,
+}
+
+impl HintPlace {
+    /// Returns whether `position` is on the text.
+    pub(crate) fn contains(self, position: Point<Pixels>) -> bool {
+        let half = self.middle - self.left;
+        (self.left..self.middle + half).contains(&position.x) && (self.top..self.bottom).contains(&position.y)
+    }
 }
 
 /// Where the box goes.
@@ -99,15 +107,16 @@ impl ShowsCodeAround for ReferenceListBox {
 }
 
 impl ReferenceListBox {
-    /// Creates the box of `results` for the hint at `place`, and gives it the keyboard. A press beside it closes it and goes on to `press_beside`.
+    /// Creates the box of `results` for the hint at `place`, and gives it the keyboard when `keyboard` says so. A press beside it closes it and goes on to
+    /// `press_beside`.
     pub(crate) fn new(
         results: &Entity<SymbolResults>,
         place: HintPlace,
-        press_beside: PressBeside,
+        (keyboard, press_beside): (PopupKeyboard, PressBeside),
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Self {
-        let focus = PopupFocus::take(window, context);
+        let focus = PopupFocus::open(keyboard, window, context);
         let theme = ActiveTheme::of(context);
         let (rows, reading, list_focus) = (results.read(context).rows(), results.clone(), focus.handle().clone());
         let list = context.new(|list_context| {
@@ -281,8 +290,11 @@ impl ReferenceListBox {
         let progress = self.results.read(app).is_searching().then(|| progress_line(("reference-list-progress", "reference-list-progress-part"), app));
         let rows = div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().child(self.list.clone()));
         let footer = div().flex_none().h(to_pixels(metrics.reference_list_footer_height)).flex().items_center().px(to_pixels(metrics.reference_list_padding));
+        let handle = self.focus.handle().clone();
         popup_panel(theme)
             .id("reference-list")
+            // A box that an agent has opened gets the keyboard once somebody works in it (REFHINT-056).
+            .capture_any_mouse_down(move |_, press_window, press_app| press_window.focus(&handle, press_app))
             .debug_selector(|| "reference-list".to_owned())
             .occlude()
             .absolute()
@@ -365,8 +377,12 @@ impl Render for ReferenceListBox {
             .h(place.bounds.size.height + tip)
             .child(self.render_panel(place, &theme, window, context))
             .child(render_pointer(place, &theme));
-        let (focus, press_beside) = (self.focus.clone(), self.press_beside.clone());
+        let (focus, press_beside, hint) = (self.focus.clone(), self.press_beside.clone(), self.place);
         let backdrop = popup_backdrop(window, move |event, press_window, app| {
+            // Another press on the hint leaves its list open (REFHINT-006).
+            if hint.contains(event.position) {
+                return;
+            }
             focus.give_back(press_window, app);
             run_later(CLOSE, CommandArguments::default(), app);
             press_beside.hand_on(event, press_window, app);

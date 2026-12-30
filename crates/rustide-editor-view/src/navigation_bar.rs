@@ -1105,16 +1105,15 @@ impl EditorView {
         let key = self.navigation_list_key(context);
         let visible = max_visible_rows(&ActiveTheme::of(context));
         let first_row = opening_first_row(current, visible, entries.len());
-        self.navigation.open =
-            Some(OpenNavigationList {
-                box_kind: kind,
-                entries,
-                key,
-                highlight: RowHighlight::marking(current),
-                first_row,
-                fitting_rows: visible,
-                item_width: None,
-            });
+        self.navigation.open = Some(OpenNavigationList {
+            box_kind: kind,
+            entries,
+            key,
+            highlight: RowHighlight::marking(current),
+            first_row,
+            fitting_rows: visible,
+            item_width: None,
+        });
         context.notify();
         Ok(())
     }

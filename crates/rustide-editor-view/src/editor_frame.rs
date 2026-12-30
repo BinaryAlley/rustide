@@ -6,6 +6,7 @@ use rustide_editor::{
     ColumnLayout, DisplayRow, EditorModel, LineLayout, Outlining, Selection, ShownCharacter, StructureKind, StructureRegion, VirtualSpace, next_column,
     region_directive_name, shown_characters, text_columns, visual_column,
 };
+use rustide_language::ReferenceCount;
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, FoldedLines, LineIndex, TextSnapshot};
 
@@ -47,8 +48,8 @@ pub(crate) struct FrameHint {
     pub(crate) top: f32,
     /// What it says.
     pub(crate) text: String,
-    /// Whether a press on the text opens the list of references: not while their number is not known (REFHINT-006).
-    pub(crate) is_button: bool,
+    /// How many references there are when a press on the text opens the list of them: not while that is not known, and not when there are none (REFHINT-006).
+    pub(crate) listed: Option<ReferenceCount>,
 }
 
 /// One visible row.
@@ -204,7 +205,7 @@ impl EditorFrame {
             left: geometry.x_of_column(to_float(column), viewport.scroll_left),
             top: geometry.y_of_shown_row(outlining.display_map(), row, viewport.scroll_top) - geometry.hint_height,
             text: hint.text(),
-            is_button: hint.count.is_some(),
+            listed: hint.count.filter(|_| hint.has_references()),
         });
     }
 

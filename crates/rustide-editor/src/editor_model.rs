@@ -1399,6 +1399,14 @@ impl EditorModel {
         }
     }
 
+    /// Notes that the declaration with the name at `name` is used `count` times, which a list of all its uses has shown. A hint that said that there are more
+    /// than were counted shows this number until the next count (REFHINT-055); any other one stays as it is.
+    pub fn complete_reference_count(&mut self, name: ByteOffset, count: u32) {
+        if self.followers.outlining.complete_reference_count(name, count) {
+            self.note_finding();
+        }
+    }
+
     /// Returns the gap between the rows: the line it stands below and how many heights of a row it takes.
     pub fn row_gap(&self) -> Option<(LineIndex, usize)> {
         self.followers.outlining.gap(&self.buffer.snapshot())

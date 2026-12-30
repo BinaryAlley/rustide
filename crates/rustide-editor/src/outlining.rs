@@ -244,6 +244,11 @@ impl Outlining {
         self.hints.set_count(name, count, counted_at);
     }
 
+    /// Takes over all uses of the declaration with the name at `name`, as [`ReferenceHints::complete_count`] does, and returns whether that changed its hint.
+    pub(crate) fn complete_reference_count(&mut self, name: ByteOffset, count: u32) -> bool {
+        self.hints.complete_count(name, count)
+    }
+
     /// Shows the hints above the rows of `snapshot`.
     pub(crate) fn show_reference_hints(&mut self, snapshot: &TextSnapshot) {
         self.are_hints_shown = true;

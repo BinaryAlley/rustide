@@ -20,7 +20,8 @@ use rustide_language::{GlobalImports, InheritanceMarginItem, LanguageServiceErro
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot, TextVersion};
 use rustide_theme::LogicalPixels;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentVisibility, LanguageKnowledge, Setting, SettingsRegistry, TooltipView, icon_of_size, open_main_at_place, to_color,
+    ActiveTheme, CommandDispatcher, DocumentVisibility, LanguageKnowledge, PopupKeyboard, Setting, SettingsRegistry, TooltipView, icon_of_size,
+    open_main_at_place, to_color,
 };
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
@@ -163,6 +164,8 @@ pub(crate) struct OpenInheritanceMenu {
     origin: Option<Point<Pixels>>,
     /// The rows, in order.
     rows: Vec<InheritanceMenuRow>,
+    /// Whether it gets the keyboard, which an agent leaves where it is (INHERIT-043).
+    keyboard: PopupKeyboard,
     /// Which opening this is.
     generation: u64,
 }
@@ -549,7 +552,7 @@ impl EditorView {
         let rows = menu_rows(&items);
         self.inheritance.next_menu_generation = self.inheritance.next_menu_generation.wrapping_add(1);
         let generation = self.inheritance.next_menu_generation;
-        self.inheritance.menu = Some(OpenInheritanceMenu { line, origin, rows, generation });
+        self.inheritance.menu = Some(OpenInheritanceMenu { line, origin, rows, keyboard: PopupKeyboard::now(context), generation });
         context.notify();
         Ok(())
     }
@@ -599,7 +602,7 @@ impl EditorView {
             }
             return;
         };
-        let (generation, rows, line) = (menu.generation, menu.rows.clone(), menu.line);
+        let (generation, rows, line, keyboard) = (menu.generation, menu.rows.clone(), menu.line, menu.keyboard);
         let Some(origin) = menu.origin.or_else(|| {
             let side = ActiveTheme::of(context).metrics.editor_inheritance_margin.get() * self.model().map_or(1.0, |model| model.zoom().factor());
             self.inheritance_icon_below(line, side)
@@ -609,8 +612,13 @@ impl EditorView {
         if let Some((popup, _)) = &self.inheritance_menu {
             if popup.read(context).generation() != generation {
                 let popup = popup.clone();
-                window.defer(context, move |_, app| {
-                    popup.update(app, |popup, popup_context| popup.reset(generation, rows, origin, popup_context));
+                window.defer(context, move |deferred_window, app| {
+                    popup.update(app, |popup, popup_context| {
+                        popup.reset(generation, rows, origin, popup_context);
+                        if keyboard == PopupKeyboard::Taken {
+                            deferred_window.focus(popup.focus().handle(), popup_context);
+                        }
+                    });
                 });
             }
             return;
@@ -622,9 +630,11 @@ impl EditorView {
                 if !is_same_opening || editor.inheritance_menu.is_some() {
                     return;
                 }
-                deferred_window.focus(&editor.focus_handle, editor_context);
-                let press_beside = Self::press_beside_menus(editor_context);
-                let popup = editor_context.new(|popup_context| InheritanceMenu::new(generation, rows, origin, press_beside, deferred_window, popup_context));
+                if keyboard == PopupKeyboard::Taken {
+                    deferred_window.focus(&editor.focus_handle, editor_context);
+                }
+                let behavior = (keyboard, Self::press_beside_menus(editor_context));
+                let popup = editor_context.new(|popup_context| InheritanceMenu::new(generation, rows, origin, behavior, deferred_window, popup_context));
                 let subscription = editor_context.subscribe(&popup, |this: &mut Self, _, event: &InheritanceMenuEvent, event_context| {
                     this.inheritance_menu_event(event, event_context);
                 });

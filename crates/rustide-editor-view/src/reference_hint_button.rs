@@ -3,15 +3,22 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, CursorStyle, Font, Hitbox, HitboxBehavior, MouseMoveEvent, Pixels, Point, SharedString, TextRun, Window, black, fill, point, px, size,
+    AnyElement, App, Bounds, Context, CursorStyle, Font, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement as _, MouseMoveEvent, ParentElement as _,
+    Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window, black, div, fill, point, px, size,
 };
 use rustide_commands::CommandArguments;
-use rustide_editor::ZoomLevel;
+use rustide_editor::{ReferenceHint, ZoomLevel};
+use rustide_language::ReferenceCount;
 use rustide_text::LineIndex;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, to_color};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, TooltipView, to_color};
 
-use crate::{EditorView, editor_geometry::to_float, editor_painter::EditorPaint, reference_list::SHOW_REFERENCES};
+use crate::{
+    EditorView,
+    editor_geometry::to_float,
+    editor_painter::EditorPaint,
+    reference_list::{SHOW_REFERENCES, SHOW_REFERENCES_KEY},
+};
 
 /// How thick the line below the text under the pointer is.
 const UNDERLINE: f32 = 1.0;
@@ -44,7 +51,7 @@ impl HintHitboxes {
             let top = text_part.top() + px(hint.top);
             let line = Bounds::new(point(text_part.left(), top), size(text_part.size.width, height));
             places.lines.push(window.insert_hitbox(line.intersect(&text_part), HitboxBehavior::Normal));
-            if hint.is_button {
+            if hint.listed.is_some() {
                 let width = hint_width(&hint.text, &paint.hint_font, window);
                 let button = Bounds::new(point(left + px(hint.left), top), size(width, height));
                 places.buttons.push(window.insert_hitbox(button.intersect(&text_part), HitboxBehavior::Normal));
@@ -94,15 +101,64 @@ impl EditorView {
         });
     }
 
-    /// Returns the line of the hint whose text is at `position`, unless how often the declaration is used is not known.
+    /// Returns whether the text of a hint is at `position` that says that nothing uses the declaration. A press there is one beside it (REFHINT-006).
+    pub(crate) fn is_on_unused_hint(&self, position: Point<Pixels>, window: &Window, app: &App) -> bool {
+        self.hint_text_at(position, window, app).is_some_and(|hint| hint.count.is_some() && !hint.has_references())
+    }
+
+    /// Returns what a person reads when the pointer rests on a hint, over the text canvas and cut off where the text is (REFHINT-063).
+    pub(crate) fn render_hint_tooltips(paint: &EditorPaint, window: &Window) -> Option<AnyElement> {
+        let geometry = &paint.geometry;
+        let buttons: Vec<AnyElement> = paint
+            .frame
+            .hints
+            .iter()
+            .enumerate()
+            .filter_map(|(index, hint)| {
+                let tooltip = hint_tooltip(hint.listed?);
+                let element = div()
+                    .id(("editor-reference-hint", index))
+                    .debug_selector(move || format!("editor-reference-hint-{index}"))
+                    .absolute()
+                    .left(px(hint.left - geometry.text_left))
+                    .top(px(hint.top))
+                    .w(hint_width(&hint.text, &paint.hint_font, window))
+                    .h(px(geometry.hint_height))
+                    .tooltip(TooltipView::builder(tooltip));
+                Some(element.into_any_element())
+            })
+            .collect();
+        let area = div().absolute().left(px(geometry.text_left)).right(px(paint.scroll_bar.0)).top_0().bottom_0().overflow_hidden();
+        (!buttons.is_empty()).then(|| area.children(buttons).into_any_element())
+    }
+
+    /// Returns the line of the hint whose text is at `position`, when there are references to list.
     fn hint_button_at(&self, position: Point<Pixels>, window: &Window, app: &App) -> Option<LineIndex> {
+        self.hint_text_at(position, window, app).filter(|hint| hint.has_references()).map(|hint| hint.line)
+    }
+
+    /// Returns the hint whose text is at `position`.
+    fn hint_text_at(&self, position: Point<Pixels>, window: &Window, app: &App) -> Option<&ReferenceHint> {
         let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
         let display = model.outlining().display_map();
         let place = geometry.place_at(display, f32::from(position.y - bounds.origin.y), self.scroll_top);
         let line = display.line_of_row(place.row);
-        let hint = model.outlining().reference_hints().at_line(line).filter(|hint| place.is_in_hint && hint.count.is_some())?;
+        let hint = model.outlining().reference_hints().at_line(line).filter(|_| place.is_in_hint)?;
         let left = geometry.x_of_column(to_float(model.visual_column(hint.declaration.start)), self.scroll_left);
         let right = left + f32::from(hint_width(&hint.text(), &hint_font(&ActiveTheme::of(app), model.zoom()), window));
-        (left..right).contains(&f32::from(position.x - bounds.origin.x)).then_some(line)
+        (left..right).contains(&f32::from(position.x - bounds.origin.x)).then_some(hint)
     }
 }
+
+/// Returns what the tooltip of a hint with `count` says: how many references there are, and the key that lists them (REFHINT-063).
+fn hint_tooltip(count: ReferenceCount) -> String {
+    match count {
+        ReferenceCount { count, has_more: true } => format!("Used in more than {count} places. {SHOW_REFERENCES_KEY} lists them."),
+        ReferenceCount { count: 1, has_more: false } => format!("Used in 1 place. {SHOW_REFERENCES_KEY} lists it."),
+        ReferenceCount { count, has_more: false } => format!("Used in {count} places. {SHOW_REFERENCES_KEY} lists them."),
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/reference_hint_button.rs"]
+mod tests;

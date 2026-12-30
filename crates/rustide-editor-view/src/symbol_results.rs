@@ -12,7 +12,7 @@ use gpui::{AppContext as _, Context, Subscription, Task};
 use parking_lot::Mutex;
 use rustide_commands::{Guarded, ReadingNeeds};
 use rustide_language::{FoundReferences, LanguageServiceError, ReferenceSearch, ReferenceSearchStep, SymbolLocation};
-use rustide_platform::PathDestination;
+use rustide_platform::{PathDestination, is_same_path};
 use rustide_user_interface::{
     FileAccess, ListRows as _, ListSelection, SelectionChange, SettingsRegistry, SolutionService, SortDirection, StatusMessage, WorkGuard, WorkInProgress,
     drop_in_background, main_document_well,
@@ -21,6 +21,7 @@ use rustide_workspace::{EditLog, SourcePosition};
 
 use crate::{
     grouped_results::GroupedResults,
+    left_reference_lists::{ChosenRow, LeftReferenceList},
     listed_declaration::ListedDeclaration,
     symbol_reference_definitions::SymbolReferenceDefinitions,
     symbol_result_arrangement::{ArrangementRequest, PlacesInScope, SymbolResultArrangement, SymbolResultGroup},
@@ -148,6 +149,8 @@ pub(crate) struct SymbolResults {
     search: Option<Task<()>>,
     /// The work that arranges many places in the background.
     arranging: Option<ArrangingWork>,
+    /// The row to choose once a list by file is complete, because it was chosen when that list was open last (REFHINT-064).
+    to_choose: Option<ChosenRow>,
 }
 
 impl SymbolResults {
@@ -243,6 +246,7 @@ impl SymbolResults {
         self.search = None;
         self.progress = SearchProgress::Complete;
         self.arranging = None;
+        self.to_choose = None;
         self.searched = searched;
         self.listed = listed;
         let folder_of = |service: gpui::Entity<SolutionService>| service.read(context).session().map(|session| Arc::from(session.solution().folder()));
@@ -298,8 +302,59 @@ impl SymbolResults {
                 SearchProgress::Unfinished("The search did not finish, because the language service has stopped answering.".into())
             }
         };
+        self.end_list(context);
         context.notify();
         false
+    }
+
+    /// Does what waits until a list by file has everything: the row that was chosen when it was open last is chosen again, unless the user has chosen one
+    /// (REFHINT-064), and the hint says how many there are (REFHINT-055). While the places are still being arranged, this comes again afterwards.
+    fn end_list(&mut self, context: &mut Context<'_, Self>) {
+        if self.progress != SearchProgress::Complete || self.arranging.is_some() {
+            return;
+        }
+        let Some(listed) = self.listed_now() else { return };
+        if let Some(wanted) = self.to_choose.take().filter(|_| self.selection.keys().next().is_none())
+            && let Some(key) = self.key_of_chosen(&wanted)
+        {
+            self.select_key(key, SelectionChange::Only, context);
+        }
+        let count = self.rows.arranged().arrangement.order().len();
+        let told = listed.editor.update(context, |editor, editor_context| editor.complete_hint(listed.place, count, editor_context));
+        if let Err(error) = told {
+            tracing::debug!(%error, "an editor closed before its references were listed");
+        }
+    }
+
+    /// Chooses the row `chosen` once the list by file is complete.
+    pub(crate) fn choose_when_complete(&mut self, chosen: Option<ChosenRow>) {
+        self.to_choose = chosen;
+    }
+
+    /// Returns which files of a list by file are folded and which row is chosen, for the next list of the same declaration (REFHINT-064).
+    pub(crate) fn as_left(&self) -> LeftReferenceList {
+        let chosen = self.selection.current_selected(&self.rows).and_then(|key| match key {
+            SymbolResultKey::Location(index) => {
+                let entry = self.places.get(index)?;
+                Some(ChosenRow::Place { path: Arc::clone(&entry.file.path), line: self.places.span(entry).start.line, code: entry.code.clone() })
+            }
+            SymbolResultKey::Group(number) => self.rows.group(number).map(|group| ChosenRow::File(group.id())),
+        });
+        LeftReferenceList { folded: self.collapsed_ids(), chosen: chosen.or_else(|| self.to_choose.clone()) }
+    }
+
+    /// Returns the row that shows `chosen`: the file, or the place with the same code in the same file that is nearest to the line where it was.
+    fn key_of_chosen(&self, chosen: &ChosenRow) -> Option<SymbolResultKey> {
+        match chosen {
+            ChosenRow::File(id) => self.shown_group(id).ok().map(SymbolResultKey::Group),
+            ChosenRow::Place { path, line, code } => {
+                let same = self.places.iter_from(0).filter(|(index, entry)| {
+                    entry.code == *code && is_same_path(&entry.file.path, path) && self.rows.position(SymbolResultKey::Location(*index)).is_some()
+                });
+                let nearest = same.min_by_key(|(_, entry)| self.places.span(entry).start.line.abs_diff(*line));
+                nearest.map(|(index, _)| SymbolResultKey::Location(index))
+            }
+        }
     }
 
     /// Adds what a search has found behind the other places.
@@ -397,6 +452,7 @@ impl SymbolResults {
                 if is_outdated {
                     this.arrange(update_context);
                 }
+                this.end_list(update_context);
             });
             if let Err(error) = shown {
                 tracing::debug!(%error, "a results window closed before its places were arranged");

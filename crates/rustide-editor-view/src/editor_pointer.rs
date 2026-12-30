@@ -37,7 +37,7 @@ impl EditorView {
             context.notify();
             return;
         }
-        if self.is_on_hint(event.position) {
+        if self.is_on_hint(event.position) && !self.is_on_unused_hint(event.position, window, context) {
             self.press_hint(event.position, window, context);
             return;
         }

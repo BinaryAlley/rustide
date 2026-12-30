@@ -102,6 +102,16 @@ impl ReferenceHints {
             hint.counted_at = Some(counted_at);
         }
     }
+
+    /// Takes over that the declaration with the name at `name` is used `count` times, when it was only known that there are more than were counted
+    /// (REFHINT-055). It counts as counted when it was, so the next count still comes. Returns whether that changed the hint.
+    pub(crate) fn complete_count(&mut self, name: ByteOffset, count: u32) -> bool {
+        let index = self.hints.binary_search_by_key(&name, |hint| hint.declaration.name.start);
+        let hint = index.ok().and_then(|found| self.hints.get_mut(found));
+        let Some(known) = hint.and_then(|hint| hint.count.as_mut()).filter(|known| known.has_more) else { return false };
+        *known = ReferenceCount { count, has_more: false };
+        true
+    }
 }
 
 #[cfg(test)]

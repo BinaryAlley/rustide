@@ -721,7 +721,7 @@ pub use pointed_values::{
     PointedText, PointedValue, PointedValueFinder, PointedValuePresence, PointedValueSize, PointedValues, ValueEnding, ValueRequester, register_pointed_values,
 };
 pub use pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture, pointer_capture};
-pub use popup_layer::{PopupFocus, PressBeside, popup_backdrop, popup_panel};
+pub use popup_layer::{PopupFocus, PopupKeyboard, PressBeside, popup_backdrop, popup_panel};
 pub use prepared_question::PreparedQuestion;
 pub use program_window_options::{ProgramIcon, program_window_options};
 pub use project_entries_change::change_project_entries;

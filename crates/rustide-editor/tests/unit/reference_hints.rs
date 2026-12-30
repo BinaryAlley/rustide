@@ -28,6 +28,31 @@ fn hints(model: &EditorModel) -> Vec<(usize, String)> {
     model.outlining().reference_hints().all().iter().map(|hint| (hint.line.get(), hint.text())).collect()
 }
 
+/// Covers REFHINT-055: only a hint that says that there are more than were counted takes over the number of a list of all, and the next count goes before it.
+#[test]
+fn complete_reference_count_when_there_were_more_should_show_all_until_the_next_count() {
+    // Arrange
+    let mut model = model(TEXT);
+    let add = ByteOffset::new(TEXT.find("Add").expect("the text has the name"));
+    let clear = ByteOffset::new(TEXT.find("Clear").expect("the text has the name"));
+    let more = ReferenceCount { count: 99, has_more: true };
+    model.set_reference_count((add, model.version()), Some(more), 1);
+    count(&mut model, "Clear", 2);
+
+    // Act
+    for name in [add, clear, ByteOffset::new(0)] {
+        model.complete_reference_count(name, 150);
+    }
+    let completed = hints(&model);
+    model.set_reference_count((add, model.version()), Some(more), 2);
+
+    // Assert
+    let text_of = |shown: &[(usize, String)], line: usize| shown.iter().find(|(hint, _)| *hint == line).map(|(_, text)| text.clone());
+    assert_eq!(text_of(&completed, 3).as_deref(), Some("150 references"));
+    assert_eq!(text_of(&completed, 4).as_deref(), Some("2 references"));
+    assert_eq!(text_of(&hints(&model), 3).as_deref(), Some("99+ references"));
+}
+
 /// Returns the rows of `model` that have a hint above them.
 fn hint_rows(model: &EditorModel) -> Vec<usize> {
     let display = model.outlining().display_map();

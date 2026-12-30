@@ -20,6 +20,11 @@ pub struct ReferenceHint {
 }
 
 impl ReferenceHint {
+    /// Returns whether it is known that something uses the declaration, so that there are references to list (REFHINT-006).
+    pub fn has_references(&self) -> bool {
+        self.count.is_some_and(|known| known.count > 0 || known.has_more)
+    }
+
     /// Returns what the hint says (REFHINT-002).
     pub fn text(&self) -> String {
         match self.count {

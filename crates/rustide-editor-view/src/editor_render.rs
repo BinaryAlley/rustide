@@ -261,6 +261,7 @@ impl EditorView {
         elements.extend(self.render_mark_icons(model, paint, theme, window));
         elements.extend(self.render_line_notes(model, paint, theme));
         elements.extend(self.render_mark_note(model, paint, theme, window));
+        elements.extend(Self::render_hint_tooltips(paint, window));
         elements.extend(self.render_statement_button(model, paint, theme, window, context));
         elements.extend(self.render_marked_block(&paint.geometry, theme));
         if paint.scroll_bar_presence == ScrollBarPresence::Drawn {
