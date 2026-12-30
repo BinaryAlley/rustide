@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandError, CommandId};
-use rustide_editor::{EditorModel, NamedRegion, RegionIndex, StructureProvider, may_have_named_regions};
+use rustide_editor::{EditorModel, NamedRegion, RegionIndex, StructureKind, StructureProvider, may_have_named_regions};
 use rustide_text::{ByteOffset, TextSnapshot};
 use rustide_user_interface::{Setting, SettingsRegistry};
 use rustide_workspace::RegionChoice;
@@ -115,14 +115,25 @@ impl EditorView {
             // Outlining is only off for the moment.
             OutliningAction::Stop | OutliningAction::Start => return Ok(()),
         };
-        let regions = model.outlining().regions();
-        let chosen = |region: NamedRegion| {
-            let is_collapsed = regions.is_collapsed(region.header);
-            let is_chosen = is_about_all || is_collapsed != before.is_collapsed(region.header);
-            is_chosen.then_some((region.place, if is_collapsed { RegionChoice::Collapsed } else { RegionChoice::Expanded }))
+        if !self.remembers_regions() {
+            return Ok(());
+        }
+        let model = self.model_mut()?;
+        let (regions, snapshot) = (model.outlining().regions(), model.snapshot());
+        let named = if is_about_all {
+            NamedRegion::all_in(regions, &snapshot)
+        } else {
+            // Naming all blocks of a large file for one of them would hold up the user.
+            let has_changed = |header: &ByteOffset| regions.is_collapsed(*header) != before.is_collapsed(*header);
+            let changed = regions.iter().filter(|region| region.kind == StructureKind::Directive).map(|region| region.header).filter(has_changed);
+            changed.filter_map(|header| NamedRegion::at(header, regions, &snapshot)).collect()
         };
-        let chosen: Vec<_> = NamedRegion::all_in(regions, &model.snapshot()).into_iter().filter_map(chosen).collect();
-        if !chosen.is_empty() && self.remembers_regions() {
+        let choice = |region: NamedRegion| {
+            let is_collapsed = regions.is_collapsed(region.header);
+            (region.place, if is_collapsed { RegionChoice::Collapsed } else { RegionChoice::Expanded })
+        };
+        let chosen: Vec<_> = named.into_iter().map(choice).collect();
+        if !chosen.is_empty() {
             RegionMemory::choose(app, self.file_path(), chosen, remembered_choice(app));
         }
         Ok(())

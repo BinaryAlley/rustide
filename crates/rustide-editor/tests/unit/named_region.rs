@@ -96,6 +96,43 @@ fn all_in_when_there_are_ten_thousand_blocks_should_tell_them_apart() {
     assert_eq!((places.len(), places.last()), (10_000, Some(&(29_997, names(&[("A", 10_000)])))));
 }
 
+/// Covers EDITOR-089 and EDITOR-152: a name is read whole, whatever ends its line, where the text is stored in several pieces, and with letters of any
+/// language.
+#[test]
+fn all_in_when_lines_end_differently_should_read_whole_names() {
+    for (name, line_break) in [("Fields", "\n"), ("Fields", "\r\n"), ("Größen und Maße", "\r\n"), ("Größen", "\n")] {
+        // Arrange
+        let text = format!("#region {name}{line_break}int a;{line_break}#endregion{line_break}").repeat(2_000);
+
+        // Act
+        let places = places_in(&text);
+
+        // Assert
+        let are_whole = places.iter().zip(1..).all(|((_, found), number)| *found == names(&[(name, number)]));
+        assert_eq!((places.len(), are_whole), (2_000, true), "{name:?} {line_break:?}");
+    }
+}
+
+/// Covers EDITOR-152: a block that is asked about alone has the place that it has among all, and where none begins there is none.
+#[test]
+fn at_when_a_block_is_asked_about_should_return_what_all_in_has() {
+    // Arrange
+    let nested = "#region A\n#region B\n#region A\n#endregion\n#endregion\n#if X\n#region B\n#endregion\n#endif\n#endregion\n";
+    let braces = "class C\n{\n#region B\nint a;\n#endregion\n}\n";
+    let deep = "#region A\n".repeat(DEEPEST_REGION_PLACE + 2) + &"#endregion\n".repeat(DEEPEST_REGION_PLACE + 2);
+    let text = [nested, braces, nested, &deep, "#region  A \n#endregion\n"].concat();
+    let snapshot = TextSnapshot::new(&text, TextVersion::default());
+    let regions = RegionIndex::new(BraceStructureProvider.regions(&snapshot), &snapshot);
+    let all = NamedRegion::all_in(&regions, &snapshot);
+
+    // Act
+    let each: Vec<NamedRegion> = regions.iter().filter_map(|region| NamedRegion::at(region.header, &regions, &snapshot)).collect();
+
+    // Assert
+    assert_eq!(each, all);
+    assert!(regions.len() > all.len(), "there are other regions and blocks that are too deep");
+}
+
 /// Covers EDITOR-089: the name is what stands behind the directive.
 #[test]
 fn region_directive_name_when_a_line_begins_a_block_should_return_its_name() {
