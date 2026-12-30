@@ -459,6 +459,10 @@ operations must look and work the same.
   - **Where** (decision, 2026-12-30). On Linux the files are on the clipboard only while Rustide runs. macOS has no form that
     says that files were cut, so other programs there copy them. A program without a window, and one whose clipboard was not
     handed in, keeps the files to itself.
+  - **A cut link** (decision, 2026-12-30). A file that a project or a solution folder only links to goes on the clipboard as a
+    copy, also when it was cut, so that no other program ever moves the real file. When such a file is cut together with
+    others, all of them are on the clipboard as copies. In Rustide they are cut all the same: they are dimmed, and Paste
+    moves the entry of a link (FILEOP-036) and the files themselves of the others.
 - **FILEOP-121** (stage 5) — **A cut item** is drawn dimmed (THEMEDARK-280; observed) until it is pasted, something else
   is put on the clipboard, or Esc is pressed in the tree, which also empties the clipboard (inferred).
   - **Which rows** (decision, 2026-12-30). Those that were selected, and not what is below a cut folder. While an operation

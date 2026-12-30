@@ -353,6 +353,48 @@ fn copy_when_the_file_is_outside_the_folders_of_an_agent_should_refuse_the_agent
     assert!(told.contains("an item outside the folders AI agents may use") && !told.contains("Zanzibar"), "{told}");
 }
 
+/// Covers FILEOP-120 and FILEOP-121: another program that pastes a cut link must not move the real file, so the clipboard says copied, while the row is cut.
+/// A file that is cut together with a link goes there as a copy too.
+#[test]
+fn cut_when_an_item_is_only_a_link_should_put_it_on_the_clipboard_as_a_copy() {
+    for names in [vec!["One.cs"], vec!["One.cs", "Program.cs"]] {
+        // Arrange
+        let desk = Desk::new(shell_with_links(&project_text(&["One.cs", "Two.cs"])));
+        let keys: Vec<String> = names.iter().map(|name| desk.files.shell.key(name)).collect();
+
+        // Act
+        desk.files.shell.run(CUT, &[("nodes", &keys.join(";"))]);
+
+        // Assert
+        let (paths, is_cut) = desk.copied().expect("the files are on the clipboard");
+        assert_eq!((paths.len(), is_cut), (names.len(), false), "{names:?}");
+        let cut_rows = desk.cut_rows();
+        assert!(cut_rows.len() == names.len() && names.iter().all(|name| cut_rows.iter().any(|row| row == name)), "{cut_rows:?}");
+        assert_eq!((last(&desk.files, "kind"), last(&desk.files, "result")), (json!("cut"), json!("succeeded")), "{names:?}");
+        desk.wait_a_moment();
+        assert_eq!(desk.cut_rows(), cut_rows, "looking at the clipboard again does not end the cut");
+    }
+}
+
+/// Covers FILEOP-120: a solution folder only links to its files.
+#[test]
+fn cut_when_the_file_is_in_a_solution_folder_should_put_it_on_the_clipboard_as_a_copy() {
+    // Arrange
+    let shell = ReferenceShell::with_solution("<Folder Name=\"/docs/\"><File Path=\"notes.md\" /></Folder>").expect("the shell can be set up");
+    fs::write(shell.files.files.path("notes.md"), "").expect("the file can be written");
+    let clipboard = Arc::new(LocalFileClipboard::default());
+    let handed_in = Arc::clone(&clipboard);
+    shell.files.shell.context.update(|app| FileClipboardInUse::set(app, handed_in));
+    shell.files.shell.run_on(EXPAND_NODE, "docs");
+
+    // Act
+    let outcome = shell.run(CUT, &[("node", &shell.files.shell.key("notes.md"))]);
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
+    assert_eq!(clipboard.files().expect("it can be read").map(|files| files.is_cut), Some(false));
+}
+
 /// Covers FILEOP-006 and FILEOP-008: Edit > Delete deletes a selected file and removes a selected link, as Del does.
 #[test]
 fn edit_delete_when_a_link_is_selected_should_remove_it() {

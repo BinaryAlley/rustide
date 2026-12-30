@@ -26,6 +26,7 @@ use crate::{
     file_operations::{FileOperationKind, NOT_COPIED, OperationResult},
     item_creation::CreationFailure,
     project_file_question::ItemProblem,
+    project_item::ProjectItem,
     reference_change::file_name,
     several_nodes::CommonKind,
     solution_explorer::{no_selection, no_solution},
@@ -59,6 +60,8 @@ struct ItemsToCopy {
     files: CopiedFiles,
     /// The keys of all nodes that were chosen.
     keys: HashSet<NodeKey>,
+    /// Whether they were cut. The clipboard says that they were copied even so, when one of them is only linked to.
+    is_cut: bool,
 }
 
 impl SolutionExplorer {
@@ -103,7 +106,8 @@ impl SolutionExplorer {
         Ok(self.start_copying(items, context))
     }
 
-    /// Returns the files and folders that `nodes` stand for. What is in one of the folders goes with it and is not named again.
+    /// Returns the files and folders that `nodes` stand for. What is in one of the folders goes with it and is not named again. When a project or a solution
+    /// folder only links to one of them, they go onto the clipboard as copies even when they are cut, so that no other program moves the real file.
     ///
     /// # Errors
     ///
@@ -113,6 +117,7 @@ impl SolutionExplorer {
         let mut paths = Vec::with_capacity(nodes.len());
         let mut folders: HashSet<&Path> = HashSet::new();
         let mut keys = HashSet::with_capacity(nodes.len());
+        let mut is_any_link = false;
         for node_id in nodes {
             let node = tree.node(*node_id).ok_or_else(no_selection)?;
             let is_folder = matches!(node.kind(), NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder);
@@ -124,19 +129,23 @@ impl SolutionExplorer {
             if is_folder {
                 folders.insert(path);
             }
+            is_any_link |= ProjectItem::of_node(tree, *node_id).map_or(true, |item| item.is_link);
             paths.push(path);
             keys.insert(node.key().clone());
         }
         let mut named: HashSet<&Path> = HashSet::with_capacity(paths.len());
         paths.retain(|path| named.insert(path) && !path.ancestors().skip(1).any(|above| folders.contains(above)));
-        Ok(ItemsToCopy { files: CopiedFiles { paths: paths.into_iter().cloned().collect(), is_cut }, keys })
+        let files = CopiedFiles { paths: paths.into_iter().cloned().collect(), is_cut: is_cut && !is_any_link };
+        Ok(ItemsToCopy { files, keys, is_cut })
     }
 
     /// Starts to put `items` on the clipboard, and returns the operation's number.
     fn start_copying(&mut self, items: ItemsToCopy, context: &mut Context<'_, Self>) -> u64 {
-        let ItemsToCopy { files, keys } = items;
+        let ItemsToCopy { files, keys, is_cut } = items;
+        let cut_keys = is_cut.then_some(keys);
+        let done = if is_cut { "cut" } else { "copied" };
         let stop: Arc<AtomicBool> = Arc::default();
-        let kind = if files.is_cut { FileOperationKind::Cut } else { FileOperationKind::Copy };
+        let kind = if is_cut { FileOperationKind::Cut } else { FileOperationKind::Copy };
         let target = if let [one] = files.paths.as_slice() { file_name(one) } else { format!("{} items", files.paths.len()) };
         let number = self.begin_operation(kind, target.clone(), files.paths.len(), Arc::clone(&stop), context);
         if let [one] = files.paths.as_slice() {
@@ -146,14 +155,14 @@ impl SolutionExplorer {
         let clipboard = FileClipboardInUse::of(context);
         let files = Arc::new(files);
         let executor = context.background_executor().clone();
-        let putting = context.background_executor().spawn(put_files(clipboard, Arc::clone(&files), stop, executor));
+        let putting = context.background_executor().spawn(put_files(clipboard, (Arc::clone(&files), done), stop, executor));
         context
             .spawn(async move |explorer, task_context| {
                 let outcome = putting.await;
                 task_context.update(|app| {
                     let Some(shown) = explorer.upgrade() else { return };
                     CommandDispatcher::run_for(app, origin, |origin_app| {
-                        shown.update(origin_app, |this, end_context| this.end_copying(target, &files, keys, outcome, end_context));
+                        shown.update(origin_app, |this, end_context| this.end_copying(target, &files, cut_keys, outcome, end_context));
                     });
                 });
             })
@@ -161,12 +170,13 @@ impl SolutionExplorer {
         number
     }
 
-    /// Records how putting `files`, the nodes with the keys `keys`, on the clipboard ended, and says so in the status bar, where they are called `target`.
+    /// Records how putting `files` on the clipboard ended, and says so in the status bar, where they are called `target`. The nodes with the keys `cut_keys`
+    /// are cut from now on, if there are any.
     fn end_copying(
         &mut self,
         target: String,
         files: &CopiedFiles,
-        keys: HashSet<NodeKey>,
+        cut_keys: Option<HashSet<NodeKey>>,
         outcome: Result<ClipboardMark, ItemProblem>,
         context: &mut Context<'_, Self>,
     ) {
@@ -176,7 +186,7 @@ impl SolutionExplorer {
                 self.operations.finish(OperationResult::Succeeded, None);
                 StatusMessage::set(context, StatusMessage::READY);
                 // What was cut before is not on the clipboard any more, whatever this is.
-                self.cut = files.is_cut.then(|| CutItems { keys, mark, _watch: Self::watch_clipboard(context) });
+                self.cut = cut_keys.map(|keys| CutItems { keys, mark, _watch: Self::watch_clipboard(context) });
                 self.refresh_rows(context);
             }
             Err(ItemProblem::Stopped) => self.end_stopped(context),
@@ -240,14 +250,15 @@ impl SolutionExplorer {
     }
 }
 
-/// Puts `files` on `clipboard`, unless `stop` is set before it takes them. Returns the mark that it has then.
+/// Puts `files` on `clipboard`, unless `stop` is set before it takes them. A message says that they were not `done`, such as "cut". Returns the mark that the
+/// clipboard has then.
 ///
 /// # Errors
 ///
 /// Returns that one of the files is gone, why the clipboard did not take them, or that the user stopped it. The clipboard is as it was then.
 async fn put_files(
     clipboard: Arc<dyn FileClipboard>,
-    files: Arc<CopiedFiles>,
+    (files, done): (Arc<CopiedFiles>, &'static str),
     stop: Arc<AtomicBool>,
     executor: BackgroundExecutor,
 ) -> Result<ClipboardMark, ItemProblem> {
@@ -256,8 +267,7 @@ async fn put_files(
             return Err(ItemProblem::Stopped);
         }
         if let Err(error) = fs::symlink_metadata(path) {
-            let action = if files.is_cut { "cut" } else { "copied" };
-            let message = format!("Nothing was {action}, because {} cannot be found: {error}.", file_name(path));
+            let message = format!("Nothing was {done}, because {} cannot be found: {error}.", file_name(path));
             return Err(ItemProblem::Refused { message, file: Some(path.clone()) });
         }
     }
