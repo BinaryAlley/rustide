@@ -132,6 +132,6 @@ public sealed class TestCollectionTests
 
         // Assert
         Assert.Empty(left.Messages);
-        Assert.Equal(CollectedBuild.Original, File.ReadAllText(build.AssemblyPath));
+        Assert.Equal(CollectedBuild.Original, File.ReadAllBytes(build.AssemblyPath));
     }
 }

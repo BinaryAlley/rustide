@@ -3,6 +3,7 @@
 mod arranging_columns;
 mod clearing_results;
 mod collected_out_of_turn;
+mod container_project_limits;
 mod details;
 mod details_border;
 mod details_selection;
@@ -39,6 +40,7 @@ mod stack_trace;
 mod status_counts;
 mod taking_part_in_runs;
 mod test_box;
+mod test_box_limits;
 mod test_explorer_shell;
 mod test_explorer_window;
 mod test_host;

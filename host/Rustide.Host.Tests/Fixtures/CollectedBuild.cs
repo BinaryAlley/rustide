@@ -10,7 +10,7 @@ namespace Rustide.Host.Tests.Fixtures;
 internal sealed class CollectedBuild : IDisposable
 {
     /// <summary>What the built assembly holds before a test changes it.</summary>
-    public const string Original = "the built assembly";
+    public static readonly byte[] Original = SampleAssembly.Create("Shop.Core", "Built");
 
     private readonly string _root = Directory.CreateTempSubdirectory("rustide-collector-tests-").FullName;
 
@@ -18,7 +18,7 @@ internal sealed class CollectedBuild : IDisposable
     public CollectedBuild()
     {
         Directory.CreateDirectory(BuiltFolder);
-        File.WriteAllText(AssemblyPath, Original);
+        File.WriteAllBytes(AssemblyPath, Original);
         File.WriteAllText(Path.Combine(BuiltFolder, "Shop.Core.pdb"), "its symbols");
         File.WriteAllText(Path.Combine(BuiltFolder, "Other.dll"), "a package");
     }
@@ -48,7 +48,7 @@ internal sealed class CollectedBuild : IDisposable
         new("Counter", "Counting.InProcess", typeof(CollectedBuild).Assembly.Location, null, settings, FilesFolder, KeptFolder, ["Shop.Core", "Not.Built"]);
 
     /// <summary>Changes the assembly as a collector does.</summary>
-    public void ChangeAssembly() => File.WriteAllText(AssemblyPath, "the built assembly with counters in it");
+    public void ChangeAssembly() => File.WriteAllBytes(AssemblyPath, SampleAssembly.CreateChanged("Shop.Core"));
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 }

@@ -42,6 +42,7 @@ mod dock_guides;
 mod docking;
 mod document_commands;
 mod document_edits;
+mod document_group_limits;
 mod document_groups;
 mod document_tab;
 mod document_tab_menu;

@@ -22,7 +22,7 @@ public sealed class KeptFilesTests
         JsonElement[] files = [.. list.RootElement.GetProperty("files").EnumerateArray()];
         Assert.Equal([build.AssemblyPath, Path.ChangeExtension(build.AssemblyPath, ".pdb")], files.Select(file => file.GetProperty("path").GetString()));
         string copy = Path.Combine(build.KeptFolder, files[0].GetProperty("copy").GetString() ?? "");
-        Assert.Equal(CollectedBuild.Original, File.ReadAllText(copy));
+        Assert.Equal(CollectedBuild.Original, File.ReadAllBytes(copy));
     }
 
     /// <summary>TESTEXP-100: a file has its content and its time again, so that the next build finds nothing to do.</summary>
@@ -40,7 +40,7 @@ public sealed class KeptFilesTests
 
         // Assert
         Assert.Null(failure);
-        Assert.Equal(CollectedBuild.Original, File.ReadAllText(build.AssemblyPath));
+        Assert.Equal(CollectedBuild.Original, File.ReadAllBytes(build.AssemblyPath));
         Assert.Equal(written, File.GetLastWriteTimeUtc(build.AssemblyPath));
         Assert.False(Directory.Exists(build.KeptFolder));
     }
@@ -82,7 +82,7 @@ public sealed class KeptFilesTests
         // Assert
         Assert.NotNull(failure);
         Assert.Equal(original, File.ReadAllText(symbols));
-        Assert.NotEqual(CollectedBuild.Original, File.ReadAllText(build.AssemblyPath));
+        Assert.NotEqual(CollectedBuild.Original, File.ReadAllBytes(build.AssemblyPath));
     }
 
     /// <summary>COVERAGE-015: a built file that is a link is not given to a collector, since what is behind it is no output of this build.</summary>

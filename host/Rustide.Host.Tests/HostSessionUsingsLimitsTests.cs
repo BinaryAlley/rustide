@@ -120,9 +120,9 @@ public sealed class HostSessionUsingsLimitsTests(UsingsSolution solution) : ICla
     public Task RunAsync_WhenAnotherFileUsesAGlobalUsing_ShouldKeepIt() =>
         AssertOrganizedAsync("a global using", solution.UsePath, UsingsSolution.RemoveAndSort, "global using System.Text;\n\nclass Use;\n", "global using System.Text;\n\nclass Use;\n");
 
-    /// <summary>Covers USINGS-011: a <c>global using</c> that nothing in its project uses goes only while no file of the project has an error.</summary>
+    /// <summary>Covers USINGS-011: a <c>global using</c> that nothing in its project uses goes, whatever errors the other files of the project have.</summary>
     [Fact]
-    public async Task RunAsync_WhenAGlobalUsingWouldGo_ShouldLookForErrorsInTheWholeProject()
+    public async Task RunAsync_WhenAnotherFileHasAnError_ShouldStillRemoveAGlobalUsing()
     {
         // Arrange
         const string Text = "global using System.IO;\n\nnamespace Models;\n\npublic class Shelf;\n";
@@ -137,16 +137,52 @@ public sealed class HostSessionUsingsLimitsTests(UsingsSolution solution) : ICla
         await solution.OpenAsync(shelf, "namespace Models;\n\npublic class Shelf;\n");
 
         // Assert
-        Assert.Equal((Text, 0u, "errors"), (withError.Text, withError.RemovedCount, string.Join(",", withError.LeftUndone)));
+        Assert.Equal(("namespace Models;\n\npublic class Shelf;\n", 1u, ""), (withError.Text, withError.RemovedCount, string.Join(",", withError.LeftUndone)));
         Assert.Equal(("namespace Models;\n\npublic class Shelf;\n", 1u, ""), (withoutError.Text, withoutError.RemovedCount, string.Join(",", withoutError.LeftUndone)));
     }
 
-    /// <summary>Covers USINGS-011, USINGS-012 and USINGS-042: why nothing is removed. The directives are sorted all the same.</summary>
+    /// <summary>Covers USINGS-011: errors that have nothing to do with the directives keep none of them, and nothing is said to be left undone.</summary>
     [Theory]
-    [InlineData("a name that is not found", "App/Use.cs", "errors", "class Use\n{\n    Missing gone;\n}\n")]
-    [InlineData("an error of syntax below the directives", "App/Use.cs", "errors", "class Use\n{\n    int first = ;\n}\n")]
+    [InlineData("a name that is not found", "class Use\n{\n    Missing gone;\n    Exception last;\n}\n")]
+    [InlineData("an error of syntax below the directives", "class Use\n{\n    int first = ;\n    Exception last;\n}\n")]
+    [InlineData("a text as a number", "class Use\n{\n    int first = \"\";\n    Exception last;\n}\n")]
+    public Task RunAsync_WhenTheCodeHasErrors_ShouldStillRemoveWhatIsUnnecessary(string testCase, string code) =>
+        AssertOrganizedAsync(testCase, solution.UsePath, UsingsSolution.RemoveAndSort, $"using System.Text;\nusing System;\n\n{code}", $"using System;\n\n{code}", 1);
+
+    /// <summary>Covers USINGS-011 and USINGS-042: a directive that is marked with an error itself stays, though nothing uses it. The others are removed and sorted.</summary>
+    [Theory]
+    [InlineData("a namespace that is not found", "using Absent;\nusing System.Text;\nusing System;\n", "using System;\nusing Absent;\n", 1u)]
+    [InlineData("a part of a namespace that is not found", "using System.Absent;\nusing System.Text;\nusing System;\n", "using System;\nusing System.Absent;\n", 1u)]
+    [InlineData("a type that is not found", "using static Absent.Kind;\nusing System.Text;\nusing System;\n", "using System;\nusing static Absent.Kind;\n", 1u)]
+    [InlineData("an alias of a type that is not found", "using Same = Absent.Kind;\nusing System.Text;\nusing System;\n", "using System;\nusing Same = Absent.Kind;\n", 1u)]
+    [InlineData("several that are not found", "using Missing;\nusing System.Text;\nusing Absent;\nusing System;\nusing System.IO;\n", "using System;\nusing Absent;\nusing Missing;\n", 2u)]
+    [InlineData("with its comments", "using System.Text;\n// for the package\nusing Absent; // not restored\nusing System;\n", "using System;\n// for the package\nusing Absent; // not restored\n", 1u)]
+    public Task RunAsync_WhenADirectiveIsMarkedWithAnError_ShouldKeepIt(string testCase, string before, string after, uint removedCount)
+    {
+        const string Code = "\nclass Use\n{\n    public Exception? Last { get; set; }\n}\n";
+        return AssertOrganizedAsync(testCase, solution.UsePath, UsingsSolution.RemoveAndSort, before + Code, after + Code, removedCount, "errors");
+    }
+
+    /// <summary>Covers USINGS-011 and USINGS-041: where only directives with errors are left, nothing changes, and that some stayed is said.</summary>
+    [Fact]
+    public Task RunAsync_WhenAllDirectivesAreMarkedWithAnError_ShouldChangeNothingAndSaySo() =>
+        AssertOrganizedAsync("only such", solution.UsePath, UsingsSolution.RemoveAndSort, "using Absent;\nusing Missing;\n\nclass Use;\n", "using Absent;\nusing Missing;\n\nclass Use;\n", 0, "errors");
+
+    /// <summary>Covers USINGS-011: a <c>global using</c> that is marked with an error itself stays, and the one beside it goes.</summary>
+    [Fact]
+    public Task RunAsync_WhenAGlobalUsingIsMarkedWithAnError_ShouldKeepIt() =>
+        AssertOrganizedAsync("a global using", solution.UsePath, UsingsSolution.RemoveAndSort, "global using System.IO;\nglobal using Absent;\n\nclass Use;\n", "global using Absent;\n\nclass Use;\n", 1, "errors");
+
+    /// <summary>Covers USINGS-042: sorting removes nothing in any case, so it does not speak of directives with errors.</summary>
+    [Fact]
+    public Task RunAsync_WhenADirectiveIsMarkedWithAnErrorAndOnlySortingIsAskedFor_ShouldNotNameErrors() =>
+        AssertOrganizedAsync("sort", solution.UsePath, UsingsSolution.Sort, "using Absent;\nusing System;\n\nclass Use;\n", "using System;\nusing Absent;\n\nclass Use;\n");
+
+    /// <summary>Covers USINGS-012 and USINGS-042: why nothing is removed, also beside a directive with an error. The directives are sorted all the same.</summary>
+    [Theory]
     [InlineData("a project without the basic types", "Bare/Thing.cs", "missingReferences", "class Thing;\n")]
     [InlineData("no project", null, "noProject", "class Use;\n")]
+    [InlineData("a project without the basic types, and an error", "Bare/Thing.cs", "missingReferences", "class Thing\n{\n    Missing gone;\n}\n")]
     public async Task RunAsync_WhenItCannotBeKnownWhatIsUnnecessary_ShouldSortAndSayWhy(string testCase, string? relativePath, string reason, string code)
     {
         // Arrange
@@ -182,7 +218,10 @@ public sealed class HostSessionUsingsLimitsTests(UsingsSolution solution) : ICla
     [InlineData("each needs another", "using System;\nusing System.Text;\n\nclass Token\n{\n#if MANY\n    public StringBuilder? Text { get; set; }\n#else\n    public Exception? Last { get; set; }\n#endif\n}\n", null, 0u, "otherProjects")]
     [InlineData("one needs more than the other", "using System;\nusing System.IO;\nusing System.Text;\n\nclass Token\n{\n    public Exception? Last { get; set; }\n#if MANY\n    public StringBuilder? Text { get; set; }\n#endif\n}\n", "using System;\nusing System.Text;\n\nclass Token\n{\n    public Exception? Last { get; set; }\n#if MANY\n    public StringBuilder? Text { get; set; }\n#endif\n}\n", 1u, "")]
     [InlineData("one needs all of them", "using System;\nusing System.Text;\n\nclass Token\n{\n    public Exception? Last { get; set; }\n#if MANY\n    public StringBuilder? Text { get; set; }\n#endif\n}\n", null, 0u, "")]
-    [InlineData("an error in one of them", "using System;\nusing System.Text;\n\nclass Token\n{\n#if MANY\n    public Missing? Gone;\n#endif\n}\n", null, 0u, "errors")]
+    [InlineData("an error in the code of one of them", "using System;\nusing System.Text;\n\nclass Token\n{\n#if MANY\n    public Missing? Gone;\n#endif\n}\n", "class Token\n{\n#if MANY\n    public Missing? Gone;\n#endif\n}\n", 2u, "")]
+    [InlineData("a directive with an error in all of them", "using System;\nusing Absent;\n\nclass Token;\n", "using Absent;\n\nclass Token;\n", 1u, "errors")]
+    [InlineData("a directive with an error in one of them", "using System;\nusing Models;\n\nclass Token;\n", "using Models;\n\nclass Token;\n", 1u, "errors")]
+    [InlineData("each needs another, beside a directive with an error", "using System;\nusing System.Text;\nusing Absent;\n\nclass Token\n{\n#if MANY\n    public StringBuilder? Text { get; set; }\n#else\n    public Exception? Last { get; set; }\n#endif\n}\n", null, 0u, "otherProjects")]
     public Task RunAsync_WhenTheFileIsInSeveralProjects_ShouldRemoveOnlyWhatNoneNeeds(string testCase, string before, string? after, uint removedCount, string reason) =>
         AssertOrganizedAsync(testCase, solution.SharedPath, UsingsSolution.RemoveAndSort, before, after ?? before, removedCount, reason);
 
@@ -213,7 +252,7 @@ public sealed class HostSessionUsingsLimitsTests(UsingsSolution solution) : ICla
         // Arrange
         const string Between = "using System.Text;\n#region Ours\nusing Models;\n#endregion\nusing System;\n";
         string text = $"{Between}\nnamespace First\n{{\n{Between}\n    class Use\n    {{\n        Missing gone;\n        Missing lost;\n    }}\n}}\n\nnamespace Second\n{{\n{Between}\n}}\n";
-        (string Path, string Reason)[] cases = [(solution.UsePath, "errors"), (solution.PathOf("Bare/Thing.cs"), "missingReferences"), (SampleCode.LoosePath, "noProject")];
+        (string Path, string Reason)[] cases = [(solution.PathOf("Bare/Thing.cs"), "missingReferences"), (SampleCode.LoosePath, "noProject")];
 
         foreach ((string path, string reason) in cases)
         {
@@ -224,6 +263,15 @@ public sealed class HostSessionUsingsLimitsTests(UsingsSolution solution) : ICla
             Assert.Equal([reason, "preprocessorDirectives"], organized.LeftUndone);
             Assert.Equal((text, 0u), (organized.Text, organized.RemovedCount));
         }
+    }
+
+    /// <summary>Covers USINGS-011, USINGS-024 and USINGS-042: directives with errors and an order that stays are named each once, in the order of the specification.</summary>
+    [Fact]
+    public Task RunAsync_WhenDirectivesWithErrorsStandBetweenPreprocessorDirectives_ShouldNameBothOnceInOrder()
+    {
+        const string Body = "{\n    using System.Text;\n    #region Ours\n    using Absent;\n    #endregion\n    using System;\n\n    class Use\n    {\n        public Exception? Last { get; set; }\n        public StringBuilder? Text { get; set; }\n    }\n}\n";
+        const string Text = $"namespace First\n{Body}\nnamespace Second\n{Body}";
+        return AssertOrganizedAsync("both", solution.UsePath, UsingsSolution.RemoveAndSort, Text, Text, 0, "errors,preprocessorDirectives");
     }
 
     /// <summary>Covers USINGS-028: new line ends are those of the first line of the document.</summary>
