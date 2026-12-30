@@ -523,13 +523,40 @@ Each stage is useful alone, after the ones before it.
 
 - **TESTEXP-080** (stage 3) — **Above a test method**, in the line of the reference hints, stands the glyph of its state
   before the number of references, with "|" between them (observed). For a method with several cases it is the state of
-  the worst (observed).
+  the worst (observed): failed, skipped, passed, not run. Before the tests are found nothing stands there, and a class has no
+  glyph (observed). An edit or a build changes nothing: the glyph has no look for "outdated" (observed). While a run goes on the last
+  result stays and changes with each result that comes in (observed). A test is found by the full name of its type and its method; where
+  tests of several projects have the same, those whose source is this file count alone, if there are any (decision). Overloads have the
+  same tests (decision).
 - **TESTEXP-081** (stage 3) — **Above a method that tests call**, after the number of references, stand a glyph and the
-  number of its passing tests, such as "1/2 passing" (observed).
+  number of its passing tests, such as "1/2 passing" (observed). That is for methods, constructors, properties and indexers. The tests
+  are those that use the member in their own body (observed), as REFHINT-033 finds them; each case counts, and so does a skipped one
+  (observed). The glyph is the state of the worst (observed). A member that no test uses itself has no such part (observed). For the rest
+  TESTEXP-080 holds.
 - **TESTEXP-082** (stage 3) — **A click on the glyph** opens a small window above it (observed). For a test: state, full
   name, duration and the message, with the links Run, Debug and Show in Test Explorer. For a tested method: a list of
   its tests with state, name and duration, failed ones first, with the links Run All and Debug All, and Run and Debug
-  for the row chosen in it. Esc closes it.
+  for the row chosen in it. Esc closes it. The box is that of REFHINT-071.
+  - **One test:** the glyph with the full name, the duration as TESTEXP-022 writes it, and under "Message:" the message of a failed test or
+    the reason of a skipped one; what does not fit scrolls (observed).
+  - **Several tests,** also the cases of one test method (decision: the list says more than the summary that was observed): a table with a
+    glyph, "Test" and "Duration", sorted failed, skipped, passed, not run, and by name in each (observed; the names are a decision). At
+    most seven rows show. A test that was not run has no duration (observed). Up, Down, Page Up, Page Down, Home and End move the
+    selection. A double click or Enter on a row goes to the test and closes the box.
+  - **While tests run** the box stays open with what it showed, and what starts something is dimmed. At the end it shows the new results, sorted
+    again (observed). Tests that are gone by then are gone from it, and a box without tests closes (decision).
+  - Debug and Debug All are drawn in the not-implemented red until tests can be debugged (AGENTS.md rule 30). There is no button that moves the
+    box into a window, and no link to an AI service (decision of the coordinator, 2026-12-30).
+- **TESTEXP-083** (stage 3) — **Commands and keys.** `test.show-test-at-hint` (Alt+1, observed) opens the box of the test method that the caret
+  is in, `test.show-tests-of-member` (Alt+5, observed) that of the tests of the member with the caret. With `path` and `line`, a line with a
+  hint, they do so there. Where there is nothing to show the status bar says why. In the merge editor Alt+1 keeps its meaning. For the box:
+  `test-box.select` with `row`, `test-box.go-to-test`, `test-box.run-all`, `test-box.run`, `test-box.debug-all`, `test-box.debug` and
+  `test-box.show-in-test-explorer`, which unfolds the groups around the test and selects it. Running needs the permission of TESTEXP-111. Each acts
+  on the open box. The tooltip of a part says the state and the key (observed; the words are ours).
+- **TESTEXP-084** (stage 3) — **State.** `test-box` is null while no box is open. Otherwise it has the file and the line of the member, whether it is
+  about one test, whether tests run, and the rows, each with name, state, duration, message, whether it is selected, and the file and line of the
+  test. An agent is told only of tests whose project and source it may read, here and in the parts of the hints, and every number counts only
+  these (decision).
 
 ### Playlists
 
