@@ -10,7 +10,7 @@ use crate::{
     ProjectBuildStartedNotification, ProjectCreationPlannedNotification, ProjectEvaluatedNotification, ProjectPropertiesResponse, QuickActionChangesResponse,
     QuickActionsResponse, ReadDumpResponse, ReadExpressionResponse, ReadPackageIconResponse, ReadPackageTextResponse, ReferencesFoundNotification,
     RenamePlacesResponse, RenameResponse, RequestId, RunTestsResponse, SearchPackagesResponse, SymbolLocationResponse, TestOutputNotification,
-    TestResultsNotification, TestRunStartedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
+    TestResultsNotification, TestRunStartedNotification, TestsCollectedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
 };
 
 /// Any message the host sends to the frontend.
@@ -93,6 +93,8 @@ pub enum MessageFromHost {
     TestResultsNotification(TestResultsNotification),
     /// See [`TestOutputNotification`].
     TestOutputNotification(TestOutputNotification),
+    /// See [`TestsCollectedNotification`].
+    TestsCollectedNotification(TestsCollectedNotification),
     /// See [`DiscoverTestsResponse`].
     DiscoverTestsResponse(DiscoverTestsResponse),
     /// See [`RunTestsResponse`].
@@ -169,6 +171,7 @@ impl MessageFromHost {
             Self::TestRunStartedNotification(message) => Some(message.request_id),
             Self::TestResultsNotification(message) => Some(message.request_id),
             Self::TestOutputNotification(message) => Some(message.request_id),
+            Self::TestsCollectedNotification(message) => Some(message.request_id),
             Self::DiscoverTestsResponse(message) => Some(message.request_id),
             Self::RunTestsResponse(message) => Some(message.request_id),
             Self::ListProjectKindsResponse(message) => Some(message.request_id),

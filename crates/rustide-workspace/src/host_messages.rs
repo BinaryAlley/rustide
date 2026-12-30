@@ -52,6 +52,7 @@ pub fn read_host_ready(reader: &mut dyn BufRead) -> Result<(), HostMessageError>
         | MessageFromHost::TestRunStartedNotification(_)
         | MessageFromHost::TestResultsNotification(_)
         | MessageFromHost::TestOutputNotification(_)
+        | MessageFromHost::TestsCollectedNotification(_)
         | MessageFromHost::DiscoverTestsResponse(_)
         | MessageFromHost::RunTestsResponse(_)
         | MessageFromHost::ListProjectKindsResponse(_)

@@ -60,6 +60,10 @@ internal sealed class TestReporter(MessageWriter output, ulong requestId)
         }
     }
 
+    /// <summary>Says what a collector left.</summary>
+    /// <param name="collected">What it left, for this request.</param>
+    public void AddCollected(TestsCollectedNotification collected) => Write(collected);
+
     /// <summary>Stops the results: the request was cancelled.</summary>
     public void Cancel()
     {

@@ -88,6 +88,8 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(BuildSolutionResponse))]
 [JsonSerializable(typeof(DiscoverTestsRequest))]
 [JsonSerializable(typeof(RunTestsRequest))]
+[JsonSerializable(typeof(UseTestCollectorsNotification))]
+[JsonSerializable(typeof(TestsCollectedNotification))]
 [JsonSerializable(typeof(TestsDiscoveredNotification))]
 [JsonSerializable(typeof(TestRunStartedNotification))]
 [JsonSerializable(typeof(TestResultsNotification))]

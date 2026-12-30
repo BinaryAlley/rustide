@@ -63,11 +63,21 @@ internal sealed class TestPlatform
     /// <param name="testCases">The tests, as <see cref="Discover"/> named them.</param>
     /// <param name="onProgress">Receives starts and results while the run goes on.</param>
     /// <param name="onOutput">Receives what the platform and the test framework say.</param>
+    /// <param name="collection">What collectors add to the run. It gets what they say and the files that they leave.</param>
     /// <returns>Whether the run went to its end; <see langword="false"/> when the test program ended before or the run was cancelled.</returns>
-    public bool Run(IEnumerable<TestCase> testCases, ProgressHandler onProgress, OutputHandler onOutput)
+    public bool Run(IEnumerable<TestCase> testCases, ProgressHandler onProgress, OutputHandler onOutput, TestCollection collection)
     {
-        RunHandler handler = new(onProgress, onOutput);
-        _console.RunTests(testCases, _settings, handler);
+        RunHandler handler = new(
+            onProgress,
+            (severity, text) =>
+            {
+                if (!collection.TakeOutput(severity, text))
+                {
+                    onOutput(severity, text);
+                }
+            },
+            collection);
+        _console.RunTests(testCases, collection.Begin(_settings), handler);
         return handler.IsComplete;
     }
 
@@ -122,7 +132,7 @@ internal sealed class TestPlatform
         }
     }
 
-    private sealed class RunHandler(ProgressHandler onProgress, OutputHandler onOutput) : ITestRunEventsHandler
+    private sealed class RunHandler(ProgressHandler onProgress, OutputHandler onOutput, TestCollection collection) : ITestRunEventsHandler
     {
         public bool IsComplete { get; private set; }
 
@@ -141,6 +151,7 @@ internal sealed class TestPlatform
             ICollection<string>? executorUris)
         {
             HandleTestRunStatsChange(lastChunkArgs);
+            collection.TakeFiles(runContextAttachments ?? []);
             if (testRunCompleteArgs?.Error is { } error)
             {
                 Pass(onOutput, TestMessageLevel.Error, error.Message);
