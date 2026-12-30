@@ -3,7 +3,8 @@
 use crate::PROTOCOL_VERSION;
 
 /// Covers GOTOALL-022, EXPREAD-010, EXPREAD-011, RENAME-026, RENAME-028, QUICKACT-022, QUICKACT-025, NEWPROJ-114, NEWPROJ-080, BUILDCONFIG-025 and
-/// PROJPROP-043, OPTNUGET-012, SECTX-058, USINGS-040, TESTEXP-100: version 39 has the messages about collectors that take part in a run of tests. Version 38
+/// PROJPROP-043, OPTNUGET-012, SECTX-058, USINGS-040, TESTEXP-100, REFHINT-033: version 40 has the messages about
+/// collectors that take part in a run of tests, and those that find the callers of a member; two versions 39 each had one of them. Version 38
 /// has the messages that organize using directives. Version 37 can name the projects that are unloaded. Version 33 has the global usings among what a project
 /// comes to and the messages about the NuGet configuration files; versions 31 and 32 each had one of them. Version 30 has the messages about the properties of
 /// a project, the parameters of a call, the list of all declarations and packages. Version 29 has the messages about reading an expression. Version 28 has the
@@ -15,5 +16,5 @@ fn protocol_version_when_read_should_be_the_version_that_knows_project_propertie
     let version = PROTOCOL_VERSION;
 
     // Assert
-    assert_eq!(version, 39);
+    assert_eq!(version, 40);
 }

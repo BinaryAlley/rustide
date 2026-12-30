@@ -44,7 +44,7 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":1}}""" + "\n", line);
     }
 
-    /// <summary>Covers TESTEXP-100, USINGS-040 and BUILDCONFIG-025: the host announces protocol version 39, with the messages about collectors; since version 38 there are those that organize using directives; since version 25 there are those that create projects (NEWPROJ-080); since version 24 the request to evaluate projects has the path of the solution.</summary>
+    /// <summary>Covers TESTEXP-100, REFHINT-033, USINGS-040 and BUILDCONFIG-025: the host announces protocol version 40, with the messages about collectors and those that find callers; since version 38 there are those that organize using directives; since version 25 there are those that create projects (NEWPROJ-080); since version 24 the request to evaluate projects has the path of the solution.</summary>
     [Fact]
     public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion29()
     {
@@ -52,7 +52,7 @@ public sealed class MessageCodecEncodeTests
         string line = Encode(new HostReadyNotification(ProtocolVersion.Current));
 
         // Assert
-        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":39}}""" + "\n", line);
+        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":40}}""" + "\n", line);
     }
 
     [Fact]
