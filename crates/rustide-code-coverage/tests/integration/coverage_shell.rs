@@ -12,8 +12,8 @@ use rustide_editor_view::register_text_editor;
 use rustide_host_protocol::{RequestId, TestCollector, TestsCollectedNotification};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentWell, SolutionService, StateRegistry, StatusMessage, TestRunEnd, TestRunEnding, TestRunPlan, TestRuns,
-    TestedProject, register_shell_commands, register_shell_states,
+    ActiveTheme, CommandDispatcher, DockingService, DocumentWell, SolutionService, StateRegistry, StatusMessage, TestRunEnd, TestRunEnding, TestRunPlan,
+    TestRuns, TestedProject, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
@@ -47,10 +47,11 @@ impl CoverageShell {
             app.set_global(StatusMessage::default());
             let solution = app.new(|_| SolutionService::new(options));
             let documents = app.new(|_| DocumentWell::new());
+            let docking = app.new(|_| DockingService::new(0.25));
             register_shell_commands(app, &solution, &documents).expect("the commands of the shell are registered");
             register_shell_states(app, &solution).expect("the states of the shell are registered");
             register_text_editor(app).expect("the editor is registered");
-            register_code_coverage(app, &solution, &documents, coverage).expect("code coverage is registered");
+            register_code_coverage(app, &solution, &documents, &docking, coverage).expect("code coverage is registered");
             solution.update(app, |service, service_context| service.open_load(load, service_context));
             solution
         });

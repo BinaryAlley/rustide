@@ -1,7 +1,7 @@
 //! The [`CoverageResults`] type and what it consists of.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
@@ -10,6 +10,7 @@ use rustide_platform::PathMap;
 use crate::{
     collected_coverage::{CollectedCoverage, CollectedMember},
     coverage_line::{CoverageLine, LineKind, MemberLine, best_lines, lines_of_members},
+    member_measures::MemberMeasures,
 };
 
 /// The coverage of one run: its assemblies with their classes, members, lines and branches (COVERAGE-005), in a small form (COVERAGE-102).
@@ -41,6 +42,8 @@ pub(crate) struct ClassCoverage {
     pub(crate) name: String,
     /// Its members, sorted by file and name.
     pub(crate) members: Vec<MemberCoverage>,
+    /// The numbers of the source files that it is written in, each once and in order.
+    pub(crate) files: Box<[u32]>,
     /// Its numbers.
     pub(crate) numbers: CoverageNumbers,
 }
@@ -52,9 +55,16 @@ impl ClassCoverage {
         outermost.rsplit_once('.').map_or("", |(namespace, _)| namespace)
     }
 
-    /// Returns the places of the files that it is written in, each once.
-    pub(crate) fn files(&self) -> BTreeSet<u32> {
-        self.members.iter().map(|member| member.file).collect()
+    /// Returns the source file with the most lines of the class that did not run, and its first line with results there (COVERAGE-056).
+    pub(crate) fn worst_place(&self) -> Option<(u32, u32)> {
+        let place = |file: u32| {
+            let lines = lines_of_members(self.members.iter().filter(|member| member.file == file).flat_map(|member| member.lines.iter().copied()).collect());
+            let uncovered = lines.iter().filter(|line| line.kind() == LineKind::Uncovered).count();
+            Some((uncovered, file, lines.first()?.line))
+        };
+        // Of equal ones the first counts, which the greatest is not.
+        let places = self.files.iter().rev().filter_map(|file| place(*file));
+        places.max_by_key(|(uncovered, _, _)| *uncovered).map(|(_, file, line)| (file, line))
     }
 }
 
@@ -62,12 +72,13 @@ impl ClassCoverage {
 #[derive(Debug)]
 pub(crate) struct MemberCoverage {
     /// Its name with the types of its parameters, as the collector writes it.
-    #[expect(dead_code, reason = "the window of stage 2 lists the members (COVERAGE-070)")]
     pub(crate) name: String,
     /// The place of its source file among those of the results.
     pub(crate) file: u32,
     /// Its lines, in order.
     pub(crate) lines: Box<[MemberLine]>,
+    /// How complex it is, if the collector says so.
+    pub(crate) measures: Option<MemberMeasures>,
 }
 
 /// A source file of the results.
@@ -99,8 +110,22 @@ pub(crate) struct CoverageNumbers {
 }
 
 impl CoverageNumbers {
+    /// Returns the lines that can run and did not.
+    pub(crate) const fn uncovered_lines(&self) -> u64 {
+        self.coverable_lines.saturating_sub(self.covered_lines)
+    }
+
+    /// Adds `other`.
+    pub(crate) const fn add(&mut self, other: Self) {
+        self.covered_lines = self.covered_lines.saturating_add(other.covered_lines);
+        self.coverable_lines = self.coverable_lines.saturating_add(other.coverable_lines);
+        self.total_lines = self.total_lines.saturating_add(other.total_lines);
+        self.covered_branches = self.covered_branches.saturating_add(other.covered_branches);
+        self.branches = self.branches.saturating_add(other.branches);
+    }
+
     /// Counts `lines`, which are those of one file.
-    fn add_lines(&mut self, lines: &[CoverageLine]) {
+    pub(crate) fn add_lines(&mut self, lines: &[CoverageLine]) {
         for line in lines {
             self.coverable_lines = self.coverable_lines.saturating_add(1);
             self.covered_lines = self.covered_lines.saturating_add(u64::from(line.kind() != LineKind::Uncovered));
@@ -138,7 +163,7 @@ impl CoverageResults {
             places.insert(&file.path, place);
         }
         let mut results = Self { assemblies, files, places, summary: CoverageNumbers::default() };
-        results.summary = results.summed_up();
+        results.summary = results.numbers_of(|_| true);
         results
     }
 
@@ -179,10 +204,16 @@ impl CoverageResults {
         best_lines(by_assembly.into_values().map(lines_of_members).collect())
     }
 
-    /// Returns the numbers of all files together.
-    fn summed_up(&self) -> CoverageNumbers {
+    /// Returns the class `class` of the assembly `assembly`, both called as the results have them.
+    pub(crate) fn class(&self, assembly: &str, class: &str) -> Option<&ClassCoverage> {
+        let found = self.assemblies.binary_search_by(|known| known.name.as_str().cmp(assembly)).ok().and_then(|place| self.assemblies.get(place))?;
+        found.classes.binary_search_by(|known| known.name.as_str().cmp(class)).ok().and_then(|place| found.classes.get(place))
+    }
+
+    /// Returns the numbers of those files together whose numbers `is_counted` takes. This goes through their lines, so it belongs on a background thread.
+    pub(crate) fn numbers_of(&self, is_counted: impl Fn(u32) -> bool) -> CoverageNumbers {
         let mut numbers = CoverageNumbers::default();
-        for file in &self.files {
+        for (_, file) in (0_u32..).zip(&self.files).filter(|(number, _)| is_counted(*number)) {
             numbers.add_lines(&self.lines_of(file));
             numbers.total_lines = numbers.total_lines.saturating_add(u64::from(file.line_count.unwrap_or(0)));
         }
@@ -204,19 +235,25 @@ fn covered_file(path: &Path, facts: FileFacts) -> CoveredFile {
 fn class_coverage(name: String, members: BTreeMap<(u32, String), CollectedMember>, files: &[CoveredFile]) -> ClassCoverage {
     let members: Vec<MemberCoverage> = members
         .into_iter()
-        .map(|((file, member_name), member)| MemberCoverage { name: member_name, file, lines: member_lines(&member, item(files, file)) })
+        .map(|((file, member_name), member)| MemberCoverage {
+            name: member_name,
+            file,
+            lines: member_lines(&member, item(files, file)),
+            measures: member.measures,
+        })
         .collect();
     let mut numbers = CoverageNumbers::default();
     let mut by_file: BTreeMap<u32, Vec<MemberLine>> = BTreeMap::new();
     for member in &members {
         by_file.entry(member.file).or_default().extend(member.lines.iter().copied());
     }
+    let own_files = by_file.keys().copied().collect();
     for (file, lines) in by_file {
         numbers.add_lines(&lines_of_members(lines));
         let line_count = item(files, file).and_then(|known| known.line_count).unwrap_or(0);
         numbers.total_lines = numbers.total_lines.saturating_add(u64::from(line_count));
     }
-    ClassCoverage { name, members, numbers }
+    ClassCoverage { name, members, files: own_files, numbers }
 }
 
 /// Returns the lines of `member` in the small form, without those that `file` does not have. A file that has changed since can be shorter than it was, so there

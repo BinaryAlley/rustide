@@ -1,4 +1,4 @@
-//! The states `code-coverage.results` and `code-coverage.file` (COVERAGE-120, COVERAGE-121).
+//! The states `code-coverage.results`, `code-coverage.risk-hotspots` and `code-coverage.file` (COVERAGE-120, COVERAGE-121).
 
 use std::{
     path::{Path, PathBuf},
@@ -8,33 +8,44 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Entity, Task};
-use rustide_user_interface::{FileAccess, RegistrationError, SettingsRegistry, StatePart, StateRegistry, active_document};
+use rustide_user_interface::{CommandDispatcher, FileAccess, RegistrationError, SettingsRegistry, StatePart, StateRegistry, active_document};
 use serde_json::{Value, json};
 
 use crate::{
+    class_names::method_name,
     coverage_line::CoverageLine,
     coverage_marks::CoverageMarks,
     coverage_results::{ClassCoverage, CoverageNumbers},
     coverage_service::{CoverageService, RunCoverage},
     coverage_settings::{ENABLED, SHOW_IN_EDITOR},
+    coverage_view::CoverageView,
+    member_measures::MemberMeasures,
+    risk_hotspots::{Hotspot, HotspotLimits, score_text},
     run_reading::is_changed_since,
 };
 
 /// The name of the state of the results.
 const RESULTS: &str = "code-coverage.results";
 
+/// The name of the state of the hotspots.
+const HOTSPOTS: &str = "code-coverage.risk-hotspots";
+
 /// The name of the state of a file.
 const FILE: &str = "code-coverage.file";
 
-/// Returns the state of the results of `service`, with the part `part` of its classes.
-fn results_state(service: &Entity<CoverageService>, part: StatePart, app: &App) -> Value {
-    let service = service.read(app);
-    let coverage = service.coverage();
-    let classes =
-        coverage.into_iter().flat_map(|run| run.results.assemblies()).flat_map(|assembly| assembly.classes.iter().map(move |class| (assembly, class)));
-    let class_count: usize = coverage.map_or(0, |run| run.results.assemblies().iter().map(|assembly| assembly.classes.len()).sum());
-    let access = FileAccess::now(app);
-    let items = classes.skip(part.start()).filter_map(|(assembly, class)| Some(class_state(&assembly.name, class, coverage?, service, &access, app)));
+/// Returns the state of the results that `view` shows, with the part `part` of its classes. An agent gets nothing about classes in files whose text is closed
+/// to it, neither their names nor their numbers.
+fn results_state(view: &Entity<CoverageView>, part: StatePart, app: &App) -> Value {
+    let view = view.read(app);
+    let service = view.service().read(app);
+    let told = view.told(app);
+    let coverage = told.as_ref().map(|known| &known.run);
+    let is_told = |class: &ClassCoverage| told.as_ref().is_some_and(|known| !class.files.iter().any(|file| known.views.closed.contains(file)));
+    let classes = coverage.into_iter().flat_map(|run| run.results.assemblies());
+    let classes = classes.flat_map(|assembly| assembly.classes.iter().map(move |class| (assembly, class))).filter(|(_, class)| is_told(class));
+    let items = classes.skip(part.start()).filter_map(|(assembly, class)| Some(class_state(&assembly.name, class, coverage?, service)));
+    let totals = told.as_ref().map(|known| known.views.table.totals);
+    let choices = view.choices();
     json!({
         "isEnabled": SettingsRegistry::get(app, &ENABLED),
         "areMarksShown": SettingsRegistry::get(app, &SHOW_IN_EDITOR),
@@ -42,41 +53,73 @@ fn results_state(service: &Entity<CoverageService>, part: StatePart, app: &App) 
         "noCoverageReason": service.failure(),
         "endedAt": coverage.map(|run| unix_seconds(run.ended_at)),
         "testCount": coverage.map(|run| run.test_count),
-        "summary": coverage.map(|run| {
-            json!({
-                "assemblies": run.results.assemblies().len(),
-                "classes": class_count,
-                "files": run.results.files().len(),
-                "numbers": numbers_state(run.results.summary()),
-            })
+        "summary": totals.map(|known| {
+            json!({ "assemblies": known.assemblies, "classes": known.classes, "files": known.files, "numbers": numbers_state(known.numbers) })
         }),
-        "classCount": class_count,
+        "view": view.shown().name(),
+        "grouping": choices.grouping.name(),
+        "filter": choices.filter,
+        "sorting": { "column": choices.sorting.column, "direction": choices.sorting.direction.name() },
+        "hiddenClassCount": told.as_ref().map_or(0, |known| known.views.table.rows.hidden_count()),
+        "classCount": totals.map_or(0, |known| known.classes),
         "firstClass": part.start(),
         "classes": part.read_items(items),
     })
 }
 
-/// Returns the entry of `class` of the assembly `assembly`. An agent does not read the name of one that is written in a file whose text is closed to it.
-fn class_state(assembly: &str, class: &ClassCoverage, run: &RunCoverage, service: &CoverageService, access: &FileAccess, app: &App) -> Value {
-    let files: Vec<&Path> = class.files().into_iter().filter_map(|file| run.results.file(file)).map(|file| file.path.as_path()).collect();
-    let withheld = files.iter().find_map(|path| access.check_listed_text(app, path).err());
-    let is_open = withheld.is_none();
+/// Returns the entry of `class` of the assembly `assembly`.
+fn class_state(assembly: &str, class: &ClassCoverage, run: &RunCoverage, service: &CoverageService) -> Value {
+    let files: Vec<&Path> = class.files.iter().filter_map(|file| run.results.file(*file)).map(|file| file.path.as_path()).collect();
     json!({
         "assembly": assembly,
-        "namespace": is_open.then(|| class.namespace()),
-        "name": is_open.then_some(&class.name),
-        "withheld": withheld,
+        "namespace": class.namespace(),
+        "name": class.name,
         "files": files.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
         "numbers": numbers_state(class.numbers),
         "isFileChanged": files.iter().any(|path| service.is_changed(path)),
     })
 }
 
+/// Returns the state of the hotspots that `view` lists, with the part `part` of them.
+fn hotspots_state(view: &Entity<CoverageView>, part: StatePart, app: &App) -> Value {
+    let view = view.read(app);
+    let hotspots = view.told(app).map(|known| known.views.hotspots).unwrap_or_default();
+    let (choices, limits) = (view.hotspot_choices(), view.hotspot_choices().limits);
+    let items = hotspots.hotspots().iter().skip(part.start()).map(|hotspot| hotspot_state(hotspot, limits));
+    json!({
+        "limits": { "cyclomaticComplexity": limits.cyclomatic, "crapScore": limits.crap, "npathComplexity": limits.npath },
+        "hasMeasures": hotspots.has_measures(),
+        "count": choices.count.name(),
+        "filter": choices.filter,
+        "foundCount": hotspots.found_count(),
+        "methodCount": hotspots.hotspots().len(),
+        "firstMethod": part.start(),
+        "methods": part.read_items(items),
+    })
+}
+
+/// Returns `hotspot` for a state, with what the commands call it and which of its measures are over `limits`.
+pub(crate) fn hotspot_state(hotspot: &Hotspot, limits: HotspotLimits) -> Value {
+    let MemberMeasures { cyclomatic, npath } = hotspot.measures;
+    json!({
+        "assembly": hotspot.assembly,
+        "class": hotspot.class,
+        "method": hotspot.member,
+        "text": method_name(&hotspot.member),
+        "cyclomaticComplexity": cyclomatic,
+        "crapScore": score_text(hotspot.crap),
+        "npathComplexity": npath,
+        "isOverCyclomaticComplexity": cyclomatic > limits.cyclomatic,
+        "isOverCrapScore": hotspot.crap > f64::from(limits.crap),
+        "isOverNpathComplexity": npath > limits.npath,
+    })
+}
+
 /// Returns `numbers` for a state.
-fn numbers_state(numbers: CoverageNumbers) -> Value {
+pub(crate) fn numbers_state(numbers: CoverageNumbers) -> Value {
     json!({
         "coveredLines": numbers.covered_lines,
-        "uncoveredLines": numbers.coverable_lines.saturating_sub(numbers.covered_lines),
+        "uncoveredLines": numbers.uncovered_lines(),
         "coverableLines": numbers.coverable_lines,
         "totalLines": numbers.total_lines,
         "coveredBranches": numbers.covered_branches,
@@ -163,19 +206,41 @@ fn look_for_changes(service: &Entity<CoverageService>, chosen_only: bool, app: &
     })
 }
 
-/// Registers the two states of the results of `service`, which `marks` shows in the open documents.
+/// Looks which files have changed as [`look_for_changes`] does, and then makes what `view` tells the agent on whose behalf this is called.
+fn prepare_view(service: &Entity<CoverageService>, view: &Entity<CoverageView>, app: &mut App) -> Task<()> {
+    let (looking, prepared, origin) = (look_for_changes(service, false, app), view.clone(), CommandDispatcher::origin(app));
+    app.spawn(async move |task_context| {
+        looking.await;
+        task_context.update(|later_app| CommandDispatcher::run_for(later_app, origin, |agent_app| CoverageView::prepare(&prepared, agent_app))).await;
+    })
+}
+
+/// Registers the states of the results of `service`, which `view` shows in the window and `marks` in the open documents.
 ///
 /// # Errors
 ///
 /// Returns [`RegistrationError::DuplicateState`] when one is registered already.
-pub(crate) fn register_coverage_states(app: &mut App, service: &Entity<CoverageService>, marks: &Entity<CoverageMarks>) -> Result<(), RegistrationError> {
+pub(crate) fn register_coverage_states(
+    app: &mut App,
+    service: &Entity<CoverageService>,
+    view: &Entity<CoverageView>,
+    marks: &Entity<CoverageMarks>,
+) -> Result<(), RegistrationError> {
     let duplicate = |id| RegistrationError::DuplicateState { id };
-    let read = service.clone();
+    let read = view.clone();
     StateRegistry::register_long(
         app,
         RESULTS,
-        "The code coverage of the last run of tests: whether it is taken when tests run, whether a run is going on, why the last run gave none, when the last run with results ended (in seconds since 1970, UTC), how many tests it had, the numbers of everything, and the classes, each with its assembly, its namespace, its files, its numbers of lines and branches, and whether one of its files has changed since the run. A partially covered line counts as covered.",
+        "The code coverage of the last run of tests: whether it is taken when tests run, whether a run is going on, why the last run gave none, when the last run with results ended (in seconds since 1970, UTC), how many tests it had, the numbers of everything, and the classes, each with its assembly, its namespace, its files, its numbers of lines and branches, and whether one of its files has changed since the run. A partially covered line counts as covered. It also says what the window Code Coverage shows of them: the view, the grouping, the filter, the order, and how many classes the options hide there. The list here has all classes, whatever the window shows, but for an AI agent none that is written in a file whose text is closed to it, and no number counts such a class.",
         Rc::new(move |app, part| results_state(&read, part, app)),
+    )
+    .map_err(duplicate)?;
+    let listed = view.clone();
+    StateRegistry::register_long(
+        app,
+        HOTSPOTS,
+        "The risk hotspots of the last run of tests with results: the methods that are over one of the limits for complexity, the worst first, as the window Code Coverage lists them. Each has its assembly, its class, the method as the commands ask for it, its name in the source (text), its cyclomatic complexity, its crap score, its NPath complexity, and which of them is over its limit. It also says the limits, whether the results have such measures at all, how many are listed at most, the filter, and how many methods there are, listed or not (foundCount). The commands code-coverage.set-hotspots-count, code-coverage.filter-hotspots and code-coverage.choose-hotspots-assembly change what is listed.",
+        Rc::new(move |app, part| hotspots_state(&listed, part, app)),
     )
     .map_err(duplicate)?;
     let (read, shown) = (service.clone(), marks.clone());
@@ -186,8 +251,11 @@ pub(crate) fn register_coverage_states(app: &mut App, service: &Entity<CoverageS
         Rc::new(move |app, part| file_state(&read, &shown, part, app)),
     )
     .map_err(duplicate)?;
-    let (of_results, of_file) = (service.clone(), service.clone());
-    StateRegistry::set_preparation(app, RESULTS, Rc::new(move |prepare_app| look_for_changes(&of_results, false, prepare_app)));
+    for state in [RESULTS, HOTSPOTS] {
+        let (of_results, prepared) = (service.clone(), view.clone());
+        StateRegistry::set_preparation(app, state, Rc::new(move |prepare_app| prepare_view(&of_results, &prepared, prepare_app)));
+    }
+    let of_file = service.clone();
     StateRegistry::set_preparation(app, FILE, Rc::new(move |prepare_app| look_for_changes(&of_file, true, prepare_app)));
     Ok(())
 }

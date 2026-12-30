@@ -129,6 +129,21 @@ impl CoverageService {
         self.failure.as_deref()
     }
 
+    /// Returns the files that were found to have changed since the run.
+    pub(crate) const fn changed_files(&self) -> &PathMap<()> {
+        &self.changed_files
+    }
+
+    /// Returns the solution file that the results belong to.
+    pub(crate) fn solution_path(&self) -> Option<&Path> {
+        self.solution_path.as_deref()
+    }
+
+    /// Returns the output, once something was written to it.
+    pub(crate) const fn output(&self) -> Option<&OutputText> {
+        self.output.as_ref()
+    }
+
     /// Returns whether the file at `path` was found to have changed since the run.
     pub(crate) fn is_changed(&self, path: &Path) -> bool {
         self.changed_files.contains(path)

@@ -12,10 +12,10 @@ use rustide_user_interface::{
 use crate::{coverage_service::CoverageService, coverage_settings::SHOW_IN_EDITOR};
 
 /// Switches the marks of all documents on or off.
-const TOGGLE_MARKS: CommandId = CommandId::new("code-coverage.toggle-marks");
+pub(crate) const TOGGLE_MARKS: CommandId = CommandId::new("code-coverage.toggle-marks");
 
 /// Removes all results.
-const CLEAR: CommandId = CommandId::new("code-coverage.clear");
+pub(crate) const CLEAR: CommandId = CommandId::new("code-coverage.clear");
 
 /// Chooses the file of the state `code-coverage.file`.
 const CHOOSE_FILE: CommandId = CommandId::new("code-coverage.choose-file");
