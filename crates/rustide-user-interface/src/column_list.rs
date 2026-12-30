@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     ActiveTheme, CheckState, ColumnArrangement, ColumnListPointerEvent, ColumnSorting, ColumnWidth, CommandDispatcher, HeadingTone, ListCell, ListColumn,
-    ListRows, ListSelection, RowExpansion, SelectionChange, SortDirection, TextField, TooltipView,
+    ListRows, ListSelection, RowExpansion, SelectionChange, ShareBar, SortDirection, TextField, TooltipView,
     check_box::{mixed_check_box, outlined_check_box},
     context_menu_key::{is_context_menu_key, place_below_row},
     copy_badge,
@@ -1400,14 +1400,22 @@ impl<R: ListRows> ColumnList<R> {
                     div().debug_selector(move || format!("{name}-row-{position}-{id}-mark")).flex_none().size(px(metrics.memory_profiler_mark_size.get()));
                 mark.mr(px(metrics.list_leading_icon_gap.get())).bg(to_color(*color))
             });
+            let share_bar = cell.share_bar().map(|bar| render_share_bar(bar, theme).debug_selector(move || format!("{name}-row-{position}-{id}-bar")));
             let button = cell.button().map(|icon_name| {
                 let drawn = self.render_cell_button(entity, (position, key), id, icon_name, (theme, window));
                 let drawn = drawn.opacity(if cell.has_dimmed_button() { DISABLED_ICON_OPACITY } else { 1.0 });
                 let explanation = cell.button_explanation().filter(|_| !self.is_context_menu_open);
                 drawn.when_some(explanation.cloned(), |explained, words| explained.tooltip(TooltipView::builder(words)))
             });
-            let contents =
-                contents.children(expander).children(fold_slot).children(check).children(leading_icon).children(mark).child(content).children(button);
+            let contents = contents
+                .children(expander)
+                .children(fold_slot)
+                .children(check)
+                .children(leading_icon)
+                .children(mark)
+                .child(content)
+                .children(share_bar)
+                .children(button);
             place.relative().children(guide).child(contents).into_any_element()
         });
         self.render_room_for_levels(theme).into_iter().chain(cells).collect()
@@ -1772,6 +1780,16 @@ fn letter_width(font: &Font, theme: &Theme, window: &Window) -> Option<Pixels> {
 /// Returns whether all letters of `text` are as wide as each other in a font whose letters are. A tab or a letter of another script can have another width.
 fn has_equal_letters(text: &str) -> bool {
     text.bytes().all(|byte| matches!(byte, b' '..=b'~'))
+}
+
+/// Returns `bar` drawn: the share from the left in the color of what is covered and the rest in that of what is not, or all of it gray without a whole
+/// (THEMEDARK-262). It gets narrower when its cell has less room.
+fn render_share_bar(bar: ShareBar, theme: &Theme) -> Div {
+    let (metrics, colors) = (&theme.metrics, &theme.colors);
+    let place = div().flex_initial().min_w_0().ml(px(metrics.list_leading_icon_gap.get()));
+    let place = place.w(px(metrics.share_bar_width.get())).h(px(metrics.share_bar_height.get())).flex();
+    let Some(fraction) = bar.fraction() else { return place.bg(to_color(colors.coverage_not_included)) };
+    place.bg(to_color(colors.coverage_uncovered)).child(div().h_full().w(relative(fraction)).flex_none().bg(to_color(colors.coverage_covered)))
 }
 
 /// Returns the text of `cell` with a fill behind the parts that a search found and with its code in the colors of the editor.

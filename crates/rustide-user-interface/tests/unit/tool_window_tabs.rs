@@ -92,6 +92,39 @@ fn tool_window_tabs_when_a_tab_is_clicked_should_run_its_command() {
     assert_eq!(run_count.get(), 1);
 }
 
+/// Covers COVERAGE-050: tabs of one command are told apart by its argument, which a click passes on and the state names.
+#[test]
+fn tool_window_tabs_when_one_command_selects_them_all_should_run_it_with_the_argument_of_the_clicked_one() {
+    // Arrange
+    struct ViewOwner;
+    impl Render for ViewOwner {
+        fn render(&mut self, _window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+            div().child(tool_window_tabs(["one", "two"].map(|view| ToolWindowTab::new(FIRST, view).with_argument("view", view)).to_vec(), context))
+        }
+    }
+    let mut context = TestAppContext::single();
+    let chosen = Rc::new(Cell::new(false));
+    let noted = Rc::clone(&chosen);
+    context.update(|app| {
+        app.set_global(ActiveTheme(Theme::dark()));
+        let handler: CommandHandler = Rc::new(move |arguments, _| {
+            noted.set(arguments.get("view") == Some("two"));
+            Ok(())
+        });
+        CommandDispatcher::register(app, Command::new(FIRST, "First"), Some(handler)).expect("the id is new");
+    });
+    let state = context.read(|app| tool_window_tabs_state(&[ToolWindowTab::new(FIRST, "Two").with_argument("view", "two")], app));
+    let (_owner, window) = context.add_window_view(|_, _| ViewOwner);
+    let position = window.debug_bounds("test.first-two-tab").expect("the tab is drawn").center();
+
+    // Act
+    window.simulate_click(position, Modifiers::none());
+
+    // Assert
+    assert!(chosen.get());
+    assert_eq!(state.pointer("/0/arguments/view"), Some(&json!("two")));
+}
+
 /// Covers CONTAINERS-004: the tabs stand side by side, all of one height, and only the selected one has a frame.
 #[test]
 fn tool_window_tabs_when_drawn_should_put_the_frame_around_the_selected_tab_only() {

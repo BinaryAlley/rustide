@@ -1072,6 +1072,28 @@ pub struct ThemeMetrics {
     pub error_list_column_width: LogicalPixels,
     /// The Error List's columns Source and Tool.
     pub error_list_source_width: LogicalPixels,
+    /// The bar in a cell of a list that shows a share (THEMEDARK-262, as the ones below).
+    pub share_bar_width: LogicalPixels,
+    /// How tall that bar is.
+    pub share_bar_height: LogicalPixels,
+    /// A row of the tables of the Code Coverage window.
+    pub coverage_row_height: LogicalPixels,
+    /// The Code Coverage window's columns with a number of lines or branches.
+    pub coverage_number_width: LogicalPixels,
+    /// Its columns with a share and the bar.
+    pub coverage_share_width: LogicalPixels,
+    /// The least width of its column with the names, and of those with a share.
+    pub coverage_name_minimum_width: LogicalPixels,
+    /// The box with the grouping above its table.
+    pub coverage_grouping_box_width: LogicalPixels,
+    /// The boxes to filter its tables by text.
+    pub coverage_filter_box_width: LogicalPixels,
+    /// The columns with the assembly and with one measure in its table of risk hotspots.
+    pub coverage_measure_width: LogicalPixels,
+    /// The column with the class in that table.
+    pub coverage_class_width: LogicalPixels,
+    /// The column with what is counted in its summary.
+    pub coverage_summary_name_width: LogicalPixels,
     /// The box for the scope in the Task List's toolbar (THEMEDARK-480, as the ones below).
     pub task_list_scope_box_width: LogicalPixels,
     /// The search box in the Task List's toolbar.

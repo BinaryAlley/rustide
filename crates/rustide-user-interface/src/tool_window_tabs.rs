@@ -19,6 +19,8 @@ use crate::{ActiveTheme, CommandDispatcher, to_color};
 pub struct ToolWindowTab {
     /// The command that selects the tab.
     command: CommandId,
+    /// The arguments of the command: none, or the one that says which tab is meant when one command selects them all.
+    argument: Option<(&'static str, &'static str)>,
     /// The tab's text.
     label: SharedString,
     /// Whether this is the selected tab.
@@ -28,7 +30,14 @@ pub struct ToolWindowTab {
 impl ToolWindowTab {
     /// Creates a tab with the text `label`, which `command` selects.
     pub fn new(command: CommandId, label: impl Into<SharedString>) -> Self {
-        Self { command, label: label.into(), is_selected: false }
+        Self { command, argument: None, label: label.into(), is_selected: false }
+    }
+
+    /// Returns the tab running its command with the argument `name` as `value`, for a command that selects any tab of the strip.
+    #[must_use]
+    pub const fn with_argument(mut self, name: &'static str, value: &'static str) -> Self {
+        self.argument = Some((name, value));
+        self
     }
 
     /// Returns the tab, drawn as the selected one when `is_selected` says so.
@@ -40,12 +49,16 @@ impl ToolWindowTab {
 
     /// Returns the tab as state: its command, its text, whether it is selected and whether its command is implemented.
     fn state(&self, app: &App) -> Value {
-        json!({
+        let mut state = json!({
             "command": self.command.as_str(),
             "label": self.label.as_ref(),
             "isSelected": self.is_selected,
             "isImplemented": CommandDispatcher::is_implemented(app, self.command),
-        })
+        });
+        if let (Some((name, value)), Some(fields)) = (self.argument, state.as_object_mut()) {
+            fields.insert("arguments".to_owned(), json!({ name: value }));
+        }
+        state
     }
 }
 
@@ -53,11 +66,14 @@ impl RenderOnce for ToolWindowTab {
     fn render(self, _window: &mut Window, app: &mut App) -> impl IntoElement {
         let theme = ActiveTheme::of(app);
         let (colors, metrics) = (&theme.colors, &theme.metrics);
-        let command = self.command;
+        let (command, argument) = (self.command, self.argument);
+        // The tabs of one command are told apart by its argument.
+        let name = argument.map_or_else(|| format!("{command}-tab"), |(_, value)| format!("{command}-{value}-tab"));
+        let selector = name.clone();
         let frame = if self.is_selected { to_color(colors.tool_window_tab_frame) } else { transparent_black() };
         div()
-            .id(ElementId::Name(format!("{command}-tab").into()))
-            .debug_selector(move || format!("{command}-tab"))
+            .id(ElementId::Name(name.into()))
+            .debug_selector(move || selector)
             .flex_none()
             .flex()
             .items_center()
@@ -68,7 +84,9 @@ impl RenderOnce for ToolWindowTab {
             .whitespace_nowrap()
             .text_color(to_color(text_color(CommandDispatcher::is_implemented(app, command), self.is_selected, colors)))
             .on_click(move |_, _, click_app| {
-                let outcome = CommandDispatcher::run(command, &CommandArguments::default(), click_app);
+                let arguments =
+                    argument.map_or_else(CommandArguments::default, |(argument_name, value)| CommandArguments::default().with(argument_name, value));
+                let outcome = CommandDispatcher::run(command, &arguments, click_app);
                 tracing::debug!(%command, ?outcome, "tab clicked");
             })
             .child(self.label)

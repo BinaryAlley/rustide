@@ -7,7 +7,7 @@ use rustide_syntax::Classification;
 use rustide_theme::Theme;
 
 use crate::{
-    CellTone, CheckState, RowExpansion, single_line,
+    CellTone, CheckState, RowExpansion, ShareBar, single_line,
     single_line::{long_line, single_line_of_parts},
     text_search::matches_ignoring_capitals,
     to_color,
@@ -77,6 +77,8 @@ pub struct ListCell {
     leading_icon: Option<&'static str>,
     /// The place of the color of the mark before the text, if there is one.
     chart_mark: Option<usize>,
+    /// The bar behind the text that shows a share, if there is one.
+    share_bar: Option<ShareBar>,
     /// The icon of the button behind the text, if there is one.
     button: Option<&'static str>,
     /// Whether the text stands at the right of its column.
@@ -112,6 +114,7 @@ impl ListCell {
             check: None,
             leading_icon: None,
             chart_mark: None,
+            share_bar: None,
             button: None,
             is_aligned_right: false,
             button_explanation: None,
@@ -259,6 +262,13 @@ impl ListCell {
     #[must_use]
     pub const fn with_chart_mark(mut self, place: usize) -> Self {
         self.chart_mark = Some(place);
+        self
+    }
+
+    /// Returns the cell with a bar at its right end that shows a share, which its text says in words. The text has the rest of the room (COVERAGE-053).
+    #[must_use]
+    pub const fn with_share_bar(mut self, bar: ShareBar) -> Self {
+        self.share_bar = Some(bar);
         self
     }
 
@@ -449,6 +459,11 @@ impl ListCell {
     /// Returns the place of the color of the mark before the text.
     pub(crate) const fn chart_mark(&self) -> Option<usize> {
         self.chart_mark
+    }
+
+    /// Returns the bar behind the text that shows a share, if there is one.
+    pub(crate) const fn share_bar(&self) -> Option<ShareBar> {
+        self.share_bar
     }
 
     /// Returns the name of the icon of the button behind the text.
