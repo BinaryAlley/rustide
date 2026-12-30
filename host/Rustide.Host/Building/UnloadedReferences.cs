@@ -15,8 +15,9 @@ internal static class UnloadedReferences
     /// <summary>Writes an MSBuild file for all projects of the build to import behind the common targets.</summary>
     /// <param name="folder">The absolute path of the folder to write it to.</param>
     /// <param name="unloadedProjects">The absolute paths of the unloaded projects.</param>
+    /// <param name="ownTargets">The files that projects import at this place by themselves, by the absolute path of the project. The written file imports them.</param>
     /// <returns>The absolute path of the file.</returns>
-    public static string WriteTargets(string folder, IReadOnlyList<string> unloadedProjects)
+    public static string WriteTargets(string folder, IReadOnlyList<string> unloadedProjects, IReadOnlyDictionary<string, string> ownTargets)
     {
         // This item has the references that are there once their configurations are known, also those that come by way of another project. Its metadata
         // Targets names what is asked of each of them, which is to be built when there is none.
@@ -29,8 +30,12 @@ internal static class UnloadedReferences
             new XAttribute("Name", "RustideKeepUnloadedProjects"),
             new XAttribute("AfterTargets", "PrepareProjectReferences"),
             new XElement("ItemGroup", references));
+        IEnumerable<XElement> imports = ownTargets.Select(own => new XElement(
+            "Import",
+            new XAttribute("Project", ProjectCollection.Escape(own.Value)),
+            new XAttribute("Condition", $"'$(MSBuildProjectFullPath)' == '{ProjectCollection.Escape(own.Key)}' And Exists('{ProjectCollection.Escape(own.Value)}')")));
         string path = Path.Combine(folder, "Unloaded.targets");
-        new XElement("Project", target).Save(path);
+        new XElement("Project", imports, target).Save(path);
         File.SetLastWriteTimeUtc(path, OldTime);
         return path;
     }

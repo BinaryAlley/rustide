@@ -18,6 +18,9 @@ namespace Rustide.Host.Building;
 /// </summary>
 internal sealed class BuildPlan
 {
+    // The property that names a file for each project to import behind the common targets.
+    private const string OwnTargetsProperty = "CustomAfterMicrosoftCommonTargets";
+
     private readonly Dictionary<string, string> _solutionProperties;
 
     private BuildPlan(
@@ -58,6 +61,12 @@ internal sealed class BuildPlan
     /// them (SECTX-048).
     /// </summary>
     public IReadOnlyList<string> NeededUnloadedProjects { get; }
+
+    /// <summary>
+    /// The files that projects import behind the common targets by a property that they, a file for all projects or the environment set, by the absolute path of
+    /// the project. <see cref="ImportEverywhere"/> takes the place of that property, so its file has to import these.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> OwnTargets { get; private init; } = new Dictionary<string, string>();
 
     /// <summary>Reads the solution and evaluates its projects, in parallel, and those they need in turn.</summary>
     /// <param name="solutionPath">The absolute path of the solution file.</param>
@@ -135,7 +144,7 @@ internal sealed class BuildPlan
         SolutionFile solution = SolutionFile.Parse(requested.Path);
         SolutionPairs pairs = SolutionPairs.From(solution);
         (string configuration, string platform) = pairs.ChooseForBuild(requested.Configuration, requested.Platform);
-        Reader reader = new(SolutionPropertiesOf(requested.Path), new HashSet<string>((unloadedProjects ?? []).Select(Path.GetFullPath), ProjectPath.Comparer));
+        Reader reader = new(SolutionPropertiesOf(requested.Path), ProjectPath.SetOf(unloadedProjects));
         addFirst(reader, solution, pairs, (configuration, platform));
         reader.AddWhatIsNeeded(cancellationToken);
         return reader.ToPlan(solution, configuration, platform);
@@ -149,7 +158,7 @@ internal sealed class BuildPlan
     /// <see cref="GlobalPropertiesOf"/> returns from then on.
     /// </summary>
     /// <param name="targetsPath">The absolute path of the file.</param>
-    public void ImportEverywhere(string targetsPath) => _solutionProperties["CustomAfterMicrosoftCommonTargets"] = targetsPath;
+    public void ImportEverywhere(string targetsPath) => _solutionProperties[OwnTargetsProperty] = targetsPath;
 
     /// <summary>Returns the global properties <paramref name="project"/> is built with, the same that a project which references it passes on.</summary>
     /// <param name="project">One of <see cref="Projects"/>.</param>
@@ -201,6 +210,9 @@ internal sealed class BuildPlan
     {
         // The unloaded projects that others need, in the pair they have, each with the pair of the first project that needs it.
         private readonly Dictionary<string, (PlannedProject Own, PlannedProject NeededBy)> _neededUnloaded = new(ProjectPath.Comparer);
+
+        // What the evaluated projects import behind the common targets, by the path of the project.
+        private readonly Dictionary<string, string> _ownTargets = new(ProjectPath.Comparer);
 
         // The unloaded projects of the solution, in the pair they have.
         private readonly Dictionary<string, PlannedProject> _unloadedInSolution = new(ProjectPath.Comparer);
@@ -307,6 +319,10 @@ internal sealed class BuildPlan
                         RestoreFolder = evaluation.RestoreFolder,
                         IsPackable = evaluation.IsPackable,
                     };
+                    if (evaluation.OwnTargets is { } ownTargets)
+                    {
+                        _ownTargets[_projects[position].Path] = ownTargets;
+                    }
                     if (!_followsNeeds)
                     {
                         continue;
@@ -334,7 +350,10 @@ internal sealed class BuildPlan
             {
                 properties["CurrentSolutionConfigurationContents"] = pairs;
             }
-            return new BuildPlan(configuration, platform, _projects, _needs, _coversWholeSolution ? [.. _leftOut.Values] : [], [.. _neededUnloaded.Keys], properties);
+            return new BuildPlan(configuration, platform, _projects, _needs, _coversWholeSolution ? [.. _leftOut.Values] : [], [.. _neededUnloaded.Keys], properties)
+            {
+                OwnTargets = _ownTargets,
+            };
         }
 
         // Keeps an unloaded project out of every list, but remembers its pair for those that need it.
@@ -403,10 +422,13 @@ internal sealed class BuildPlan
                 }
                 string[] references = [.. instances.SelectMany(each => each.GetItems("ProjectReference")).Select(item => Path.GetFullPath(item.GetMetadataValue("FullPath")))];
                 bool isTestProject = instances.Any(each => string.Equals(each.GetPropertyValue("IsTestProject").Trim(), "true", StringComparison.OrdinalIgnoreCase));
+                string ownTargets = instance.GetPropertyValue(OwnTargetsProperty).Trim();
                 string restoreFolder = instance.GetPropertyValue("MSBuildProjectExtensionsPath").Trim();
                 return new Evaluation(true, targetFramework.Length == 0 ? null : targetFramework, references, isTestProject)
                 {
                     RestoreFolder = restoreFolder.Length == 0 ? null : Path.GetFullPath(restoreFolder, instance.Directory),
+                    // MSBuild takes a relative path from the folder of the common targets, where nobody has a file.
+                    OwnTargets = Path.IsPathFullyQualified(ownTargets) ? ownTargets : null,
                     IsPackable = !string.Equals(instance.GetPropertyValue("IsPackable").Trim(), "false", StringComparison.OrdinalIgnoreCase),
                 };
             }
@@ -484,6 +506,8 @@ internal sealed class BuildPlan
             public string? RestoreFolder { get; init; }
 
             public bool IsPackable { get; init; }
+
+            public string? OwnTargets { get; init; }
         }
     }
 }

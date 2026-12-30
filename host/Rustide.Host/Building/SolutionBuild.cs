@@ -169,7 +169,7 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
         if (!isRestoreOnly && plan.NeededUnloadedProjects.Count > 0)
         {
             _targetsFolder = Directory.CreateTempSubdirectory("rustide-build-");
-            plan.ImportEverywhere(UnloadedReferences.WriteTargets(_targetsFolder.FullName, plan.NeededUnloadedProjects));
+            plan.ImportEverywhere(UnloadedReferences.WriteTargets(_targetsFolder.FullName, plan.NeededUnloadedProjects, plan.OwnTargets));
         }
         reporter.Start(plan.Configuration, plan.Platform, isRestoreOnly ? 0 : plan.Projects.Count + plan.ProjectsLeftOut.Count);
 

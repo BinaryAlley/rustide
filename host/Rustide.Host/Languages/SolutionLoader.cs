@@ -20,7 +20,7 @@ namespace Rustide.Host.Languages;
 /// </param>
 internal sealed class SolutionLoader(string solutionPath, string? configuration, string? platform, IReadOnlyList<string>? unloadedProjects = null)
 {
-    private readonly HashSet<string> _unloaded = new((unloadedProjects ?? []).Select(Path.GetFullPath), ProjectPath.Comparer);
+    private readonly HashSet<string> _unloaded = ProjectPath.SetOf(unloadedProjects);
 
     // All projects that were loaded, also those that are not kept.
     private readonly Dictionary<ProjectId, ProjectInfo> _loaded = [];
