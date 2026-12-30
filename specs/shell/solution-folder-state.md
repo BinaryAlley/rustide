@@ -208,3 +208,31 @@ For a session that may use the product, on our own sample solution:
 
 1. Are the caret, the selection and the scroll position restored in each document, or only in the active one?
 2. Does a document come back whose file was deleted meanwhile, and what is said about it?
+3. What does the product bring back when the program is closed and started again with the same solution (SOLSTATE-040)?
+   **Observed 2026-12-30** (Visual Studio 2022, main window of 1920 × 1040 px at 100% display scale, dark theme; a
+   sample of our own with three projects in a Git repository of its own; File > Exit, then started with the solution's
+   file; captures in `plan/inspiration/observer-2026-12-30-afternoon/`, 2026-12-30-14-57-18.png and
+   2026-12-30-14-56-42.png before, 2026-12-30-15-04-58.png and 2026-12-30-15-05-49.png after):
+
+   | What | Comes back |
+   |---|---|
+   | Open documents, their order, the pinned one, the active one | yes |
+   | The caret, in the active document and in one behind it | yes |
+   | Expanded and collapsed regions of the active document | yes |
+   | Solution Explorer: expanded projects and folders | yes |
+   | Solution Explorer: expanded files (with their types) and Dependencies | no, collapsed |
+   | Solution Explorer: the selected row | no, the first project is selected |
+   | Solution Explorer: the scroll place | no, at the top |
+   | Git Changes: the message that was begun | yes |
+   | Git Changes: a folder that was collapsed | no, all are expanded |
+   | Git Changes: the opened section "Stashes" | no, closed |
+   | Git Changes: the selected file | no, none is selected |
+   | The tool windows, which are pinned, and which tab is in front at the right and at the bottom | yes |
+   | The text in the Output window and the chosen output | no, empty |
+   | Test results above the tests, marks of the coverage | no |
+   | Places for Navigate Backward | no, the button is dimmed |
+
+   Whether the selection had come back later in another way was not followed. The scroll place of a document was not
+   tried, nor that of Git Changes, whose list was too short, nor closing only the solution. The Test Explorer was
+   closed.
+   Differs from SOLSTATE-040, by which the tree is at the same place again: only projects and folders were.
