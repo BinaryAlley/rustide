@@ -23,6 +23,8 @@ mod completion_request;
 mod completion_response;
 mod count_references_request;
 mod count_references_response;
+mod find_callers_request;
+mod find_callers_response;
 mod create_project_request;
 mod create_project_response;
 mod declarations_found_notification;
@@ -168,6 +170,8 @@ pub use completion_request::{CompletionInput, CompletionRequest, CompletionTrigg
 pub use completion_response::{CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionResponse, EntryAccessibility};
 pub use count_references_request::CountReferencesRequest;
 pub use count_references_response::{CountReferencesOutcome, CountReferencesResponse};
+pub use find_callers_request::FindCallersRequest;
+pub use find_callers_response::{CallingMethod, FindCallersOutcome, FindCallersResponse};
 pub use create_project_request::{ChosenProjectOption, CreateProjectRequest, NewSolution};
 pub use create_project_response::{CreateProjectOutcome, CreateProjectResponse, CreationRefusal, LeftOutStep, MissingOffer};
 pub use declarations_found_notification::{Declaration, DeclarationsFoundNotification, DeclaringFile};

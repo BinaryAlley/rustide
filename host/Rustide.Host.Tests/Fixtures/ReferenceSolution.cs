@@ -61,6 +61,9 @@ public sealed class ReferenceSolution : IAsyncLifetime
         ["Many/Flask.cs"] = "namespace Many;\n\ninternal class Flask;\n",
         ["Many/Rack.cs"] = "namespace Many;\n\ninternal class Rack\n{\n    Flask _only;\n}\n",
         ["Shared/Token.cs"] = "namespace Shared;\n\ninternal class Token;\n\ninternal class Holder\n{\n    Token _held;\n}\n",
+        ["Models/Scoop.cs"] = "namespace Models;\n\npublic class Scoop\n{\n    public Scoop(int size) { Size = size; }\n    public int Size { get; }\n    public int Fill() => Size;\n    public int Twice() => Fill() + Fill();\n    public void Rest() { }\n}\n",
+        ["App/ScoopChecks.cs"] = "using System;\nusing Models;\n\nnamespace App.Checks;\n\npublic class ScoopChecks<T>\n{\n    [Obsolete]\n    public void Fills() { new Scoop(1).Fill(); new Scoop(2).Fill(); }\n    [Obsolete]\n    public void FillsLater() { Action later = () => new Scoop(1).Fill(); later(); }\n    [Obsolete]\n    public void Doubles() => new Scoop(1).Twice();\n    public void Helps() { new Scoop(1).Fill(); }\n    public class Inner\n    {\n        [Obsolete]\n        public void Fills() { new Scoop(3).Fill(); }\n    }\n}\n",
+        ["App/ScoopEdits.cs"] = "using System;\nusing Models;\n\nnamespace App.Checks;\n\npublic class ScoopEdits\n{\n    [Obsolete]\n    public void Changes() { }\n}\n",
         ["App/Turnstile.cs"] = "namespace App;\n\ninternal class Turnstile\n{\n    Shared.Token _last;\n}\n",
     });
 
@@ -104,6 +107,19 @@ public sealed class ReferenceSolution : IAsyncLifetime
         ulong version = Open(relativePath, text);
         uint position = (uint)ClassifiedText.OffsetOf(text, declaration, name);
         return Workspace.CountReferencesAsync(path, version, position, 99, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>
+    /// Opens the file at <paramref name="relativePath"/> as it is on disk, and finds the methods of the projects at
+    /// <paramref name="projectPaths"/> that use <paramref name="name"/>, which <paramref name="declaration"/> declares there.
+    /// </summary>
+    internal Task<FindCallersOutcome> FindCallersAsync(string relativePath, string declaration, string name, params string[] projectPaths)
+    {
+        string path = _solution.PathOf(relativePath);
+        string text = File.ReadAllText(path);
+        ulong version = Open(relativePath, text);
+        uint position = (uint)ClassifiedText.OffsetOf(text, declaration, name);
+        return Workspace.FindCallersAsync(path, version, position, [.. projectPaths.Select(_solution.PathOf)], TestContext.Current.CancellationToken);
     }
 
     /// <summary>Returns the absolute path of the file at <paramref name="relativePath"/>.</summary>

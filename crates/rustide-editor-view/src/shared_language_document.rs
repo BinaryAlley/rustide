@@ -3,13 +3,14 @@
 use std::{
     future::ready,
     ops::Range,
+    path::PathBuf,
     sync::{Arc, Weak},
 };
 
 use parking_lot::Mutex;
 use rustide_language::{
     CompletionCommit, CompletionList, EndedReferenceSearch, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction,
-    LanguageDocument, LanguageServiceError, OrganizedImports, PendingCallInformation, PendingDiagnostics, PendingFormatting, PendingHighlights,
+    LanguageDocument, LanguageServiceError, OrganizedImports, PendingCallInformation, PendingCallers, PendingDiagnostics, PendingFormatting, PendingHighlights,
     PendingInformation, PendingInheritanceMargin, PendingOrganizedImports, PendingQuickActionChanges, PendingQuickActions, PendingRename, PendingRenamePlaces,
     PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId, QuickActionList, QuickActionListId, ReferenceSearch, RenameTarget, SemanticClassification,
     SymbolRelation,
@@ -186,6 +187,10 @@ impl LanguageDocument for SharedLanguageDocument {
     fn count_references(&mut self, snapshot: &TextSnapshot, name: ByteOffset, limit: u32) -> rustide_language::PendingReferenceCount {
         self.ask(snapshot, |document, text| document.count_references(text, name, limit))
             .unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
+    }
+
+    fn find_callers(&mut self, snapshot: &TextSnapshot, name: ByteOffset, projects: &[PathBuf]) -> PendingCallers {
+        self.ask(snapshot, |document, text| document.find_callers(text, name, projects)).unwrap_or_else(|| Box::pin(ready(Err(LanguageServiceError::Outdated))))
     }
 
     fn highlight_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingHighlights {

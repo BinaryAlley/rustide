@@ -5,6 +5,7 @@
 //! file.
 
 mod call_information;
+mod calling_method;
 mod completion_commit;
 mod completion_description;
 mod completion_item;
@@ -41,6 +42,7 @@ mod unnecessary_code;
 mod utf16_column;
 
 pub use call_information::{CallInformation, CallOverload, CallParameter};
+pub use calling_method::CallingMethod;
 pub use completion_commit::CompletionCommit;
 pub use completion_description::{CompletionDescription, DescriptionPart};
 pub use completion_item::{Accessibility, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind};
@@ -58,7 +60,7 @@ pub use inheritance_place::InheritancePlace;
 pub use inheritance_relationship::InheritanceRelationship;
 pub use inheritance_target::InheritanceTarget;
 pub use language_document::{
-    LanguageDocument, PendingCallInformation, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights,
+    LanguageDocument, PendingCallInformation, PendingCallers, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights,
     PendingInformation, PendingInheritanceMargin, PendingOrganizedImports, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount,
     PendingRename, PendingRenamePlaces, PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification,
 };

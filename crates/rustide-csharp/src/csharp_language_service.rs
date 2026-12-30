@@ -10,10 +10,10 @@ use std::{
 };
 
 use rustide_host_protocol::{
-    ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
+    CallingMethod as ProtocolCallingMethod, ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
     CompletionEntry, CompletionEntryKind, CompletionInput, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest,
     DescribeSymbolOutcome, DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DiagnosticsOutcome, DiagnosticsRequest, DocumentChange,
-    EntryAccessibility, FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
+    EntryAccessibility, FindCallersOutcome, FindCallersRequest, FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
     InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
     InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
     OrganizeUsingsRequest, ParameterInfoOutcome, ParameterInfoRequest, QuickActionChangesRequest, QuickActionsRequest, RenamePlacesRequest, RenameRequest,
@@ -21,10 +21,10 @@ use rustide_host_protocol::{
     UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind, UnnecessaryCodeOutcome, UnnecessaryCodeRequest, UnnecessaryRange, Utf16Offset,
 };
 use rustide_language::{
-    Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
+    Accessibility, CallingMethod, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
     CompletionTrigger, DescriptionPart, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, InformationSection,
     InformationSectionKind, InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService,
-    LanguageServiceError, PendingCallInformation, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting,
+    LanguageServiceError, PendingCallInformation, PendingCallers, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting,
     PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingOrganizedImports, PendingQuickActionChanges, PendingQuickActions,
     PendingReferenceCount, PendingRename, PendingRenamePlaces, PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId, QuickActionListId,
     ReferenceCount, ReferenceSearch, RenameTarget, SemanticClassification, SymbolHighlight, SymbolHighlightKind, SymbolInformation,
@@ -220,6 +220,23 @@ impl LanguageDocument for CSharpLanguageDocument {
                 CountReferencesOutcome::Completed { count, has_more } => Ok(count.map(|count| ReferenceCount { count, has_more })),
                 CountReferencesOutcome::Cancelled => Err(LanguageServiceError::Outdated),
                 CountReferencesOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
+    fn find_callers(&mut self, snapshot: &TextSnapshot, name: ByteOffset, projects: &[PathBuf]) -> PendingCallers {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let position = utf16_offset(snapshot, name);
+        let project_paths = projects.iter().map(|project| project.to_string_lossy().into_owned()).collect();
+        let pending =
+            self.host.request(|request_id| MessageToHost::FindCallersRequest(FindCallersRequest { request_id, path, version, position, project_paths }));
+        answer(pending, |answered| {
+            let MessageFromHost::FindCallersResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                FindCallersOutcome::Completed { callers } => Ok(callers.into_iter().map(calling_method).collect()),
+                FindCallersOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                FindCallersOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
             })
         })
     }
@@ -714,6 +731,12 @@ fn item_of(entry: CompletionEntry) -> CompletionItem {
         is_preselected: entry.is_preselected,
         insertion: entry.insertion_text.map_or(CompletionInsertion::Complex, CompletionInsertion::Text),
     }
+}
+
+/// Returns the method that the host's `caller` is.
+fn calling_method(caller: ProtocolCallingMethod) -> CallingMethod {
+    let ProtocolCallingMethod { project_path, type_name, method_name } = caller;
+    CallingMethod { project_path: PathBuf::from(project_path), type_name, method_name }
 }
 
 /// Returns the accessibility that the host's `accessibility` names.

@@ -2,7 +2,7 @@
 
 use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, CheckPackagesRequest, ClassifyRequest, CompletionCommitRequest,
-    CompletionDescriptionRequest, CompletionRequest, CountReferencesRequest, CreateProjectRequest, DeclarationsTakenNotification, DescribePackageRequest,
+    CompletionDescriptionRequest, CompletionRequest, CountReferencesRequest, FindCallersRequest, CreateProjectRequest, DeclarationsTakenNotification, DescribePackageRequest,
     DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
     EvaluateProjectsRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest, InheritanceMarginRequest, ListDeclarationsRequest,
     ListInstalledPackagesRequest, ListPackageFilesRequest, ListPackageSourcesRequest, ListPackageVersionsRequest, ListProjectKindsRequest,
@@ -46,6 +46,8 @@ pub enum MessageToHost {
     CompletionCommitRequest(CompletionCommitRequest),
     /// See [`CountReferencesRequest`].
     CountReferencesRequest(CountReferencesRequest),
+    /// See [`FindCallersRequest`].
+    FindCallersRequest(FindCallersRequest),
     /// See [`HighlightSymbolRequest`].
     HighlightSymbolRequest(HighlightSymbolRequest),
     /// See [`DescribeSymbolRequest`].

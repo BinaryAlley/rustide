@@ -3,6 +3,7 @@
 use std::{
     future::{Future, ready},
     ops::Range,
+    path::PathBuf,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
@@ -13,14 +14,14 @@ use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot};
 
 use crate::{
     CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, LanguageDocument,
-    LanguageServiceError, PendingCallInformation, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting,
+    LanguageServiceError, PendingCallInformation, PendingCallers, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting,
     PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingOrganizedImports, PendingQuickActionChanges, PendingQuickActions,
     PendingReferenceCount, PendingRename, PendingRenamePlaces, PendingSymbolLocations, QuickActionId, QuickActionListId, ReferenceSearch, RenameTarget,
     SemanticClassification, SymbolRelation,
     fixtures::{
         FakeReferenceSearch,
         fake_language_service::{
-            FakeCall, FakeCallKind, FakeCallRequest, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeFormatRequest,
+            FakeCall, FakeCallKind, FakeCallRequest, FakeCallersRequest, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeFormatRequest,
             FakeHighlightRequest, FakeInformationRequest, FakeInheritanceRequest, FakeInputCompletion, FakeLanguageServiceShared, FakeOrganizeRequest,
             FakeQuickActionChangesRequest, FakeQuickActionsRequest, FakeRenamePlacesRequest, FakeRenameRequest, FakeSymbolLocationRequest,
         },
@@ -77,6 +78,15 @@ impl LanguageDocument for FakeLanguageDocument {
         let call = shared.count_calls.len();
         shared.count_calls.push(FakeCall::new(self.document, FakeCountRequest { snapshot: snapshot.clone(), name, limit }, answer));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::count_calls_mut, call })
+    }
+
+    fn find_callers(&mut self, snapshot: &TextSnapshot, name: ByteOffset, projects: &[PathBuf]) -> PendingCallers {
+        let mut shared = self.shared.lock();
+        let answer = (!shared.is_held(FakeCallKind::Callers)).then(|| Ok(shared.callers_of(snapshot, name)));
+        let call = shared.caller_calls.len();
+        let request = FakeCallersRequest { snapshot: snapshot.clone(), name, projects: projects.to_vec() };
+        shared.caller_calls.push(FakeCall::new(self.document, request, answer));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::caller_calls_mut, call })
     }
 
     fn inheritance_margin(&mut self, snapshot: &TextSnapshot, range: Range<ByteOffset>, global_imports: GlobalImports) -> PendingInheritanceMargin {
