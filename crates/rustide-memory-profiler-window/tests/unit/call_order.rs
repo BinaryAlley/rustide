@@ -7,7 +7,7 @@ use rustide_heap_snapshot::{AllocationFilter, AllocationRecord, AllocationTree, 
 use crate::call_order::CallOrder;
 
 /// Returns the merged calls of a program in which a first method calls a second one, and that calls each of two others.
-fn calls() -> AllocationTree {
+pub(crate) fn calls() -> AllocationTree {
     let mut record = AllocationRecord::default();
     record.take_module(1, "Shop");
     for (key, name) in [(1, "First"), (2, "Second"), (3, "Third"), (4, "Fourth")] {

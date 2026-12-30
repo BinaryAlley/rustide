@@ -15,6 +15,8 @@ mod analysis_values;
 mod analysis_views;
 mod background_work;
 mod beside_allocations;
+mod call_bars;
+mod call_bars_view;
 mod call_order;
 mod command_link;
 mod comparison_side;

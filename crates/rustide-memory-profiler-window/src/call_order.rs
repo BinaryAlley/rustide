@@ -92,4 +92,4 @@ fn open_chain(tree: &AllocationTree, number: u32, opened: &mut HashSet<u32>) {
 
 #[cfg(test)]
 #[path = "../tests/unit/call_order.rs"]
-mod tests;
+pub(crate) mod tests;

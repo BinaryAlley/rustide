@@ -53,8 +53,9 @@ impl WantedSource {
 
 /// Returns how the source names what the compiler calls `name`: `Fill` for `<Fill>b__0`, `Total` for `get_Total`.
 fn source_name(name: &str) -> &str {
-    if let Some(inside) = name.strip_prefix('<') {
-        return inside.split_once('>').map_or(name, |(method, _)| method);
+    if name.starts_with('<') {
+        // A function inside of a function has the name of the outer one in brackets twice.
+        return name.trim_start_matches('<').split_once('>').map_or(name, |(method, _)| method);
     }
     ACCESSORS.into_iter().find_map(|beginning| name.strip_prefix(beginning)).unwrap_or(name)
 }

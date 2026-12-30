@@ -32,6 +32,10 @@ pub(crate) const TOGGLE_ALLOCATION_PART: CommandId = CommandId::new("memory-prof
 pub(crate) const SELECT_ALLOCATION_ROW: CommandId = CommandId::new("memory-profiler.select-allocation-row");
 /// Opens or closes a row of a tree of calls.
 pub(crate) const TOGGLE_ALLOCATION_ROW: CommandId = CommandId::new("memory-profiler.toggle-allocation-row");
+/// Shows the calls as bars, or as a tree again.
+pub(crate) const TOGGLE_ALLOCATION_BARS: CommandId = CommandId::new("memory-profiler.toggle-allocation-bars");
+/// Gives a call the whole width of the bars.
+pub(crate) const SET_ALLOCATION_MIDDLE: CommandId = CommandId::new("memory-profiler.set-allocation-middle");
 /// Shows no allocations any more, and cancels the work on them.
 pub(crate) const CLOSE_ALLOCATIONS: CommandId = CommandId::new("memory-profiler.close-allocations");
 
@@ -72,6 +76,10 @@ const NUMBER_PARAMETERS: &[CommandParameter] = &[
     parameter("number", "The place of the row in the rows of the state memory-profiler.allocations, counted from 0. It has to be given."),
     parameter("list", "main for the list in view, or beside for the one about its selected row, whose numbers the state has too. Without it, it is main."),
 ];
+
+/// The argument that names the uppermost bar.
+const MIDDLE_PARAMETERS: &[CommandParameter] =
+    &[parameter("number", "The place of the row in the rows of the state memory-profiler.allocations, counted from 0. Without it, it is everything.")];
 
 /// Registers the commands, which act on the document of `service` that was in front last.
 ///
@@ -124,7 +132,14 @@ fn register_row_commands(app: &mut App, service: &Entity<MemoryProfilerService>)
         this.toggle_allocation_row(number, is_beside, context)
     });
     register_reading(app, Command::new(TOGGLE_ALLOCATION_ROW, "Open or Close Row of Allocations").with_parameters(NUMBER_PARAMETERS), toggle)?;
-    for id in [SELECT_ALLOCATION_ROW, TOGGLE_ALLOCATION_ROW] {
+    let bars = acting(service, |this, _, context| this.toggle_allocation_bars(context));
+    register_reading(app, Command::new(TOGGLE_ALLOCATION_BARS, "Show Calls as Bars"), bars)?;
+    let middle = acting(service, |this, arguments, context| {
+        let number = arguments.get("number").map(|_| number_argument(arguments).map(|(number, _)| number)).transpose()?;
+        this.set_allocation_middle(number, context)
+    });
+    register_reading(app, Command::new(SET_ALLOCATION_MIDDLE, "Give Call the Whole Width").with_parameters(MIDDLE_PARAMETERS), middle)?;
+    for id in [SELECT_ALLOCATION_ROW, TOGGLE_ALLOCATION_ROW, TOGGLE_ALLOCATION_BARS, SET_ALLOCATION_MIDDLE] {
         enable(app, id, service, MemoryAnalysis::check_shows_allocations);
     }
     Ok(())

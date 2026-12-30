@@ -8,11 +8,12 @@ use rustide_workspace::{AllocationStretch, RecordedShare};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    allocation_answer::{AllocationAnswer, estimate_state},
+    allocation_answer::{AllocationAnswer, AllocationRows, estimate_state},
     allocation_question::{AllocationQuestion, AllocationView, part_name, subject_row},
     allocation_table::{AllocationList, AllocationTable},
     background_work::BackgroundWork,
     beside_allocations::{BesideAllocations, BesideAnswer},
+    call_bars::CallBars,
 };
 
 /// What is said of a time in which nothing was recorded (MEMPROF-097).
@@ -20,6 +21,9 @@ pub(crate) const NOTHING_RECORDED: &str = "The allocations were not recorded in 
 
 /// What is said of a time of which only a part was recorded.
 const PARTLY_RECORDED: &str = "The allocations were recorded only in a part of this time, so the numbers are too low.";
+
+/// Why nothing can be done with bars.
+const NO_BARS: &str = "No calls are shown as bars.";
 
 /// Among how many rows the first one is looked for that is about something. In a tree the threads come first.
 const FIRST_ROWS: usize = 100;
@@ -43,6 +47,10 @@ pub(crate) struct ShownAllocations {
     pub(crate) selection: Option<Arc<AllocationSelection>>,
     /// The list with the answer, or why there is none, once that is known.
     pub(crate) list: Option<Result<AllocationList, String>>,
+    /// Whether a tree of calls is shown as bars (MEMPROF-092).
+    pub(crate) has_bars: bool,
+    /// The bars, while that is so and there is a tree.
+    bars: Option<CallBars>,
     /// The part beside it, about its selected row.
     pub(crate) beside: Option<BesideAllocations>,
     /// How far the work on the answer is.
@@ -64,6 +72,8 @@ impl ShownAllocations {
             without: Vec::new(),
             selection: None,
             list: None,
+            has_bars: false,
+            bars: None,
             beside: None,
             progress: Arc::default(),
             work: None,
@@ -107,6 +117,65 @@ impl ShownAllocations {
             tracing::debug!(%reason, "the largest row is not in view");
         }
         self.list = Some(Ok(list));
+        self.draw_bars(None);
+    }
+
+    /// Lets go of the bars, because another answer is worked out.
+    pub(crate) fn forget_bars(&mut self) {
+        self.bars = None;
+    }
+
+    /// Returns the bars of the tree, while they are shown.
+    pub(crate) const fn bars(&self) -> Option<&CallBars> {
+        self.bars.as_ref()
+    }
+
+    /// Shows the calls as bars, or as rows again.
+    pub(crate) fn toggle_bars(&mut self) {
+        self.has_bars = !self.has_bars;
+        self.draw_bars(None);
+    }
+
+    /// Works out the bars with the row `middle` as the uppermost one, if they are wanted and there is a tree.
+    fn draw_bars(&mut self, middle: Option<u32>) {
+        self.bars = self.bars_with(middle).ok();
+    }
+
+    /// Returns the bars with the row `middle` as the uppermost one.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there are none, or no such row.
+    fn bars_with(&self, middle: Option<u32>) -> Result<CallBars, String> {
+        let answer = self.answered().filter(|_| self.has_bars).ok_or(NO_BARS)?;
+        let AllocationRows::Tree(tree) = &answer.rows else { return Err(NO_BARS.to_owned()) };
+        CallBars::new(tree, answer.total, middle)
+    }
+
+    /// Gives the row `middle` the whole width, or everything without one.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there are no bars, or no such row.
+    pub(crate) fn set_middle(&mut self, middle: Option<u32>) -> Result<(), String> {
+        self.bars = Some(self.bars_with(middle)?);
+        Ok(())
+    }
+
+    /// Selects the row `number` of the list in view, of its bars, or of the list beside it when it `is_beside`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it is not there.
+    pub(crate) fn select(&mut self, number: u32, is_beside: bool) -> Result<(), String> {
+        if !is_beside && self.bars.is_some() {
+            self.listed().and_then(|list| list.table.values(number)).ok_or("There is no such row.")?;
+            if let Some(bars) = &mut self.bars {
+                bars.selected = Some(number);
+            }
+            return Ok(());
+        }
+        self.list_at_mut(is_beside)?.select(number)
     }
 
     /// Takes the answer for the part beside the list.
@@ -146,7 +215,8 @@ impl ShownAllocations {
     /// Returns what the selected row is about.
     pub(crate) fn selected_subject(&self) -> Option<AllocationSubject> {
         let list = self.listed()?;
-        list.table.values(list.selected()?)?.subject
+        let selected = self.bars.as_ref().map_or_else(|| list.selected(), |bars| bars.selected);
+        list.table.values(selected?)?.subject
     }
 
     /// Returns why there is no answer, when it failed.
@@ -196,6 +266,7 @@ impl ShownAllocations {
             ("total".to_owned(), answer.map_or(Value::Null, |answer| estimate_state(answer.total))),
             ("isCut".to_owned(), answer.map(AllocationAnswer::is_cut).into()),
             ("shown".to_owned(), self.listed().map_or(Value::Null, AllocationList::state)),
+            ("bars".to_owned(), self.bars.as_ref().map_or(Value::Null, CallBars::state)),
             ("beside".to_owned(), self.beside.as_ref().zip(self.selection.as_ref()).map_or(Value::Null, |(beside, selection)| beside.state(selection))),
         ]);
         match self.stretch {

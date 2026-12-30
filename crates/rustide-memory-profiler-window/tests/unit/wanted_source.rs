@@ -13,7 +13,7 @@ fn of_told_method_when_the_compiler_has_made_the_name_should_find_that_of_the_so
         ("Shop.Cart.get_Total", "Shop.Cart", "Total"),
         ("Shop.Cart+<Fill>d__3.MoveNext", "Shop.Cart", "Fill"),
         ("Shop.Cart+<>c.<Fill>b__0_0", "Shop.Cart", "Fill"),
-        ("Shop.Cart+<>c__DisplayClass1_0+<<Fill>b__0>d.MoveNext", "Shop.Cart", "<Fill"),
+        ("Shop.Cart+<>c__DisplayClass1_0+<<Fill>b__0>d.MoveNext", "Shop.Cart", "Fill"),
         ("Shop.Program.<Main>g__Count|0_0", "Shop.Program", "Main"),
         ("Program.Main", "Program", "Main"),
     ];

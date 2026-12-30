@@ -18,10 +18,13 @@ use rustide_workspace::{AllocationStretch, MemorySnapshotId};
 use crate::{
     allocation_answer::AllocationAnswer,
     allocation_cells::{allocation_content, estimate_text},
-    allocation_commands::{CLOSE_ALLOCATIONS, SELECT_ALLOCATION_ROW, SHOW_ALLOCATIONS_BY, TOGGLE_ALLOCATION_PART, TOGGLE_ALLOCATION_ROW},
+    allocation_commands::{
+        CLOSE_ALLOCATIONS, SELECT_ALLOCATION_ROW, SHOW_ALLOCATIONS_BY, TOGGLE_ALLOCATION_BARS, TOGGLE_ALLOCATION_PART, TOGGLE_ALLOCATION_ROW,
+    },
     allocation_question::{AllocationView, part_name, subject_row},
     allocation_table::AllocationTable,
     beside_allocations::{BesideAllocations, beside},
+    call_bars_view::CallBarsView,
     command_link::command_link,
     dominator_view::view_split_style,
     memory_analysis::MemoryAnalysis,
@@ -66,6 +69,8 @@ pub(crate) struct AllocationsView {
     analysis: Entity<MemoryAnalysis>,
     /// The list in view and the one beside it.
     panes: [ListPane; 2],
+    /// The calls as bars, which can take the place of the list in view.
+    bars: Entity<CallBarsView>,
     /// The border between both, when they stand side by side and when they stand below each other.
     splits: [ViewSplit; 2],
     /// The open menu of a row and the subscription to its events.
@@ -107,7 +112,8 @@ impl AllocationsView {
         }
         let share = analysis.read(context).allocations_share;
         let splits = [SIDE_SPLIT, LOWER_SPLIT].map(|style| ViewSplit::new(style, share));
-        Self { analysis: analysis.clone(), panes, splits, row_menu: None, pending_menu: None, _subscriptions: subscriptions }
+        let bars = context.new(|bars_context| CallBarsView::new(analysis, bars_context));
+        Self { analysis: analysis.clone(), panes, bars, splits, row_menu: None, pending_menu: None, _subscriptions: subscriptions }
     }
 
     /// Returns the list in view, or the one beside it when it `is_beside`.
@@ -257,7 +263,10 @@ impl AllocationsView {
     fn render_list(&self, is_beside: bool, context: &Context<'_, Self>) -> Div {
         let pane = self.pane(is_beside);
         let keys = context.listener(move |this, event: &KeyDownEvent, window, key_context| this.key_down(event, is_beside, window, key_context));
-        let framed = div().track_focus(&pane.focus_handle).on_key_down(keys).size_full().child(pane.list.clone());
+        let has_bars = !is_beside && self.analysis.read(context).allocations().is_some_and(|shown| shown.bars().is_some());
+        let framed = div().track_focus(&pane.focus_handle).size_full();
+        // The keys are those of the rows, and the bars have none.
+        let framed = if has_bars { framed.child(self.bars.clone()) } else { framed.on_key_down(keys).child(pane.list.clone()) };
         div().flex_1().min_h_0().child(framed)
     }
 
@@ -393,6 +402,7 @@ fn render_buttons(shown: &ShownAllocations, app: &App) -> Div {
     if matches!(shown.stretch, AllocationStretch::BetweenSnapshots(..)) {
         views.push(button("collected", AllocationView::Collected, "Allocated and Collected", present == AllocationView::Collected));
     }
+    let bars = ToolbarButton::without_icon(TOGGLE_ALLOCATION_BARS, "Bars", "Show each call as a bar that is as wide as its share.");
     let forms = if is_tree {
         let of = |arguments: CommandArguments| match shown.question.of {
             Some(subject) => arguments.with("of", subject_row(subject)),
@@ -404,6 +414,7 @@ fn render_buttons(shown: &ShownAllocations, app: &App) -> Div {
             form("calls", AllocationView::Calls, "By Thread"),
             form("merged-calls", AllocationView::MergedCalls, "All Threads Together"),
             form("callers", AllocationView::Callers, "From the Allocating Method"),
+            tool_window_toolbar(vec![ToolbarItem::Button(bars.checked(shown.has_bars))], app).into_any_element(),
         ]
     } else if present == AllocationView::Parts {
         let kinds = [(AllocationPart::Type, "By Type"), (AllocationPart::Namespace, "By Namespace"), (AllocationPart::Assembly, "By Assembly")];

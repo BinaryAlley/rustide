@@ -577,3 +577,33 @@ fn render_when_nothing_was_recorded_should_say_so() {
     let drawn = ["memory-profiler-allocations-message", "memory-profiler.close-allocations-link"].map(|name| window.debug_bounds(name).is_some());
     assert_eq!(drawn, [true, true]);
 }
+
+/// Covers MEMPROF-092 and MEMPROF-140: a click on a bar selects its call, a double-click gives it the whole width, and the uppermost bar leads back.
+#[test]
+fn simulate_click_when_the_calls_are_bars_should_select_and_widen_them() {
+    // Arrange
+    let shell = recorded();
+    let without_calls = shell.run("memory-profiler.set-allocation-middle", &[]);
+    ask_for_everything(&shell);
+    ask(&shell, "memory-profiler.show-allocations-by", &[("view", "calls")]);
+    let mut window = open_window(&shell);
+    click(&mut window, "memory-profiler.toggle-allocation-bars-button", MouseButton::Left, 1);
+    draw(&mut window);
+
+    // Act
+    click(&mut window, "memory-profiler-bar-2", MouseButton::Left, 1);
+    let selected = state(&shell, "/question/bars/selected");
+    let narrow = window.debug_bounds("memory-profiler-bar-2").unwrap_or_default().size.width;
+    click(&mut window, "memory-profiler-bar-2", MouseButton::Left, 2);
+    draw(&mut window);
+    let middle = (state(&shell, "/question/bars/middle"), window.debug_bounds("memory-profiler-bar-uppermost").unwrap_or_default().size.width);
+    click(&mut window, "memory-profiler-bar-uppermost", MouseButton::Left, 1);
+    let left = state(&shell, "/question/bars/middle");
+    shell.run("memory-profiler.toggle-allocation-bars", &[]);
+
+    // Assert
+    assert!(matches!(without_calls, CommandOutcome::Failed { .. }));
+    assert_eq!((selected, middle.0, left), (json!(2), json!(2), Value::Null));
+    assert!(narrow > px(0.0) && middle.1 > narrow, "{narrow:?} {:?}", middle.1);
+    assert_eq!(state(&shell, "/question/bars"), Value::Null);
+}

@@ -236,6 +236,7 @@ impl MemoryAnalysis {
         let Some(shown) = self.session.as_mut().and_then(|session| session.allocations.as_mut()) else { return };
         let progress = Arc::new(AnalysisProgress::default());
         shown.question = request.question;
+        shown.forget_bars();
         shown.progress = Arc::clone(&progress);
         drop_in_background((shown.list.take(), shown.beside.take().map(|beside| (beside.rings, beside.list))), context);
         let (watched, executor) = (Arc::clone(&progress), context.background_executor().clone());
@@ -315,10 +316,34 @@ impl MemoryAnalysis {
     pub(crate) fn select_allocation_row(&mut self, number: u32, is_beside: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
         let shown = self.shown_allocations()?;
         let before = shown.selected_subject();
-        shown.list_at_mut(is_beside)?.select(number)?;
+        shown.select(number, is_beside)?;
         if !is_beside && (shown.selected_subject() != before || shown.beside.is_none()) {
             self.ask_beside(context);
         }
+        context.notify();
+        Ok(())
+    }
+
+    /// Shows the calls as bars, or as a tree again (MEMPROF-092).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no allocations are shown.
+    pub(crate) fn toggle_allocation_bars(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.shown_allocations()?.toggle_bars();
+        self.ask_beside(context);
+        context.notify();
+        Ok(())
+    }
+
+    /// Gives the call in the row `number` the whole width of the bars, or everything without one (MEMPROF-092).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no bars are shown, or that there is no such row.
+    pub(crate) fn set_allocation_middle(&mut self, number: Option<u32>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.shown_allocations()?.set_middle(number)?;
+        self.ask_beside(context);
         context.notify();
         Ok(())
     }

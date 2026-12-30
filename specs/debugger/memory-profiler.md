@@ -627,7 +627,10 @@ Each stage is useful by itself.
   together, or with the methods that allocated. Opening a row opens those below it too as long as there is only one, because
   there is nothing to choose. Left and Right close and open rows. A size from fewer than 10 samples has the sign "~", and
   the tooltip of a size says the exact number, from how many samples it comes, and that it is rough. The menu of a row has
-  the same type, method or part in the other views; what they then show is named above them, with a link to everything.
+  the same type, method or part in the other views. Bars shows the calls below each other, each as wide as its share, and those
+  that are too small as one gray bar. A click selects one, whose types then stand below, a double-click gives it the whole width,
+  and a click on the uppermost one goes back to everything. Bars that are deeper than the view are reached by scrolling, and only
+  what is in view is drawn. What the views show of one type, method or part is named above them, with a link to everything.
 - **MEMPROF-093** (stage 5) — **A method** goes to its source with a double-click in a list, when it is of the solution
   (decision), and by its context menu to the same method in the other views (documented P18). Details (decisions, 2026-12-30): it
   is found by its type as in MEMPROF-052 and then by its name; of several with the name the first is opened, and the status bar
@@ -934,7 +937,8 @@ Each stage is useful by itself.
   `memory-profiler.show-allocations` with `start` and `end`, with `snapshot`, or with `before` and `after`;
   `memory-profiler.select-stretch` with `start` and `end` or nothing (MEMPROF-090);
   `memory-profiler.select-allocation-row` and `memory-profiler.toggle-allocation-row` with `number`, the place of a row in the
-  answer, and `list`, which is `main` or `beside`;
+  answer, and `list`, which is `main` or `beside`; `memory-profiler.toggle-allocation-bars`, and
+  `memory-profiler.set-allocation-middle` with `number`, or without it for everything;
   `memory-profiler.show-allocations-by` with `view` (`types`, `methods`, `calls`, `merged-calls`, `callers`, `parts` or
   `collected`), for all but the last two with `of`, and for `parts` with `kind` (`type`, `namespace` or `assembly`);
   `memory-profiler.toggle-allocation-part` with `row`; and `memory-profiler.close-allocations`, which also cancels. `of` and
