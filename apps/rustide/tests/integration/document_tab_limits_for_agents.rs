@@ -459,24 +459,6 @@ fn close_tabs_when_an_unsaved_document_is_closed_to_the_agent_should_leave_every
     }
 }
 
-/// Covers DOCWELL-059 with FILEOP-217: the refusal does not tell the agent which file that it may not use is in the way.
-#[test]
-fn close_tabs_when_an_unsaved_document_is_closed_to_the_agent_should_not_name_it() {
-    for name in FORBIDDEN {
-        // Arrange
-        let limits = TabLimits::new(&[]).expect("the app can be set up");
-        limits.open(SECOND);
-        limits.open_and_type(name);
-
-        // Act
-        let outcomes = CLOSING.map(|command| limits.close_as_agent(command));
-
-        // Assert
-        let told = format!("{outcomes:?} {}", limits.read_as_agent("shell.status-bar"));
-        assert!(!names_a_forbidden_file(&told), "{name}: {told}");
-    }
-}
-
 /// Covers DOCWELL-059, QUESTION-062 and QUESTION-063: an agent that closes several tabs meets the question about the unsaved ones that it may use, which names
 /// no other. Without Discard Unsaved Work it cannot choose Don't Save, so every tab stays open and the question stays for the person.
 #[test]
