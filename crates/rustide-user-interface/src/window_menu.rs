@@ -8,7 +8,10 @@ use rustide_commands::{Command, CommandError, CommandId, MenuCommandRow, MenuIte
 use crate::{
     ACTIVATE_DOCUMENT, AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DOCK_DOCUMENT, DockingService, DocumentEntry, FLOAT, FLOAT_DOCUMENT, GroupPlace,
     MenuGroup, PIN_TAB, RESET_WINDOW_LAYOUT, SettingsRegistry, SubmenuRowsReader, ToolWindowInUse, active_document,
-    environment_settings::WINDOW_MENU_ITEM_COUNT, main_document_well, register_menu_group, register_menu_group_rows, tool_window_frame::position_menu_items,
+    document_tab_commands::{CLOSE_ALL_TABS, CLOSE_DOCUMENT_TABS, RESTORE_CLOSED_TAB},
+    environment_settings::WINDOW_MENU_ITEM_COUNT,
+    main_document_well, register_menu_group, register_menu_group_rows,
+    tool_window_frame::position_menu_items,
 };
 
 /// Keeps the layout of the tool windows under a name.
@@ -23,26 +26,15 @@ const SHOW_SIDEBAR_TABS: CommandId = CommandId::new("window.show-sidebar-tabs");
 /// Hides every docked tool window.
 const AUTO_HIDE_ALL: CommandId = CommandId::new("window.auto-hide-all");
 
-/// Closes every tab of the document well.
-const CLOSE_ALL_TABS: CommandId = CommandId::new("window.close-all-tabs");
-
-/// Closes the tabs of the documents only.
-const CLOSE_DOCUMENT_TABS: CommandId = CommandId::new("window.close-document-tabs");
-
-/// Opens the document again that was closed last.
-const RESTORE_CLOSED_TAB: CommandId = CommandId::new("window.restore-closed-tab");
-
 /// Lists every open window.
 const WINDOWS: CommandId = CommandId::new("window.windows");
 
 /// The commands of the menu that do nothing yet, each with its label.
-const NOT_IMPLEMENTED: [(CommandId, &str); 7] = [
+const NOT_IMPLEMENTED: [(CommandId, &str); 5] = [
     (SAVE_WINDOW_LAYOUT, "Save Window Layout"),
     (MANAGE_WINDOW_LAYOUTS, "Manage Window Layouts"),
     (SHOW_SIDEBAR_TABS, "Show Sidebar Tabs"),
     (AUTO_HIDE_ALL, "Auto Hide All"),
-    (CLOSE_ALL_TABS, "Close All Tabs"),
-    (CLOSE_DOCUMENT_TABS, "Close Document Tabs"),
     (WINDOWS, "Windows..."),
 ];
 
@@ -79,7 +71,6 @@ pub(crate) fn register_window_menu(app: &mut App, docking: &Entity<DockingServic
     for (id, label) in NOT_IMPLEMENTED {
         CommandDispatcher::register_placeholder(app, Command::new(id, label))?;
     }
-    CommandDispatcher::register_placeholder(app, Command::new(RESTORE_CLOSED_TAB, "Restore Closed Tab").with_shortcut("Ctrl+K, Ctrl+Z"))?;
     let docking = docking.clone();
     register_group(app, "window.place", 200, Vec::new())?;
     register_rows(app, "window.place", Rc::new(move |rows_app| place_rows(&docking, rows_app)))?;

@@ -16,6 +16,7 @@ use crate::{
     MaybeStartingCommandHandler, NavigationService, OpenedAs, PathDialog, StateRegistry, StatusMessage, TabLayout,
     changed_files::{changed_files, save_changed_files_by_file, show_saved},
     document_editors::{editor_for, open_document, set_main_document_well},
+    document_tab_commands::register_document_tab_commands,
     failed_save::FailedSave,
     floating_document::DocumentArea,
     floating_document_commands::register_floating_document_commands,
@@ -96,9 +97,17 @@ const KEEP_TAB_OPEN_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 }];
 
 /// The input of the commands that act on the active document unless told otherwise.
-const OPTIONAL_DOCUMENT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+pub(crate) const OPTIONAL_DOCUMENT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "path",
     description: "The path of an open document, as the state shell.documents lists it; the active document when left out.",
+    kind: ParameterKind::Path,
+    is_required: false,
+}];
+
+/// The input of File > Save Selected Items.
+const SAVE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "path",
+    description: "The path of an open document to save, as the state shell.documents lists it; the active document, or what is selected in the tool window in use, when left out.",
     kind: ParameterKind::Path,
     is_required: false,
 }];
@@ -174,11 +183,17 @@ pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<Docum
 }
 
 /// Registers Save Selected Items, which is named after what it applies to (FILECMD-025) and enabled as the [`SaveService`] says (FILECMD-023), and Save All,
-/// which is always enabled (FILECMD-031). An agent is told that a save has started, never that it is complete (FILECMD-045).
+/// which is always enabled (FILECMD-031). The first saves the document at a path instead when it is given one (DOCWELL-063). An agent is told that a save has
+/// started, never that it is complete (FILECMD-045).
 fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     let service = SaveService::create(app, documents);
     let save_service = service.clone();
-    let save: MaybeStartingCommandHandler = Rc::new(move |_, handler_app| {
+    let named_documents = documents.clone();
+    let save: MaybeStartingCommandHandler = Rc::new(move |arguments, handler_app| {
+        if let Some(path) = arguments.get("path").map(Path::new) {
+            let named = named_documents.read(handler_app).find(path).map(|entry| entry.changed_by_commands(handler_app));
+            return save_entry(named, path, handler_app);
+        }
         let (entries, scope) = {
             let read_service = save_service.read(handler_app);
             (read_service.documents_to_save(handler_app), read_service.selected_changed_file_paths(handler_app))
@@ -187,7 +202,8 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Re
         let number = SaveService::number_for_agent(&save_service, !entries.is_empty() || !extra.is_empty(), handler_app);
         start_saving_with(entries, &scope, extra, handler_app).map(|()| number)
     });
-    let save_command = Command::new(SAVE, SaveService::LABEL).with_shortcut("Ctrl+S").with_icon("save").with_result_note(SAVE_RESULT_NOTE);
+    let save_command =
+        Command::new(SAVE, SaveService::LABEL).with_shortcut("Ctrl+S").with_icon("save").with_parameters(SAVE_PARAMETERS).with_result_note(SAVE_RESULT_NOTE);
     CommandDispatcher::register_maybe_starting(app, save_command, save)?;
     let label_service = service.clone();
     CommandDispatcher::set_label(app, SAVE, Rc::new(move |label_app| label_service.read(label_app).label(label_app)));
@@ -253,12 +269,13 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     register_keep_tab_open(app, documents)?;
     register_tab_strip_commands(app, documents)?;
     register_floating_document_commands(app, documents)?;
+    register_document_tab_commands(app, documents)?;
     register_saving_questions(app)?;
     let state_documents = documents.clone();
     StateRegistry::register(
         app,
         "shell.documents",
-        "The open documents in tab order, those that float in windows of their own after those with a tab in the document well: each one's path, title, whether it has unsaved changes, how its file on disk stands to it, whether it is pinned, the preview, active or hidden, the name of its tab's color or null when it has none, and its editor's own state, which for a document from a folder that is closed to agents has only the path and withheld, the reason; the pinned tabs in pin order; the tab layout, the rows of tabs as drawn and the hidden ones; whether the overflow hint shows; and the tab list, open or not, with its entries.",
+        "The open documents in tab order, those that float in windows of their own after those with a tab in the document well: each one's path, title, whether it has unsaved changes, how its file on disk stands to it, whether it is pinned, the preview, active or hidden, the name of its tab's color or null when it has none, and its editor's own state, which for a document from a folder that is closed to agents has only the path and withheld, the reason; the pinned tabs in pin order; the rows of the context menu of the active document's tab; the tab layout, the rows of tabs as drawn and the hidden ones; whether the overflow hint shows; and the tab list, open or not, with its entries.",
         Rc::new(move |reader_app| state_documents.read(reader_app).to_json(reader_app)),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.documents") })
@@ -492,7 +509,16 @@ pub fn save_changed_documents_before_work(documents: &Entity<DocumentWell>, purp
 ///
 /// Returns why nothing is saved: no document at `path` is open, or it is closed to the agent that wants this.
 pub fn save_document(path: &Path, app: &mut App) -> Result<Option<u64>, String> {
-    let entry = open_document(app, path).ok_or_else(|| DocumentError::NotOpen { path: path.display().to_string() }.to_string())?;
+    save_entry(open_document(app, path), path, app)
+}
+
+/// Starts saving `entry`, which was found at `path`, when it has unsaved changes, as [`save_document`] says.
+///
+/// # Errors
+///
+/// Returns why nothing is saved: no document was found, or it is closed to the agent that wants this.
+fn save_entry(entry: Option<DocumentEntry>, path: &Path, app: &mut App) -> Result<Option<u64>, String> {
+    let entry = entry.ok_or_else(|| DocumentError::NotOpen { path: path.display().to_string() }.to_string())?;
     let changed: Vec<DocumentEntry> = Some(entry).filter(|open| open.is_dirty(app)).into_iter().collect();
     let number = SaveService::global(app).and_then(|service| SaveService::number_for_agent(&service, !changed.is_empty(), app));
     start_saving_with(changed, &[], Vec::new(), app).map(|()| number)

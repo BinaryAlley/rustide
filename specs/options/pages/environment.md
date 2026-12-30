@@ -372,8 +372,8 @@ about that product's development.
   | Document Tabs | Tab sorting | radio buttons (new) | Alphabetical, disabled | Alphabetical, Most recently opened tabs first, Most recently opened tabs last; likely disabled because the tabs are at the top (inferred) | — | not decided |
   | Document Tabs | Group tabs by project/path | check box | on, disabled | as above | — | not decided |
   | Document Tabs | Insert new tabs to the right of existing tabs | check box | off | — | off: a new tab takes the first place, on: the last (observed for off, [../../shell/document-well.md](../../shell/document-well.md), question 1) | setting `document-well.insert-new-tabs-to-the-right` (DOCWELL-004) |
-  | Document Tabs | Show tabs in multiple rows | check box | off | — | — | DOCWELL-034, OPTIONS-079 |
-  | Document Tabs | Toggle multiple rows with mouse wheel | check box | on | — | — | as on (DOCWELL-034) |
+  | Document Tabs | Show tabs in multiple rows | check box | off | — | — | setting `document-well.show-tabs-in-multiple-rows` (DOCWELL-062, OPTIONS-079) |
+  | Document Tabs | Toggle multiple rows with mouse wheel | check box | on | — | — | setting `document-well.toggle-multiple-rows-with-mouse-wheel` (DOCWELL-062) |
   | Document Tabs | Bold text on selected tabs | check box | on | — | — | as on (DOCWELL-024) |
   | Document Tabs | Minimum tab width: | number | 60 | — | — | as seen (DOCWELL-008) |
   | Document Tabs | Maximum tab width: | number | 215 | — | — | as seen (DOCWELL-008) |

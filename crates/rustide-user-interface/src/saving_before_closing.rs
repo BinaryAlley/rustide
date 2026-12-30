@@ -18,7 +18,6 @@ use crate::{
     exiting::exit_rustide,
     options_window::OptionsWindow,
     project_loading::ChangedLoading,
-    saving_as::document_of,
     saving_documents::{SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_CLOSING_SOLUTION, SAVE_OVER_CHANGES_BEFORE_EXIT, save_documents},
 };
 
@@ -125,8 +124,8 @@ const LOSE_BEFORE_EXIT: QuestionKind = QuestionKind {
 /// What closes, once nothing would be lost by it.
 #[derive(Debug, Clone)]
 enum Left {
-    /// The document that this view shows, whose path can change while it is saved (FILECMD-051).
-    Document(EntityId),
+    /// The documents that these views show, whose paths can change while they are saved (FILECMD-051).
+    Documents(Vec<EntityId>),
     /// The solution, with all documents.
     Solution(ClosingSolution),
     /// The documents of projects that are unloaded or loaded again.
@@ -135,7 +134,7 @@ enum Left {
     Rustide,
 }
 
-/// What the user or an agent wants to leave: a document, the solution, or Rustide.
+/// What the user or an agent wants to leave: documents, the solution, or Rustide.
 #[derive(Debug, Clone)]
 pub(crate) struct Leaving {
     /// The open documents.
@@ -214,7 +213,22 @@ pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &
         return asked;
     }
     let origin = CommandDispatcher::origin(app);
-    Leaving { documents: documents.clone(), left: Left::Document(entry.view().entity_id()), origin }.leave_or_ask(app)
+    Leaving { documents: documents.clone(), left: Left::Documents(vec![entry.view().entity_id()]), origin }.leave_or_ask(app)
+}
+
+/// Closes `closed`, which are open in `documents`, when none of them has unsaved changes; otherwise asks once about all of them before any closes
+/// (DOCWELL-059). With nothing to close it does nothing.
+///
+/// # Errors
+///
+/// Returns why nothing happened: a question is open, or a document is closed to the agent that wants this.
+pub(crate) fn close_several_or_ask(documents: &Entity<DocumentWell>, closed: Vec<DocumentEntry>, app: &mut App) -> Result<(), String> {
+    if let [only] = closed.as_slice() {
+        return close_or_ask(documents, only.path(), app);
+    }
+    QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
+    let views = closed.iter().map(|entry| entry.view().entity_id()).collect();
+    Leaving { documents: documents.clone(), left: Left::Documents(views), origin: CommandDispatcher::origin(app) }.leave_or_ask(app)
 }
 
 /// Returns the list items of a question about `files`: each file's name, with its folder when another file has the same name.
@@ -281,10 +295,10 @@ impl Leaving {
         self.documents.read(app).documents().into_iter().any(|entry| entry.closes_with_solution(app))
     }
 
-    /// Returns the documents that go, in tab order: the one that closes, those that close with the solution or the projects, or all when Rustide exits.
+    /// Returns the documents that go, in tab order: those that were named, those that close with the solution or the projects, or all when Rustide exits.
     fn documents_that_go<'app>(&self, app: &'app App) -> impl Iterator<Item = &'app DocumentEntry> {
         self.documents.read(app).documents().into_iter().filter(|entry| match &self.left {
-            Left::Document(view) => entry.view().entity_id() == *view,
+            Left::Documents(views) => views.contains(&entry.view().entity_id()),
             Left::Solution(_) => entry.closes_with_solution(app),
             Left::Projects(changed) => changed.closes(entry, app),
             Left::Rustide => true,
@@ -296,13 +310,13 @@ impl Leaving {
         self.documents_that_go(app).filter_map(|entry| entry.loss_on_closing(app)).collect()
     }
 
-    /// Returns what has unsaved changes that would be lost: in the document that closes, or, when the solution closes or Rustide exits, in any document and in
+    /// Returns what has unsaved changes that would be lost: in the documents that close, or, when the solution closes or Rustide exits, in any document and in
     /// the solution and project files.
     pub(crate) fn unsaved(&self, app: &App) -> Unsaved {
         let documents = self.documents_that_go(app).filter(|entry| entry.is_dirty(app)).cloned().collect();
         let files = match &self.left {
             Left::Solution(_) | Left::Rustide => changed_files(app),
-            Left::Document(_) | Left::Projects(_) => Vec::new(),
+            Left::Documents(_) | Left::Projects(_) => Vec::new(),
         };
         Unsaved { documents, files }
     }
@@ -346,7 +360,7 @@ impl Leaving {
     /// Returns the question whether the changes of `unsaved` are saved.
     pub(crate) fn question_about_unsaved(&self, unsaved: &Unsaved, app: &App) -> Question {
         let kind = match &self.left {
-            Left::Document(_) => SAVE_CHANGES,
+            Left::Documents(_) => SAVE_CHANGES,
             Left::Solution(_) => SAVE_CHANGES_BEFORE_CLOSING_SOLUTION,
             Left::Projects(_) => SAVE_CHANGES_BEFORE_UNLOADING,
             Left::Rustide => SAVE_CHANGES_BEFORE_EXIT,
@@ -366,7 +380,7 @@ impl Leaving {
     /// Returns the question whether `losses`, which documents keep nowhere else, may be lost.
     pub(crate) fn question_about_losses(&self, losses: Vec<QuestionItem>) -> Question {
         let (kind, title, label) = match &self.left {
-            Left::Document(_) => (LOSE_BEFORE_CLOSING, "Close Document", "Close"),
+            Left::Documents(views) => (LOSE_BEFORE_CLOSING, if views.len() == 1 { "Close Document" } else { "Close Documents" }, "Close"),
             Left::Solution(_) => (LOSE_BEFORE_CLOSING_SOLUTION, "Close Solution", "Close"),
             Left::Projects(changed) => {
                 let (title, label) = changed.labels();
@@ -395,7 +409,7 @@ impl Leaving {
         match &self.left {
             Left::Solution(closing) => closing.check_may_go_on(app),
             Left::Projects(changed) => changed.check_may_go_on(app),
-            Left::Document(_) | Left::Rustide => Ok(()),
+            Left::Documents(_) | Left::Rustide => Ok(()),
         }
     }
 
@@ -404,7 +418,7 @@ impl Leaving {
         match &self.left {
             Left::Solution(closing) => closing.is_still_open(app),
             Left::Projects(changed) => changed.is_still_open(app),
-            Left::Document(_) | Left::Rustide => true,
+            Left::Documents(_) | Left::Rustide => true,
         }
     }
 
@@ -460,7 +474,7 @@ impl Leaving {
     /// answer runs, for the same reason: a task would save as Rustide, which may write every file (BUILDCONFIG-054).
     fn save_and_leave(self, unsaved: Unsaved, app: &mut App) {
         let purpose = match &self.left {
-            Left::Document(_) => SavePurpose::SAVING,
+            Left::Documents(_) => SavePurpose::SAVING,
             Left::Solution(closing) => closing.save_purpose(),
             Left::Projects(changed) => {
                 let changed = changed.clone();
@@ -504,23 +518,18 @@ impl Leaving {
     pub(crate) fn leave_at_once(&self, app: &mut App) -> Result<(), String> {
         match &self.left {
             Left::Solution(closing) => closing.leave(&self.documents, app),
-            Left::Document(_) | Left::Projects(_) | Left::Rustide => self.leave(app),
+            Left::Documents(_) | Left::Projects(_) | Left::Rustide => self.leave(app),
         }
     }
 
-    /// Closes the document or the solution, unloads or loads the projects, or exits Rustide.
+    /// Closes the documents or the solution, unloads or loads the projects, or exits Rustide.
     ///
     /// # Errors
     ///
     /// Returns why another solution cannot be opened now, so that the open one stays, or why an agent may not exit any more.
     fn leave(&self, app: &mut App) -> Result<(), String> {
         match &self.left {
-            Left::Document(view) => {
-                let Some(path) = document_of(*view, self.documents.read(app)).map(|entry| entry.path().to_path_buf()) else { return Ok(()) };
-                if let Err(error) = self.documents.update(app, |well, context| well.close(&path, context)) {
-                    tracing::debug!(%error, "the document was closed already");
-                }
-            }
+            Left::Documents(views) => self.documents.update(app, |well, context| well.close_tabs(views, context)),
             Left::Solution(closing) => {
                 let (expected, losses, leaving) = (self.unsaved(app).paths(), self.losses(app), self.clone());
                 if !closing.look_first(move |found_app| leaving.leave_if_still(&expected, &losses, found_app), app) {

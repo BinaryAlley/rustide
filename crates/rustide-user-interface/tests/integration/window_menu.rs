@@ -23,11 +23,14 @@ const ROWS_OF_ALL_PLACES: [&str; 12] = [
     SEPARATOR,
     "[x] Show Sidebar Tabs (red)",
     "Auto Hide All (red)",
-    "Close All Tabs (red)",
-    "Close Document Tabs (red)",
-    "Restore Closed Tab (red)",
+    "Close All Tabs",
+    "Close Document Tabs",
+    "Restore Closed Tab (gray)",
     SEPARATOR,
 ];
+
+/// Those of them that are gray while no document is open.
+const ROWS_ABOUT_TABS: [&str; 2] = ["Close All Tabs", "Close Document Tabs"];
 
 /// The last row, below the documents.
 const LAST_ROW: &str = "Windows... (red)";
@@ -38,8 +41,8 @@ fn rows(shell: &FileCommandShell) -> Vec<String> {
     rows.iter().map(row_text).collect()
 }
 
-/// Returns `row` as [`rows`] writes it.
-fn row_text(row: &Value) -> String {
+/// Returns `row`, a row of a menu in a state, as a person sees it.
+pub(crate) fn row_text(row: &Value) -> String {
     let is = |field: &str| row.get(field).and_then(Value::as_bool);
     if row.get("kind") == Some(&json!("separator")) {
         return SEPARATOR.to_owned();
@@ -57,7 +60,9 @@ fn row_text(row: &Value) -> String {
 
 /// Returns the whole menu with `first` above the [`ROWS_OF_ALL_PLACES`] and `documents` below them.
 fn expected(first: &[&str], documents: &[&str]) -> Vec<String> {
-    [first, &ROWS_OF_ALL_PLACES, documents, &[LAST_ROW]].concat().into_iter().map(str::to_owned).collect()
+    let gray: &[&str] = if documents.is_empty() { &ROWS_ABOUT_TABS } else { &[] };
+    let rows = [first, &ROWS_OF_ALL_PLACES, documents, &[LAST_ROW]].concat();
+    rows.into_iter().map(|row| if gray.contains(&row) { format!("{row} (gray)") } else { row.to_owned() }).collect()
 }
 
 /// Returns the labels of the rows that name a document.
@@ -180,16 +185,7 @@ fn command_when_it_has_a_row_in_the_window_menu_should_have_an_icon_only_where_t
 fn run_when_a_row_of_the_window_menu_is_not_built_should_say_so() {
     // Arrange
     let shell = FileCommandShell::new().expect("the shell can be set up");
-    let ids = [
-        "window.save-window-layout",
-        "window.manage-window-layouts",
-        "window.show-sidebar-tabs",
-        "window.auto-hide-all",
-        "window.close-all-tabs",
-        "window.close-document-tabs",
-        "window.restore-closed-tab",
-        "window.windows",
-    ];
+    let ids = ["window.save-window-layout", "window.manage-window-layouts", "window.show-sidebar-tabs", "window.auto-hide-all", "window.windows"];
 
     for id in ids {
         // Act

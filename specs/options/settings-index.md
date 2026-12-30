@@ -136,8 +136,8 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Coloring | Fade out unreachable code | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-089 | on | on | fixed in the spec | `csharp.fade-out-unreachable-code` |
 | Tabs | Set tab layout | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-001 | Top | Top | fixed in the spec | tabs at the left or right are out of scope |
 | Tabs | Insert new tabs to the right of existing tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-004 | off | off | setting exists | `document-well.insert-new-tabs-to-the-right` |
-| Tabs | Show tabs in multiple rows | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034 | off, then as chosen last | off | fixed in the spec | the spec asks for it to be remembered (OPTIONS-079) |
-| Tabs | Toggle multiple rows with mouse wheel | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034 | on | on | fixed in the spec | — |
+| Tabs | Show tabs in multiple rows | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034, DOCWELL-062 | off, then as chosen last | off | setting exists | `document-well.show-tabs-in-multiple-rows` |
+| Tabs | Toggle multiple rows with mouse wheel | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034, DOCWELL-062 | on | on | setting exists | `document-well.toggle-multiple-rows-with-mouse-wheel` |
 | Tabs | Bold text on selected tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-024 | on | on | fixed in the spec | the operator's choice; the product's default is off |
 | Tabs | Minimum tab width | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-008 | 60 | 60 | fixed in the spec | `document-well.minimum-tab-width` |
 | Tabs | Maximum tab width | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-008 | 215 | 215 | fixed in the spec | `document-well.maximum-tab-width` |

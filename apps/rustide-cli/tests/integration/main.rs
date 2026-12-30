@@ -23,6 +23,7 @@ mod debugged_console_program;
 mod debugging_over_mcp;
 mod debugging_session_over_mcp;
 mod docking_over_mcp;
+mod document_tab_menu_over_mcp;
 mod editing_context_over_mcp;
 mod environment_general_over_mcp;
 mod error_list_over_mcp;

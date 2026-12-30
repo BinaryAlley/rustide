@@ -267,6 +267,8 @@ drawings must be our own and visibly different in detail.
 | Linked file, over the icon of its type | A small white square, about 9 × 9 px, over the lower left of the icon, with a dark arrow that points up and to the right. |
 | JSON file | A light gray page with a folded corner and curly braces on it. |
 | YAML file inside a project | A light gray page with a folded corner and a brace-like mark. |
+| Markdown file (`.md`) | A light gray page with a folded corner, on it a blue letter M and an arrow that points down (operator, 2026-12-30: not the plain page; our own drawing). |
+| HTTP request file (`.http`) | A light gray page with a folded corner and a blue globe over its lower right corner (operator, 2026-12-30: not the plain page; our own drawing). |
 | Nested YAML file with arrow | A light gray page with a folded corner and a small blue arrow at its left. Meaning unknown (open question). |
 | Image file (`.ico`) | A small picture glyph. |
 | Chevron, collapsed | A hollow light gray triangle pointing right. |

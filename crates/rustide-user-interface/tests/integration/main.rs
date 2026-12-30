@@ -43,6 +43,7 @@ mod docking;
 mod document_commands;
 mod document_edits;
 mod document_tab;
+mod document_tab_menu;
 mod document_view;
 mod document_well;
 mod documents_page;

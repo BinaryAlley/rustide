@@ -17,12 +17,13 @@ use rustide_theme::{Theme, ThemeColor};
 
 use crate::{
     ACTIVATE_DOCUMENT, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT, DockSide,
-    DocumentEntry, DocumentFocus, DocumentWell, DocumentWellEvent, FLOAT_DOCUMENT, FloatingHost, MOVE_TAB, PageWithTab, SET_TAB_LAYOUT, SettingsRegistry,
-    TAB_LIST, TabLayout, TooltipView, WindowActivation,
+    DocumentEntry, DocumentFocus, DocumentWell, DocumentWellEvent, FLOAT_DOCUMENT, FloatingHost, MOVE_TAB, MenuPopup, MenuPopupEvent, PageWithTab,
+    SET_TAB_LAYOUT, SettingsRegistry, TAB_LIST, TabLayout, TooltipView, WindowActivation,
     docking_commands::USUAL_FLOATING_BOUNDS,
     document_tab::{DocumentTab, TabBounds, TabPlace, TabPress, TabState, run_with_path},
+    document_tab_menu::document_tab_menu,
     document_well::OpenTab,
-    document_well_settings::PINNED_TABS_HAVE_THEIR_OWN_ROW,
+    document_well_settings::{MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS, PINNED_TABS_HAVE_THEIR_OWN_ROW},
     floating_document::DocumentArea,
     floating_panels::room_of,
     icon,
@@ -84,6 +85,8 @@ pub struct DocumentWellView {
     drag: Option<TabDrag>,
     /// The open tab list and its subscription.
     tab_list: Option<(Entity<TabListPopup>, Subscription)>,
+    /// The open context menu of a tab and its subscription (DOCWELL-057).
+    tab_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// The hint about the mouse wheel, created the first time it shows.
     overflow_hint: Option<AnyView>,
     /// The focus of the well as a whole, which holds the active document's.
@@ -121,7 +124,13 @@ impl DocumentWellView {
                 this.sync_tab_list(window, context);
                 context.notify();
             }),
-            context.observe_global::<SettingsRegistry>(|_, context| context.notify()),
+            context.observe_global::<SettingsRegistry>(|this, context| {
+                // Without the wheel the hint about it says something wrong (DOCWELL-062).
+                if this.documents.read(context).is_overflow_hint_shown() && !SettingsRegistry::get(context, &MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS) {
+                    this.documents.update(context, DocumentWell::dismiss_overflow_hint);
+                }
+                context.notify();
+            }),
             context.observe_global::<ToolWindowInUse>(|_, context| context.notify()),
             context.subscribe_in(&documents, window, |this, _, event: &DocumentWellEvent, window, context| {
                 let DocumentWellEvent::Activated(path) = event else { return };
@@ -145,6 +154,7 @@ impl DocumentWellView {
             tab_list_button: Rc::default(),
             drag: None,
             tab_list: None,
+            tab_menu: None,
             overflow_hint: None,
             focus_handle,
             _subscriptions: subscriptions,
@@ -240,6 +250,23 @@ impl DocumentWellView {
                 focus.give_back(window, context);
             }
         }
+    }
+
+    /// Opens the context menu of the tab of the document at `path` at `position` in the window (DOCWELL-057).
+    fn open_tab_menu(&mut self, path: &Path, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+        let rows = document_tab_menu(self.documents.read(context), path, context);
+        if rows.is_empty() {
+            return;
+        }
+        let popup = context.new(|popup_context| MenuPopup::new(rows, position, window, popup_context));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.tab_menu = None;
+                popup_context.notify();
+            }
+        });
+        self.tab_menu = Some((popup, subscription));
+        context.notify();
     }
 
     /// Starts watching a press at `position` on the tab of `path`, which may become a drag along the strip.
@@ -425,6 +452,21 @@ impl DocumentWellView {
         })
     }
 
+    /// Returns what pressing a tab with the right button does: it activates the tab's document and opens the context menu of the tab (DOCWELL-057).
+    fn tab_menu_press(context: &Context<'_, Self>) -> TabPress {
+        let view = context.entity().downgrade();
+        Rc::new(move |path, position, window, app| {
+            run_with_path(ACTIVATE_DOCUMENT, &path.to_string_lossy(), app);
+            let (menu_view, menu_path) = (view.clone(), path.to_path_buf());
+            // The document takes the focus first, so that the menu can give it back to it.
+            window.defer(app, move |menu_window, menu_app| {
+                if menu_view.update(menu_app, |this, view_context| this.open_tab_menu(&menu_path, position, menu_window, view_context)).is_err() {
+                    tracing::debug!("the document well closed while the menu of a tab opened");
+                }
+            });
+        })
+    }
+
     /// Returns the rows of tabs as `layout` places them, the preview and the buttons at the right end of the last row (DOCWELL-015, DOCWELL-023,
     /// DOCWELL-035).
     fn render_rows(
@@ -438,7 +480,7 @@ impl DocumentWellView {
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
         let strip_height = metrics.document_tab_height.get();
-        let on_press = Self::tab_press(context);
+        let (on_press, on_menu) = (Self::tab_press(context), Self::tab_menu_press(context));
         let well = self.documents.read(context);
         let is_shown_active = well.shown_in(self.area).map(DocumentEntry::path) == well.active().map(DocumentEntry::path);
         let is_tool_window_in_use = ToolWindowInUse::current(context).is_some() || !is_shown_active;
@@ -449,7 +491,7 @@ impl DocumentWellView {
             .map(|row_index| {
                 let is_last = row_index + 1 == row_count;
                 let height = if is_last { strip_height } else { strip_height - metrics.document_tab_row_gap.get() };
-                let place = TabPlace { height, on_press: &on_press, drawn: &self.tab_bounds, is_tool_window_in_use, is_floating };
+                let place = TabPlace { height, on_press: &on_press, on_menu: &on_menu, drawn: &self.tab_bounds, is_tool_window_in_use, is_floating };
                 let placed = layout.rows.get(row_index).into_iter().flatten().filter_map(|index| tabs.get(*index));
                 let (previews, others): (Vec<&DocumentTab>, Vec<&DocumentTab>) = placed.partition(|tab| tab.state().is_preview);
                 let mut render_all = |drawn: Vec<&DocumentTab>| drawn.into_iter().map(|tab| tab.render(&place, &theme, window, context)).collect::<Vec<_>>();
@@ -569,7 +611,7 @@ impl DocumentWellView {
     }
 
     /// Returns the tab strip: the rows of tabs, the line in `line_color` under them, if there is one, and what records the strip's width. Turning the
-    /// mouse wheel over it switches between one row and several (DOCWELL-034).
+    /// mouse wheel over it switches between one row and several (DOCWELL-034), unless the setting says no (DOCWELL-062).
     fn render_strip(
         &mut self,
         rows: Vec<AnyElement>,
@@ -623,6 +665,9 @@ impl DocumentWellView {
             .children(hint)
             .on_scroll(move |event: &ScrollEvent, _, app| {
                 app.stop_propagation();
+                if !SettingsRegistry::get(app, &MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS) {
+                    return;
+                }
                 let vertical = match event.delta {
                     ScrollDelta::Pixels(delta) => f32::from(delta.y),
                     ScrollDelta::Lines(delta) => delta.y,
@@ -648,7 +693,7 @@ impl Render for DocumentWellView {
         let metrics = &theme.metrics;
         let tabs = self.measure_tabs(&theme, window, context);
         let well = self.documents.read(context);
-        let (layout_mode, is_tab_list_open) = (well.tab_layout(), well.open_tab_list() == Some(self.area));
+        let (layout_mode, is_tab_list_open) = (DocumentWell::tab_layout(context), well.open_tab_list() == Some(self.area));
         let active_view = well.shown_in(self.area).map(|entry| entry.view().clone());
         // A floating window counts its place on the screen, and a panel in the main window (DOCWELL-068).
         let corner = if well.floating_host() == FloatingHost::OwnWindow { window.bounds().origin } else { Point::default() };
@@ -687,6 +732,7 @@ impl Render for DocumentWellView {
             |_, (), _, _| {},
         );
         let popup = self.tab_list.as_ref().map(|(popup, _)| popup.clone());
+        let tab_menu = self.tab_menu.as_ref().map(|(menu, _)| menu.clone());
         let border = to_color(theme.colors.document_well_border);
         // Without a document only the background of the frame shows (DOCWELL-019).
         let document_area =
@@ -706,5 +752,6 @@ impl Render for DocumentWellView {
             .children(outline)
             .children(listener)
             .children(popup)
+            .children(tab_menu)
     }
 }

@@ -28,6 +28,8 @@ pub struct MenuCommandRow {
     pub tooltip: Option<String>,
     /// Whether it shows the shortcut of its command. The keys work either way.
     pub shows_shortcut: bool,
+    /// Whether it shows the icon of its command.
+    pub shows_icon: bool,
     /// The rows of its submenu. A row that has some opens it instead of running its command (QUICKACT-007).
     pub children: Vec<MenuItem>,
     /// Whether the row only tells something about its command, such as what is active now, and choosing it does nothing (SENEST-006).
@@ -48,6 +50,7 @@ impl MenuCommandRow {
             is_available: true,
             tooltip: None,
             shows_shortcut: true,
+            shows_icon: true,
             children: Vec::new(),
             is_information: false,
         }
@@ -71,6 +74,13 @@ impl MenuCommandRow {
     #[must_use]
     pub const fn without_shortcut(mut self) -> Self {
         self.shows_shortcut = false;
+        self
+    }
+
+    /// Returns the row as one that does not show the icon of its command, for a menu whose other rows of the kind have none (DOCWELL-057).
+    #[must_use]
+    pub const fn without_icon(mut self) -> Self {
+        self.shows_icon = false;
         self
     }
 

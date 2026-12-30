@@ -32,6 +32,9 @@ use crate::{
 /// The setting that gives the pinned tabs a row of their own (DOCWELL-027).
 const PINNED_ROW: &str = "document-well.pinned-tabs-have-their-own-row";
 
+/// The setting that lets the mouse wheel switch between one row of tabs and several.
+const WHEEL_SWITCHES_ROWS: &str = "document-well.toggle-multiple-rows-with-mouse-wheel";
+
 /// The setting that puts the tab of a new document after all others (DOCWELL-004).
 pub(crate) const NEW_TABS_TO_THE_RIGHT: &str = "document-well.insert-new-tabs-to-the-right";
 
@@ -1148,14 +1151,14 @@ fn choose_from_tab_list_when_run_should_close_the_list_and_activate_the_document
 fn set_tab_layout_when_run_should_switch_the_layout_and_reject_unknown_ones() {
     // Arrange
     let context = TestAppContext::single();
-    let (documents, _created) = documents(&context).expect("the commands are new");
-    let initial = context.read(|app| documents.read(app).tab_layout());
+    let (_documents, _created) = documents(&context).expect("the commands are new");
+    let initial = context.read(DocumentWell::tab_layout);
 
     // Act
     let several = run_with(&context, SET_TAB_LAYOUT, &[("layout", "multiple-rows")]);
     let after_several = state(&context)["tabLayout"].clone();
     let unknown = run_with(&context, SET_TAB_LAYOUT, &[("layout", "diagonal")]);
-    let after_unknown = context.read(|app| documents.read(app).tab_layout());
+    let after_unknown = context.read(DocumentWell::tab_layout);
     let one = run_with(&context, SET_TAB_LAYOUT, &[("layout", "single-row")]);
 
     // Assert
@@ -1267,6 +1270,46 @@ fn render_when_the_wheel_turns_down_over_the_strip_should_show_every_tab_in_rows
     let tab_list = window.debug_bounds("document-tab-list").expect("the tab list button is drawn");
     assert!(tab_list.top() > below.top(), "DOCWELL-035: the buttons sit on the last row");
     assert_eq!(state["isOverflowHintShown"], false, "DOCWELL-037: using the wheel dismisses the hint");
+}
+
+/// Covers DOCWELL-062: while the setting is off, the wheel over the strip changes nothing, and no hint tells of it.
+#[test]
+fn render_when_the_wheel_does_not_switch_the_rows_should_stay_in_one_row_without_a_hint() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    choose(&context, WHEEL_SWITCHES_ROWS, json!(false));
+    open_all(&context, &many_names(40));
+    let mut window = open_window(&mut context, &documents);
+    let hidden_at_first = paths_in(&window_state(&mut window)["hidden"]);
+    let button = window.debug_bounds("document-tab-list").expect("the tab list button is drawn");
+
+    // Act
+    turn_wheel(&mut window, button.center(), -1.0);
+
+    // Assert
+    let state = window_state(&mut window);
+    assert!(!hidden_at_first.is_empty(), "the tabs do not fit in one row");
+    assert_eq!((&state["tabLayout"], paths_in(&state["hidden"])), (&json!("single-row"), hidden_at_first));
+    assert_eq!(state["isOverflowHintShown"], false);
+}
+
+/// Covers DOCWELL-062: the hint that shows goes away when the wheel is told not to switch the rows.
+#[test]
+fn render_when_the_wheel_is_switched_off_while_the_hint_shows_should_hide_the_hint() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    open_all(&context, &many_names(40));
+    let mut window = open_window(&mut context, &documents);
+    let is_shown_at_first = window_state(&mut window)["isOverflowHintShown"].clone();
+
+    // Act
+    choose(&context, WHEEL_SWITCHES_ROWS, json!(false));
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!((is_shown_at_first, &window_state(&mut window)["isOverflowHintShown"]), (json!(true), &json!(false)));
 }
 
 /// Returns the rows of tabs in the documents state `state`, each with the names of its files.
