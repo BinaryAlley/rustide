@@ -229,6 +229,60 @@ fn mark_changed_when_counting_failed_before_should_ask_again() {
     assert_eq!(asked_since(&service, 6), ["Shelf"], "the service was started anew");
 }
 
+/// Covers REFHINT-015: an answer that was lost is asked for again after a second, though nothing has changed.
+#[test]
+fn open_file_when_the_first_answer_is_lost_should_ask_again_after_a_pause() {
+    let cases = [
+        ("the host gave the request up", LanguageServiceError::Outdated),
+        ("the host stopped", LanguageServiceError::Unavailable { reason: "it stopped".to_owned() }),
+    ];
+    for (case, error) in cases {
+        // Arrange
+        let (fixture, service) = editor_that_counts().expect("the shell can be set up");
+        service.hold_counts();
+
+        // Act
+        fixture.open("Shelf.cs", SAMPLE).expect("the file opens");
+        fixture.wait_for_whole_semantic_classification(&service);
+        service.answer_count_with(0, Err(error));
+        fixture.settle();
+
+        // Assert
+        assert_eq!(service.count_calls().len(), 1, "{case}: not at once");
+        wait(&fixture.context, 1_100);
+        assert_eq!(asked_since(&service, 1), ["Shelf"], "{case}");
+        for call in 1..4 {
+            service.answer_count(call);
+            fixture.settle();
+        }
+        assert_eq!(hints(&fixture), expected([1, 3, 4], ["1 reference", "65 references", "- references"]), "{case}");
+    }
+}
+
+/// Covers REFHINT-015: when every answer is lost, the asking ends, until the language services know more.
+#[test]
+fn open_file_when_every_answer_is_lost_should_stop_asking_until_something_changes() {
+    // Arrange
+    let (fixture, service) = editor_that_counts().expect("the shell can be set up");
+    service.hold_counts();
+
+    // Act
+    fixture.open("Shelf.cs", SAMPLE).expect("the file opens");
+    fixture.wait_for_whole_semantic_classification(&service);
+    for call in 0..10 {
+        service.answer_count_with(call, Err(LanguageServiceError::Outdated));
+        fixture.settle();
+        wait(&fixture.context, 1_100);
+    }
+
+    // Assert
+    assert_eq!(asked_since(&service, 0), ["Shelf", "Shelf", "Shelf", "Fill", "Clear"]);
+    assert_eq!(hints(&fixture), expected([1, 3, 4], ["- references"; 3]));
+    fixture.context.update(LanguageKnowledge::mark_changed);
+    fixture.wait_for_semantic_classifications();
+    assert_eq!(asked_since(&service, 5), ["Shelf"]);
+}
+
 /// Covers REFHINT-040: while the setting is off there are no hints, and nothing is counted.
 #[test]
 fn choose_setting_when_changed_should_show_or_hide_the_hints_at_once() {

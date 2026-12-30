@@ -55,7 +55,8 @@ Each requirement names its source: **observed**, **operator**, **documentation**
 - **REFHINT-015** (stage 1) — When counting fails, or the language host is not there, the line shows "- references" or the
   last number, and says nothing else. From the moment a solution is opened until the language host has loaded it, nothing is
   counted, because each file would be counted alone (2026-12-20). When the host is back, or the solution has finished loading, the numbers in view are
-  asked for again (decision).
+  asked for again (decision). An answer that is lost, because the host stopped or gave the request up by itself, says nothing about the code. So the same
+  number is asked for again after a second, until three answers in a row were lost; then it waits like one that failed (decision).
 - **REFHINT-016** (stage 1) — **A number is shown only when it is known** (operator, 2026-12-27; AGENTS.md rule 30).
   Uses can lie in every C# project of the solution. So while a C# project that the solution names could not be loaded, a
   number says what was found in the others, and "0 references" is never shown: the line has "- references", or the last

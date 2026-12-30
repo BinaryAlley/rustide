@@ -8,10 +8,11 @@ use std::{
 
 use gpui::{App, Entity, Global, Task, WeakEntity};
 use rustide_editor::EditorModel;
+use rustide_language::LanguageServiceError;
 use rustide_text::ByteOffset;
 use rustide_user_interface::{HintParts, LanguageKnowledge};
 
-use crate::{EditorView, reference_hints::HintReach};
+use crate::{EditorView, failed_requests::FailedRequests, reference_hints::HintReach};
 
 /// How long nobody must have edited anything before the numbers are asked for again (REFHINT-013).
 const QUIET_TIME: Duration = Duration::from_secs(2);
@@ -40,8 +41,10 @@ pub(crate) struct ReferenceCounting {
     last_edit: Option<Instant>,
     /// The request under way. Dropping it cancels it.
     running: Option<RunningCount>,
-    /// Waits for [`QUIET_TIME`] to pass.
+    /// Waits for [`QUIET_TIME`] or the pause after a lost answer to pass.
     waiting: Option<Task<()>>,
+    /// The answers that were lost in a row in this state of the code (REFHINT-015).
+    lost: FailedRequests,
 }
 
 /// What is asked about a declaration.
@@ -119,7 +122,7 @@ impl ReferenceCounting {
             to_count.or_else(|| has_projects.then(to_find).flatten())
         };
         let Some((editor, name, question)) = first_in(HintReach::InView).or_else(|| first_in(HintReach::BelowView)) else { return };
-        if !Self::waits_for_quiet(app) {
+        if !Self::has_to_wait(editor.read(app).service_run(), app) {
             match question {
                 Question::Count => Self::ask(&editor, name, code_state, app),
                 Question::Callers => Self::ask_for_callers(&editor, name, caller_state, app),
@@ -151,9 +154,11 @@ impl ReferenceCounting {
             let answer = request.await;
             task_app.update(|answer_app| {
                 answer_app.default_global::<Self>().running = None;
-                let noted = weak_editor.update(answer_app, |view, context| view.take_callers((name, version), answer, caller_state, context));
-                if let Err(error) = noted {
-                    tracing::debug!(%error, "an editor closed before the callers of its members were found");
+                if !Self::asks_again(answer.as_ref().err(), &weak_editor, answer_app) {
+                    let noted = weak_editor.update(answer_app, |view, context| view.take_callers((name, version), answer, caller_state, context));
+                    if let Err(error) = noted {
+                        tracing::debug!(%error, "an editor closed before the callers of its members were found");
+                    }
                 }
                 Self::go_on(answer_app);
             });
@@ -161,11 +166,28 @@ impl ReferenceCounting {
         app.default_global::<Self>().running = Some(RunningCount { editor: editor.downgrade(), name, _task: task });
     }
 
-    /// Returns whether the last edit was less than [`QUIET_TIME`] ago, and goes on when it is not any more.
-    fn waits_for_quiet(app: &mut App) -> bool {
+    /// Returns whether an answer with `error` for `editor` was lost and is to be asked for again after a pause: it says nothing about the code, and maybe
+    /// nothing changes that would have it asked for again (REFHINT-015). After several in a row it counts as a failure.
+    fn asks_again(error: Option<&LanguageServiceError>, editor: &WeakEntity<EditorView>, app: &mut App) -> bool {
+        let Some(asked) = editor.upgrade() else { return false };
+        let (now, service_run) = (app.background_executor().now(), asked.read(app).service_run());
+        let lost = &mut app.default_global::<Self>().lost;
+        let Some(LanguageServiceError::Outdated | LanguageServiceError::Unavailable { .. }) = error else {
+            *lost = FailedRequests::default();
+            return false;
+        };
+        lost.add(now, service_run);
+        lost.pause(now, service_run).is_some()
+    }
+
+    /// Returns whether the last edit was less than [`QUIET_TIME`] ago or an answer of the language service in its run `service_run` was lost just now, and goes
+    /// on when that is over.
+    fn has_to_wait(service_run: u64, app: &mut App) -> bool {
         let executor = app.background_executor().clone();
-        let Some(last_edit) = app.default_global::<Self>().last_edit else { return false };
-        let left = QUIET_TIME.saturating_sub(executor.now().saturating_duration_since(last_edit));
+        let now = executor.now();
+        let counting = app.default_global::<Self>();
+        let until_quiet = counting.last_edit.map_or(Duration::ZERO, |last_edit| QUIET_TIME.saturating_sub(now.saturating_duration_since(last_edit)));
+        let left = until_quiet.max(counting.lost.pause(now, service_run).unwrap_or_default());
         if left.is_zero() {
             return false;
         }
@@ -194,9 +216,11 @@ impl ReferenceCounting {
             let answer = request.await;
             task_app.update(|answer_app| {
                 answer_app.default_global::<Self>().running = None;
-                let shown = weak_editor.update(answer_app, |view, context| view.take_count((name, version), answer, code_state, context));
-                if let Err(error) = shown {
-                    tracing::debug!(%error, "an editor closed before its references were counted");
+                if !Self::asks_again(answer.as_ref().err(), &weak_editor, answer_app) {
+                    let shown = weak_editor.update(answer_app, |view, context| view.take_count((name, version), answer, code_state, context));
+                    if let Err(error) = shown {
+                        tracing::debug!(%error, "an editor closed before its references were counted");
+                    }
                 }
                 Self::go_on(answer_app);
             });
@@ -209,5 +233,6 @@ impl ReferenceCounting {
         self.code_state = self.code_state.saturating_add(1);
         self.caller_state = self.caller_state.saturating_add(1);
         self.running = None;
+        self.lost = FailedRequests::default();
     }
 }
