@@ -333,8 +333,8 @@ impl Leaving {
         }
         QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
         unsaved.check_access(app)?;
-        if let Left::Projects(changed) = &self.left {
-            changed.check_unsaved(&unsaved.documents, app)?;
+        if matches!(self.left, Left::Projects(_)) {
+            ChangedLoading::check_unsaved(&unsaved.documents, app)?;
         }
         let question = self.question_about_unsaved(&unsaved, app);
         let (asked, checked) = (unsaved.paths(), self.clone());

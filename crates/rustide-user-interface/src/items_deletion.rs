@@ -357,7 +357,12 @@ impl ItemsDeletion {
         let without_entry: Arc<[_]> = written.iter().map(|project| (project.clone(), removal.clone())).collect();
         CommandDispatcher::run_for(app, self.origin, |origin_app| {
             if let Some(solution) = SolutionService::main(origin_app) {
-                solution.update(origin_app, |service, context| service.follow_removed_files(files, folders, without_entry, context));
+                // The files of the plan are those of projects. What no project includes can be shown too (SETOOL-024).
+                let deleted = self.items.found().map(|item| item.path().to_path_buf()).collect();
+                solution.update(origin_app, |service, context| {
+                    service.follow_removed_files(files, folders, without_entry, context);
+                    service.follow_seen_files(deleted, context);
+                });
             }
             if let Some(documents) = main_document_well(origin_app) {
                 follow_changed_files(&documents, &written, origin_app);

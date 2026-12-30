@@ -4,13 +4,16 @@ use std::{iter, path::PathBuf, rc::Rc};
 
 use gpui::{App, Context, Entity};
 use rustide_user_interface::{CommandHandler, FileAccess, ToolbarButton};
-use rustide_workspace::NodeId;
+use rustide_workspace::{NodeId, SolutionNode};
 
 use crate::{
     explorer_commands::SHOW_ALL_FILES,
     explorer_tree::ExplorerTree,
     solution_explorer::{SolutionExplorer, no_solution, toolbar_button},
 };
+
+/// What an agent is told while Rustide does not know yet where the folder of a project leads.
+const UNKNOWN_PLACE: &str = "Rustide is still finding out where the project is. Try again in a moment.";
 
 impl SolutionExplorer {
     /// Returns whether Show All Files can be turned on or off: a loaded project or something in one is selected. While that is the solution, or nothing, there
@@ -29,6 +32,12 @@ impl SolutionExplorer {
         let projects = self.projects_with(key, context)?;
         let access = FileAccess::now(context);
         projects.iter().try_for_each(|project| access.check(project, None))?;
+        if !access.is_unrestricted() {
+            let solution = self.solution.read(context);
+            for project in &projects {
+                access.check(project, Some(solution.place_of_project(project).ok_or(UNKNOWN_PLACE)?))?;
+            }
+        }
         self.solution.update(context, |solution, solution_context| {
             if projects.iter().all(|project| solution.shows_all_files(project)) {
                 solution.show_own_files(&projects, solution_context);
@@ -38,6 +47,22 @@ impl SolutionExplorer {
         });
         context.notify();
         Ok(())
+    }
+
+    /// Returns whether `node` stands for a file or folder that its project does not include and that whoever asks may not use, by its name or by where the
+    /// folder was found that it is in (SETOOL-024, FILEOP-217).
+    pub(crate) fn is_withheld(&self, node: &SolutionNode, app: &App) -> bool {
+        if !node.is_excluded() {
+            return false;
+        }
+        let access = FileAccess::now(app);
+        if access.is_unrestricted() {
+            return false;
+        }
+        let Some(path) = node.path() else { return true };
+        let session = self.solution.read(app).session();
+        let listing = session.zip(path.parent()).and_then(|(open, folder)| open.shown_disk().listing(folder));
+        access.check(path, listing.and_then(|listed| listed.destination())).is_err()
     }
 
     /// Returns the button, which is checked while all files of the selected projects are shown (SETOOL-024).

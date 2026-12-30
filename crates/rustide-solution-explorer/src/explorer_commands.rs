@@ -512,6 +512,8 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         CANCEL_REFERENCES,
         REMOVE,
         DELETE,
+        EXCLUDE_FROM_PROJECT,
+        INCLUDE_IN_PROJECT,
         CUT,
         COPY,
         PASTE,

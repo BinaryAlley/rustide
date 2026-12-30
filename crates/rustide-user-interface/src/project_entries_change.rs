@@ -113,7 +113,7 @@ impl ProjectEntriesChange {
     /// Returns that somebody else has one of them.
     fn hold(project_files: &[FileOnDisk], app: &mut App) -> Result<FileHold, FileChangesError> {
         let keys = project_files.iter().map(|project| FileKey::clone(project.file.key())).collect();
-        let path = project_files.first().map(|project| project.file.path().to_path_buf()).unwrap_or_default();
+        let path = project_files.first().map_or_default(|project| project.file.path().to_path_buf());
         let busy = |_| FileChangesError::File { path, reason: "is being changed by something else in Rustide right now".to_owned() };
         FilesInChange::of(app).try_hold_with_renames(keys, Vec::new()).map_err(busy)
     }
@@ -134,7 +134,7 @@ impl ProjectEntriesChange {
             // More time can pass until the first file is written (FILEOP-218).
             let watched = WritingStart::with_needs(begin_app, self.origin, vec![&RENAME_AND_MOVE_FILES])?;
             check_saved(&project_files, begin_app)?;
-            let saves = CommandDispatcher::run_for(begin_app, self.origin, |origin_app| OpenSolutionSaves::now(origin_app));
+            let saves = CommandDispatcher::run_for(begin_app, self.origin, OpenSolutionSaves::now);
             // Rustide does not end in the middle of it.
             Ok::<_, FileChangesError>((saves, DocumentEntry::saves(begin_app).begin(), watched))
         })?;

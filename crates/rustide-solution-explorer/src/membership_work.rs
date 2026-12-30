@@ -120,6 +120,9 @@ impl MembershipWork {
                 origin = question.save_first(document, origin, app).await?;
                 continue;
             }
+            if self.membership == Membership::Excluded {
+                app.update(|read_app| self.solution.update(read_app, |service, context| service.read_folders_above(project, &paths, context))).await;
+            }
             let stop = Arc::clone(&self.stop);
             let changing = app.update(|change_app| {
                 CommandDispatcher::run_for(change_app, origin, |origin_app| change_project_entries(origin_app, plan, paths.clone(), stop))

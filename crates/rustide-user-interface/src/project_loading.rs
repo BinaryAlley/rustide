@@ -80,7 +80,7 @@ impl ChangedLoading {
     /// # Errors
     ///
     /// Returns, for an agent, which documents it has to save first.
-    pub(crate) fn check_unsaved(&self, unsaved: &[DocumentEntry], app: &App) -> Result<(), String> {
+    pub(crate) fn check_unsaved(unsaved: &[DocumentEntry], app: &App) -> Result<(), String> {
         if unsaved.is_empty() || !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
             return Ok(());
         }
@@ -108,7 +108,7 @@ impl ChangedLoading {
         let solution = self.solution.read(app);
         let tree = solution.tree();
         for (entry, item) in unsaved.iter().zip(QuestionItem::for_documents(unsaved, app)) {
-            let owners = tree.as_ref().map(|shown| owners_of(entry, shown)).unwrap_or_default();
+            let owners = tree.as_ref().map_or_default(|shown| owners_of(entry, shown));
             match owners.into_iter().find(|project| self.projects.contains(project)) {
                 Some(project) => by_project.entry(project).or_default().push(item),
                 None => others.push(item),

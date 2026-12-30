@@ -21,8 +21,8 @@ use rustide_workspace::{
 
 use crate::{
     AgentFolders, AgentPermissions, CommandDispatcher, DebugService, ErrorListService, Evaluations, ExitWork, FileAccess, FolderPlace, LanguageHost,
-    LanguageKnowledge, NavigationService, OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState, StatusMessage,
-    TextByReader, UnfinishedSaves, check_no_program_is_debugged,
+    LanguageKnowledge, NavigationService, OPEN_SOLUTIONS, OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState,
+    StatusMessage, TextByReader, UnfinishedSaves, check_no_program_is_debugged,
     disk_showing::{DiskShowing, read_changed_folders},
     drop_in_background,
     language_knowledge::SolutionGap,
@@ -154,6 +154,8 @@ pub struct SolutionService {
     unloaded_memory: Option<UnloadedProjectMemory>,
     /// The projects that are being loaded and whose unloaded references are loaded after them, each with whoever wanted that (SECTX-051).
     awaited_dependencies: HashMap<PathBuf, CommandOrigin>,
+    /// The projects that an agent has loaded again and that are still being read, each with that agent (SECTX-060).
+    loading_for_agents: HashMap<PathBuf, CommandOrigin>,
 }
 
 impl EventEmitter<SolutionEvent> for SolutionService {}
@@ -250,6 +252,7 @@ impl SolutionService {
             unloaded_at_opening: Vec::new(),
             unloaded_memory: None,
             awaited_dependencies: HashMap::new(),
+            loading_for_agents: HashMap::new(),
         }
     }
 
@@ -291,6 +294,7 @@ impl SolutionService {
             // An answer that is still to come is about nothing any more.
             self.readings.remove(project);
             self.awaited_dependencies.remove(project);
+            self.loading_for_agents.remove(project);
             self.put_off_projects.remove(project);
             self.changed_projects.remove(project);
             if let Some(untold) = &mut self.untold_projects {
@@ -312,7 +316,13 @@ impl SolutionService {
             return false;
         }
         let client = LanguageHost::client(context);
+        let origin = CommandDispatcher::origin(context);
         for project in begun {
+            if matches!(origin, CommandOrigin::Agent(_)) {
+                self.loading_for_agents.insert(project.clone(), origin);
+            } else {
+                self.loading_for_agents.remove(project);
+            }
             match &client {
                 Some(client) => self.read_again(project, client, context),
                 None => self.fail_loading(project, NO_HOST),
@@ -778,6 +788,7 @@ impl SolutionService {
         self.unread_workspace = None;
         self.unloaded_at_opening.clear();
         self.awaited_dependencies.clear();
+        self.loading_for_agents.clear();
         self.configuration = None;
         self.platform = None;
         self.opener = CommandOrigin::Rustide;
@@ -1223,6 +1234,14 @@ impl SolutionService {
         context.notify();
     }
 
+    /// Drops what was read of the project at `project`, which an agent loads that may not do so any more, and says `refusal`. What it references is not loaded
+    /// either. It is read again once a person goes on (SECTX-060, MCPOPTIONS-066).
+    fn drop_loading(&mut self, project: &Path, refusal: String, context: &mut Context<'_, Self>) {
+        self.awaited_dependencies.remove(project);
+        self.put_off_reading(project, context);
+        StatusMessage::set(context, refusal);
+    }
+
     /// Has the language host behind `client` read the project at `project` again, as `clearance` allows. What an agent has written in another Rustide is looked
     /// up in the background first, so that no host is started for it (MCPOPTIONS-067).
     fn evaluate(&mut self, project: &Path, client: &LanguageHostClient, clearance: EvaluationClearance, context: &mut Context<'_, Self>) {
@@ -1264,7 +1283,13 @@ impl SolutionService {
             {
                 outcome = Err(refusal.into());
             }
-            let is_taken = service.update(task_context, |this, update_context| this.finish_reading(&project, outcome, update_context));
+            let is_taken = service.update(task_context, |this, update_context| {
+                let loader = this.loading_for_agents.remove(&project);
+                match loader.map_or(Ok(()), |origin| AgentPermissions::check_going_on_for(update_context, origin, &[&OPEN_SOLUTIONS])) {
+                    Ok(()) => this.finish_reading(&project, outcome, update_context),
+                    Err(refusal) => this.drop_loading(&project, refusal, update_context),
+                }
+            });
             if is_taken.is_err() {
                 tracing::debug!("a project was read again after its service was gone");
             }
@@ -1338,6 +1363,36 @@ impl SolutionService {
         context.notify();
     }
 
+    /// Begins with `solution`, whose file was read and whose projects are still to come: tells everyone who follows the open solution, and leaves out the
+    /// projects that are unloaded.
+    fn begin_with(&mut self, solution: SolutionFile, context: &mut Context<'_, Self>) {
+        let loading = format!("Loading the projects of {}...", solution.name());
+        StatusMessage::set_naming_files(context, loading, vec![solution.path().to_path_buf()], "Loading the projects of a solution...");
+        let folder = FolderPlace::with_followed_path(solution.folder(), solution.followed_folder().map(Path::to_path_buf));
+        AgentFolders::set_solution(context, Some(folder));
+        Evaluations::gate(context).set_projects(solution.project_paths());
+        OpenSolutionSaves::set_solution(context, Some(solution.path()));
+        SolutionState::set_solution(context, Some(solution.path()));
+        SolutionDocuments::solution_opened(context, self.opener);
+        RecentSolutions::note_opened(context, solution.path());
+        let (configuration, platform) = solution.configurations().default_pair();
+        self.configuration = Some(configuration);
+        self.platform = Some(platform);
+        let unloaded = mem::take(&mut self.unloaded_at_opening);
+        if let Some(client) = LanguageHost::client(context) {
+            client.set_unloaded_projects(&unloaded);
+        }
+        self.open_workspace(context);
+        let chosen = self.file_nesting.iter().find(|(path, _)| is_same_path(path, solution.path())).map(|(_, choice)| *choice);
+        let mut session = SolutionSession::new(solution);
+        session.set_file_nesting(chosen.unwrap_or_default());
+        for project in &unloaded {
+            session.unload(project);
+        }
+        self.session = Some(session);
+        self.recall_shown_files(context);
+    }
+
     /// Applies `events` of the load, in order, and returns how many there were.
     fn apply(&mut self, events: impl Iterator<Item = SolutionLoadEvent>, context: &mut Context<'_, Self>) -> usize {
         let mut applied_count = 0;
@@ -1345,33 +1400,7 @@ impl SolutionService {
             applied_count += 1;
             match event {
                 SolutionLoadEvent::ProjectsUnloaded(projects) => self.unloaded_at_opening = projects,
-                SolutionLoadEvent::SolutionRead(solution) => {
-                    let loading = format!("Loading the projects of {}...", solution.name());
-                    StatusMessage::set_naming_files(context, loading, vec![solution.path().to_path_buf()], "Loading the projects of a solution...");
-                    let folder = FolderPlace::with_followed_path(solution.folder(), solution.followed_folder().map(Path::to_path_buf));
-                    AgentFolders::set_solution(context, Some(folder));
-                    Evaluations::gate(context).set_projects(solution.project_paths());
-                    OpenSolutionSaves::set_solution(context, Some(solution.path()));
-                    SolutionState::set_solution(context, Some(solution.path()));
-                    SolutionDocuments::solution_opened(context, self.opener);
-                    RecentSolutions::note_opened(context, solution.path());
-                    let (configuration, platform) = solution.configurations().default_pair();
-                    self.configuration = Some(configuration);
-                    self.platform = Some(platform);
-                    let unloaded = mem::take(&mut self.unloaded_at_opening);
-                    if let Some(client) = LanguageHost::client(context) {
-                        client.set_unloaded_projects(&unloaded);
-                    }
-                    self.open_workspace(context);
-                    let chosen = self.file_nesting.iter().find(|(path, _)| is_same_path(path, solution.path())).map(|(_, choice)| *choice);
-                    let mut session = SolutionSession::new(solution);
-                    session.set_file_nesting(chosen.unwrap_or_default());
-                    for project in &unloaded {
-                        session.unload(project);
-                    }
-                    self.session = Some(session);
-                    self.recall_shown_files(context);
-                }
+                SolutionLoadEvent::SolutionRead(solution) => self.begin_with(solution, context),
                 // The answers to the later reading count, whichever come first.
                 SolutionLoadEvent::ProjectEvaluated { .. } if self.is_load_outdated => {}
                 SolutionLoadEvent::ProjectEvaluated { project_path, outcome } => {
@@ -1457,6 +1486,7 @@ impl SolutionService {
     fn show_tree(&mut self, tree: Arc<SolutionTree>, context: &mut Context<'_, Self>) {
         self.build_task = None;
         let replaced = self.tree.replace(tree);
+        self.find_project_places(context);
         self.catch_up(context);
         context.notify();
         if let Some(replaced) = replaced {

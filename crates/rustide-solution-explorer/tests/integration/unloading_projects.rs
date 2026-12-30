@@ -107,7 +107,7 @@ fn unload_project_when_nothing_is_unsaved_should_close_its_documents_and_collaps
     assert_eq!(documents(&shell), ["Start.cs"]);
     assert_eq!(shell.selected().as_deref(), Some(UNLOADED_LIBRARY));
     assert_eq!(shell.expansion(UNLOADED_LIBRARY).as_deref(), Some("collapsed"));
-    assert_eq!(state(&shell, QUESTION), Value::Null);
+    assert_eq!(state(&shell, QUESTION).get("id"), Some(&Value::Null), "nobody is asked");
 }
 
 /// Covers SECTX-057: the question lists the unsaved documents of the project alone, below its name and that of the solution.
@@ -186,7 +186,7 @@ fn unload_project_when_an_agent_would_lose_edits_should_refuse_and_name_the_docu
 
     // Assert
     assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains(LIBRARY_FILE)), "{outcome:?}");
-    assert_eq!(state(&shell, QUESTION), Value::Null);
+    assert_eq!(state(&shell, QUESTION).get("id"), Some(&Value::Null), "nobody is asked");
     assert!(shell.row("Sample.Library").is_some() && documents(&shell).len() == 2);
 }
 

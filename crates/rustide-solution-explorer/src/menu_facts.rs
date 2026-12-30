@@ -8,6 +8,7 @@ use crate::explorer_tree::ExplorerTree;
 
 /// Everything that the context menu of a node depends on, worked out once when the menu is built (SECTX-002, SECTX-025).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "each one is a fact of its own that some rows ask for, and all combinations can occur")]
 pub(crate) struct MenuFacts {
     /// What the node stands for.
     pub(crate) kind: NodeKind,

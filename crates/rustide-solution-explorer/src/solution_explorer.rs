@@ -404,20 +404,7 @@ impl SolutionExplorer {
             let changing = explorer.clone();
             CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| changing.read(asked_app).check_can_operate(asked_app)));
         }
-        let checks: [(CommandId, ExplorerCheck); 5] = [
-            (ADD_NEW_ITEM, Self::check_can_add_item),
-            (ADD_NEW_FOLDER, Self::check_can_operate),
-            (CONFIRM_NEW_ITEM, Self::check_can_confirm),
-            (ADD_PROJECT_REFERENCE, Self::check_can_add_references),
-            (CONFIRM_REFERENCES, Self::check_can_confirm_references),
-        ];
-        for (id, check) in checks {
-            let asked = explorer.clone();
-            CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| check(asked.read(asked_app), asked_app)));
-            let adding = explorer.clone();
-            let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
-            CommandDispatcher::set_agent_needs(app, id, needs);
-        }
+        Self::limit_adding(explorer, app);
         let enablements: [(CommandId, ExplorerEnablement); 29] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
@@ -459,6 +446,24 @@ impl SolutionExplorer {
         for (id, is_enabled) in enablements {
             let enabled = explorer.clone();
             CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| is_enabled(enabled.read(enabled_app), enabled_app)));
+        }
+    }
+
+    /// Says when something can be added to what is selected, and what an agent needs for it (FILEOP-004, FILEOP-210).
+    fn limit_adding(explorer: &Entity<Self>, app: &mut App) {
+        let checks: [(CommandId, ExplorerCheck); 5] = [
+            (ADD_NEW_ITEM, Self::check_can_add_item),
+            (ADD_NEW_FOLDER, Self::check_can_operate),
+            (CONFIRM_NEW_ITEM, Self::check_can_confirm),
+            (ADD_PROJECT_REFERENCE, Self::check_can_add_references),
+            (CONFIRM_REFERENCES, Self::check_can_confirm_references),
+        ];
+        for (id, check) in checks {
+            let asked = explorer.clone();
+            CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| check(asked.read(asked_app), asked_app)));
+            let adding = explorer.clone();
+            let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
+            CommandDispatcher::set_agent_needs(app, id, needs);
         }
     }
 
@@ -724,7 +729,7 @@ impl SolutionExplorer {
             is_bold: is_started(node, StartupMark::now(app)),
             is_cut: self.is_cut(node.key()) && node.path().is_some_and(|path| FileAccess::now(app).check(path, None).is_ok()),
             tooltip: self.failure_reason(tree, node, app),
-            is_withheld: is_withheld(node, app),
+            is_withheld: self.is_withheld(node, app),
         }
     }
 
@@ -950,7 +955,7 @@ impl SolutionExplorer {
             "rows": rows,
             "firstRow": part.start(),
             "rowCount": tree.map_or(0, |shown| shown.rows().row_count()),
-            "selectedNode": selected.and_then(|(shown, node_id)| shown.node(node_id)).filter(|node| !is_withheld(node, app)).map(|node| node.key().as_str()),
+            "selectedNode": selected.and_then(|(shown, node_id)| shown.node(node_id)).filter(|node| !self.is_withheld(node, app)).map(|node| node.key().as_str()),
             "selectedRow": tree.and_then(ExplorerTree::keyboard_row),
             "editedName": self.edited_name_state(app),
             "contextMenu": selected.map(|(shown, node_id)| menu_rows_state(&self.context_menu_for(shown, node_id, app), app)),
@@ -1114,8 +1119,9 @@ impl SolutionExplorer {
             return several.common().are_in_loaded_projects;
         }
         let Some((tree, node)) = self.selected_node() else { return true };
-        node.kind() == NodeKind::Solution
-            || iter::successors(Some(node), |below| tree.node(below.parent()?)).any(|ancestor| self.loaded_project(ancestor, app).is_some())
+        // In an unloaded project the button is there and disabled (SETOOL-027).
+        let has_button = |above: &SolutionNode| above.kind() == NodeKind::UnloadedProject || self.loaded_project(above, app).is_some();
+        node.kind() == NodeKind::Solution || iter::successors(Some(node), |below| tree.node(below.parent()?)).any(has_button)
     }
 
     /// Returns whether the selected node can be read again: it is a loaded project of the older format (SETOOL-006). The tree does not show the references of
@@ -1452,7 +1458,6 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         TOOLBAR_OVERFLOW => Rc::new(move |_, app| overflow_of(&explorer, app).update(app, ToolbarOverflow::open)),
         CLOSE_TOOLBAR_OVERFLOW => close_overflow(explorer),
         SHOW_ALL_FILES => all_files_handler(explorer),
-        PENDING_CHANGES_FILTER => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::toggle_pending_changes_filter)),
         _ => return handler_for_selection(id, explorer),
     };
     Some(handler)
@@ -1461,6 +1466,7 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
 /// Returns the handler of the command `id` when it is one that selects a node or shows what is selected, acting on `explorer`, or that of another command.
 fn handler_for_selection(id: CommandId, explorer: Entity<SolutionExplorer>) -> Option<CommandHandler> {
     let handler: CommandHandler = match id {
+        PENDING_CHANGES_FILTER => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::toggle_pending_changes_filter)),
         SELECT_NODE => Rc::new(move |arguments, app| {
             if explorer.update(app, |this, context| this.select_by_command(arguments, context))? {
                 follow_selected_project(&explorer, app);
@@ -1699,12 +1705,6 @@ impl Render for SolutionExplorer {
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(self.file_nesting_list.popup())
     }
-}
-
-/// Returns whether nothing is told of `node` to whoever something happens for now: it was read from the disk, where an agent sees only its folders
-/// (FILEOP-217). The other rows are what the solution and its projects say of themselves.
-fn is_withheld(node: &SolutionNode, app: &App) -> bool {
-    node.is_excluded() && node.path().is_none_or(|path| FileAccess::now(app).check(path, None).is_err())
 }
 
 /// Returns whether `node` is what `mark` says is started: the solution, or the project with that file, whether it is loaded or not.

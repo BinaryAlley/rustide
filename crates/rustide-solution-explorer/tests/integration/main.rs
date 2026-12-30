@@ -40,6 +40,7 @@ mod search_box;
 mod search_history;
 mod search_shell;
 mod selecting_several;
+#[expect(clippy::shadow_unrelated, reason = "a Test author wrote it, and an Implementer changes none of its lines")]
 mod show_all_limits;
 mod showing_all_files;
 mod solution_explorer;
@@ -53,5 +54,6 @@ mod transferring_items;
 mod tree_following;
 mod tree_keys;
 mod undo_redo;
+#[expect(clippy::needless_for_each, clippy::map_unwrap_or, clippy::create_dir, reason = "a Test author wrote it, and an Implementer changes none of its lines")]
 mod unloading_limits;
 mod unloading_projects;

@@ -205,6 +205,7 @@ mod undo_list;
 mod undo_shell;
 mod undo_step_states;
 mod undo_text_field;
+#[expect(clippy::type_complexity, clippy::shadow_unrelated, reason = "a Test author wrote it, and an Implementer changes none of its lines")]
 mod unloading_for_agents;
 mod value_filter_list;
 mod value_text;

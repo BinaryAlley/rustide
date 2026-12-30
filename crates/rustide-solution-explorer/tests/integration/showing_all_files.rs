@@ -89,9 +89,9 @@ fn show_all_files_when_a_project_is_selected_should_show_what_it_does_not_includ
 fn expand_node_when_a_folder_was_not_read_should_read_that_folder_alone() {
     // Arrange
     let files = shell_showing_all();
-    let listed = |files: &FileShell| {
-        files.shell.context.read(|app| {
-            let session = files.shell.solution.read(app).session();
+    let listed = |shown: &FileShell| {
+        shown.shell.context.read(|app| {
+            let session = shown.shell.solution.read(app).session();
             let mut names: Vec<String> = session
                 .into_iter()
                 .flat_map(|open| open.shown_disk().listed_folders())
@@ -213,9 +213,9 @@ fn show_all_files_when_things_are_remembered_should_remember_the_project() {
     files.files.finish_everything();
     files.shell.context.run_until_parked();
     files.shell.run_on(SELECT_NODE, LIBRARY);
-    let remembered = |files: &FileShell| {
-        files.shell.context.read(|app| {
-            let session = files.shell.solution.read(app).session()?;
+    let remembered = |shown: &FileShell| {
+        shown.shell.context.read(|app| {
+            let session = shown.shell.solution.read(app).session()?;
             Some(RememberedShownFiles::read(&SolutionState::folder(app)?, session.solution()).projects)
         })
     };
@@ -250,7 +250,8 @@ fn unload_project_when_it_shows_all_files_should_show_them_again_after_it_is_loa
     files.shell.run("solution-explorer.unload-project", &[("node", &node)]);
     let refused = files.shell.run(SHOW_ALL_FILES, &[("node", &node)]);
     let (unloaded_button, unloaded_row) = (button(&files), files.shell.row("bin"));
-    fs::write(files.files.path("Sample.Library/later.log"), "").expect("the file can be written");
+    // The patterns of the project leave this folder out, so it does not join the project (SETOOL-028).
+    fs::create_dir_all(files.files.path("Sample.Library/obj")).expect("the folder can be made");
     // Without a language host it fails at once, and then the test plays what the host says.
     files.shell.run("solution-explorer.reload-project", &[("node", &node)]);
     files.files.evaluate_project(LIBRARY);
@@ -263,7 +264,7 @@ fn unload_project_when_it_shows_all_files_should_show_them_again_after_it_is_loa
     assert!(matches!(refused, CommandOutcome::Failed { .. }), "outcome: {refused:?}");
     assert_eq!((unloaded_button, unloaded_row), ((json!(false), json!(false)), None));
     assert_eq!(button(&files), (json!(true), json!(true)));
-    assert_eq!(["bin", "later.log"].map(|text| field(&files, text, "isExcluded")), [json!(true), json!(true)]);
+    assert_eq!(["bin", "obj"].map(|text| field(&files, text, "isExcluded")), [json!(true), json!(true)]);
 }
 
 /// Lets the solution hear of changes at `names`, as from the operating system.

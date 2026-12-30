@@ -57,6 +57,7 @@ pub(crate) fn shell_with_order(shows_all_files: bool) -> FileShell {
     if shows_all_files {
         // The folder of the project is followed, which has a thread of the system.
         expect_other_threads(&files.shell.context);
+        files.shell.run("solution-explorer.expand-node", &[("node", &files.key(LIBRARY))]);
         files.shell.run(SELECT_NODE, &[("node", &files.key(LIBRARY))]);
         files.shell.run(SHOW_ALL_FILES, &[]);
     }
@@ -310,8 +311,8 @@ fn rename_and_move_when_a_file_was_excluded_should_keep_it_out() {
     let (text, was_excluded) = renamed;
     assert!(text.contains("<Compile Remove=\"Models\\Client.cs\" />") && !text.contains("Customer.cs"), "{text}");
     assert_eq!(was_excluded, json!(true));
-    let text = files.text(LIBRARY_FILE).unwrap_or_default();
-    assert!(text.contains("<Compile Remove=\"Services\\Client.cs\" />") && !text.contains("Models\\Client.cs"), "{text}");
+    let after = files.text(LIBRARY_FILE).unwrap_or_default();
+    assert!(after.contains("<Compile Remove=\"Services\\Client.cs\" />") && !after.contains("Models\\Client.cs"), "{after}");
     assert_eq!((files.path_exists("Sample.Library/Services/Client.cs"), is_excluded(files, "Client.cs")), (true, json!(true)));
 }
 

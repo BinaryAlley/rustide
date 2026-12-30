@@ -148,8 +148,8 @@ fn menu_items(rows: &[Row], is_expanded: bool) -> Vec<MenuItem> {
             RunLabeled(suffix, label) => MenuItem::CommandRow(MenuCommandRow::new(command_id(suffix)).with_label(label)),
             Dimmed(suffix) => MenuItem::DisabledCommand(command_id(suffix)),
             DimmedLabeled(suffix, label) => {
-                let row = MenuCommandRow::new(command_id(suffix)).with_label(label);
-                MenuItem::CommandRow(MenuCommandRow { is_available: false, ..row })
+                let labeled = MenuCommandRow::new(command_id(suffix)).with_label(label);
+                MenuItem::CommandRow(MenuCommandRow { is_available: false, ..labeled })
             }
             Submenu(label, items) => MenuItem::Submenu { label, items: menu_items(items, is_expanded) },
             Line => MenuItem::Separator,

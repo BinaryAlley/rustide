@@ -64,7 +64,7 @@ does not include.
   References node is selected, and Show All Files stays beside it. For a project of the .NET SDK style, its Dependencies and
   packages there is no Refresh. What it does was not observed: it is not implemented yet and marked so (AGENTS.md rule 30).
 - **SETOOL-023** — **Show All Files** is there when nothing is selected (SETOOL-002) and missing while the selected project is
-  still being loaded, as for one that is not loaded (decision).
+  still being loaded, as for one that could not be loaded (decision). For an unloaded one SETOOL-027 holds.
 
 - **SETOOL-022** — **When the window is too narrow** for all buttons, those that do not fit are left out from the right, and a
   small mark of two light gray triangles pointing right stands at the right end. A click on it opens a bar below, at the

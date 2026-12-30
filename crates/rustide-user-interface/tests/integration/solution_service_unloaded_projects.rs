@@ -8,7 +8,7 @@ use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{MessageToHost, ProjectEvaluationOutcome};
 use rustide_user_interface::{CommandDispatcher, LanguageHost, SolutionService, SolutionState, fixtures::expect_other_threads};
 use rustide_workspace::{
-    HostLaunchOptions, ProjectState, RememberedUnloadedProjects,
+    HostLaunchOptions, ProjectState, RememberedUnloadedProjects, SolutionSession,
     fixtures::{FakeLanguageHost, SampleSolutionFolder, SolutionOnDisk},
 };
 
@@ -18,7 +18,7 @@ use crate::solution_service_added_items::{answer_evaluation_of, loaded_project, 
 const LIBRARY: &str = "Sample.Library";
 
 /// A project that stays loaded.
-const APPLICATION: &str = "Sample.App";
+const APPLICATION: &str = "Sample.Standard";
 
 /// The pause between two looks at the disk.
 const PAUSE: Duration = Duration::from_millis(10);
@@ -73,7 +73,7 @@ fn unload_projects_when_a_project_is_loaded_should_evaluate_nothing_and_leave_it
     let before = context.read(|app| loaded_project(service.read(app), &files, APPLICATION));
 
     // Act
-    let has_unloaded = service.update(&mut context, |opened, service_context| opened.unload_projects(&[library.clone()], service_context));
+    let has_unloaded = service.update(&mut context, |opened, service_context| opened.unload_projects(slice::from_ref(&library), service_context));
     service.update(&mut context, |opened, service_context| opened.change_packages(&library, service_context));
     context.run_until_parked();
 
@@ -84,7 +84,7 @@ fn unload_projects_when_a_project_is_loaded_should_evaluate_nothing_and_leave_it
     assert_eq!(request.unloaded_project_paths, [library.to_string_lossy().into_owned()]);
     assert!(host.asked_evaluations().is_empty(), "no project is read again");
     assert!(has_unloaded);
-    assert_eq!(context.read(|app| service.read(app).session().map(|session| session.unloaded_projects())), Some(vec![library]));
+    assert_eq!(context.read(|app| service.read(app).session().map(SolutionSession::unloaded_projects)), Some(vec![library]));
     let after = context.read(|app| loaded_project(service.read(app), &files, APPLICATION));
     assert!(before.zip(after).is_some_and(|(before, after)| Arc::ptr_eq(&before, &after)), "the others stay as they were");
 }
@@ -99,7 +99,7 @@ fn load_projects_when_a_project_was_unloaded_should_evaluate_it_alone() {
     expect_other_threads(&context);
     let service = service_showing(&mut context, &files);
     let library = files.project_path(LIBRARY);
-    service.update(&mut context, |opened, service_context| opened.unload_projects(&[library.clone()], service_context));
+    service.update(&mut context, |opened, service_context| opened.unload_projects(slice::from_ref(&library), service_context));
     context.update(|app| LanguageHost::set(app, fake_host.client()));
 
     // Act
@@ -109,13 +109,13 @@ fn load_projects_when_a_project_was_unloaded_should_evaluate_it_alone() {
     let mut host = ready_host(&fake_host).expect("the first message starts a host");
     let (request_id, projects) = next_evaluation(&mut host).expect("the project is read");
     answer_evaluation_of(&mut host, request_id, &library, files.evaluation(LIBRARY)).expect("the client reads the host's messages");
-    let waited_files = Rc::clone(&files);
-    wait_until(&context, &service, move |opened| loaded_project(opened, &waited_files, LIBRARY).is_some());
+    let later_files = Rc::clone(&files);
+    wait_until(&context, &service, move |opened| loaded_project(opened, &later_files, LIBRARY).is_some());
 
     // Assert
     assert!(has_begun);
     assert_eq!(projects, [library.to_string_lossy().into_owned()]);
-    assert_eq!(context.read(|app| service.read(app).session().map(|session| session.unloaded_projects())), Some(Vec::new()));
+    assert_eq!(context.read(|app| service.read(app).session().map(SolutionSession::unloaded_projects)), Some(Vec::new()));
 }
 
 /// Covers SECTX-051 and SECTX-059: what a project references is loaded as soon as the project was read and says so, and nothing else is read.
@@ -145,8 +145,8 @@ fn load_projects_with_dependencies_when_the_project_references_an_unloaded_one_s
     context.run_until_parked();
     let (second_id, second) = next_evaluation(&mut host).expect("the referenced project is read");
     answer_evaluation_of(&mut host, second_id, &library, files.evaluation(LIBRARY)).expect("the client reads the host's messages");
-    let waited_files = Rc::clone(&files);
-    wait_until(&context, &service, move |opened| loaded_project(opened, &waited_files, LIBRARY).is_some());
+    let later_files = Rc::clone(&files);
+    wait_until(&context, &service, move |opened| loaded_project(opened, &later_files, LIBRARY).is_some());
 
     // Assert
     assert_eq!((first, second), (vec![application.to_string_lossy().into_owned()], vec![library.to_string_lossy().into_owned()]));
@@ -160,7 +160,7 @@ fn load_projects_when_there_is_no_language_host_should_show_the_project_as_faile
     let files = SampleSolutionFolder::new(0).expect("the files can be written");
     let service = service_showing(&mut context, &files);
     let library = files.project_path(LIBRARY);
-    service.update(&mut context, |opened, service_context| opened.unload_projects(&[library.clone()], service_context));
+    service.update(&mut context, |opened, service_context| opened.unload_projects(slice::from_ref(&library), service_context));
 
     // Act
     let begun = [LIBRARY, APPLICATION]
@@ -193,7 +193,7 @@ fn open_when_projects_were_unloaded_before_should_leave_them_unloaded() {
 
     // Assert
     assert!(is_kept, "the unloaded projects are remembered at once");
-    assert_eq!(context.read(|app| service.read(app).session().map(|session| session.unloaded_projects())), Some(projects.to_vec()));
+    assert_eq!(context.read(|app| service.read(app).session().map(SolutionSession::unloaded_projects)), Some(projects.to_vec()));
     assert_eq!(context.read(|app| service.read(app).load_failure().map(ToOwned::to_owned)), None, "no host was needed");
     service.update(&mut context, |opened, service_context| opened.load_projects(&projects, service_context));
     assert!(is_remembered(&context, &files, None), "nothing is remembered once all are loaded");

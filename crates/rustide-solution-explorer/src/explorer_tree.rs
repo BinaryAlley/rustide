@@ -679,8 +679,8 @@ impl ExplorerTree {
         let highlight_states: Vec<Value> =
             highlights.unwrap_or_default().iter().map(|range| json!({ "start": range.start.get(), "end": range.end.get() })).collect();
         json!({
-            "key": Some(node.key().as_str()).filter(|_| !details.is_withheld),
-            "text": Some(node.text()).filter(|_| !details.is_withheld),
+            "key": (!details.is_withheld).then(|| node.key().as_str()),
+            "text": (!details.is_withheld).then(|| node.text()),
             "isWithheld": details.is_withheld,
             "depth": row.depth,
             "kind": format!("{:?}", node.kind()),

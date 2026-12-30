@@ -1,7 +1,7 @@
 //! Showing all files of the folders of projects, also those that no project includes (SETOOL-024 to SETOOL-026).
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     mem,
     path::{Path, PathBuf},
     sync::Arc,
@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui::{AppContext as _, AsyncApp, Context, Task, WeakEntity};
-use rustide_platform::{FolderDepth, FolderWatch, FolderWatchError, FolderWatchEvent, FolderWatchEvents, is_same_path};
+use rustide_platform::{FolderDepth, FolderWatch, FolderWatchError, FolderWatchEvent, FolderWatchEvents, PathDestination, is_same_path};
 use rustide_workspace::{FolderListing, RememberedShownFiles, ShownDisk, SolutionSession};
 
 use crate::{SolutionService, SolutionState};
@@ -32,12 +32,53 @@ pub(crate) struct DiskShowing {
     followed: BTreeSet<PathBuf>,
     /// Follows them.
     follow_task: Option<Task<()>>,
+    /// Where the files of the projects are, once every link on the way was followed, by their paths in the solution.
+    project_places: HashMap<PathBuf, PathDestination>,
+    /// Finds that out.
+    place_task: Option<Task<()>>,
 }
 
 impl SolutionService {
     /// Returns whether the project at `project_path` of the open solution shows all files of its folder (SETOOL-024). The tree may still show it as before.
     pub fn shows_all_files(&self, project_path: &Path) -> bool {
         self.session().is_some_and(|session| session.shown_disk().is_shown_for(project_path))
+    }
+
+    /// Returns where the file of the project at `project_path` was found, once every link on the way was followed, or `None` while that is not known yet. An
+    /// agent may not have the files shown of a project that leads out of its folders (SETOOL-024, FILEOP-212).
+    pub fn place_of_project(&self, project_path: &Path) -> Option<&PathDestination> {
+        self.disk_showing.project_places.get(project_path)
+    }
+
+    /// Finds out in the background where the projects of the solution are that were not looked for yet, each once.
+    pub(crate) fn find_project_places(&mut self, context: &mut Context<'_, Self>) {
+        if self.disk_showing.place_task.is_some() {
+            return;
+        }
+        let Some(session) = self.session() else { return };
+        let known = &self.disk_showing.project_places;
+        let unknown: Vec<PathBuf> = session.solution().project_paths().into_iter().filter(|project| !known.contains_key(project)).collect();
+        if unknown.is_empty() {
+            return;
+        }
+        let finding = context.background_spawn(async move {
+            let place_of = |project: PathBuf| {
+                let place = PathDestination::of(&project);
+                (project, place)
+            };
+            unknown.into_iter().map(place_of).collect::<Vec<_>>()
+        });
+        self.disk_showing.place_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let found = finding.await;
+            let is_taken = service.update(task_context, |this, update_context| {
+                this.disk_showing.place_task = None;
+                this.disk_showing.project_places.extend(found);
+                this.find_project_places(update_context);
+            });
+            if is_taken.is_err() {
+                tracing::debug!("the places of the projects were found after the solution service was gone");
+            }
+        }));
     }
 
     /// Has the projects at `project_paths` of the open solution show all files of their folders, also those that they do not include (SETOOL-024). That is
@@ -116,6 +157,26 @@ impl SolutionService {
         let showing = &mut self.disk_showing;
         showing.unread.extend(folders.into_iter().filter(|folder| shown_disk.listing(folder).is_none() && !showing.reading.contains(folder)));
         self.read_next_folders(context);
+    }
+
+    /// Reads what is in the folders of the project at `project_path` down to each of `paths`, when it shows all files, and ends once the tree has that. Then
+    /// the rows stay when the project does not include `paths` any more, also where nobody has opened a folder yet (FILEOP-222).
+    pub fn read_folders_above(&mut self, project_path: &Path, paths: &[PathBuf], context: &mut Context<'_, Self>) -> Task<()> {
+        let shown = self.session().map(|session| Arc::clone(session.shown_disk())).filter(|disk| disk.is_shown_for(project_path));
+        let Some((shown_disk, project_folder)) = shown.zip(project_path.parent()) else { return Task::ready(()) };
+        let folders_of = |path: &PathBuf| path.ancestors().skip(1).take_while(|folder| folder.starts_with(project_folder)).map(Path::to_path_buf).collect();
+        let above: BTreeSet<PathBuf> = paths.iter().flat_map(|path| -> Vec<PathBuf> { folders_of(path) }).collect();
+        let unread: Vec<PathBuf> = above.into_iter().filter(|folder| shown_disk.listing(folder).is_none()).collect();
+        if unread.is_empty() {
+            return Task::ready(());
+        }
+        let reading = context.background_spawn(async move { read_folders(unread) });
+        context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let listed = reading.await;
+            if service.update(task_context, |this, update_context| this.take_listings(listed, update_context)).is_err() {
+                tracing::debug!("the folders of a project were read after the solution service was gone");
+            }
+        })
     }
 
     /// Reads the folders that wait for it, unless others are being read: the end of that comes back here.

@@ -10,11 +10,13 @@ use rustide_workspace::{NodeId, SolutionNode};
 use crate::{
     SolutionExplorer,
     explorer_commands::{EXCLUDE_FROM_PROJECT, INCLUDE_IN_PROJECT},
+    explorer_tree::ExplorerTree,
     file_operations::{FileOperationKind, NOT_CHANGED_IN_PROJECT, OperationResult},
     item_creation::CreationFailure,
     membership_work::{Membership, MembershipWork},
     project_file_question::ItemProblem,
     project_item::{ProjectItem, check_loaded},
+    several_nodes::SeveralNodes,
     solution_explorer::no_solution,
     tree_paths::path_at_or_above,
 };
@@ -25,7 +27,7 @@ impl SolutionExplorer {
         if self.check_can_operate(app).is_err() {
             return false;
         }
-        match self.several_nodes(app).map(|several| several.common()) {
+        match self.several_nodes(app).map(SeveralNodes::common) {
             // What several nodes have in common is known already, which matters when they are very many.
             Some(common) => {
                 let is_for_all = if membership == Membership::Excluded { common.can_all_be_excluded } else { common.can_all_be_included };
@@ -43,7 +45,7 @@ impl SolutionExplorer {
     fn change_membership(&mut self, membership: Membership, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<u64, String> {
         self.begin_changing_membership(membership, arguments, context).map_err(|reason| {
             let nodes = self.nodes_or_selected(arguments).unwrap_or_default();
-            let tree = self.shown_tree().map(|shown| shown.solution_tree());
+            let tree = self.shown_tree().map(ExplorerTree::solution_tree);
             let places = tree.map(|known| nodes.into_iter().filter_map(|node_id| path_at_or_above(known, node_id)).collect::<Vec<PathBuf>>());
             CommandDispatcher::reason_naming_files(context, reason, places.unwrap_or_default(), NOT_CHANGED_IN_PROJECT)
         })
@@ -55,6 +57,12 @@ impl SolutionExplorer {
         let items = self.members_of(membership, arguments, context)?;
         let access = FileAccess::now(context);
         items.iter().flat_map(|item| [&item.path, &item.project_path]).try_for_each(|path| access.check(path, None))?;
+        // Where the folder of a project leads can be known already. If not, the operation finds it out.
+        let solution = self.solution.read(context);
+        items
+            .iter()
+            .filter_map(|item| Some((item, solution.place_of_project(&item.project_path)?)))
+            .try_for_each(|(item, place)| access.check(&item.project_path, Some(place)))?;
         Ok(self.start_changing_membership(membership, items, context))
     }
 
@@ -69,7 +77,7 @@ impl SolutionExplorer {
         let mut loaded: Option<PathBuf> = None;
         let item_of = |node_id: NodeId| {
             let node = tree.node(node_id);
-            let name = node.map(SolutionNode::text).unwrap_or_default();
+            let name = node.map_or_default(SolutionNode::text);
             let done = membership.done();
             let item = ProjectItem::of_node(tree, node_id).ok().filter(|item| !item.is_link).ok_or_else(|| format!("{name} cannot be {done}."))?;
             let is_excluded = node.is_some_and(SolutionNode::is_excluded);

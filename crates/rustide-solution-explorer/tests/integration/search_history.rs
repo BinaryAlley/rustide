@@ -667,6 +667,8 @@ fn back_forward_and_home_when_there_is_nowhere_to_go_should_fail_without_a_messa
 fn home_when_run_from_a_search_should_leave_the_rest_of_the_toolbar_as_it_is() {
     // Arrange
     let shell = SearchShell::with_solution().expect("the shell can be set up");
+    // Something in a project is selected before the search as after it, which is what Show All Files goes by.
+    shell.run_on("solution-explorer.select-node", "Sample.Library");
     let at_first = toolbar(&shell);
     shell.search_for("helper");
 
