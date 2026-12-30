@@ -2,9 +2,10 @@
 
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, VisualTestContext, point, px, size};
 use rustide_commands::CommandOutcome;
+use rustide_test_explorer::TestState;
 use serde_json::{Value, json};
 
-use crate::test_explorer_shell::{TestExplorerShell, bounds_of, press};
+use crate::test_explorer_shell::{TestExplorerShell, bounds_of, press, report_of, sample_tests};
 
 /// The border.
 const BORDER: &str = "test-explorer-details-border";
@@ -157,4 +158,26 @@ fn window_when_its_width_changes_should_keep_the_share() {
 
     // Assert
     assert_eq!(places, [(json!("below"), json!(0.3)), (json!("right"), json!(0.3))]);
+}
+
+/// Covers SCROLLBAR-001 and SCROLLBAR-006: details that are longer than their place have a scroll bar with an arrow at each end, and shorter ones have none.
+#[test]
+fn details_when_they_are_too_long_should_have_a_scroll_bar_with_arrows() {
+    // Arrange
+    let (shell, mut window) = open_with_width(1600.0);
+    let message = "one line of the message\n".repeat(60);
+    shell.report(vec![report_of(&sample_tests(), "Starts_at_zero", TestState::Failed, 300_000, Some(&message))]);
+    shell.select("Starts_at_zero", "only");
+    let parts = ["test-explorer-details-text-scroll-arrow-up", "test-explorer-details-text-scroll-thumb", "test-explorer-details-text-scroll-arrow-down"];
+    let mut drawn_at = |height: f32| {
+        window.simulate_resize(size(px(1600.0), px(height)));
+        window.run_until_parked();
+        parts.map(|part| window.debug_bounds(part).is_some())
+    };
+
+    // Act
+    let (high, low) = (drawn_at(3_000.0), drawn_at(500.0));
+
+    // Assert
+    assert_eq!((high, low), ([false; 3], [true; 3]));
 }

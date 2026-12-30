@@ -138,3 +138,28 @@ fn next_when_the_page_was_scrolled_before_should_show_it_from_its_top() {
     assert!(scrolled.top() < before.top(), "nothing was scrolled: {scrolled:?} {before:?}");
     assert_eq!(after, before);
 }
+
+/// Covers SCROLLBAR-001 and SCROLLBAR-006: the second and the third page have a scroll bar with an arrow at each end in a window that is too low for them, and
+/// none in a high one.
+#[test]
+fn page_when_the_window_is_too_low_should_have_a_scroll_bar_with_arrows() {
+    let place = ["project-place-page-scroll-arrow-up", "project-place-page-scroll-thumb", "project-place-page-scroll-arrow-down"];
+    let options = ["project-option-page-scroll-arrow-up", "project-option-page-scroll-thumb", "project-option-page-scroll-arrow-down"];
+    for (page, parts) in [("place", place), ("options", options)] {
+        // Arrange
+        let mut dialog = DialogShell::new().expect("the shell can be set up");
+        let mut window = opened_with(&mut dialog, NEW).expect("the window opens");
+        if page == "place" { dialog.go_to_place() } else { dialog.go_to_options() }.expect("the page opens");
+        let mut drawn_at = |height: f32| {
+            window.simulate_resize(size(px(900.0), px(height)));
+            window.run_until_parked();
+            parts.map(|part| window.debug_bounds(part).is_some())
+        };
+
+        // Act
+        let (high, low) = (drawn_at(1_600.0), drawn_at(240.0));
+
+        // Assert
+        assert_eq!((high, low), ([false; 3], [true; 3]), "{page}");
+    }
+}

@@ -77,3 +77,25 @@ fn window_when_the_expression_is_not_valid_should_leave_the_controls_where_they_
     assert_ne!(windows.find_window("message"), json!(null));
     assert_eq!(bounds_of(&mut floating, check_box("matchCase")), before);
 }
+
+/// Covers SCROLLBAR-001 and SCROLLBAR-006: a window that is too low for its controls has a scroll bar with an arrow at each end, and one with room for them has
+/// none.
+#[test]
+fn window_when_it_is_too_low_should_have_a_scroll_bar_with_arrows() {
+    // Arrange
+    let files = shop();
+    let mut windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
+    let mut floating = windows.open_find_window();
+    let parts = ["find-window-page-scroll-arrow-up", "find-window-page-scroll-thumb", "find-window-page-scroll-arrow-down"];
+    let mut drawn_at = |height: f32| {
+        floating.simulate_resize(gpui::size(gpui::px(500.0), gpui::px(height)));
+        floating.run_until_parked();
+        parts.map(|part| floating.debug_bounds(part).is_some())
+    };
+
+    // Act
+    let (high, low) = (drawn_at(2_000.0), drawn_at(200.0));
+
+    // Assert
+    assert_eq!((high, low), ([false; 3], [true; 3]));
+}

@@ -456,3 +456,24 @@ fn legend_when_the_window_is_narrow_should_have_no_names() {
     assert!(window.debug_bounds("diagnostic-tools-legend-names").is_none());
     drawn(&mut window, "diagnostic-tools-graph-memory");
 }
+
+/// Covers SCROLLBAR-001 and SCROLLBAR-006: Summary has a scroll bar with an arrow at each end in a window that is too low for it, and none in a high one.
+#[test]
+fn summary_when_the_window_is_too_low_should_have_a_scroll_bar_with_arrows() {
+    // Arrange
+    let mut shell = DiagnosticShell::new().expect("the shell opens");
+    shell.run_session(5_000);
+    let mut window = shell.open_window();
+    let parts = ["diagnostic-tools-summary-scroll-arrow-up", "diagnostic-tools-summary-scroll-thumb", "diagnostic-tools-summary-scroll-arrow-down"];
+    let mut drawn_at = |height: f32| {
+        window.simulate_resize(size(px(2_000.0), px(height)));
+        window.run_until_parked();
+        parts.map(|part| window.debug_bounds(part).is_some())
+    };
+
+    // Act
+    let (high, low) = (drawn_at(2_400.0), drawn_at(400.0));
+
+    // Assert
+    assert_eq!((high, low), ([false; 3], [true; 3]));
+}

@@ -681,6 +681,28 @@ fn move_to_window_when_the_search_goes_on_should_search_there() {
     assert_eq!(list.groups("symbol-results.window"), [(list.uses_id(), 3, false)]);
 }
 
+/// Covers REFHINT-052: when the results of five windows are kept, the list stays in its box with what it has, and the command says why.
+#[test]
+fn move_to_window_when_five_windows_are_kept_should_leave_the_list_open() {
+    // Arrange
+    let mut list = ListShell::new().expect("the shell can be set up");
+    let mut outcomes = Vec::new();
+
+    // Act
+    for index in 0..6 {
+        list.show("3").expect("the list opens");
+        list.tell(index, list.found());
+        list.finish(index);
+        outcomes.push(list.run("reference-list.move-to-window", &[]));
+    }
+
+    // Assert
+    let last = outcomes.pop();
+    assert_eq!(outcomes, vec![CommandOutcome::Completed; 5]);
+    assert!(matches!(last, Some(CommandOutcome::Failed { .. })), "{last:?}");
+    assert_eq!((list.is_open(), list.groups("reference-list")), (true, vec![(list.uses_id(), 3, false)]));
+}
+
 /// Covers REFHINT-060: Refresh asks again where the declaration is after the edits, and leaves folded files folded.
 #[test]
 fn refresh_when_the_declaration_has_moved_should_ask_at_its_new_place() {
