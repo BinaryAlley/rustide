@@ -384,7 +384,7 @@ about that product's development.
   | Document Tabs | Colorize document tabs by: | check box with a list in the same row (new) | on, File extension | project, file extension, regular expression (DOCWELL-013) | — | as seen (DOCWELL-013, DOCWELL-039); regular expression in the not-implemented red |
   | Pinned Tabs | Show pinned tabs in a separate row | check box | off | — | — | as off (DOCWELL-027) |
   | Pinned Tabs | Show Pin button on unpinned tabs | check box | on | — | — | as on (DOCWELL-011) |
-  | Pinned Tabs | Maintain pin status if document is removed from well | check box | off | — | — | not decided |
+  | Pinned Tabs | Maintain pin status if document is removed from well | check box | off | — | — | setting `document-well.keep-pinned-when-floating` (DOCWELL-065) |
   | Preview Tab | Allow new files to be opened in the preview tab | check box | on | — | — | setting `document-well.open-new-files-as-preview` (DOCWELL-053) |
   | Preview Tab | ↳ Preview selected files in Solution Explorer (Alt+click to avoid previewing) | check box | off | depends on the one above | — | setting `solution-explorer.preview-selected-files` (SETOOL-014), on by default in Rustide |
   | Preview Tab | ↳ Preview selected files in Find Results | check box | on | as above | — | setting `document-well.preview-files-in-find-results` (DOCWELL-053) |
@@ -393,7 +393,7 @@ about that product's development.
   | Tool Windows | Keep the auto-hide flyout open when it loses focus | check box | off | — | — | as off (DOCK-033) |
   | Tool Windows | Show sidebar tabs after changing window layouts | check box | on | — | — | not decided |
   | Tool Windows | Confirm before applying custom window layout | check box | on | — | — | not decided |
-  | Floating Windows | Floating tab wells always stay on top of the main window | check box | off | — | — | not decided |
+  | Floating Windows | Floating tab wells always stay on top of the main window | check box | off | — | — | setting `document-well.floating-documents-stay-on-top` (DOCWELL-065) |
   | Floating Windows | ↳ Floating tool windows always stay on top of the main window | check box | on | indented below the one above, but enabled while that one is off | — | as on (DOCK-031) |
 
 ### Environment > Task List
