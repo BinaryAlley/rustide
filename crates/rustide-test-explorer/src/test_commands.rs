@@ -80,6 +80,29 @@ pub(crate) const CANCEL: CommandId = CommandId::new("test.cancel");
 /// Opens the options window at the page of the tests.
 pub(crate) const OPTIONS: CommandId = CommandId::new("test.options");
 
+/// Opens the box of the test at a reference hint (TESTEXP-083).
+pub(crate) const SHOW_TEST_AT_HINT: CommandId = CommandId::new("test.show-test-at-hint");
+/// The key of [`SHOW_TEST_AT_HINT`], which the tooltip of the part names.
+pub(crate) const SHOW_TEST_AT_HINT_KEY: &str = "Alt+1";
+/// Opens the box of the tests that use the member at a reference hint.
+pub(crate) const SHOW_TESTS_OF_MEMBER: CommandId = CommandId::new("test.show-tests-of-member");
+/// The key of [`SHOW_TESTS_OF_MEMBER`].
+pub(crate) const SHOW_TESTS_OF_MEMBER_KEY: &str = "Alt+5";
+/// Selects a test in the open box.
+pub(crate) const BOX_SELECT: CommandId = CommandId::new("test-box.select");
+/// Goes to the selected test of the box.
+pub(crate) const BOX_GO_TO_TEST: CommandId = CommandId::new("test-box.go-to-test");
+/// Shows the selected test of the box in the Test Explorer.
+pub(crate) const BOX_SHOW_IN_TEST_EXPLORER: CommandId = CommandId::new("test-box.show-in-test-explorer");
+/// Runs all tests of the box.
+pub(crate) const BOX_RUN_ALL: CommandId = CommandId::new("test-box.run-all");
+/// Runs the selected test of the box.
+pub(crate) const BOX_RUN: CommandId = CommandId::new("test-box.run");
+/// Runs all tests of the box under the debugger. Not built yet.
+pub(crate) const BOX_DEBUG_ALL: CommandId = CommandId::new("test-box.debug-all");
+/// Runs the selected test of the box under the debugger. Not built yet.
+pub(crate) const BOX_DEBUG: CommandId = CommandId::new("test-box.debug");
+
 /// Runs the selected tests under the debugger. Not built yet, like every command below.
 pub(crate) const DEBUG: CommandId = CommandId::new("test.debug");
 /// Removes all filters.
@@ -166,6 +189,30 @@ const DETAILS_BORDER_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
+/// The arguments of [`SHOW_TEST_AT_HINT`] and [`SHOW_TESTS_OF_MEMBER`].
+const HINT_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "path",
+        description: "The path of an open text document, as the state shell.documents lists it; the active document when left out.",
+        kind: ParameterKind::Path,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "line",
+        description: "The line of a member with a reference hint, counted from 1, as referenceHints in the state of the document lists it; the member that the caret is in when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The arguments of [`BOX_SELECT`].
+const BOX_ROW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "row",
+    description: "The key of a test in the box, as the state test-box lists it.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// The command that shows the Output window, which the feature with that window registers.
 const VIEW_OUTPUT: CommandId = CommandId::new("view.output");
 
@@ -173,7 +220,18 @@ const VIEW_OUTPUT: CommandId = CommandId::new("view.output");
 const OPTIONS_PAGE: &str = "test.general";
 
 /// The commands that are built, each with what an agent needs for it: nothing, but for the one that no agent can run.
-const IMPLEMENTED: [Command; 22] = [
+const IMPLEMENTED: [Command; 27] = [
+    Command::new(SHOW_TEST_AT_HINT, "Show Test Result")
+        .with_shortcut(SHOW_TEST_AT_HINT_KEY)
+        .with_shortcut_context(EDITOR_KEY_CONTEXT)
+        .with_parameters(HINT_PARAMETERS),
+    Command::new(SHOW_TESTS_OF_MEMBER, "Show Tests of Member")
+        .with_shortcut(SHOW_TESTS_OF_MEMBER_KEY)
+        .with_shortcut_context(EDITOR_KEY_CONTEXT)
+        .with_parameters(HINT_PARAMETERS),
+    Command::new(BOX_SELECT, "Select Test in Box").with_parameters(BOX_ROW_PARAMETERS),
+    Command::new(BOX_GO_TO_TEST, "Go To Test of Box"),
+    Command::new(BOX_SHOW_IN_TEST_EXPLORER, "Show in Test Explorer"),
     Command::new(SELECT, "Select Test").with_parameters(SELECT_PARAMETERS),
     Command::new(EXPAND, "Expand").with_shortcut("Ctrl+Right Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
     Command::new(COLLAPSE, "Collapse").with_shortcut("Ctrl+Left Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
@@ -223,7 +281,9 @@ const RUN_PARAMETERS: &[CommandParameter] = &[
 
 /// The commands that start a run, each with what an agent needs for it (TESTEXP-113), and the one that cancels, which is harmless. A run goes on after
 /// its command has returned (TESTEXP-110).
-pub(crate) const RUNNING: [Command; 9] = [
+pub(crate) const RUNNING: [Command; 11] = [
+    Command::new(BOX_RUN_ALL, "Run All").with_long_label("Run All Tests of Box").with_agent_access(RUNS_PROGRAMS),
+    Command::new(BOX_RUN, "Run").with_long_label("Run Test of Box").with_agent_access(RUNS_PROGRAMS),
     Command::new(RUN_ALL, "Run All Tests").with_shortcut("Ctrl+R, A").with_icon("run-all-tests-in-view").with_agent_access(RUNS_PROGRAMS),
     Command::new(RUN_ALL_IN_VIEW, "Run All Tests In View")
         .with_shortcut("Ctrl+R, V")
@@ -254,7 +314,9 @@ pub(crate) const RUNNING: [Command; 9] = [
 
 /// The commands that do nothing yet, each with what an agent will need for it (TESTEXP-113). Those of stage 4 that are not decided yet are
 /// the user's alone until they are (MCPOPTIONS-064).
-const LATER: [Command; 23] = [
+const LATER: [Command; 25] = [
+    Command::new(BOX_DEBUG_ALL, "Debug All").with_long_label("Debug All Tests of Box").with_agent_access(RUNS_PROGRAMS),
+    Command::new(BOX_DEBUG, "Debug").with_long_label("Debug Test of Box").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("test.run-until-failure"), "Run Until Failure")
         .with_shortcut("Ctrl+R, U")
         .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)
@@ -332,7 +394,7 @@ pub(crate) fn show_output_window(app: &mut App) -> Result<(), String> {
 }
 
 /// Shows a window of another feature with its `command` and `arguments`. Without that feature, `missing` says so.
-fn show_window_with(command: CommandId, arguments: &CommandArguments, missing: &str, app: &mut App) -> Result<(), String> {
+pub(crate) fn show_window_with(command: CommandId, arguments: &CommandArguments, missing: &str, app: &mut App) -> Result<(), String> {
     match CommandDispatcher::run(command, arguments, app) {
         CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
         CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => Err(message),

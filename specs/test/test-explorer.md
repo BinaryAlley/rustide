@@ -618,6 +618,9 @@ Each stage is useful alone, after the ones before it.
   |---|---|
   | `test.run-all`, `test.run-all-in-view`, `test.run`, `test.run-failed`, `test.run-not-run`, `test.run-passed`, `test.repeat-last-run`, `test.run-until-failure` | Run Programs |
   | `test.debug`, `test.debug-all`, `test.debug-all-in-view`, `test.debug-last-run` | Run Programs |
+  | `test-box.run-all`, `test-box.run`, `test-box.debug-all`, `test-box.debug` | Run Programs |
+  | `test.show-test-at-hint`, `test.show-tests-of-member`, `test-box.select`, `test-box.show-in-test-explorer` | harmless |
+  | `test-box.go-to-test` | harmless; refused for a file an agent may not open (TESTEXP-115) |
   | `editor.run-tests`, `editor.debug-tests`, `solution-explorer.run-tests`, `solution-explorer.debug-tests` | Run Programs, as before |
   | `test.cancel` | harmless |
   | `test.clear-results`, `test.clear-all-results-in-view`, `test.clear-all-results` | harmless: the tests can be run again |

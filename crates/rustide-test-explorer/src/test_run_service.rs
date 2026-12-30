@@ -30,7 +30,10 @@ use crate::{
     run_tally::RunTally,
     searched_projects::SearchedProjects,
     started_hosts::StartedHosts,
-    test_commands::{CANCEL, REPEAT_LAST_RUN, RUN, RUN_AT_CARET, RUN_FAILED, RUN_NOT_RUN, RUN_PASSED, RUNNING, SHOW_OUTPUT, show_output_window},
+    test_box::TestBoxService,
+    test_commands::{
+        BOX_RUN, BOX_RUN_ALL, CANCEL, REPEAT_LAST_RUN, RUN, RUN_AT_CARET, RUN_FAILED, RUN_NOT_RUN, RUN_PASSED, RUNNING, SHOW_OUTPUT, show_output_window,
+    },
     test_explorer_service::ModelChange,
     test_host_run::{EndOnDrop, TestHostEnding, TestHostEvent, TestHostOutput, TestHostRequest, TestHostRun},
     test_model::TestModel,
@@ -372,7 +375,7 @@ impl TestRunService {
     }
 
     /// Returns whether a run goes on. Finding tests by itself is none.
-    fn is_running(&self) -> bool {
+    pub(crate) fn is_running(&self) -> bool {
         self.active.as_ref().is_some_and(|work| work.run_number.is_some())
     }
 
@@ -389,13 +392,20 @@ impl TestRunService {
     /// Returns whether the command `id` could start a run: a solution is open and no run goes on (TESTEXP-014, TESTEXP-035), and Repeat Last Run has a run
     /// to repeat (TESTEXP-002).
     fn can_run(&self, id: CommandId, app: &App) -> bool {
-        let has_what_it_needs = id != REPEAT_LAST_RUN || self.last_selection.is_some();
+        let has_what_it_needs = match id {
+            REPEAT_LAST_RUN => self.last_selection.is_some(),
+            BOX_RUN | BOX_RUN_ALL => TestBoxService::is_open(app),
+            _ => true,
+        };
         has_what_it_needs && self.solution.read(app).session().is_some() && !self.is_running()
     }
 
     /// Returns which tests the command `id` with `arguments` is to run (TESTEXP-030, TESTEXP-110). Those of the last run and those at the caret are named by
     /// [`Self::selector_of`].
     fn scope_of(&self, id: CommandId, arguments: &CommandArguments, app: &App) -> Result<RunScope, String> {
+        if id == BOX_RUN || id == BOX_RUN_ALL {
+            return TestBoxService::tests_to_run(app, id == BOX_RUN_ALL).map(|names| RunScope::Same(RunSelection::Tests(names)));
+        }
         let tests = self.tests.read(app);
         let in_state = |state: TestState, nothing: &str| if tests.rows().count(state) > 0 { Ok(RunScope::State(state)) } else { Err(nothing.to_owned()) };
         if id == RUN {

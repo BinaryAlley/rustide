@@ -5,7 +5,8 @@ use std::{collections::HashMap, sync::Arc};
 use rustide_user_interface::{ListRows, RowExpansion};
 
 use crate::{
-    TestItem, TestState, folded_groups::FoldedGroups, left_out_tests::LeftOutTests, result_text::ResultTexts, run_tally::RunTally, test_progress::TestProgress,
+    TestItem, TestState, folded_groups::FoldedGroups, left_out_tests::LeftOutTests, method_tests::MethodTests, result_text::ResultTexts, run_tally::RunTally,
+    test_progress::TestProgress,
 };
 
 /// What a row of the list stands for (TESTEXP-020).
@@ -91,6 +92,8 @@ pub(crate) struct TestRows {
     found: (u64, usize),
     /// The groups that are folded, those without tests among them too.
     folded: FoldedGroups,
+    /// The tests of each method, those in folded groups too.
+    methods: MethodTests,
 }
 
 /// What the clones of a [`TestRows`] share.
@@ -124,6 +127,16 @@ impl TestRows {
     /// Returns the groups that are folded, those without tests among them too.
     pub(crate) const fn folded(&self) -> &FoldedGroups {
         &self.folded
+    }
+
+    /// Returns the rows with `methods`, the tests of each method at the same moment.
+    pub(crate) fn with_methods(self, methods: MethodTests) -> Self {
+        Self { methods, ..self }
+    }
+
+    /// Returns the tests of each method, those in folded groups too.
+    pub(crate) const fn methods(&self) -> &MethodTests {
+        &self.methods
     }
 
     /// Returns the rows as those of a run that left out `left_out`.

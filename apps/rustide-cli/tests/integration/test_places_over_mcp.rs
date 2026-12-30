@@ -47,9 +47,9 @@ public class CartTests
 ";
 
 /// The workbench with the solution `Shop` open, whose one test a program finds and runs, and automation that answers an agent.
-struct TestsSession {
+pub(crate) struct TestsSession {
     /// The application.
-    context: TestAppContext,
+    pub(crate) context: TestAppContext,
     /// What an MCP session talks to.
     client: ChannelAutomationClient,
     /// The program that plays every host.
@@ -70,7 +70,7 @@ impl TestsSession {
     /// # Errors
     ///
     /// Returns why the files, the program or the workbench could not be made, the solution did not open or the test was not found.
-    fn open(source_text: &str, run: impl FnOnce(&Path, &Path) -> Vec<String>) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn open(source_text: &str, run: impl FnOnce(&Path, &Path) -> Vec<String>) -> Result<Self, Box<dyn Error>> {
         let (folder, outside) = (tempfile::tempdir()?, tempfile::tempdir()?);
         let (solution, project) = (folder.path().join("Shop.slnx"), folder.path().join("Shop.Tests").join("Shop.Tests.csproj"));
         let (source, linked) = (folder.path().join("Shop.Tests").join("CartTests.cs"), outside.path().join("Linked.cs"));
@@ -99,7 +99,7 @@ impl TestsSession {
     }
 
     /// Returns the file of the test, which is in the solution's folder.
-    fn source(&self) -> PathBuf {
+    pub(crate) fn source(&self) -> PathBuf {
         self.folder.path().join("Shop.Tests").join("CartTests.cs")
     }
 
@@ -109,14 +109,14 @@ impl TestsSession {
     }
 
     /// Calls the tool `name` with `arguments` in an MCP session of its own, which was given no folder, and returns its result and whether it is an error.
-    fn call(&self, name: &str, arguments: &Value) -> (Value, bool) {
+    pub(crate) fn call(&self, name: &str, arguments: &Value) -> (Value, bool) {
         let responses = mcp_session(&self.context, &self.client, Vec::new(), &[tool_call(1, name, arguments)]);
         self.context.run_until_parked();
         tool_result(responses.first())
     }
 
     /// Runs the command `id` as a person does.
-    fn run_as_a_person(&self, id: &'static str) -> CommandOutcome {
+    pub(crate) fn run_as_a_person(&self, id: &'static str) -> CommandOutcome {
         let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &CommandArguments::default(), app));
         self.context.run_until_parked();
         outcome
@@ -129,7 +129,7 @@ impl TestsSession {
     }
 
     /// Lets time pass until `is_met` holds, and returns whether that happened in time.
-    fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
+    pub(crate) fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
         let deadline = Instant::now() + WAIT_LIMIT;
         while Instant::now() < deadline {
             if is_met(self) {
@@ -141,7 +141,7 @@ impl TestsSession {
     }
 
     /// Returns what the hosts noted so far, without the hosts of the language services.
-    fn started_hosts(&self) -> Vec<String> {
+    pub(crate) fn started_hosts(&self) -> Vec<String> {
         self.host.notes().unwrap_or_default().into_iter().filter(|note| note != "services").collect()
     }
 

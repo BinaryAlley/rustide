@@ -53,6 +53,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   line, where the construct begins, places its guide.
 - **Reference hint**: the small line between two rows, above a declaration, that says how often it is used. It is no row; how far down something is with
   the hints counted is its **offset**, in heights of a row.
+- **Hint part**: what a feature adds to the line of a reference hint, before or behind the number of references (`HintPart`), such as the state of a test.
+  A click on it opens the **hint box** (`HintBox`), whose content comes from the same feature.
+- **Calling method**: a method that uses a member in its own body (`CallingMethod`), as the language host names it.
 - **Reference search**: a search for everything that uses a symbol (`ReferenceSearch`). It tells what it has found in **steps** while it goes on: a **definition**
   is a symbol whose uses are told, and a **place** is one of these uses.
 - **Arrangement**: which places a window with symbol results shows, in which order and in which groups (`SymbolResultArrangement`), as its **grouping**, its
@@ -691,6 +694,7 @@ this list (see `docs/technical/templates/RustConventions.md`).
   tests once and ended with that. It is no language host and no build process.
 - **Test target**: what a test project builds for one of its target frameworks (`TestTarget`): the file its tests are
   found in and run from.
+- **Test box**: the box that a click on the tests in the line of a reference hint opens (`TestBoxService`): one test, or a table of several.
 - **Hold on builds**: what a feature puts on building the solution while it uses the built files (`SolutionBuilds`).
   Commands that build are disabled meanwhile and say why.
 

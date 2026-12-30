@@ -15,11 +15,11 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
-    MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RememberedWindow, RowExpansion, ScrollArea, SelectionChange, SettingsRegistry, SolutionService,
-    SplitAxis, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarItem, ToolbarOverflow, ViewSplit, ViewSplitBorder, ViewSplitLayout,
-    ViewSplitStyle, copy_to_clipboard, follow_column_setting, icon, menu_rows_state, moving_line, open_main_at_place, overflowing_toolbar, pointer_capture,
-    register_column_commands, register_remembered_window, register_tool_window, severity_icon, share_argument, share_number, to_color, to_pixels, tool_window,
-    tool_window_toolbar, toolbar_state,
+    MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RememberedWindow, RowExpansion, ScrollArea, SelectionChange, SettingsRegistry,
+    SolutionService, SplitAxis, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarItem, ToolbarOverflow, ViewSplit, ViewSplitBorder,
+    ViewSplitLayout, ViewSplitStyle, copy_to_clipboard, follow_column_setting, icon, menu_rows_state, moving_line, open_main_at_place, overflowing_toolbar,
+    pointer_capture, register_column_commands, register_remembered_window, register_tool_window, severity_icon, share_argument, share_number, to_color,
+    to_pixels, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{Severity, SourcePosition};
 use serde_json::{Value, json};
@@ -31,6 +31,7 @@ use crate::{
     folded_groups::FoldedGroups,
     open_menu::OpenMenu,
     stack_trace::{ShownStackTrace, is_solution_file},
+    test_box::TestBoxService,
     test_columns::{ARRANGED_COLUMNS, COLUMNS_SETTING, test_content},
     test_commands::{
         CLOSE_MENU, CLOSE_TOOLBAR_OVERFLOW, COLLAPSE, COPY_DETAILS, EXPAND, FILTER_BY_STATE, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER,
@@ -93,11 +94,14 @@ pub fn register_test_explorer(
     let service = TestExplorerService::global(app);
     let run = TestRunService::register(app, solution, &service, options)?;
     let show_output = TestRunService::show_output_handler(&run);
+    let hinted = TestBoxService::register(app, &service, &run)?;
     let window = app.new(|context| TestExplorerWindow::new((service.clone(), run), solution, docking, context));
     let mut handlers = TestExplorerService::handlers(&service, solution);
     handlers.extend(TestExplorerWindow::handlers(&window));
     handlers.extend([options_handler(), show_output]);
+    handlers.extend(TestBoxService::handlers(&hinted, solution));
     register_implemented(app, &handlers)?;
+    TestBoxService::enable_commands(&hinted, app);
     TestExplorerService::register_state(app, &service, solution)?;
     let shown = window.clone();
     StateRegistry::register(
@@ -370,6 +374,9 @@ impl TestExplorerWindow {
         let rows = self.service.read(context).rows().clone();
         let message = self.message(&rows, context).map(SharedString::from);
         self.list.update(context, |list, list_context| list.set_rows(rows, message, list_context));
+        if let Some(key) = self.service.update(context, |service, _| service.take_revealed()) {
+            self.list.update(context, |list, list_context| list.scroll_to(key, list_context));
+        }
         self.find_links(context);
         if !self.details_selection.is_empty() {
             let (_, texts) = self.shown_details(context);
