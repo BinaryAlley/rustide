@@ -13,6 +13,7 @@ use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, FileAccess, FolderProgram, FolderPrograms, OpenedAs,
     RUN_PROGRAMS, SettingsRegistry, StatusMessage, TabLayout, copy_to_clipboard,
     document_commands::{OPTIONAL_DOCUMENT_PARAMETERS, activating, document_path, open_or_activate, with_plain_path},
+    document_group_commands::register_document_group_commands,
     document_well::OpenTab,
     document_well_settings::MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS,
     open_if_allowed,
@@ -46,12 +47,6 @@ pub(crate) const SHOW_TABS_IN_MULTIPLE_ROWS: CommandId = CommandId::new("window.
 /// Lets the mouse wheel over the tabs switch between one row and several, or not.
 pub(crate) const TOGGLE_MULTIPLE_ROWS_WITH_MOUSE_WHEEL: CommandId = CommandId::new("window.toggle-multiple-rows-with-mouse-wheel");
 
-/// Shows documents above each other.
-pub(crate) const NEW_HORIZONTAL_DOCUMENT_GROUP: CommandId = CommandId::new("window.new-horizontal-document-group");
-
-/// Shows documents beside each other.
-pub(crate) const NEW_VERTICAL_DOCUMENT_GROUP: CommandId = CommandId::new("window.new-vertical-document-group");
-
 /// What an agent is told when the file that would open again is closed to it.
 const CLOSED_TO_AGENT: &str = "The file whose tab was closed last cannot be opened by an agent.";
 
@@ -80,8 +75,7 @@ pub(crate) fn register_document_tab_commands(app: &mut App, documents: &Entity<D
     register_restore(app, documents)?;
     register_path_commands(app, documents)?;
     register_layout_commands(app, documents)?;
-    CommandDispatcher::register_placeholder(app, Command::new(NEW_HORIZONTAL_DOCUMENT_GROUP, "New Horizontal Document Group"))?;
-    CommandDispatcher::register_placeholder(app, Command::new(NEW_VERTICAL_DOCUMENT_GROUP, "New Vertical Document Group"))
+    register_document_group_commands(app, documents)
 }
 
 /// Registers `command`, which closes the tabs that `is_closed` says, and is enabled while there is one (DOCWELL-059).

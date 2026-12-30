@@ -10,8 +10,9 @@ use gpui::{
 use rustide_commands::CommandArguments;
 
 use crate::{
-    ActiveTheme, CommandDispatcher, DockArea, DockingService, DocumentWellView, FLOAT_DOCUMENT, FloatingBounds, FloatingGroup, FloatingHost, FloatingMove,
-    GroupId, PLACE_FLOATING_TOOL_WINDOW, ToolWindowInUse,
+    ActiveTheme, CommandDispatcher, DockArea, DockingService, FLOAT_DOCUMENT, FloatingBounds, FloatingGroup, FloatingHost, FloatingMove, GroupId,
+    PLACE_FLOATING_TOOL_WINDOW, ToolWindowInUse,
+    document_group_view::DocumentGroupView,
     floating_document::{DocumentArea, FloatingDocument, FloatingDocumentId},
     floating_document_window::{close_floating, floating_entry, floating_title, is_active},
     floating_documents::FloatingDocuments,
@@ -62,7 +63,7 @@ pub(crate) struct FloatingPanels {
     /// The floating documents, and where one is docked.
     floating_documents: Entity<FloatingDocuments>,
     /// What the panel of each floating document shows below its title bar.
-    document_views: BTreeMap<FloatingDocumentId, Entity<DocumentWellView>>,
+    document_views: BTreeMap<FloatingDocumentId, Entity<DocumentGroupView>>,
     /// The rows of tabs of the panels, whose tabs can be dragged along them (DOCK-077).
     tab_rows: Entity<FloatingTabRows>,
     /// The drag in progress.
@@ -214,7 +215,7 @@ impl FloatingPanels {
         let text_color = if is_active(&documents, id, context) { theme.colors.text_primary } else { theme.colors.text_dim };
         let view = self.document_views.entry(id).or_insert_with(|| {
             let shown = documents.clone();
-            context.new(|view_context| DocumentWellView::in_area(shown, DocumentArea::Floating(id), window, view_context))
+            context.new(|view_context| DocumentGroupView::new(shown, DocumentArea::Floating(id), window, view_context))
         });
         let view = view.clone();
         let panels = context.entity().downgrade();

@@ -136,6 +136,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **View split**: how a view divides its room between two parts with a border that can be dragged (`ViewSplit`). The
   first part's **share** is its fraction of the room.
 - **Document well**: the area holding the open documents, with a tab for each.
+- **Document group**: a part of the document well with a row of tabs of its own, beside or below another one
+  (`DocumentGroups`). The **group with the focus** is that of the document of the well that was used last.
 - **Tab color**: the color that marks a document's tab (`TabColor`), by the kind of its file or by its project, as the
   user chose (`ColorTabsBy`). A tab can be **uncolored**.
 - **Pinned row**: the row of their own that pinned tabs have above the others when the user chose so

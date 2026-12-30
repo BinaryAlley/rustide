@@ -2,20 +2,23 @@
 
 use std::{
     cell::Cell,
-    collections::HashSet,
+    collections::{BTreeMap, HashMap, HashSet},
     mem,
+    ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
 };
 
 use gpui::{App, Context, Entity, EntityId, EventEmitter, Pixels, Point, Subscription};
 use rustide_platform::{is_same_path, plain_path};
+use rustide_workspace::RememberedDocumentGroups;
 use serde_json::{Value, json};
 
 use crate::{
     DocumentEntry, DocumentError, DocumentFocus, DocumentVisibility, FloatingBounds, FloatingHost, MonitorId, OpenedAs, ReadingTurns, SettingsRegistry,
-    SolutionService, TabLayout,
+    SolutionService, SplitAxis, TabLayout,
     closed_tabs::{ClosedTab, ClosedTabs},
+    document_groups::{DocumentGroupId, DocumentGroups},
     document_tab::TabBounds,
     document_tab_menu::document_tab_menu,
     document_well_settings::{
@@ -65,6 +68,8 @@ struct OpenDocument {
     color: Option<TabColor>,
     /// Which use of a document in this well the last one of this document was.
     last_use: u64,
+    /// The group that has its tab (DOCWELL-077). It says nothing while the document floats.
+    group: DocumentGroupId,
     /// Where it floats, or `None` while it has a tab in the well (DOCWELL-067).
     floating: Option<FloatingDocument>,
     /// Keeps the well redrawn when the document changes.
@@ -88,13 +93,22 @@ pub(crate) struct OpenTab<'well> {
     pub(crate) floating: Option<&'well FloatingDocument>,
 }
 
-/// The tabs as the tab strip last drew them.
+/// The tabs of a group as its tab strip last drew them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct DrawnTabs {
     /// The rows, top to bottom, each with the paths of its tabs, left to right; empty while no strip is drawn.
     rows: Vec<Vec<PathBuf>>,
     /// The paths of the tabs that do not fit, in tab order.
     hidden: Vec<PathBuf>,
+}
+
+/// Which tabs move to another group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MovedTabs {
+    /// That of one document.
+    One,
+    /// All tabs of its group.
+    WholeGroup,
 }
 
 /// Where the hint that the mouse wheel switches the tab layout is in its life (DOCWELL-037).
@@ -114,8 +128,11 @@ enum OverflowHint {
 /// A file is open once at most. Every path given to the well can be another spelling of the document's ([`is_same_path`]), and means that document.
 #[derive(Debug, Default)]
 pub struct DocumentWell {
-    /// The documents: those with a tab in the well, in tab order, which are the pinned ones, the others and the preview, and then those that float.
+    /// The documents: those with a tab in the well, group after group, each in tab order, which are the pinned ones, the others and the preview, and then
+    /// those that float.
     documents: Vec<OpenDocument>,
+    /// The groups of the documents that have a tab in the well (DOCWELL-077).
+    groups: DocumentGroups,
     /// The documents that were changed while only a tab of something else shows them, such as a comparison, and have no tab for that reason (COMPARE-109).
     /// They are open like the others for everything that looks for documents, so that no unsaved text gets lost, but not for what is about tabs.
     without_tab: Vec<OpenDocument>,
@@ -127,9 +144,9 @@ pub struct DocumentWell {
     arrangement: u64,
     /// The files whose tabs the user or an agent closed (DOCWELL-060).
     closed_tabs: ClosedTabs,
-    /// The tabs as the tab strip last drew them.
-    drawn: DrawnTabs,
-    /// Where the tab strip drew each tab in the last frame.
+    /// The tabs of each group as its tab strip last drew them.
+    drawn: BTreeMap<DocumentGroupId, DrawnTabs>,
+    /// Where the tab strips of the groups drew each tab in the last frame.
     tab_places: TabBounds,
     /// Where the well was drawn in the last frame, as a floating window counts.
     drawn_place: Rc<Cell<Option<FloatingBounds>>>,
@@ -162,9 +179,15 @@ impl OpenDocument {
         }
     }
 
+    /// Puts `renewed`, with its own view and color, where this document is: in the same group or window, pinned or not, and as recently used.
+    fn take_place_of(&mut self, renewed: Self) {
+        let floating = self.floating.take();
+        *self = Self { is_pinned: self.is_pinned, is_preview: self.is_preview, last_use: self.last_use, group: self.group, floating, ..renewed };
+    }
+
     /// Returns the part of the screen that has the document's tab.
     fn area(&self) -> DocumentArea {
-        self.floating.as_ref().map_or(DocumentArea::Well, |floating| DocumentArea::Floating(floating.id))
+        self.floating.as_ref().map_or(DocumentArea::Group(self.group), |floating| DocumentArea::Floating(floating.id))
     }
 }
 
@@ -174,7 +197,7 @@ impl DocumentWell {
         Self::default()
     }
 
-    /// Returns where the tab strip draws each tab, which it keeps up to date.
+    /// Returns where the tab strips of the groups draw each tab, which they keep up to date.
     pub(crate) fn tab_places(&self) -> TabBounds {
         Rc::clone(&self.tab_places)
     }
@@ -215,9 +238,46 @@ impl DocumentWell {
         self.documents.iter().filter(move |document| document.area() == area).map(OpenDocument::tab)
     }
 
-    /// Returns the document that `area` shows: in the well the one of its own that was used last (DOCWELL-069).
+    /// Returns the tabs that the well has, group after group, each in tab order.
+    pub(crate) fn docked_tabs(&self) -> impl Iterator<Item = OpenTab<'_>> + Clone {
+        self.documents.iter().filter(|document| document.floating.is_none()).map(OpenDocument::tab)
+    }
+
+    /// Returns the document that `area` shows, which is the one of its own that was used last (DOCWELL-069, DOCWELL-077).
     pub(crate) fn shown_in(&self, area: DocumentArea) -> Option<&DocumentEntry> {
-        self.recent.iter().find(|path| self.area_of(path) == Some(area)).and_then(|path| self.find(path))
+        if let Some(active) = self.recent.first().filter(|path| self.area_of(path) == Some(area)) {
+            return self.find(active);
+        }
+        let own: HashMap<&Path, &DocumentEntry> = self.tabs_in(area).map(|tab| (tab.entry.path(), tab.entry)).collect();
+        self.recent.iter().find_map(|path| own.get(path.as_path()).copied())
+    }
+
+    /// Returns the document that the group with the focus shows: the one of the well that was used last.
+    pub(crate) fn shown_in_well(&self) -> Option<&DocumentEntry> {
+        self.shown_in(DocumentArea::Group(self.focused_group()))
+    }
+
+    /// Returns the document that each group shows.
+    pub(crate) fn shown_in_groups(&self) -> Vec<DocumentEntry> {
+        self.groups.ids().filter_map(|group| self.shown_in(DocumentArea::Group(group))).cloned().collect()
+    }
+
+    /// Returns the groups of the documents that have a tab in the well.
+    pub(crate) const fn groups(&self) -> &DocumentGroups {
+        &self.groups
+    }
+
+    /// Returns the group with the focus, that of the document of the well that was used last (DOCWELL-077).
+    pub(crate) fn focused_group(&self) -> DocumentGroupId {
+        self.recent.iter().find_map(|path| self.group_of(path)).unwrap_or_else(|| self.groups.first())
+    }
+
+    /// Returns the group that has the tab of the document at `path`, or `None` when it floats or is not open.
+    pub(crate) fn group_of(&self, path: &Path) -> Option<DocumentGroupId> {
+        match self.area_of(path)? {
+            DocumentArea::Group(group) => Some(group),
+            DocumentArea::Floating(_) => None,
+        }
     }
 
     /// Returns the part of the screen that has the tab of the document at `path`, or `None` when it is not open.
@@ -325,10 +385,11 @@ impl DocumentWell {
         let entry = self.take_without_tab(&path).map_or(entry, |known| known.entry);
         let opened_path = entry.path().to_path_buf();
         let color = self.coloring.color_of(&entry, context);
+        let group = self.focused_group();
         let is_preview = opened_as == OpenedAs::Preview && SettingsRegistry::get(context, &OPEN_NEW_FILES_AS_PREVIEW) && !entry.shows_unsaved_text(context);
         let replaced = if is_preview { self.take_preview(context) } else { None };
-        let index = if is_preview { self.docked_count() } else { self.index_of_new_tab(context) };
-        self.documents.insert(index, OpenDocument { is_preview, color, ..Self::follow(entry, context) });
+        let index = if is_preview { self.span_of(group).end } else { self.index_of_new_tab(group, context) };
+        self.documents.insert(index, OpenDocument { is_preview, color, ..Self::follow(entry, group, context) });
         self.make_active(opened_path, focus, context);
         if let Some(closed) = replaced {
             self.forget(&[closed], context);
@@ -342,11 +403,12 @@ impl DocumentWell {
             return;
         }
         let is_first = self.recent.is_empty();
-        let first_index = self.index_of_new_tab(context);
+        let group = self.focused_group();
+        let first_index = self.index_of_new_tab(group, context);
         for (index, entry) in (first_index..).zip(entries) {
             let path = entry.path().to_path_buf();
             let color = self.coloring.color_of(&entry, context);
-            self.documents.insert(index, OpenDocument { color, ..Self::follow(entry, context) });
+            self.documents.insert(index, OpenDocument { color, ..Self::follow(entry, group, context) });
             self.recent.push(path);
         }
         self.arrangement += 1;
@@ -362,7 +424,7 @@ impl DocumentWell {
         if self.find(entry.path()).is_some() {
             return;
         }
-        self.without_tab.push(Self::follow(entry, context));
+        self.without_tab.push(Self::follow(entry, self.focused_group(), context));
         self.arrangement += 1;
         self.settle_later(context);
         context.notify();
@@ -403,15 +465,16 @@ impl DocumentWell {
     /// and has the focus unless the user works elsewhere. Another one becomes active only when somebody asked for it: the tab was not opening by itself.
     fn take_waiting_place(&mut self, index: usize, entry: DocumentEntry, context: &mut Context<'_, Self>) {
         let is_active = self.active().is_some_and(|active| active.path() == entry.path());
+        let is_shown = self.is_shown(entry.path());
         let (path, opened) = (entry.path().to_path_buf(), entry.clone());
-        let followed = Self::follow(entry, context);
+        let followed = Self::follow(entry, self.groups.first(), context);
         let Some(document) = self.documents.get_mut(index) else { return };
         let waited = document.entry.waiting_tab();
         let is_asked_for = waited.as_ref().is_some_and(|waiting| !waiting.read(context).is_opening());
         let place = waited.and_then(|waiting| waiting.read(context).place_to_return_to());
-        let is_floating = document.floating.is_some();
-        *document = OpenDocument { is_pinned: document.is_pinned, last_use: document.last_use, floating: document.floating.take(), ..followed };
-        if is_floating && !is_active {
+        let (group, floating) = (document.group, document.floating.take());
+        *document = OpenDocument { is_pinned: document.is_pinned, last_use: document.last_use, group, floating, ..followed };
+        if is_shown && !is_active {
             let shown = opened.clone();
             context.defer(move |app| shown.set_visibility(DocumentVisibility::Shown, app));
         }
@@ -443,16 +506,19 @@ impl DocumentWell {
             return if is_active { self.activate(&to, context) } else { Ok(()) };
         }
         let color = self.coloring.color_of(&entry, context);
-        let followed = Self::follow(entry, context);
+        let is_shown = self.is_shown(&from);
+        let opened = entry.clone();
+        let followed = Self::follow(entry, self.groups.first(), context);
         let Some(document) = self.documents.get_mut(index) else { return Ok(()) };
-        let floating = document.floating.take();
-        *document = OpenDocument { is_pinned: document.is_pinned, is_preview: document.is_preview, last_use: document.last_use, color, floating, ..followed };
+        document.take_place_of(OpenDocument { color, ..followed });
         self.rename_uses(&from, &to);
         self.arrangement += 1;
         context.emit(DocumentWellEvent::Closed(from));
         self.settle_later(context);
         if is_active {
             self.show_in_place(to, context);
+        } else if is_shown {
+            Self::tell_shown(&opened, context);
         }
         context.notify();
         Ok(())
@@ -469,7 +535,8 @@ impl DocumentWell {
 
     /// Writes `to` wherever the path `from` of a document is noted, which has that path from now on.
     fn rename_uses(&mut self, from: &Path, to: &Path) {
-        for path in self.recent.iter_mut().chain(&mut self.drawn.hidden).chain(self.drawn.rows.iter_mut().flatten()) {
+        let drawn = self.drawn.values_mut().flat_map(|strip| strip.hidden.iter_mut().chain(strip.rows.iter_mut().flatten()));
+        for path in self.recent.iter_mut().chain(drawn) {
             if path == from {
                 to.clone_into(path);
             }
@@ -507,7 +574,7 @@ impl DocumentWell {
             return;
         }
         let kept = self.documents.remove(index);
-        let place = self.index_of_new_tab(context);
+        let place = self.index_of_new_tab(kept.group, context);
         self.documents.insert(place, OpenDocument { is_preview: false, ..kept });
         self.arrangement += 1;
         context.notify();
@@ -527,11 +594,11 @@ impl DocumentWell {
         self.preview_index().map(|index| self.documents.remove(index))
     }
 
-    /// Puts the preview after all other tabs again.
+    /// Puts the preview after all other tabs of its group again.
     fn put_preview_last(&mut self) {
         if let Some(index) = self.preview_index() {
             let preview = self.documents.remove(index);
-            self.documents.insert(self.docked_count(), preview);
+            self.documents.insert(self.span_of(preview.group).end, preview);
         }
     }
 
@@ -540,13 +607,13 @@ impl DocumentWell {
         self.documents.iter().rposition(|document| document.is_preview)
     }
 
-    /// Returns the tab index that a new ordinary tab gets (DOCWELL-004).
-    fn index_of_new_tab(&self, app: &App) -> usize {
-        if SettingsRegistry::get(app, &INSERT_NEW_TABS_TO_THE_RIGHT) { self.ordinary_count() } else { self.pinned_count() }
+    /// Returns the tab index that a new ordinary tab of `group` gets (DOCWELL-004).
+    fn index_of_new_tab(&self, group: DocumentGroupId, app: &App) -> usize {
+        if SettingsRegistry::get(app, &INSERT_NEW_TABS_TO_THE_RIGHT) { self.ordinary_end(group) } else { self.pinned_end(group) }
     }
 
-    /// Returns `entry` as an open document that is neither pinned nor colored nor a preview. The well is drawn again whenever it changes.
-    fn follow(entry: DocumentEntry, context: &mut Context<'_, Self>) -> OpenDocument {
+    /// Returns `entry` as an open document of `group` that is neither pinned nor colored nor a preview. The well is drawn again whenever it changes.
+    fn follow(entry: DocumentEntry, group: DocumentGroupId, context: &mut Context<'_, Self>) -> OpenDocument {
         let well = context.entity().downgrade();
         let redraw: Rc<dyn Fn(&mut App)> = Rc::new(move |changed_app| {
             let told = well.update(changed_app, |changed_well, well_context| {
@@ -558,46 +625,70 @@ impl DocumentWell {
             }
         });
         let subscription = entry.observe(context, redraw);
-        OpenDocument { entry, is_pinned: false, is_preview: false, color: None, last_use: 0, floating: None, _subscription: subscription }
+        OpenDocument { entry, is_pinned: false, is_preview: false, color: None, last_use: 0, group, floating: None, _subscription: subscription }
     }
 
-    /// Adds the documents `returning`, which come back with their solution, in their order (SOLSTATE-020, SOLSTATE-030). The others stand beside them where new
-    /// tabs go, separately for the pinned ones and the rest. With a `focus`, the one that was used last becomes the active document; without one, the active
-    /// document stays that, and those that come back are the ones used before it (SOLSTATE-026, SOLSTATE-028).
-    pub(crate) fn bring_back(&mut self, returning: Vec<ReturningDocument>, focus: Option<DocumentFocus>, context: &mut Context<'_, Self>) {
+    /// Adds the documents `returning`, which come back with their solution, in their order (SOLSTATE-020, SOLSTATE-030), in the `groups` that they were in
+    /// (SOLSTATE-037). The others stand beside them where new tabs go, separately for the pinned ones and the rest. With a `focus`, the one that was used last
+    /// becomes the active document; without one, the active document stays that, and those that come back are the ones used before it (SOLSTATE-026,
+    /// SOLSTATE-028).
+    pub(crate) fn bring_back(
+        &mut self,
+        returning: Vec<ReturningDocument>,
+        groups: &RememberedDocumentGroups,
+        focus: Option<DocumentFocus>,
+        context: &mut Context<'_, Self>,
+    ) {
         self.uses += 1;
         self.arrangement += 1;
         let active = self.active().cloned();
-        let shown = self.shown_in(DocumentArea::Well).cloned();
+        let shown = self.shown_in_groups();
+        let focused = self.focused_group();
+        let remembered_groups = self.bring_groups_back(groups);
         let mut order_of_use: Vec<(usize, PathBuf)> = returning.iter().map(|document| (document.recency, document.path.clone())).collect();
         order_of_use.sort_by_key(|(recency, _)| *recency);
         let mut returned = Vec::with_capacity(returning.len());
-        for ReturningDocument { path, is_pinned, entry, floating, .. } in returning {
+        for ReturningDocument { path, is_pinned, entry, floating, group, .. } in returning {
             let open = self.position(&path).map(|index| self.documents.remove(index)).or_else(|| self.take_without_tab(&path));
             let come_back = |new_entry| {
                 let own_window = floating.map(|place| FloatingDocument { id: self.next_floating(), place });
-                OpenDocument { floating: own_window, ..Self::follow(new_entry, context) }
+                OpenDocument { floating: own_window, ..Self::follow(new_entry, focused, context) }
             };
             let Some(document) = open.or_else(|| entry.map(come_back)) else { continue };
-            returned.push(OpenDocument { is_pinned: is_pinned || document.is_pinned, is_preview: false, last_use: self.uses, ..document });
+            let group = remembered_groups.as_ref().map_or(document.group, |ids| ids.get(group).copied().unwrap_or(focused));
+            returned.push(OpenDocument { is_pinned: is_pinned || document.is_pinned, is_preview: false, last_use: self.uses, group, ..document });
         }
         let are_new_ones_last = SettingsRegistry::get(context, &INSERT_NEW_TABS_TO_THE_RIGHT);
         let (first, last) = if are_new_ones_last { (returned, mem::take(&mut self.documents)) } else { (mem::take(&mut self.documents), returned) };
-        let (floating, docked): (Vec<_>, Vec<_>) = first.into_iter().chain(last).partition(|document| document.floating.is_some());
-        let (pinned, others): (Vec<_>, Vec<_>) = docked.into_iter().partition(|document| document.is_pinned);
-        self.documents = pinned.into_iter().chain(others).chain(floating).collect();
+        let (floating, mut docked): (Vec<_>, Vec<_>) = first.into_iter().chain(last).partition(|document| document.floating.is_some());
+        // Those that are equal in this keep their order.
+        docked.sort_by_key(|document| (self.groups.index_of(document.group), !document.is_pinned));
+        self.documents = docked.into_iter().chain(floating).collect();
+        self.close_empty_groups();
         self.put_preview_last();
         let staying = active.as_ref().filter(|_| focus.is_none()).map(|entry| entry.path().to_path_buf());
         let mut known = HashSet::new();
         let all_uses = staying.into_iter().chain(order_of_use.into_iter().map(|(_, path)| path)).chain(mem::take(&mut self.recent));
         self.recent = all_uses.filter(|path| known.insert(path.clone())).collect();
-        self.show_after_return(shown.as_ref(), focus, context);
+        self.show_after_return(&shown, focus, context);
         self.color_again(context);
         context.notify();
     }
 
-    /// Tells the documents which of them are on screen, after others came back while the well showed `before`, and moves the focus as `focus` says.
-    fn show_after_return(&self, before: Option<&DocumentEntry>, focus: Option<DocumentFocus>, context: &mut Context<'_, Self>) {
+    /// Lets the groups stand as `remembered` says, and returns them in that order. When the well has several groups already, these stay, and nothing is
+    /// returned (SOLSTATE-037).
+    fn bring_groups_back(&mut self, remembered: &RememberedDocumentGroups) -> Option<Vec<DocumentGroupId>> {
+        if self.groups.axis().is_some() {
+            return None;
+        }
+        let axis = if remembered.groups.iter().any(|group| group.is_below) { SplitAxis::Column } else { SplitAxis::Row };
+        let shares: Vec<f32> = remembered.groups.iter().map(|group| group.share).collect();
+        self.groups.arrange(axis, &shares);
+        Some(self.groups.ids().collect())
+    }
+
+    /// Tells the documents which of them are on screen, after others came back while the groups showed `before`, and moves the focus as `focus` says.
+    fn show_after_return(&self, before: &[DocumentEntry], focus: Option<DocumentFocus>, context: &mut Context<'_, Self>) {
         let Some(path) = self.recent.first().cloned() else { return };
         self.follow_shown(before, context);
         if focus == Some(DocumentFocus::Moves) {
@@ -610,19 +701,30 @@ impl DocumentWell {
         }
     }
 
-    /// Tells the documents of the well which of them it shows now, when that is another one than `before`: one that floats or was closed since stays as it is.
-    fn follow_shown(&self, before: Option<&DocumentEntry>, context: &mut Context<'_, Self>) {
-        let now = self.shown_in(DocumentArea::Well);
-        if before.map(DocumentEntry::path) == now.map(DocumentEntry::path) {
-            return;
-        }
-        if let Some(hidden) = before.filter(|entry| self.area_of(entry.path()) == Some(DocumentArea::Well)).cloned() {
+    /// Tells the documents of the well which of them its groups show now, where these are others than `before`: one that floats or was closed since stays as it
+    /// is.
+    fn follow_shown(&self, before: &[DocumentEntry], context: &mut Context<'_, Self>) {
+        let now = self.shown_in_groups();
+        let is_among = |entries: &[DocumentEntry], entry: &DocumentEntry| entries.iter().any(|other| other.path() == entry.path());
+        for hidden in before.iter().filter(|entry| !is_among(&now, entry) && self.group_of(entry.path()).is_some()) {
+            let hidden = hidden.clone();
             context.defer(move |app| hidden.set_visibility(DocumentVisibility::Hidden, app));
         }
-        if let Some(shown) = now.cloned() {
-            ReadingTurns::read_next(context, shown.path());
-            context.defer(move |app| shown.set_visibility(DocumentVisibility::Shown, app));
+        for shown in now.iter().filter(|entry| !is_among(before, entry)) {
+            Self::tell_shown(shown, context);
         }
+    }
+
+    /// Tells `entry` that it is on screen now, once whatever happens now is over. If it waits for its turn to be read, it has it now (SOLSTATE-022).
+    fn tell_shown(entry: &DocumentEntry, context: &mut Context<'_, Self>) {
+        let shown = entry.clone();
+        ReadingTurns::read_next(context, shown.path());
+        context.defer(move |app| shown.set_visibility(DocumentVisibility::Shown, app));
+    }
+
+    /// Returns whether the document at `path` is the one that its group or its window shows.
+    fn is_shown(&self, path: &Path) -> bool {
+        self.area_of(path).and_then(|area| self.shown_in(area)).is_some_and(|shown| shown.path() == path)
     }
 
     /// Lets the document at `path` float at `place`: it leaves the well, and what has room for it there comes into view. One that floats already goes to that
@@ -634,7 +736,7 @@ impl DocumentWell {
     /// Returns [`DocumentError::NotOpen`] when no document has this path.
     pub(crate) fn float(&mut self, path: &Path, place: FloatingDocumentPlace, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
         let index = self.require(path)?;
-        let shown = self.shown_in(DocumentArea::Well).cloned();
+        let shown = self.shown_in_groups();
         let document = self.documents.remove(index);
         let is_pinned = document.is_pinned && (document.floating.is_some() || SettingsRegistry::get(context, &KEEP_PINNED_WHEN_FLOATING));
         let kept = document.floating.as_ref().filter(|_| self.floating_host() == FloatingHost::MainWindow).map(|floating| floating.id);
@@ -642,50 +744,157 @@ impl DocumentWell {
         self.forget_drawn(document.entry.path());
         self.documents.push(OpenDocument { is_pinned, is_preview: false, floating: Some(FloatingDocument { id, place }), ..document });
         self.arrangement += 1;
-        self.follow_shown(shown.as_ref(), context);
+        self.close_empty_groups();
+        self.follow_shown(&shown, context);
         context.notify();
         Ok(())
     }
 
-    /// Gives the floating document at `path` its tab in the well back, at the place `index` among the tabs, or where a new tab goes (DOCWELL-070). A tab stays
-    /// on its side of the pinned ones. Nothing happens to a document that has a tab there. Which document is active does not change.
+    /// Gives the floating document at `path` its tab in the well back, in `group` or in the one with the focus, at the place `index` among the tabs there, or
+    /// where a new tab goes (DOCWELL-070, DOCWELL-084). A tab stays on its side of the pinned ones. Nothing happens to a document that has a tab in the well.
+    /// Which document is active does not change.
     ///
     /// # Errors
     ///
     /// Returns [`DocumentError::NotOpen`] when no document has this path.
-    pub(crate) fn dock(&mut self, path: &Path, index: Option<usize>, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
+    pub(crate) fn dock(
+        &mut self,
+        path: &Path,
+        group: Option<DocumentGroupId>,
+        index: Option<usize>,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), DocumentError> {
         let current = self.require(path)?;
         if !self.is_floating(path) {
             return Ok(());
         }
-        let shown = self.shown_in(DocumentArea::Well).cloned();
+        let shown = self.shown_in_groups();
+        let group = group.unwrap_or_else(|| self.focused_group());
         let document = self.documents.remove(current);
         let is_pinned = document.is_pinned && SettingsRegistry::get(context, &KEEP_PINNED_WHEN_FLOATING);
-        let target = self.dock_index(is_pinned, index, context);
+        let target = self.dock_index(group, is_pinned, index, context);
         if self.tab_list == Some(document.area()) {
             self.tab_list = None;
         }
-        self.documents.insert(target, OpenDocument { is_pinned, floating: None, ..document });
+        self.documents.insert(target, OpenDocument { is_pinned, group, floating: None, ..document });
         self.arrangement += 1;
-        self.follow_shown(shown.as_ref(), context);
+        self.follow_shown(&shown, context);
         context.notify();
         Ok(())
     }
 
-    /// Returns the place among the tabs that the floating document at `path` gets when it is docked at `index`, or where a new tab goes.
-    pub(crate) fn place_when_docked(&self, path: &Path, index: Option<usize>, app: &App) -> usize {
-        self.dock_index(self.is_pinned(path) && SettingsRegistry::get(app, &KEEP_PINNED_WHEN_FLOATING), index, app)
+    /// Returns the place among the tabs of `group` that the floating document at `path` gets when it is docked there at `index`, or where a new tab goes.
+    pub(crate) fn place_when_docked(&self, path: &Path, group: DocumentGroupId, index: Option<usize>, app: &App) -> usize {
+        let is_pinned = self.is_pinned(path) && SettingsRegistry::get(app, &KEEP_PINNED_WHEN_FLOATING);
+        self.dock_index(group, is_pinned, index, app) - self.span_of(group).start
     }
 
-    /// Returns the place among the tabs for a document that comes back, asked for at `index`: a tab stays on its side of the pinned ones.
-    fn dock_index(&self, is_pinned: bool, index: Option<usize>, app: &App) -> usize {
-        let pinned_count = self.pinned_count();
-        match index {
-            Some(wanted) if is_pinned => wanted.min(pinned_count),
-            Some(wanted) => wanted.max(pinned_count).min(self.ordinary_count()),
-            None if is_pinned => pinned_count,
-            None => self.index_of_new_tab(app),
+    /// Returns the tab index for a document that comes back into `group`, asked for at the place `index` there: a tab stays on its side of the pinned ones.
+    fn dock_index(&self, group: DocumentGroupId, is_pinned: bool, index: Option<usize>, app: &App) -> usize {
+        let pinned_end = self.pinned_end(group);
+        let wanted = index.map(|place| self.span_of(group).start.saturating_add(place));
+        match wanted {
+            Some(place) if is_pinned => place.min(pinned_end),
+            Some(place) => place.max(pinned_end).min(self.ordinary_end(group)),
+            None if is_pinned => pinned_end,
+            None => self.index_of_new_tab(group, app),
         }
+    }
+
+    /// Returns whether the group of the document at `path` can be parted along `axis`: it has several tabs, and no groups stand the other way (DOCWELL-078).
+    pub(crate) fn can_part_group(&self, path: &Path, axis: SplitAxis) -> bool {
+        self.groups.can_part_along(axis) && self.group_of(path).is_some_and(|group| self.span_of(group).len() > 1)
+    }
+
+    /// Parts the group of the document at `path`, which becomes the active one and stays there: the tab after it, or the one before it when it is the last,
+    /// goes alone into a new group directly behind along `axis` (DOCWELL-079 to DOCWELL-081). A pinned tab stays pinned there, and a preview becomes an
+    /// ordinary document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DocumentError::NotOpen`] when no document has this path, [`DocumentError::Floats`] when it has no tab in the well,
+    /// [`DocumentError::OnlyTabOfGroup`] when there is no other tab beside it, and [`DocumentError::GroupsStandOtherWay`] when several groups stand along the
+    /// other axis.
+    pub(crate) fn part_group(&mut self, path: &Path, axis: SplitAxis, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
+        let (path, group) = self.require_group(path)?;
+        let tabs: Vec<&Path> = self.tabs_in(DocumentArea::Group(group)).map(|tab| tab.entry.path()).collect();
+        let index = tabs.iter().position(|tab| *tab == path).unwrap_or_default();
+        let beside = tabs.get(index + 1).or_else(|| tabs.get(index.checked_sub(1)?)).map(|tab| tab.to_path_buf());
+        let beside = beside.ok_or_else(|| DocumentError::OnlyTabOfGroup { path: path.display().to_string() })?;
+        let shown = self.shown_in_groups();
+        let added = self.groups.part(group, axis).ok_or(DocumentError::GroupsStandOtherWay)?;
+        self.move_into(added, |document| document.entry.path() == beside);
+        self.forget_drawn(&beside);
+        self.follow_shown(&shown, context);
+        self.make_active(path, DocumentFocus::Moves, context);
+        Ok(())
+    }
+
+    /// Returns whether a group stands after that of the document at `path`, or before it when `is_forward` is false.
+    pub(crate) fn has_neighbor_group(&self, path: &Path, is_forward: bool) -> bool {
+        self.group_of(path).is_some_and(|group| self.groups.neighbor(group, is_forward).is_some())
+    }
+
+    /// Moves the tab of the document at `path`, or all tabs of its group as `moved` says, into the group after it, or before it when `is_forward` is false:
+    /// first behind the pinned ones there, with this document active (DOCWELL-082). A group that is left without a tab goes (DOCWELL-083).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DocumentError::NotOpen`] when no document has this path, [`DocumentError::Floats`] when it has no tab in the well, and
+    /// [`DocumentError::NoNeighborGroup`] when no group stands there.
+    pub(crate) fn move_to_neighbor_group(
+        &mut self,
+        path: &Path,
+        moved: MovedTabs,
+        is_forward: bool,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), DocumentError> {
+        let (path, group) = self.require_group(path)?;
+        let target = self.groups.neighbor(group, is_forward).ok_or(DocumentError::NoNeighborGroup)?;
+        let shown = self.shown_in_groups();
+        match moved {
+            MovedTabs::One => self.move_into(target, |document| document.entry.path() == path),
+            MovedTabs::WholeGroup => self.move_into(target, |document| document.floating.is_none() && document.group == group),
+        }
+        self.forget_drawn(&path);
+        self.close_empty_groups();
+        // The document that moves is shown before and after, perhaps with another one in front in between.
+        self.recent.retain(|recent| *recent != path);
+        self.recent.insert(0, path.clone());
+        self.follow_shown(&shown, context);
+        self.make_active(path, DocumentFocus::Moves, context);
+        Ok(())
+    }
+
+    /// Moves the documents that `is_moved` holds for into `group`: the pinned ones behind the pinned ones there, and the others right after these, in their
+    /// order. None of them is the preview any more.
+    fn move_into(&mut self, group: DocumentGroupId, is_moved: impl Fn(&OpenDocument) -> bool) {
+        let taken: Vec<OpenDocument> = self.documents.extract_if(.., |document| is_moved(document)).collect();
+        let (pinned, others): (Vec<_>, Vec<_>) =
+            taken.into_iter().map(|document| OpenDocument { group, is_preview: false, ..document }).partition(|document| document.is_pinned);
+        for documents in [pinned, others] {
+            let place = self.pinned_end(group);
+            drop(self.documents.splice(place..place, documents));
+        }
+    }
+
+    /// Returns the own path of the document at `path` and the group that has its tab, or an error when it is not open or floats.
+    fn require_group(&self, path: &Path) -> Result<(PathBuf, DocumentGroupId), DocumentError> {
+        let path = self.own_path(path)?;
+        let group = self.group_of(&path).ok_or_else(|| DocumentError::Floats { path: path.display().to_string() })?;
+        Ok((path, group))
+    }
+
+    /// Takes out the groups that have no tab any more, whose room the others get (DOCWELL-083). One group stays, whether it has a tab or not.
+    fn close_empty_groups(&mut self) {
+        let used: HashSet<DocumentGroupId> = self.documents.iter().filter(|document| document.floating.is_none()).map(|document| document.group).collect();
+        self.groups.retain(|group| used.contains(&group));
+        let groups = &self.groups;
+        self.drawn.retain(|group, _| groups.index_of(*group).is_some());
+        self.tab_list = self.tab_list.filter(|area| match area {
+            DocumentArea::Group(group) => groups.index_of(*group).is_some(),
+            DocumentArea::Floating(_) => true,
+        });
     }
 
     /// Returns the floating documents in the order in which their panels lie above each other: the one used last is the last (DOCWELL-074).
@@ -724,13 +933,20 @@ impl DocumentWell {
         FloatingDocumentId(self.last_floating)
     }
 
-    /// Takes the tab of the document at `path` out of what the strip drew last.
+    /// Takes the tab of the document at `path` out of what the strips drew last.
     fn forget_drawn(&mut self, path: &Path) {
-        self.drawn.hidden.retain(|hidden| hidden != path);
-        for row in &mut self.drawn.rows {
-            row.retain(|drawn| drawn != path);
+        self.retain_drawn(|drawn| drawn != path);
+    }
+
+    /// Takes the tabs that `is_kept` does not hold for out of what the strips drew last.
+    fn retain_drawn(&mut self, is_kept: impl Fn(&Path) -> bool) {
+        for drawn in self.drawn.values_mut() {
+            drawn.hidden.retain(|path| is_kept(path));
+            for row in &mut drawn.rows {
+                row.retain(|path| is_kept(path));
+            }
+            drawn.rows.retain(|row| !row.is_empty());
         }
-        self.drawn.rows.retain(|row| !row.is_empty());
     }
 
     /// Activates the document at `path`.
@@ -792,7 +1008,7 @@ impl DocumentWell {
         gone.extend(self.without_tab.extract_if(.., |document| is_left(document)));
         for document in &gone {
             if still_shown.contains(&document.entry.view().entity_id()) && document.entry.is_dirty(context) {
-                self.without_tab.push(Self::follow(document.entry.clone(), context));
+                self.without_tab.push(Self::follow(document.entry.clone(), document.group, context));
             }
         }
         for path in self.recent.iter().rev() {
@@ -839,12 +1055,11 @@ impl DocumentWell {
         let to = renewed.path().to_path_buf();
         let color = self.coloring.color_of(&renewed, context);
         let view = renewed.view().entity_id();
-        let followed = Self::follow(renewed, context);
+        let followed = Self::follow(renewed, self.groups.first(), context);
         let mut open = self.documents.iter_mut().chain(&mut self.without_tab);
         let Some(document) = open.find(|document| document.entry.view().entity_id() == view) else { return };
         let from = document.entry.path().to_path_buf();
-        let floating = document.floating.take();
-        *document = OpenDocument { is_pinned: document.is_pinned, is_preview: document.is_preview, last_use: document.last_use, color, floating, ..followed };
+        document.take_place_of(OpenDocument { color, ..followed });
         self.rename_uses(&from, &to);
         self.arrangement += 1;
         context.emit(DocumentWellEvent::PathChanged { from, to });
@@ -852,7 +1067,8 @@ impl DocumentWell {
     }
 
     /// Takes in that the documents `closed` were just taken out, and tells it. When the active one is among them, the one active before it is active again;
-    /// after one that was in the well, one that floats only when the well is empty (DOCWELL-072).
+    /// after one that was in the well, one of another group only when its group is empty, and one that floats only when the well is empty (DOCWELL-072,
+    /// DOCWELL-083).
     fn forget(&mut self, closed: &[OpenDocument], context: &mut Context<'_, Self>) {
         self.arrangement += 1;
         self.settle_later(context);
@@ -869,28 +1085,40 @@ impl DocumentWell {
         let paths: HashSet<&Path> = closed.iter().map(|document| document.entry.path()).collect();
         let is_open = |path: &PathBuf| !paths.contains(path.as_path());
         let was_active = self.recent.first().is_some_and(|active| !is_open(active));
-        let in_well = |path: &PathBuf| closed.iter().any(|document| document.floating.is_none() && document.entry.path() == path.as_path());
-        let was_active_in_well = self.recent.first().is_some_and(in_well);
-        let has_lost_shown = self.recent.iter().find(|path| in_well(path) || self.area_of(path) == Some(DocumentArea::Well)).is_some_and(in_well);
+        let is_active = |document: &&OpenDocument| self.recent.first().is_some_and(|active| document.floating.is_none() && document.entry.path() == active);
+        let left_group = closed.iter().find(is_active).map(|document| document.group);
+        let groups_to_show = self.groups_that_lost_shown(closed);
         self.recent.retain(is_open);
-        if was_active_in_well && let Some(next) = self.recent.iter().position(|path| self.area_of(path) == Some(DocumentArea::Well)) {
-            let next = self.recent.remove(next);
-            self.recent.insert(0, next);
+        if let Some(group) = left_group {
+            let next = self.recent.iter().position(|path| self.group_of(path) == Some(group));
+            if let Some(next) = next.or_else(|| self.recent.iter().position(|path| self.group_of(path).is_some())) {
+                let next = self.recent.remove(next);
+                self.recent.insert(0, next);
+            }
         }
-        self.drawn.hidden.retain(is_open);
-        for row in &mut self.drawn.rows {
-            row.retain(is_open);
-        }
-        self.drawn.rows.retain(|row| !row.is_empty());
+        self.retain_drawn(|path| !paths.contains(path));
+        self.close_empty_groups();
         self.tab_list = self.tab_list.filter(|area| self.tabs_in(*area).next().is_some());
-        if has_lost_shown {
-            self.follow_shown(None, context);
+        for entry in groups_to_show.into_iter().filter_map(|group| self.shown_in(DocumentArea::Group(group))) {
+            Self::tell_shown(entry, context);
         }
         if was_active && let Some(next) = self.recent.first().cloned() {
             Self::request_focus(next, context);
             self.tell_active(DocumentVisibility::Shown, context);
         }
         context.notify();
+    }
+
+    /// Returns the groups whose document in front is among `closed`, which were just taken out.
+    fn groups_that_lost_shown(&self, closed: &[OpenDocument]) -> Vec<DocumentGroupId> {
+        let with_group = |document: &'_ OpenDocument, is_closed| (document.entry.path().to_path_buf(), (document.group, is_closed));
+        let is_docked = |document: &&OpenDocument| document.floating.is_none();
+        let open = self.documents.iter().filter(is_docked).map(|document| with_group(document, false));
+        let places: HashMap<PathBuf, (DocumentGroupId, bool)> =
+            open.chain(closed.iter().filter(is_docked).map(|document| with_group(document, true))).collect();
+        let mut seen = HashSet::new();
+        let in_front = self.recent.iter().filter_map(|path| places.get(path)).filter(|(group, _)| seen.insert(*group));
+        in_front.filter(|(_, is_closed)| *is_closed).map(|(group, _)| *group).collect()
     }
 
     /// Pins the tab of the document at `path`, or unpins it when it is pinned. A pinned tab moves to the end of the
@@ -910,14 +1138,13 @@ impl DocumentWell {
         let mut document = self.documents.remove(index);
         document.is_pinned = !document.is_pinned;
         document.is_preview = false;
-        let pinned_count = self.pinned_count();
-        self.documents.insert(pinned_count, document);
+        self.documents.insert(self.pinned_end(document.group), document);
         self.arrangement += 1;
         context.notify();
         Ok(())
     }
 
-    /// Moves the tab of the document at `path` to `index` in tab order (DOCWELL-025). A tab never crosses the
+    /// Moves the tab of the document at `path` to `index` in the tab order of its group (DOCWELL-025). A tab never crosses the
     /// boundary between pinned and unpinned tabs: an unpinned tab stops at the first place after the pinned ones, and
     /// a pinned tab stays among them. No tab goes past the preview, and the preview is an ordinary document once it is moved (DOCWELL-051).
     ///
@@ -927,16 +1154,14 @@ impl DocumentWell {
     /// [`DocumentError::TabIndexOutOfRange`] when `index` is past the last tab.
     pub fn move_tab(&mut self, path: &Path, index: usize, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
         let current = self.require(path)?;
-        if self.is_floating(path) {
-            return Err(DocumentError::Floats { path: path.display().to_string() });
-        }
-        let count = self.docked_count();
-        if index >= count {
-            return Err(DocumentError::TabIndexOutOfRange { index, count });
+        let (_, group) = self.require_group(path)?;
+        let span = self.span_of(group);
+        if index >= span.len() {
+            return Err(DocumentError::TabIndexOutOfRange { index, count: span.len() });
         }
         let document = self.documents.remove(current);
-        let pinned_count = self.pinned_count();
-        let target = if document.is_pinned { index.min(pinned_count) } else { index.max(pinned_count).min(self.ordinary_count()) };
+        let (wanted, pinned_end) = (span.start + index, self.pinned_end(group));
+        let target = if document.is_pinned { wanted.min(pinned_end) } else { wanted.max(pinned_end).min(self.ordinary_end(group)) };
         self.documents.insert(target, OpenDocument { is_preview: false, ..document });
         self.arrangement += 1;
         context.notify();
@@ -955,9 +1180,19 @@ impl DocumentWell {
         context.notify();
     }
 
-    /// Returns the paths of the tabs that did not fit in the tab strip when it was last drawn, in tab order.
-    pub fn hidden(&self) -> &[PathBuf] {
-        &self.drawn.hidden
+    /// Returns the paths of the tabs of `group` that did not fit in its tab strip when it was last drawn, in tab order.
+    pub(crate) fn hidden_in(&self, group: DocumentGroupId) -> &[PathBuf] {
+        self.drawn.get(&group).map(|drawn| drawn.hidden.as_slice()).unwrap_or_default()
+    }
+
+    /// Returns the paths of all tabs that did not fit in their tab strips when these were last drawn, group after group.
+    fn hidden(&self) -> impl Iterator<Item = &PathBuf> + Clone {
+        self.groups.ids().flat_map(|group| self.hidden_in(group))
+    }
+
+    /// Returns the group at whose tab strip the hint about the mouse wheel shows: the first one with hidden tabs, or else the first.
+    pub(crate) fn overflow_hint_group(&self) -> DocumentGroupId {
+        self.groups.ids().find(|group| !self.hidden_in(*group).is_empty()).unwrap_or_else(|| self.groups.first())
     }
 
     /// Returns whether a list of the open documents is open.
@@ -970,13 +1205,13 @@ impl DocumentWell {
         self.tab_list
     }
 
-    /// Opens the list of the documents that have a tab in the well, or closes it when it is open (DOCWELL-016, DOCWELL-033).
+    /// Opens the list of the documents that have a tab in the group with the focus, or closes it when it is open (DOCWELL-016, DOCWELL-033).
     ///
     /// # Errors
     ///
     /// Returns [`DocumentError::NoDocument`] when there is none.
     pub fn toggle_tab_list(&mut self, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
-        self.toggle_tab_list_of(DocumentArea::Well, context)
+        self.toggle_tab_list_of(DocumentArea::Group(self.focused_group()), context)
     }
 
     /// Opens the list of the documents that have their tabs in `area`, or closes it when it is open (DOCWELL-068).
@@ -1039,6 +1274,7 @@ impl DocumentWell {
         let active = self.recent.first();
         let is_active = |entry: &DocumentEntry| active.is_some_and(|path| path == entry.path());
         let path_texts = |paths: &[PathBuf]| paths.iter().map(|path| path.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let hidden: HashSet<&Path> = self.hidden().map(PathBuf::as_path).collect();
         json!({
             "documents": self.documents.iter().map(|document| json!({
                 "path": document.entry.path().to_string_lossy(),
@@ -1050,7 +1286,8 @@ impl DocumentWell {
                 "isPinned": document.is_pinned,
                 "isPreview": document.is_preview,
                 "isActive": is_active(&document.entry),
-                "isHidden": self.drawn.hidden.iter().any(|hidden| hidden == document.entry.path()),
+                "isHidden": hidden.contains(document.entry.path()),
+                "group": document.floating.is_none().then(|| self.groups.index_of(document.group)).flatten(),
                 "tabColor": document.color.map(TabColor::name),
                 "floating": document.floating.as_ref().map(|FloatingDocument { place: FloatingDocumentPlace { bounds, monitor }, .. }| json!({
                     "x": bounds.x,
@@ -1069,16 +1306,18 @@ impl DocumentWell {
                 "state": entry.state(app),
             })).collect::<Vec<_>>(),
             "active": active.map(|path| path.to_string_lossy()),
-            "shownInWell": self.shown_in(DocumentArea::Well).map(|entry| entry.path().to_string_lossy()),
+            "shownInWell": self.shown_in_well().map(|entry| entry.path().to_string_lossy()),
+            "groupDirection": self.groups.axis().map(|axis| match axis { SplitAxis::Row => "side-by-side", SplitAxis::Column => "one-above-the-other" }),
+            "groups": self.groups_state(),
             "pinned": self.documents.iter().filter(|document| document.is_pinned).map(|document| document.entry.path().to_string_lossy()).collect::<Vec<_>>(),
             "tabMenu": active.map(|path| menu_rows_state(&document_tab_menu(self, path, app), app)),
             "tabLayout": Self::tab_layout(app).name(),
-            "rows": self.drawn.rows.iter().map(|row| path_texts(row)).collect::<Vec<_>>(),
-            "hidden": path_texts(&self.drawn.hidden),
+            "rows": self.groups.ids().flat_map(|group| self.drawn_rows_in(group)).map(|row| path_texts(row)).collect::<Vec<_>>(),
+            "hidden": self.hidden().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
             "isOverflowHintShown": self.is_overflow_hint_shown(),
             "tabList": {
                 "isOpen": self.is_tab_list_open(),
-                "entries": self.tab_list_entries(self.tab_list.unwrap_or(DocumentArea::Well), app).into_iter().map(|tab| json!({
+                "entries": self.tab_list_entries(self.tab_list.unwrap_or(DocumentArea::Group(self.focused_group())), app).into_iter().map(|tab| json!({
                     "path": tab.entry.path().to_string_lossy(),
                     "title": tab.entry.title(app).as_ref(),
                     "isDirty": tab.entry.shows_unsaved_text(app),
@@ -1088,18 +1327,33 @@ impl DocumentWell {
         })
     }
 
-    /// Records how the tab strip drew the tabs: its `rows` of paths and the `hidden` ones. The first time the tabs
+    /// Returns the groups as automation shows them (DOCWELL-085).
+    fn groups_state(&self) -> Vec<Value> {
+        let focused = self.focused_group();
+        let state_of = |group| {
+            let area = DocumentArea::Group(group);
+            json!({
+                "documents": self.tabs_in(area).map(|tab| tab.entry.path().to_string_lossy()).collect::<Vec<_>>(),
+                "shown": self.shown_in(area).map(|entry| entry.path().to_string_lossy()),
+                "hasFocus": group == focused,
+                "share": self.groups.share(group),
+            })
+        };
+        self.groups.ids().map(state_of).collect()
+    }
+
+    /// Records how the tab strip of `group` drew its tabs: its `rows` of paths and the `hidden` ones. The first time the tabs
     /// do not fit in one row, the hint about the mouse wheel shows (DOCWELL-037). A second row is no sign of that: the pinned tabs can have a row of their own,
     /// and whoever chose several rows knows about the wheel. While the wheel does not do that, there is nothing to hint at (DOCWELL-062).
-    pub(crate) fn set_drawn_tabs(&mut self, rows: Vec<Vec<PathBuf>>, hidden: Vec<PathBuf>, context: &mut Context<'_, Self>) {
+    pub(crate) fn set_drawn_tabs(&mut self, group: DocumentGroupId, rows: Vec<Vec<PathBuf>>, hidden: Vec<PathBuf>, context: &mut Context<'_, Self>) {
         let drawn = DrawnTabs { rows, hidden };
-        if drawn == self.drawn {
+        if self.groups.index_of(group).is_none() || self.drawn.get(&group) == Some(&drawn) {
             return;
         }
         if !drawn.hidden.is_empty() && self.overflow_hint == OverflowHint::NotShown && SettingsRegistry::get(context, &MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS) {
             self.overflow_hint = OverflowHint::Showing;
         }
-        self.drawn = drawn;
+        self.drawn.insert(group, drawn);
         context.notify();
     }
 
@@ -1108,34 +1362,39 @@ impl DocumentWell {
     /// DOCWELL-036). With a row of their own, a hidden pinned tab does the same in that row. A shown tab, a pinned tab without such a row, and a tab with no
     /// other of its kind to displace stay where they are.
     pub(crate) fn bring_into_view(&mut self, path: &Path, context: &mut Context<'_, Self>) {
+        let Some(group) = self.group_of(path) else { return };
+        let mut hidden_paths = self.hidden_in(group).to_vec();
         let is_pinned = self.is_pinned(path);
-        let is_hidden = self.drawn.hidden.iter().any(|hidden| hidden == path);
+        let is_hidden = hidden_paths.iter().any(|hidden| hidden == path);
         if !is_hidden || (is_pinned && !SettingsRegistry::get(context, &PINNED_TABS_HAVE_THEIR_OWN_ROW)) {
             return;
         }
         let can_be_displaced = |recent: &&PathBuf| {
-            let is_of_the_kind = self.position(recent).is_some() && self.is_pinned(recent) == is_pinned && !self.is_preview(recent);
-            recent.as_path() != path && is_of_the_kind && !self.drawn.hidden.contains(recent)
+            let is_of_the_kind = self.group_of(recent) == Some(group) && self.is_pinned(recent) == is_pinned && !self.is_preview(recent);
+            recent.as_path() != path && is_of_the_kind && !hidden_paths.contains(recent)
         };
-        let Some(displaced) = self.recent.iter().rev().filter(|recent| !self.is_floating(recent)).find(can_be_displaced).cloned() else { return };
-        let floating = self.documents.split_off(self.docked_count());
-        let (pinned, unpinned): (Vec<OpenDocument>, Vec<OpenDocument>) = self.documents.drain(..).partition(|document| document.is_pinned);
+        let Some(displaced) = self.recent.iter().rev().find(can_be_displaced).cloned() else { return };
+        let span = self.span_of(group);
+        let behind = self.documents.split_off(span.end);
+        let own = self.documents.split_off(span.start);
+        let (pinned, unpinned): (Vec<OpenDocument>, Vec<OpenDocument>) = own.into_iter().partition(|document| document.is_pinned);
         let (kept, changed) = if is_pinned { (unpinned, pinned) } else { (pinned, unpinned) };
         let (mut shown, mut hidden): (Vec<OpenDocument>, Vec<OpenDocument>) =
-            changed.into_iter().partition(|document| !self.drawn.hidden.iter().any(|hidden_path| hidden_path == document.entry.path()));
+            changed.into_iter().partition(|document| !hidden_paths.iter().any(|hidden_path| hidden_path == document.entry.path()));
         let take = |documents: &mut Vec<OpenDocument>, wanted: &Path| {
             documents.iter().position(|document| document.entry.path() == wanted).map(|index| documents.remove(index))
         };
         let brought = take(&mut hidden, path);
         let moved_out = take(&mut shown, &displaced);
-        let reordered = shown.into_iter().chain(brought).chain(moved_out).chain(hidden);
-        self.documents = if is_pinned { reordered.chain(kept).collect() } else { kept.into_iter().chain(reordered).collect() };
-        self.documents.extend(floating);
+        let reordered: Vec<OpenDocument> = shown.into_iter().chain(brought).chain(moved_out).chain(hidden).collect();
+        let (first, last) = if is_pinned { (reordered, kept) } else { (kept, reordered) };
+        self.documents.extend(first.into_iter().chain(last).chain(behind));
         self.put_preview_last();
-        self.drawn.hidden.retain(|hidden_path| hidden_path != path);
+        hidden_paths.retain(|hidden_path| hidden_path != path);
         // It is the first hidden tab of its kind now, and the hidden pinned tabs come before the hidden unpinned ones.
-        let hidden_index = if is_pinned { 0 } else { self.drawn.hidden.iter().take_while(|hidden_path| self.is_pinned(hidden_path)).count() };
-        self.drawn.hidden.insert(hidden_index, displaced);
+        let hidden_index = if is_pinned { 0 } else { hidden_paths.iter().take_while(|hidden_path| self.is_pinned(hidden_path)).count() };
+        hidden_paths.insert(hidden_index, displaced);
+        self.drawn.entry(group).or_default().hidden = hidden_paths;
         self.arrangement += 1;
         context.notify();
     }
@@ -1179,17 +1438,17 @@ impl DocumentWell {
         &mut self.coloring
     }
 
-    /// Returns the rows of tabs as the tab strip last drew them, each with the paths of its tabs.
-    pub(crate) fn drawn_rows(&self) -> &[Vec<PathBuf>] {
-        &self.drawn.rows
+    /// Returns the rows of tabs as the tab strip of `group` last drew them, each with the paths of its tabs.
+    pub(crate) fn drawn_rows_in(&self, group: DocumentGroupId) -> &[Vec<PathBuf>] {
+        self.drawn.get(&group).map(|drawn| drawn.rows.as_slice()).unwrap_or_default()
     }
 
     /// Makes the document at `path` the active one, and asks the view to focus it unless the focus stays.
     fn make_active(&mut self, path: PathBuf, focus: DocumentFocus, context: &mut Context<'_, Self>) {
-        let shown = self.shown_in(DocumentArea::Well).cloned();
+        let shown = self.shown_in_groups();
         self.recent.retain(|recent| *recent != path);
         self.recent.insert(0, path.clone());
-        self.follow_shown(shown.as_ref(), context);
+        self.follow_shown(&shown, context);
         self.uses += 1;
         self.arrangement += 1;
         if let Some(document) = self.position(&path).and_then(|index| self.documents.get_mut(index)) {
@@ -1221,19 +1480,25 @@ impl DocumentWell {
         context.emit(DocumentWellEvent::Activated(path));
     }
 
-    /// Returns how many documents have a tab in the well; they come first.
-    fn docked_count(&self) -> usize {
-        self.documents.iter().take_while(|document| document.floating.is_none()).count()
+    /// Returns the tab indexes that the tabs of `group` have, which stand together. For a group without tabs that is where they would be.
+    fn span_of(&self, group: DocumentGroupId) -> Range<usize> {
+        let place = self.groups.index_of(group);
+        let docked = self.documents.iter().take_while(|document| document.floating.is_none());
+        let start = docked.clone().take_while(|document| document.group != group && self.groups.index_of(document.group) < place).count();
+        start..start + docked.skip(start).take_while(|document| document.group == group).count()
     }
 
-    /// Returns how many tabs are pinned; they come first.
-    fn pinned_count(&self) -> usize {
-        self.documents.iter().take_while(|document| document.is_pinned && document.floating.is_none()).count()
+    /// Returns the tab index after the pinned tabs of `group`; they come first in it.
+    fn pinned_end(&self, group: DocumentGroupId) -> usize {
+        let span = self.span_of(group);
+        span.start + self.documents.get(span).unwrap_or_default().iter().take_while(|document| document.is_pinned).count()
     }
 
-    /// Returns how many documents of the well are not the preview; they come before it.
-    fn ordinary_count(&self) -> usize {
-        self.docked_count() - usize::from(self.has_preview())
+    /// Returns the tab index after the tabs of `group` that are not the preview; they come before it.
+    fn ordinary_end(&self, group: DocumentGroupId) -> usize {
+        let span = self.span_of(group);
+        let has_preview = self.documents.get(span.clone()).unwrap_or_default().iter().any(|document| document.is_preview);
+        span.end - usize::from(has_preview)
     }
 
     /// Returns the path by which the document with a tab at `path` is open, or an error.

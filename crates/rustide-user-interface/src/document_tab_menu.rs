@@ -3,15 +3,20 @@
 use std::path::Path;
 
 use gpui::App;
-use rustide_commands::{MenuCommandRow, MenuItem};
+use rustide_commands::{CommandId, MenuCommandRow, MenuItem};
 
 use crate::{
-    CLOSE_DOCUMENT, DocumentWell, FLOAT_ALL_DOCUMENTS, FLOAT_DOCUMENT, KEEP_TAB_OPEN, PIN_TAB, SAVE, SettingsRegistry,
+    CLOSE_DOCUMENT, DocumentWell, FLOAT_ALL_DOCUMENTS, FLOAT_DOCUMENT, KEEP_TAB_OPEN, PIN_TAB, SAVE, SettingsRegistry, SplitAxis,
+    document_group_commands::{
+        MOVE_ALL_TO_NEXT_DOCUMENT_GROUP, MOVE_ALL_TO_PREVIOUS_DOCUMENT_GROUP, MOVE_TO_NEXT_DOCUMENT_GROUP, MOVE_TO_PREVIOUS_DOCUMENT_GROUP,
+        NEW_HORIZONTAL_DOCUMENT_GROUP, NEW_VERTICAL_DOCUMENT_GROUP,
+    },
     document_tab_commands::{
-        CLOSE_ALL_BUT_PINNED, CLOSE_ALL_TABS, CLOSE_DOCUMENT_TABS, CLOSE_OTHER_TABS, COPY_FULL_PATH, NEW_HORIZONTAL_DOCUMENT_GROUP,
-        NEW_VERTICAL_DOCUMENT_GROUP, OPEN_CONTAINING_FOLDER, RESTORE_CLOSED_TAB, SHOW_TABS_IN_MULTIPLE_ROWS, TOGGLE_MULTIPLE_ROWS_WITH_MOUSE_WHEEL,
+        CLOSE_ALL_BUT_PINNED, CLOSE_ALL_TABS, CLOSE_DOCUMENT_TABS, CLOSE_OTHER_TABS, COPY_FULL_PATH, OPEN_CONTAINING_FOLDER, RESTORE_CLOSED_TAB,
+        SHOW_TABS_IN_MULTIPLE_ROWS, TOGGLE_MULTIPLE_ROWS_WITH_MOUSE_WHEEL,
     },
     document_well_settings::{MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS, TABS_IN_MULTIPLE_ROWS},
+    floating_document::DocumentArea,
 };
 
 /// Returns the rows of the context menu of the tab that the document at `path` has in `well`, or none when it has no tab. The rows about this document name it,
@@ -45,23 +50,40 @@ pub(crate) fn document_tab_menu(well: &DocumentWell, path: &Path, app: &App) -> 
         rows.push(MenuItem::CommandRow(of_this_tab(KEEP_TAB_OPEN)));
     }
     rows.push(MenuItem::CommandRow(of_this_tab(PIN_TAB).with_label(if tab.is_pinned { "Unpin Tab" } else { "Pin Tab" })));
-    rows.extend(rows_below_the_pin(app));
+    // A submenu without rows is not implemented.
+    let submenu = |label| MenuItem::Submenu { label, items: Vec::new() };
+    rows.extend([submenu("Set Tab Color"), MenuItem::Separator, submenu("Git"), MenuItem::Separator]);
+    let group_commands = document_group_commands(well, path);
+    if !group_commands.is_empty() {
+        rows.extend(group_commands.into_iter().map(|command| MenuItem::CommandRow(of_this_tab(command))));
+        rows.push(MenuItem::Separator);
+    }
+    rows.push(submenu("Set Tab Layout"));
+    rows.extend(rows_about_tab_rows(app));
     rows
 }
 
-/// Returns the rows below the one that pins the tab, which are the same for every tab. A submenu without rows is not implemented.
-fn rows_below_the_pin(app: &App) -> [MenuItem; 10] {
-    let submenu = |label| MenuItem::Submenu { label, items: Vec::new() };
+/// Returns the commands of the rows about groups of documents that the tab of the document at `path` has in `well`: those that can do something with it
+/// (DOCWELL-078).
+fn document_group_commands(well: &DocumentWell, path: &Path) -> Vec<CommandId> {
+    let Some(group) = well.group_of(path) else { return Vec::new() };
+    let has_other_tabs = well.tabs_in(DocumentArea::Group(group)).nth(1).is_some();
+    let [has_next, has_previous] = [true, false].map(|is_forward| well.has_neighbor_group(path, is_forward));
+    let rows = [
+        (NEW_HORIZONTAL_DOCUMENT_GROUP, well.can_part_group(path, SplitAxis::Column)),
+        (NEW_VERTICAL_DOCUMENT_GROUP, well.can_part_group(path, SplitAxis::Row)),
+        (MOVE_TO_NEXT_DOCUMENT_GROUP, has_next),
+        (MOVE_ALL_TO_NEXT_DOCUMENT_GROUP, has_next && has_other_tabs),
+        (MOVE_TO_PREVIOUS_DOCUMENT_GROUP, has_previous),
+        (MOVE_ALL_TO_PREVIOUS_DOCUMENT_GROUP, has_previous && has_other_tabs),
+    ];
+    rows.into_iter().filter(|(_, is_shown)| *is_shown).map(|(command, _)| command).collect()
+}
+
+/// Returns the last two rows, which switch the settings about the rows of tabs and are the same for every tab.
+fn rows_about_tab_rows(app: &App) -> [MenuItem; 2] {
     let switch = |command, is_on| MenuItem::CommandRow(MenuCommandRow::new(command).with_check_mark(is_on));
     [
-        submenu("Set Tab Color"),
-        MenuItem::Separator,
-        submenu("Git"),
-        MenuItem::Separator,
-        MenuItem::Command(NEW_HORIZONTAL_DOCUMENT_GROUP),
-        MenuItem::Command(NEW_VERTICAL_DOCUMENT_GROUP),
-        MenuItem::Separator,
-        submenu("Set Tab Layout"),
         switch(SHOW_TABS_IN_MULTIPLE_ROWS, SettingsRegistry::get(app, &TABS_IN_MULTIPLE_ROWS)),
         switch(TOGGLE_MULTIPLE_ROWS_WITH_MOUSE_WHEEL, SettingsRegistry::get(app, &MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS)),
     ]

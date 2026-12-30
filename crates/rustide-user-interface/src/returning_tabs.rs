@@ -103,9 +103,9 @@ pub(crate) fn bring_tab_back(remembered: RememberedTab, well: &Entity<DocumentWe
         return None;
     };
     if let Some(open) = well.read(app).find(&tab.identifier) {
-        return Some(ReturningDocument { path: open.path().to_path_buf(), is_pinned, recency, floating, entry: None });
+        return Some(ReturningDocument { path: open.path().to_path_buf(), is_pinned, recency, group: 0, floating, entry: None });
     }
     let path = tab.identifier.clone();
     let view = app.new(|context| WaitingTab::new(tab, words, context));
-    Some(ReturningDocument { path, is_pinned, recency, floating, entry: Some(DocumentEntry::new(&view, app)) })
+    Some(ReturningDocument { path, is_pinned, recency, group: 0, floating, entry: Some(DocumentEntry::new(&view, app)) })
 }

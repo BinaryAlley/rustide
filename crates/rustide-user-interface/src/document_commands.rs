@@ -316,7 +316,7 @@ fn register_tab_strip_commands(app: &mut App, documents: &Entity<DocumentWell>) 
             return list_documents.update(handler_app, DocumentWell::toggle_tab_list).map_err(|error| error.to_string());
         };
         with_plain_path(&list_documents, Path::new(path), handler_app, |well, plain, list_app| {
-            let area = well.read(list_app).area_of(plain).unwrap_or(DocumentArea::Well);
+            let area = well.read(list_app).area_of(plain).unwrap_or_else(|| DocumentArea::Group(well.read(list_app).focused_group()));
             well.update(list_app, |opened, context| opened.toggle_tab_list_of(area, context)).map_err(|error| error.to_string())
         })
     });
