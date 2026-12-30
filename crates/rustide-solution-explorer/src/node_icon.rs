@@ -32,7 +32,9 @@ pub(crate) const fn node_icon(kind: NodeKind) -> Option<&'static str> {
         NodeKind::File(FileKind::Json) => "json-file",
         NodeKind::File(FileKind::Yaml) => "yaml-file",
         NodeKind::File(FileKind::Image) => "image-file",
-        NodeKind::File(FileKind::Xml | FileKind::Razor | FileKind::Web | FileKind::Markdown | FileKind::Http | FileKind::Other) => "file",
+        NodeKind::File(FileKind::Markdown) => "markdown-file",
+        NodeKind::File(FileKind::Http) => "http-file",
+        NodeKind::File(FileKind::Xml | FileKind::Razor | FileKind::Web | FileKind::Other) => "file",
     })
 }
 

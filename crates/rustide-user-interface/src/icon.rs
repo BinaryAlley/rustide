@@ -57,7 +57,9 @@ pub const fn file_icon(kind: FileKind) -> &'static str {
         FileKind::Json => "json-file",
         FileKind::Yaml => "yaml-file",
         FileKind::Image => "image-file",
-        FileKind::Xml | FileKind::Razor | FileKind::Web | FileKind::Markdown | FileKind::Http | FileKind::Other => "file",
+        FileKind::Markdown => "markdown-file",
+        FileKind::Http => "http-file",
+        FileKind::Xml | FileKind::Razor | FileKind::Web | FileKind::Other => "file",
     }
 }
 

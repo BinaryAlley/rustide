@@ -53,6 +53,16 @@ fn node_icon_when_called_for_any_kind_should_name_an_icon_we_drew() {
     }
 }
 
+/// Covers SETREE-021: Markdown and HTTP request files have icons of their own, not the plain page.
+#[test]
+fn node_icon_when_given_a_markdown_and_an_http_file_should_name_an_icon_of_its_own_for_each() {
+    // Act
+    let names = [FileKind::Markdown, FileKind::Http, FileKind::Other].map(|kind| node_icon(NodeKind::File(kind)));
+
+    // Assert
+    assert_eq!(names, [Some("markdown-file"), Some("http-file"), Some("file")]);
+}
+
 /// Covers SETOOL-024: a folder and a file have an icon of their own that we drew, and a file has the same whatever its type.
 #[test]
 fn excluded_icon_when_called_for_a_folder_and_files_should_name_two_icons_we_drew() {

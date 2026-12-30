@@ -58,8 +58,8 @@ fn file_icon_when_given_each_file_kind_should_name_an_exported_icon() {
         (FileKind::Xml, "file"),
         (FileKind::Razor, "file"),
         (FileKind::Web, "file"),
-        (FileKind::Markdown, "file"),
-        (FileKind::Http, "file"),
+        (FileKind::Markdown, "markdown-file"),
+        (FileKind::Http, "http-file"),
         (FileKind::Other, "file"),
     ];
 
