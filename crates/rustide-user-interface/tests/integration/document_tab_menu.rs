@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     asked_questions::question_state,
-    file_command_shell::{EXPLORER, FileCommandShell, entry_of},
+    file_command_shell::{FileCommandShell, entry_of},
     focus_after_closing::FocusShell,
     shell_outline::SEPARATOR,
     window_menu::row_text,
@@ -107,8 +107,8 @@ fn tab_menu_when_a_file_is_active_should_have_the_rows_of_an_ordinary_tab() {
         SEPARATOR,
         "Git > (red)",
         SEPARATOR,
-        "New Horizontal Document Group (red)",
-        "New Vertical Document Group (red)",
+        "New Horizontal Document Group",
+        "New Vertical Document Group",
         SEPARATOR,
         "Set Tab Layout > (red)",
         "Show Tabs in Multiple Rows",
@@ -423,20 +423,4 @@ fn save_when_a_path_is_given_should_save_that_document() {
     // Assert
     assert_eq!(paths.iter().map(|path| shell.changes_and_saves(path)).collect::<Vec<_>>(), [Some((false, 1)), Some((true, 0))]);
     assert!(matches!(unknown, CommandOutcome::Failed { .. }), "{unknown:?}");
-}
-
-/// Covers DOCWELL-057: the rows for document groups are not built, and their commands say so.
-#[test]
-fn run_when_a_row_for_document_groups_is_chosen_should_say_that_it_is_not_built() {
-    // Arrange
-    let shell = FileCommandShell::new().expect("the shell can be set up");
-    shell.show(EXPLORER);
-
-    for id in ["window.new-horizontal-document-group", "window.new-vertical-document-group"] {
-        // Act
-        let outcome = shell.run(id, &[]);
-
-        // Assert
-        assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{id}: {outcome:?}");
-    }
 }

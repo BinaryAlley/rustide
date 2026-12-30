@@ -16,6 +16,8 @@ pub(crate) struct ReturningDocument {
     pub(crate) is_pinned: bool,
     /// How many of the others were used after it.
     pub(crate) recency: usize,
+    /// The place of its group among the groups that come back (SOLSTATE-037). It counts for a document that has its tab in the well.
+    pub(crate) group: usize,
     /// Where it floats, or `None` for a tab in the well (SOLSTATE-036). It counts for a document that was not open already.
     pub(crate) floating: Option<FloatingDocumentPlace>,
     /// The document, or `None` when it was open already.
@@ -45,13 +47,13 @@ impl ReturningDocument {
         let RememberedDocument { path, is_pinned, recency, place, floating } = remembered;
         let floating = floating.as_ref().map(FloatingDocumentPlace::from_remembered);
         if let Some(open) = well.read(app).find(&path) {
-            return Ok(Self { path: open.path().to_path_buf(), is_pinned, recency, floating, entry: None });
+            return Ok(Self { path: open.path().to_path_buf(), is_pinned, recency, group: 0, floating, entry: None });
         }
         let Some(editor) = editor_for(app, &path) else { return Err(path) };
         let entry = (editor.open)(path.clone(), app);
         if let Some(place) = place {
             entry.put_place(place, app);
         }
-        Ok(Self { path, is_pinned, recency, floating, entry: Some(entry) })
+        Ok(Self { path, is_pinned, recency, group: 0, floating, entry: Some(entry) })
     }
 }

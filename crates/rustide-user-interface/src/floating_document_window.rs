@@ -7,8 +7,9 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 
 use crate::{
-    ActiveTheme, CLOSE_DOCUMENT, CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellView, ModalDialog, Monitor, MonitorId, NAVIGATE_BACKWARD,
-    NAVIGATE_FORWARD, SettingsRegistry, SolutionService, WindowActivation,
+    ActiveTheme, CLOSE_DOCUMENT, CommandDispatcher, DocumentEntry, DocumentWell, ModalDialog, Monitor, MonitorId, NAVIGATE_BACKWARD, NAVIGATE_FORWARD,
+    SettingsRegistry, SolutionService, WindowActivation,
+    document_group_view::DocumentGroupView,
     document_well_settings::FLOATING_DOCUMENTS_STAY_ON_TOP,
     floating_document::{DocumentArea, FloatingDocumentId, FloatingDocumentPlace},
     focus_holder::FocusHolder,
@@ -31,7 +32,7 @@ pub(crate) struct FloatingDocumentWindow {
     /// The document that is in this window, by the number of the window.
     id: FloatingDocumentId,
     /// The row of tabs and the document.
-    view: Entity<DocumentWellView>,
+    view: Entity<DocumentGroupView>,
     /// What held the focus of this window last.
     focus_holder: FocusHolder,
     /// The title that the desktop has.
@@ -56,7 +57,7 @@ impl FloatingDocumentWindow {
         context: &mut Context<'_, Self>,
     ) -> Self {
         let area = DocumentArea::Floating(id);
-        let view = context.new(|view_context| DocumentWellView::in_area(documents.clone(), area, window, view_context));
+        let view = context.new(|view_context| DocumentGroupView::new(documents.clone(), area, window, view_context));
         let subscriptions = vec![
             context.observe_in(&documents, window, |this, _, window, context| this.show_title(window, context)),
             context.observe_in(&solution, window, |this, _, window, context| this.show_title(window, context)),

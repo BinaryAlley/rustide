@@ -11,11 +11,14 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, Task, WeakEntity};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_platform::PathDestination;
-use rustide_workspace::{FilePresence, RememberedDocument, RememberedDocuments, RememberedTab, RememberedTabs, SolutionStateFolder, TabWords};
+use rustide_workspace::{
+    FilePresence, RememberedDocument, RememberedDocumentGroup, RememberedDocumentGroups, RememberedDocuments, RememberedTab, RememberedTabs,
+    SolutionStateFolder, TabWords,
+};
 
 use crate::{
     CommandDispatcher, DocumentFocus, DocumentWell, ExitWork, FileAccess, ModalDialog, ReadingTurns, Setting, SettingsRegistry, SolutionService, SolutionState,
-    StatusMessage, TextField, ToolWindowId,
+    SplitAxis, StatusMessage, TextField, ToolWindowId,
     document_memory::{DocumentMemory, OpenWork},
     document_well::OpenTab,
     found_files::{FoundDocument, find_files},
@@ -186,21 +189,28 @@ impl SolutionDocuments {
         let returning = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             settings.await;
             let remembered = read.await.unwrap_or_default();
-            let (finding, tabs) = task_context.update(|app| {
+            let (finding, tabs, groups) = task_context.update(|app| {
                 let wanted = if SettingsRegistry::get(app, &REOPEN_DOCUMENTS) { remembered } else { OpenWork::default() };
-                (find_files(wanted.documents.documents, &folder, app), wanted.tabs.tabs)
+                (find_files(wanted.documents.documents, &folder, app), wanted.tabs.tabs, wanted.groups)
             });
             let found = finding.await;
             let next = if matches!(opener, CommandOrigin::Agent(_)) { Phase::LeftAlone } else { Phase::Remembering(folder) };
-            if service.update(task_context, |this, return_context| this.bring_back((found, tabs), opener, next, return_context)).is_err() {
+            if service.update(task_context, |this, return_context| this.bring_back((found, tabs, groups), opener, next, return_context)).is_err() {
                 tracing::debug!("documents were to come back after their service was gone");
             }
         });
         self.phase = Phase::Returning { _task: returning };
     }
 
-    /// Opens those of the documents `found` whose file is there on behalf of `opener`, with `tabs` between them, and goes on in the phase `next`.
-    fn bring_back(&mut self, (found, tabs): (Vec<FoundDocument>, Vec<RememberedTab>), opener: CommandOrigin, next: Phase, context: &mut Context<'_, Self>) {
+    /// Opens those of the documents `found` whose file is there on behalf of `opener`, with `tabs` between them, all in their `groups`, and goes on in the
+    /// phase `next`.
+    fn bring_back(
+        &mut self,
+        (found, tabs, groups): (Vec<FoundDocument>, Vec<RememberedTab>, RememberedDocumentGroups),
+        opener: CommandOrigin,
+        next: Phase,
+        context: &mut Context<'_, Self>,
+    ) {
         self.phase = next;
         let tabs = behind_documents(tabs, &found);
         // An agent whose connection has ended meanwhile has fewer folders now.
@@ -225,7 +235,7 @@ impl SolutionDocuments {
             before = Some(path);
         }
         if !present.is_empty() || !tabs.is_empty() {
-            self.open((present, destinations), tabs, opener, context);
+            self.open((present, destinations), (tabs, groups), opener, context);
         }
         // What the user opened, closed or moved until now is remembered too.
         self.documents_changed(context);
@@ -233,11 +243,11 @@ impl SolutionDocuments {
     }
 
     /// Opens the documents `present` beside those that are open already, and `tabs`, each behind the document with it. `destinations` says where those lead
-    /// that no editor shows any more, which decides whether an agent is told of them (SOLSTATE-023).
+    /// that no editor shows any more, which decides whether an agent is told of them (SOLSTATE-023). `groups` says in which group each stands (SOLSTATE-037).
     fn open(
         &mut self,
         (present, mut destinations): (Vec<RememberedDocument>, HashMap<PathBuf, PathDestination>),
-        tabs: Vec<PlacedTab>,
+        (tabs, groups): (Vec<PlacedTab>, RememberedDocumentGroups),
         opener: CommandOrigin,
         context: &mut Context<'_, Self>,
     ) {
@@ -247,6 +257,10 @@ impl SolutionDocuments {
         let (mut returning, without_editor) = CommandDispatcher::run_for(context, on_behalf_of, |app| {
             ReadingTurns::line_up(app, |open_app| ReturningDocument::open_all(present, &documents, open_app))
         });
+        let (group_of_document, group_of_tab) = places_in(&groups);
+        for document in &mut returning {
+            document.group = group_of_document.get(document.path.as_path()).copied().unwrap_or_default();
+        }
         self.brought_back = returning.iter().map(|document| document.path.clone()).collect();
         for path in without_editor {
             let destination = destinations.remove(&path);
@@ -264,7 +278,8 @@ impl SolutionDocuments {
         }
         // The first tab behind a document goes there last, so that it is the first.
         for (before, tab) in tabs.into_iter().rev() {
-            let Some(brought) = bring_tab_back(tab, &documents, context) else { continue };
+            let group = group_of_tab.get(&tab.index).copied().unwrap_or_default();
+            let Some(brought) = bring_tab_back(tab, &documents, context).map(|brought| ReturningDocument { group, ..brought }) else { continue };
             if returning.iter().any(|document| document.path == brought.path) {
                 // Somebody else has written the file, because no two tabs show the same.
                 continue;
@@ -276,7 +291,7 @@ impl SolutionDocuments {
         let is_document_chosen = documents.read(context).uses() != self.before.uses;
         let has_gone_elsewhere = self.before.workplace.is_some() && Workplace::current(context) != self.before.workplace;
         let focus = if has_gone_elsewhere { DocumentFocus::Stays } else { DocumentFocus::Moves };
-        documents.update(context, |well, well_context| well.bring_back(returning, (!is_document_chosen).then_some(focus), well_context));
+        documents.update(context, |well, well_context| well.bring_back(returning, &groups, (!is_document_chosen).then_some(focus), well_context));
     }
 
     /// Follows the document at `path`, which came back and was being read: one that cannot be shown is closed, and so is one that turned out to lead where the
@@ -378,12 +393,20 @@ impl SolutionDocuments {
         let in_order_of_use = well.recent().iter().map(PathBuf::as_path).filter(|path| paths.contains(path));
         let recency: HashMap<&Path, usize> = in_order_of_use.enumerate().map(|(index, path)| (path, index)).collect();
         let mut documents = Vec::new();
+        let mut groups = empty_groups(well);
+        let mut groups_of_tabs = Vec::new();
         // The index is the number of documents before the tab until all of them are known.
         let mut tabs = Vec::new();
         for (tab, words) in belonging {
             let (path, is_pinned) = (tab.entry.path(), tab.is_pinned);
             let used = recency.get(path).copied().unwrap_or(usize::MAX);
             let floating = tab.floating.map(|floating| floating.place.to_remembered());
+            let group = if tab.floating.is_none() { well.group_of(path).and_then(|group| well.groups().index_of(group)) } else { None };
+            if words.is_some() {
+                groups_of_tabs.push(group);
+            } else if let Some(group) = group.and_then(|index| groups.get_mut(index)) {
+                group.documents.push(path.to_path_buf());
+            }
             match words {
                 Some(words) => tabs.push(RememberedTab { words, index: documents.len(), is_pinned, recency: used, floating }),
                 None => documents.push(RememberedDocument { path: path.to_path_buf(), is_pinned, recency: used, place: tab.entry.place(app), floating }),
@@ -399,8 +422,29 @@ impl SolutionDocuments {
         for (tabs_before, tab) in tabs.iter_mut().enumerate() {
             tab.index += tabs_before;
         }
-        OpenWork { documents: RememberedDocuments { documents }, tabs: RememberedTabs { tabs } }
+        for (tab, group) in tabs.iter().zip(groups_of_tabs) {
+            if let Some(group) = group.and_then(|index| groups.get_mut(index)) {
+                group.tabs.push(tab.index);
+            }
+        }
+        // A group of nothing that belongs to the solution is not one of its groups.
+        groups.retain(|group| !group.documents.is_empty() || !group.tabs.is_empty());
+        OpenWork { documents: RememberedDocuments { documents }, tabs: RememberedTabs { tabs }, groups: RememberedDocumentGroups { groups } }
     }
+}
+
+/// Returns the groups of `well` as they are remembered, in their order, without documents and tabs yet (SOLSTATE-037).
+fn empty_groups(well: &DocumentWell) -> Vec<RememberedDocumentGroup> {
+    let is_below = well.groups().axis() == Some(SplitAxis::Column);
+    let remembered = |group| RememberedDocumentGroup { is_below, share: well.groups().share(group), documents: Vec::new(), tabs: Vec::new() };
+    well.groups().ids().map(remembered).collect()
+}
+
+/// Returns the place among `groups` of the group of each document, by its path, and of each tab that is no file, by its place among all tabs.
+fn places_in(groups: &RememberedDocumentGroups) -> (HashMap<&Path, usize>, HashMap<usize, usize>) {
+    let numbered = groups.groups.iter().enumerate();
+    let documents = numbered.clone().flat_map(|(index, group)| group.documents.iter().map(move |path| (path.as_path(), index))).collect();
+    (documents, numbered.flat_map(|(index, group)| group.tabs.iter().map(move |tab| (*tab, index))).collect())
 }
 
 /// A tab that is to come back, behind the path of the document that it stands behind, or in front of all.

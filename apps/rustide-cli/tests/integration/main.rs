@@ -26,6 +26,7 @@ mod debugged_console_program;
 mod debugging_over_mcp;
 mod debugging_session_over_mcp;
 mod docking_over_mcp;
+mod document_groups_over_mcp;
 mod document_tab_menu_over_mcp;
 mod editing_context_over_mcp;
 mod editor_menu_limits_over_mcp;

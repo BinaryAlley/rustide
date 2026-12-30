@@ -4,7 +4,7 @@ use std::fmt;
 
 use rustide_workspace::RememberedFloatingPlace;
 
-use crate::{FloatingBounds, MonitorId};
+use crate::{FloatingBounds, MonitorId, document_groups::DocumentGroupId};
 
 /// The number of the window or the panel that a floating document has. It gets another one when it needs another window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -37,8 +37,8 @@ pub(crate) struct FloatingDocumentPlace {
 /// A part of the screen that shows documents with a row of tabs of its own (DOCWELL-068).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DocumentArea {
-    /// The document well in the main window.
-    Well,
+    /// A group in the document well of the main window (DOCWELL-077).
+    Group(DocumentGroupId),
     /// The window or the panel of a floating document.
     Floating(FloatingDocumentId),
 }

@@ -13,6 +13,7 @@ use crate::{
     SolutionService,
     dock_guides::{DockGuides, document_cross},
     dock_overlay::{DropPreview, ShownGuides, render_dock_overlay},
+    document_well_view::TabGoal,
     floating_document::{FloatingDocument, FloatingDocumentId, FloatingDocumentPlace},
     floating_document_window::{FloatingDocumentWindow, document_window_options, floating_entry, is_active},
     floating_drag::FloatingDragWatch,
@@ -45,8 +46,8 @@ struct DocumentDrag {
 /// Where a floating document goes that is let go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DocumentDrop {
-    /// It becomes a tab at this place in the row of tabs.
-    TabAt(usize),
+    /// It becomes a tab at this place in the row of tabs of a group.
+    TabAt(TabGoal),
     /// It becomes a tab where a new one goes.
     NewTab,
 }
@@ -192,7 +193,7 @@ impl FloatingDocuments {
                 let target = self.target(context);
                 self.end_drag(context);
                 match target {
-                    Some(DocumentDrop::TabAt(index)) => self.dock(id, Some(index), context),
+                    Some(DocumentDrop::TabAt(goal)) => self.dock(id, Some(goal), context),
                     Some(DocumentDrop::NewTab) => self.dock(id, None, context),
                     None => {}
                 }
@@ -268,21 +269,22 @@ impl FloatingDocuments {
         let origin = view.drawn_bounds()?.origin;
         let dragged = self.drag.as_ref().and_then(|drag| floating_entry(&self.documents, drag.id, app));
         let shape = dragged.zip(self.target(app)).and_then(|(entry, target)| {
-            let index = match target {
+            let goal = match target {
                 DocumentDrop::TabAt(place) => Some(place),
                 DocumentDrop::NewTab => None,
             };
-            view.docked_shape(entry.path(), index, app)
+            view.docked_shape(entry.path(), goal, app)
         });
         Some(ShownGuides { guides, preview: shape.map(DropPreview::PageWithTab), origin })
     }
 
-    /// Gives the document `id` its tab back, at `index` or where a new one goes.
-    fn dock(&self, id: FloatingDocumentId, index: Option<usize>, context: &mut Context<'_, Self>) {
+    /// Gives the document `id` its tab back, at `goal` or where a new one goes.
+    fn dock(&self, id: FloatingDocumentId, goal: Option<TabGoal>, context: &mut Context<'_, Self>) {
         let Some(path) = floating_entry(&self.documents, id, context).map(|entry| entry.path().to_string_lossy().into_owned()) else { return };
         let arguments = CommandArguments::default().with("path", path);
-        let arguments = match index {
-            Some(place) => arguments.with("index", place.to_string()),
+        let place = goal.and_then(|TabGoal { group, index }| Some((self.documents.read(context).groups().index_of(group)?, index)));
+        let arguments = match place {
+            Some((group, index)) => arguments.with("group", group.to_string()).with("index", index.to_string()),
             None => arguments,
         };
         let outcome = CommandDispatcher::run(DOCK_DOCUMENT, &arguments, context);
