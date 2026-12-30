@@ -163,7 +163,8 @@ Each requirement names its source: **observed**, **documented** (public document
     whose file is outside is told without `path`, `line` and `column`, and only when a place of it is told; when it is the one that was searched and nothing of it is told, only the name of the symbol is.
     When the search was asked for in a file of a folder that is closed to agents, that name is withheld too, wherever it stands (MCPOPTIONS-054, GODEF-014).
     When such a search fails, `problem` tells the agent that it failed and that the reason is withheld, and the status bar tells it nothing of it.
-- **FINDREF-023** — **Other ways here** (decision). A click on a reference hint keeps its own list (REFHINT-050).
+- **FINDREF-023** — **Other ways here** (decision). A click on a reference hint opens its own list, grouped by
+  file, which can move into one of the windows here (REFHINT-050, REFHINT-052).
 
 ### Messages of the language host
 
