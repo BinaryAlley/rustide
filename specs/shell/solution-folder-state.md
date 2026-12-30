@@ -69,6 +69,10 @@ project, 2026-12-19).
 - **SOLSTATE-013** (stage 1) — **Bookmarks and their folders are in `bookmarks.json`** (decision, 2026-12-29), as
   [../editor/bookmarks.md](../editor/bookmarks.md) says (BOOKMARK-050, BOOKMARK-051): where they stand in the files on the disk, with
   paths inside the solution's folder relative to it. What makes no sense and what is beyond the limits is left out.
+- **SOLSTATE-014** (stage 1) — **Which projects are unloaded is in `unloaded-projects.json`** (decision, 2026-12-30), as
+  [../solution-explorer/context-menus.md](../solution-explorer/context-menus.md) says (SECTX-055): the paths of their files, with those inside
+  the solution's folder relative to it. It is written after each change, and gone when every project is loaded. A path that is no
+  project of the solution any more is passed over.
 
 ### Open documents
 
