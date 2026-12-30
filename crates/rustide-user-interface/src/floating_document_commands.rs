@@ -1,4 +1,4 @@
-//! The commands that let documents float in windows of their own and bring them back into the document well (DOCWELL-060).
+//! The commands that let documents float in windows of their own and bring them back into the document well (DOCWELL-070).
 
 use std::{path::PathBuf, rc::Rc};
 
@@ -174,7 +174,7 @@ fn place_from(
     Ok(FloatingDocumentPlace { bounds: bounds_from(arguments, FloatingBounds { x: left, y: top, ..usual })?, monitor: Some(id) })
 }
 
-/// Returns where a document floats when nobody says where: as large as the well, and moved from it by the height of a title bar (DOCWELL-058).
+/// Returns where a document floats when nobody says where: as large as the well, and moved from it by the height of a title bar (DOCWELL-068).
 fn usual_bounds(documents: &Entity<DocumentWell>, app: &App) -> FloatingBounds {
     let step = ActiveTheme::of(app).metrics.tool_window_title_height.get();
     let drawn = documents.read(app).drawn_place().get();

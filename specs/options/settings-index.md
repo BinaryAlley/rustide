@@ -155,7 +155,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Docking | Show auto-hidden windows on mouse over | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-033 | off | off | fixed in the spec | `docking.show-auto-hidden-windows-on-hover` |
 | Docking | Keep the auto-hide flyout open when it loses focus | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-033 | off | off | fixed in the spec | — |
 | Docking | Floating tool windows always stay on top of the main window | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-031 | on | on | fixed in the spec | — |
-| Docking | Floating tab wells always stay on top of the main window | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-065 | not given | off | setting exists | `document-well.floating-documents-stay-on-top` |
+| Docking | Floating tab wells always stay on top of the main window | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-075 | not given | off | setting exists | `document-well.floating-documents-stay-on-top` |
 | Main window | Apply title case styling to menu bar | [Environment > General](pages/environment.md), OPTENV-021 | MENUBAR-001 | on | on | setting exists | `environment.title-case-menu-bar` |
 | Main window | Use compact menu and search bar | [Environment > General](pages/environment.md), OPTENV-001 | MAINWIN-005, MAINWIN-009 | on | on | fixed in the spec | after a restart |
 | Main window | Show status bar | [Environment > General](pages/environment.md), OPTENV-001 | MAINWIN-033 | on | on | fixed in the spec | after a restart in the product |

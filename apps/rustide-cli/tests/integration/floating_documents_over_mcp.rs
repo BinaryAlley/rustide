@@ -15,7 +15,7 @@ use crate::{
     workbench_over_mcp::{git_that_reads_nothing, mcp_session, tool_call, tool_result},
 };
 
-/// Covers DOCWELL-060, DOCWELL-063 and DOCWELL-066.
+/// Covers DOCWELL-070, DOCWELL-073 and DOCWELL-076.
 #[test]
 fn float_document_when_an_agent_runs_it_should_keep_the_text_and_ask_before_it_is_lost() {
     // Arrange

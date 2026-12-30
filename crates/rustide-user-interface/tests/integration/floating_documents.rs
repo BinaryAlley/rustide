@@ -1,4 +1,4 @@
-//! Integration tests for documents that float in windows of their own (specs/shell/document-well.md, DOCWELL-057 to DOCWELL-066): the commands, their windows,
+//! Integration tests for documents that float in windows of their own (specs/shell/document-well.md, DOCWELL-067 to DOCWELL-076): the commands, their windows,
 //! what the mouse does with them, and that nothing unsaved is lost.
 
 use std::path::{Path, PathBuf};
@@ -98,7 +98,7 @@ impl FloatShell {
     }
 }
 
-/// Covers DOCWELL-057, DOCWELL-059, DOCWELL-060 and DOCWELL-066: the document has a window, its tab is gone from the well, which shows another one, and docking
+/// Covers DOCWELL-067, DOCWELL-069, DOCWELL-070 and DOCWELL-076: the document has a window, its tab is gone from the well, which shows another one, and docking
 /// it closes the window again. Its unsaved changes stay.
 #[test]
 fn float_document_when_run_and_taken_back_should_open_and_close_a_window_and_keep_the_changes() {
@@ -122,7 +122,7 @@ fn float_document_when_run_and_taken_back_should_open_and_close_a_window_and_kee
     assert_eq!(floats.shell.changes_and_saves(&third), Some((true, 0)), "the changes stay, and nothing is saved");
 }
 
-/// Covers DOCWELL-060: a place that is no number, one with a monitor that is not there and a document that is not open are refused, and nothing floats.
+/// Covers DOCWELL-070: a place that is no number, one with a monitor that is not there and a document that is not open are refused, and nothing floats.
 #[test]
 fn float_document_when_an_argument_is_wrong_should_change_nothing() {
     let mut floats = FloatShell::new(FloatingHost::OwnWindow).expect("the shell can be set up");
@@ -137,7 +137,7 @@ fn float_document_when_an_argument_is_wrong_should_change_nothing() {
     }
 }
 
-/// Covers DOCWELL-060: every document of the well floats, the active one stays that, and without one in the well the command cannot run.
+/// Covers DOCWELL-070: every document of the well floats, the active one stays that, and without one in the well the command cannot run.
 #[test]
 fn float_all_documents_when_run_should_empty_the_well() {
     // Arrange
@@ -154,7 +154,7 @@ fn float_all_documents_when_run_should_empty_the_well() {
     assert!(!floats.shell.is_enabled("window.float-all-documents"));
 }
 
-/// Covers DOCWELL-062: Next Document goes through the tabs of the well and then through the floating documents, and round again.
+/// Covers DOCWELL-072: Next Document goes through the tabs of the well and then through the floating documents, and round again.
 #[test]
 fn next_document_when_a_document_floats_should_go_to_it_after_the_tabs() {
     // Arrange
@@ -175,7 +175,7 @@ fn next_document_when_a_document_floats_should_go_to_it_after_the_tabs() {
     assert_eq!(visited, [order.first(), order.get(1), order.last()].map(Option::<&PathBuf>::cloned));
 }
 
-/// Covers DOCWELL-063: closing asks about unsaved changes; Cancel and a save that fails keep the document with its window and its changes, and Don't Save
+/// Covers DOCWELL-073: closing asks about unsaved changes; Cancel and a save that fails keep the document with its window and its changes, and Don't Save
 /// closes both.
 #[test]
 fn close_document_when_a_floating_one_has_changes_should_lose_nothing_unasked() {
@@ -205,7 +205,7 @@ fn close_document_when_a_floating_one_has_changes_should_lose_nothing_unasked() 
     }
 }
 
-/// Covers DOCWELL-063: the close button of the window closes the document, with the question, and the window stays until it is answered.
+/// Covers DOCWELL-073: the close button of the window closes the document, with the question, and the window stays until it is answered.
 #[test]
 fn simulate_close_when_the_document_has_changes_should_ask_and_keep_the_window() {
     // Arrange
@@ -226,7 +226,7 @@ fn simulate_close_when_the_document_has_changes_should_ask_and_keep_the_window()
     assert_eq!((floats.is_floating(&third), floats.shell.changes_and_saves(&third)), (true, Some((true, 0))));
 }
 
-/// Covers DOCWELL-057 with the exit: a floating document with changes is asked about as one in the well.
+/// Covers DOCWELL-067 with the exit: a floating document with changes is asked about as one in the well.
 #[test]
 fn exit_when_a_floating_document_has_changes_should_ask_about_it() {
     // Arrange
@@ -245,7 +245,7 @@ fn exit_when_a_floating_document_has_changes_should_ask_about_it() {
     assert_eq!((floats.is_floating(&third), floats.shell.changes_and_saves(&third)), (true, Some((true, 0))));
 }
 
-/// Covers DOCWELL-061: a tab that is dragged out of the strip shows a frame on the way and floats where it is let go; let go on the strip again, or after Esc,
+/// Covers DOCWELL-071: a tab that is dragged out of the strip shows a frame on the way and floats where it is let go; let go on the strip again, or after Esc,
 /// it stays a tab.
 #[test]
 fn render_when_a_tab_is_dragged_out_should_float_it_only_when_it_is_let_go_outside() {
@@ -278,7 +278,7 @@ fn render_when_a_tab_is_dragged_out_should_float_it_only_when_it_is_let_go_outsi
     }
 }
 
-/// Covers DOCWELL-061: Ctrl and a double click on the tab in its own window dock the document, and a double click without Ctrl does not.
+/// Covers DOCWELL-071: Ctrl and a double click on the tab in its own window dock the document, and a double click without Ctrl does not.
 #[test]
 fn render_when_the_tab_of_a_floating_document_is_double_clicked_should_dock_it_only_with_control() {
     for modifiers in [Modifiers::none(), Modifiers::control()] {
@@ -302,7 +302,7 @@ fn render_when_the_tab_of_a_floating_document_is_double_clicked_should_dock_it_o
     }
 }
 
-/// Covers DOCWELL-061 and DOCWELL-064: where floating documents are panels, one that is dragged over the row of tabs shows the page with its tab, and becomes a
+/// Covers DOCWELL-071 and DOCWELL-074: where floating documents are panels, one that is dragged over the row of tabs shows the page with its tab, and becomes a
 /// tab at that place when it is let go.
 #[test]
 fn render_when_a_panel_is_dragged_onto_the_tabs_should_dock_it_at_that_place() {
@@ -331,7 +331,7 @@ fn render_when_a_panel_is_dragged_onto_the_tabs_should_dock_it_at_that_place() {
     assert_eq!((floats.is_floating(&third), floats.shell.tabs().0.first()), (false, Some(&third)));
 }
 
-/// Covers DOCWELL-064: the close button of a panel closes its document, with the question about its changes.
+/// Covers DOCWELL-074: the close button of a panel closes its document, with the question about its changes.
 #[test]
 fn render_when_a_panel_is_closed_should_ask_about_the_changes_of_its_document() {
     // Arrange
@@ -351,7 +351,7 @@ fn render_when_a_panel_is_closed_should_ask_about_the_changes_of_its_document() 
     assert_eq!(floats.shell.changes_and_saves(&third), Some((true, 0)), "the changes stay");
 }
 
-/// Covers DOCWELL-065: a pinned document that floats is no longer pinned unless the setting keeps that.
+/// Covers DOCWELL-075: a pinned document that floats is no longer pinned unless the setting keeps that.
 #[test]
 fn float_document_when_it_is_pinned_should_follow_the_setting() {
     let setting = Setting { name: "document-well.keep-pinned-when-floating", default: false, description: "" };

@@ -491,7 +491,7 @@ questions.
        that window and can be chosen as in its window position menu (DOCK-021). Where that menu has the row of DOCK-071,
        this one has it at the same place;
      - in a document: "Float", "Dock" and "Auto Hide". "Float" can be chosen, too,
-       and "Dock" while the document floats (DOCWELL-060); "Auto Hide" never. *Revised (2026-12-30; before, documents could not float,
+       and "Dock" while the document floats (DOCWELL-070); "Auto Hide" never. *Revised (2026-12-30; before, documents could not float,
        and "Float" was not implemented);*
      - in neither: "Float", "Dock", "Auto Hide" and "Close", none of which can be chosen;
   3. "Pin Tab", which can be chosen in a document only (DOCWELL-011), and there also the submenu "Set Tab Color";

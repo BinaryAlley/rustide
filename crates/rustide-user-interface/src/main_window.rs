@@ -68,7 +68,7 @@ pub struct MainWindow {
     dock_area: Entity<DockArea>,
     /// The floating tool windows that are inside this window, where they are (DOCK-070).
     floating_panels: Entity<FloatingPanels>,
-    /// The windows of the floating documents, and the guides while one is dragged in this window (DOCWELL-061).
+    /// The windows of the floating documents, and the guides while one is dragged in this window (DOCWELL-071).
     floating_documents: Entity<FloatingDocuments>,
     /// The open solution.
     solution: Entity<SolutionService>,

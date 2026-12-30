@@ -30,7 +30,7 @@ pub(crate) struct TabPlace<'a> {
     pub(crate) drawn: &'a TabBounds,
     /// Whether the user works in a tool window: the active tab shows no buttons then (DOCWELL-010).
     pub(crate) is_tool_window_in_use: bool,
-    /// Whether the row is that of a floating document (DOCWELL-058).
+    /// Whether the row is that of a floating document (DOCWELL-068).
     pub(crate) is_floating: bool,
 }
 
@@ -234,7 +234,7 @@ impl DocumentTab {
 }
 
 /// Returns what a double click on a tab does, with Ctrl when `is_control_held`: it floats the document, with Ctrl it also docks a floating one, and it keeps
-/// the preview (DOCWELL-051, DOCWELL-061).
+/// the preview (DOCWELL-051, DOCWELL-071).
 const fn double_click_command(is_preview: bool, is_floating: bool, is_control_held: bool) -> Option<CommandId> {
     match (is_floating, is_control_held) {
         (true, true) => Some(DOCK_DOCUMENT),

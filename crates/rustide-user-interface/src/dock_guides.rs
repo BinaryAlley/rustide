@@ -234,7 +234,7 @@ pub fn cross_guides(pane: DockPane, bounds: Bounds<Pixels>, metrics: &ThemeMetri
     DockCross { plate, guides }
 }
 
-/// Returns the cross of five targets centered over the document area at `bounds` while a document is dragged: the center and the four inner ones (DOCWELL-061).
+/// Returns the cross of five targets centered over the document area at `bounds` while a document is dragged: the center and the four inner ones (DOCWELL-071).
 pub(crate) fn document_cross(bounds: Bounds<Pixels>, metrics: &ThemeMetrics) -> DockCross {
     let DockCross { plate, guides } = cross_guides(DockPane::Documents, bounds, metrics);
     let guides = guides.into_iter().filter(|guide| !matches!(guide.target, DockTarget::Documents(GroupPosition::Outside(_)))).collect();

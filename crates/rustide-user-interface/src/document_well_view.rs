@@ -52,7 +52,7 @@ struct DrawnWell {
     strip: Option<Bounds<Pixels>>,
 }
 
-/// A tab that is dragged outside the strip (DOCWELL-061).
+/// A tab that is dragged outside the strip (DOCWELL-071).
 #[derive(Debug, Clone)]
 struct TornTab {
     /// The path of its document.
@@ -62,7 +62,7 @@ struct TornTab {
 }
 
 /// A row of tabs, one for each document that has its tab here, and under it the one of them that shows: the document well of the main window, or what the
-/// window of a floating document has below its title bar (DOCWELL-058).
+/// window of a floating document has below its title bar (DOCWELL-068).
 pub struct DocumentWellView {
     /// The open documents.
     documents: Entity<DocumentWell>,
@@ -151,7 +151,7 @@ impl DocumentWellView {
         }
     }
 
-    /// Makes the document that shows here the active one, because the focus has come into it from a document elsewhere (DOCWELL-062).
+    /// Makes the document that shows here the active one, because the focus has come into it from a document elsewhere (DOCWELL-072).
     fn activate_shown(&self, context: &mut Context<'_, Self>) {
         let well = self.documents.read(context);
         let shown = well.shown_in(self.area).map(|entry| entry.path().to_path_buf());
@@ -169,7 +169,7 @@ impl DocumentWellView {
     }
 
     /// Returns what the floating document at `path` looks like once it is docked at `index`, or where a new tab goes: its page below the row of tabs, and its
-    /// tab at that place in the row (DOCWELL-061). `None` before the first frame.
+    /// tab at that place in the row (DOCWELL-071). `None` before the first frame.
     pub(crate) fn docked_shape(&self, path: &Path, index: Option<usize>, app: &App) -> Option<PageWithTab> {
         let theme = ActiveTheme::of(app);
         let whole = self.drawn.get().whole?;
@@ -195,7 +195,7 @@ impl DocumentWellView {
         self.drawn.get().whole
     }
 
-    /// Returns the place among the tabs that a tab gets which is let go at `position`, or `None` when that is not on the row of tabs (DOCWELL-061).
+    /// Returns the place among the tabs that a tab gets which is let go at `position`, or `None` when that is not on the row of tabs (DOCWELL-071).
     pub(crate) fn tab_place_at(&self, position: Point<Pixels>, app: &App) -> Option<usize> {
         let DrawnWell { whole, strip } = self.drawn.get();
         let tabs: Vec<PathBuf> = self.documents.read(app).tabs_in(self.area).filter(|tab| !tab.is_preview).map(|tab| tab.entry.path().to_path_buf()).collect();
@@ -268,7 +268,7 @@ impl DocumentWellView {
     }
 
     /// Follows the pointer while a tab is pressed or dragged; a pointer that leaves the strip vertically ends the drag
-    /// along the strip, leaving the tab where it was, and drags its document out of it (DOCWELL-061).
+    /// along the strip, leaving the tab where it was, and drags its document out of it (DOCWELL-071).
     fn drag_moved(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) {
         if let Some(torn) = &mut self.torn {
             torn.pointer = position;
@@ -290,7 +290,7 @@ impl DocumentWellView {
     }
 
     /// Ends a press or a drag: a tab dragged to a new place moves there (DOCWELL-025), and the document of one that was dragged out of the strip floats where
-    /// the pointer is, unless that is on the strip again (DOCWELL-061).
+    /// the pointer is, unless that is on the strip again (DOCWELL-071).
     fn drag_ended(&mut self, window: &Window, context: &mut Context<'_, Self>) {
         if let Some(torn) = self.torn.take() {
             context.notify();
@@ -650,7 +650,7 @@ impl Render for DocumentWellView {
         let well = self.documents.read(context);
         let (layout_mode, is_tab_list_open) = (well.tab_layout(), well.open_tab_list() == Some(self.area));
         let active_view = well.shown_in(self.area).map(|entry| entry.view().clone());
-        // A floating window counts its place on the screen, and a panel in the main window (DOCWELL-058).
+        // A floating window counts its place on the screen, and a panel in the main window (DOCWELL-068).
         let corner = if well.floating_host() == FloatingHost::OwnWindow { window.bounds().origin } else { Point::default() };
         let place = (self.area == DocumentArea::Well).then(|| well.drawn_place());
         // The preview is the last tab. It takes its room from the others, as the buttons beside it do (DOCWELL-023).

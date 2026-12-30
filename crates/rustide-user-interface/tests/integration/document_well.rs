@@ -1737,7 +1737,7 @@ fn render_when_tabs_are_left_out_should_show_a_bar_over_the_triangle_of_the_tab_
     assert_eq!(in_several_rows, None, "every tab shows in rows");
 }
 
-/// Covers DOCWELL-014 and DOCWELL-061: a double-click on a tab, also with Ctrl, lets its document float, and the document stays the active one.
+/// Covers DOCWELL-014 and DOCWELL-071: a double-click on a tab, also with Ctrl, lets its document float, and the document stays the active one.
 #[test]
 fn render_when_a_tab_is_double_clicked_should_let_its_document_float() {
     for modifiers in [Modifiers::none(), Modifiers::control()] {

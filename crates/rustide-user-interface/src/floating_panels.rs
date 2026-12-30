@@ -28,7 +28,7 @@ use crate::{
 enum PanelContent {
     /// A floating group of tool windows.
     ToolWindows(GroupId),
-    /// A floating document (DOCWELL-064).
+    /// A floating document (DOCWELL-074).
     Document(FloatingDocumentId),
 }
 
@@ -198,7 +198,7 @@ impl FloatingPanels {
         tracing::debug!(?outcome, "floating panel dropped");
     }
 
-    /// Returns the panel of the document that is `floating`: a title bar with its title and Close, and below it what a window of its own shows (DOCWELL-064).
+    /// Returns the panel of the document that is `floating`: a title bar with its title and Close, and below it what a window of its own shows (DOCWELL-074).
     fn render_document(&mut self, floating: &FloatingDocument, window: &mut Window, context: &mut Context<'_, Self>) -> Option<AnyElement> {
         let id = floating.id;
         let windows = self.floating_documents.read(context);

@@ -34,7 +34,7 @@ fn edge_guides_when_called_should_sit_inside_the_area_near_each_edge() {
     assert!(left.zip(right).is_some_and(|(left, right)| left.left() < right.left() && left.top() == right.top()));
 }
 
-/// Covers DOCWELL-061: a dragged document has the center and the four inner targets, all on a plate that is smaller than that for tool windows and has the same
+/// Covers DOCWELL-071: a dragged document has the center and the four inner targets, all on a plate that is smaller than that for tool windows and has the same
 /// middle.
 #[test]
 fn document_cross_when_called_should_have_five_targets_on_a_smaller_plate() {

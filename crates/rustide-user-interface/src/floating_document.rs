@@ -1,4 +1,4 @@
-//! The [`FloatingDocument`] type: where a document floats (DOCWELL-057).
+//! The [`FloatingDocument`] type: where a document floats (DOCWELL-067).
 
 use std::fmt;
 
@@ -25,7 +25,7 @@ pub(crate) struct FloatingDocument {
     pub(crate) place: FloatingDocumentPlace,
 }
 
-/// The place and the size of a floating document, in a window of its own or as a panel inside the main window (DOCWELL-064).
+/// The place and the size of a floating document, in a window of its own or as a panel inside the main window (DOCWELL-074).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FloatingDocumentPlace {
     /// Where it is and how large.
@@ -34,7 +34,7 @@ pub(crate) struct FloatingDocumentPlace {
     pub(crate) monitor: Option<MonitorId>,
 }
 
-/// A part of the screen that shows documents with a row of tabs of its own (DOCWELL-058).
+/// A part of the screen that shows documents with a row of tabs of its own (DOCWELL-068).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DocumentArea {
     /// The document well in the main window.

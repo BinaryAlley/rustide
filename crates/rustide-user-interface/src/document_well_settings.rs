@@ -54,14 +54,14 @@ pub(crate) const PREVIEW_FILES_IN_FIND_RESULTS: Setting<bool> = Setting {
     description: "Whether a file opens in the preview tab when one of its rows in a list of results is selected. It counts only while document-well.open-new-files-as-preview is on.",
 };
 
-/// Whether the windows of floating documents stay above the main window, as those of tool windows do (DOCWELL-065).
+/// Whether the windows of floating documents stay above the main window, as those of tool windows do (DOCWELL-075).
 pub(crate) const FLOATING_DOCUMENTS_STAY_ON_TOP: Setting<bool> = Setting {
     name: "document-well.floating-documents-stay-on-top",
     default: false,
     description: "Whether the window of a floating document always stays above the main window, as that of a floating tool window does. It counts from the next time such a window opens.",
 };
 
-/// Whether a pinned document stays pinned when it leaves the well for a window of its own, and when it comes back (DOCWELL-065).
+/// Whether a pinned document stays pinned when it leaves the well for a window of its own, and when it comes back (DOCWELL-075).
 pub(crate) const KEEP_PINNED_WHEN_FLOATING: Setting<bool> = Setting {
     name: "document-well.keep-pinned-when-floating",
     default: false,

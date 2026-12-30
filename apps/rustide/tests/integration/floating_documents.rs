@@ -1,5 +1,5 @@
 //! Integration tests for floating documents of the [`rustide::Workbench`] with the real editor (specs/shell/document-well.md): typing in the window of one, and
-//! that no unsaved text is lost there (DOCWELL-057, DOCWELL-062, DOCWELL-063).
+//! that no unsaved text is lost there (DOCWELL-067, DOCWELL-072, DOCWELL-073).
 
 use gpui::VisualTestContext;
 use rustide_commands::CommandOutcome;
@@ -36,7 +36,7 @@ fn text(shell: &SavingShell, name: &str) -> String {
     shell.seen(name).text.unwrap_or_default()
 }
 
-/// Covers DOCWELL-057 and DOCWELL-062: what is typed in the window goes into the document, Undo there takes back also what was typed before it floated, and
+/// Covers DOCWELL-067 and DOCWELL-072: what is typed in the window goes into the document, Undo there takes back also what was typed before it floated, and
 /// Ctrl+S writes the file.
 #[test]
 fn press_when_the_window_of_a_document_has_the_keys_should_type_undo_and_save_there() {
@@ -61,7 +61,7 @@ fn press_when_the_window_of_a_document_has_the_keys_should_type_undo_and_save_th
     assert_eq!((text(&shell, FIRST), text(&shell, SECOND)), (OPENED.to_owned(), OPENED.to_owned()), "the steps from before it floated are there");
 }
 
-/// Covers DOCWELL-063: when saving is refused as the document closes, it floats on with its text.
+/// Covers DOCWELL-073: when saving is refused as the document closes, it floats on with its text.
 #[test]
 fn close_document_when_saving_a_floating_one_fails_should_keep_its_text_and_window() {
     // Arrange
@@ -83,7 +83,7 @@ fn close_document_when_saving_a_floating_one_fails_should_keep_its_text_and_wind
     assert_eq!(shell.context.windows().len(), window_count, "its window stays");
 }
 
-/// Covers DOCWELL-063 with OUTSIDE-020: when the file of a floating document with changes is changed by another program, Rustide asks, and Keep loses nothing.
+/// Covers DOCWELL-073 with OUTSIDE-020: when the file of a floating document with changes is changed by another program, Rustide asks, and Keep loses nothing.
 #[test]
 fn follow_changed_files_when_a_floating_document_has_changes_should_ask_and_keep_them() {
     // Arrange
@@ -102,7 +102,7 @@ fn follow_changed_files_when_a_floating_document_has_changes_should_ask_and_keep
     assert_eq!((is_floating(&shell, FIRST), shell.seen(FIRST).on_disk), (true, Some(THEIRS.as_bytes().to_vec())));
 }
 
-/// Covers DOCWELL-063: exiting asks about a floating document, and Cancel leaves everything as it is.
+/// Covers DOCWELL-073: exiting asks about a floating document, and Cancel leaves everything as it is.
 #[test]
 fn exit_when_a_floating_document_has_changes_should_ask_and_stay_after_cancel() {
     // Arrange

@@ -59,7 +59,7 @@ struct OpenDocument {
     color: Option<TabColor>,
     /// Which use of a document in this well the last one of this document was.
     last_use: u64,
-    /// Where it floats, or `None` while it has a tab in the well (DOCWELL-057).
+    /// Where it floats, or `None` while it has a tab in the well (DOCWELL-067).
     floating: Option<FloatingDocument>,
     /// Keeps the well redrawn when the document changes.
     _subscription: Subscription,
@@ -128,9 +128,9 @@ pub struct DocumentWell {
     last_floating: u64,
     /// Where the tabs of the floating documents were drawn last.
     floating_tab_places: TabBounds,
-    /// What floating documents are in, once the main window has said it (DOCWELL-064).
+    /// What floating documents are in, once the main window has said it (DOCWELL-074).
     floating_host: Option<FloatingHost>,
-    /// Whose list of documents is open, if one is (DOCWELL-016, DOCWELL-058).
+    /// Whose list of documents is open, if one is (DOCWELL-016, DOCWELL-068).
     tab_list: Option<DocumentArea>,
     /// The hint shown the first time the tabs overflow one row.
     overflow_hint: OverflowHint,
@@ -195,7 +195,7 @@ impl DocumentWell {
         self.documents.iter().filter(move |document| document.area() == area).map(OpenDocument::tab)
     }
 
-    /// Returns the document that `area` shows: in the well the one of its own that was used last (DOCWELL-059).
+    /// Returns the document that `area` shows: in the well the one of its own that was used last (DOCWELL-069).
     pub(crate) fn shown_in(&self, area: DocumentArea) -> Option<&DocumentEntry> {
         self.recent.iter().find(|path| self.area_of(path) == Some(area)).and_then(|path| self.find(path))
     }
@@ -205,7 +205,7 @@ impl DocumentWell {
         self.position(path).and_then(|index| self.documents.get(index)).map(OpenDocument::area)
     }
 
-    /// Returns whether the document at `path` floats (DOCWELL-057).
+    /// Returns whether the document at `path` floats (DOCWELL-067).
     pub fn is_floating(&self, path: &Path) -> bool {
         self.floating_place(path).is_some()
     }
@@ -555,7 +555,7 @@ impl DocumentWell {
 
     /// Lets the document at `path` float at `place`: it leaves the well, and what has room for it there comes into view. One that floats already goes to that
     /// place, in the same panel inside the main window, or in another window that opens there. A preview becomes an ordinary document, and a pinned
-    /// one is unpinned unless the setting says otherwise (DOCWELL-060, DOCWELL-065). Which document is active does not change.
+    /// one is unpinned unless the setting says otherwise (DOCWELL-070, DOCWELL-075). Which document is active does not change.
     ///
     /// # Errors
     ///
@@ -575,7 +575,7 @@ impl DocumentWell {
         Ok(())
     }
 
-    /// Gives the floating document at `path` its tab in the well back, at the place `index` among the tabs, or where a new tab goes (DOCWELL-060). A tab stays
+    /// Gives the floating document at `path` its tab in the well back, at the place `index` among the tabs, or where a new tab goes (DOCWELL-070). A tab stays
     /// on its side of the pinned ones. Nothing happens to a document that has a tab there. Which document is active does not change.
     ///
     /// # Errors
@@ -616,7 +616,7 @@ impl DocumentWell {
         }
     }
 
-    /// Returns the floating documents in the order in which their panels lie above each other: the one used last is the last (DOCWELL-064).
+    /// Returns the floating documents in the order in which their panels lie above each other: the one used last is the last (DOCWELL-074).
     pub(crate) fn floating_by_use(&self) -> impl Iterator<Item = &FloatingDocument> {
         self.recent.iter().rev().filter_map(|path| self.floating_place(path))
     }
@@ -626,7 +626,7 @@ impl DocumentWell {
         Rc::clone(&self.floating_tab_places)
     }
 
-    /// Takes note that the user has moved or resized the window `id` of a floating document, which is at `place` now (DOCWELL-064).
+    /// Takes note that the user has moved or resized the window `id` of a floating document, which is at `place` now (DOCWELL-074).
     pub(crate) fn floating_moved(&mut self, id: FloatingDocumentId, place: FloatingDocumentPlace, context: &mut Context<'_, Self>) {
         let moved = self.documents.iter_mut().filter_map(|document| document.floating.as_mut()).find(|floating| floating.id == id);
         if let Some(floating) = moved.filter(|floating| floating.place != place) {
@@ -731,7 +731,7 @@ impl DocumentWell {
     }
 
     /// Takes in that the documents `closed` were just taken out, and tells it. When the active one is among them, the one active before it is active again;
-    /// after one that was in the well, one that floats only when the well is empty (DOCWELL-062).
+    /// after one that was in the well, one that floats only when the well is empty (DOCWELL-072).
     fn forget(&mut self, closed: &[OpenDocument], context: &mut Context<'_, Self>) {
         self.arrangement += 1;
         for OpenDocument { entry, .. } in closed {
@@ -853,7 +853,7 @@ impl DocumentWell {
         self.toggle_tab_list_of(DocumentArea::Well, context)
     }
 
-    /// Opens the list of the documents that have their tabs in `area`, or closes it when it is open (DOCWELL-058).
+    /// Opens the list of the documents that have their tabs in `area`, or closes it when it is open (DOCWELL-068).
     ///
     /// # Errors
     ///
@@ -873,7 +873,7 @@ impl DocumentWell {
         context.notify();
     }
 
-    /// Returns the entries of the tab list of `area`: the documents that have their tabs there, sorted by name ignoring case (DOCWELL-031, DOCWELL-059).
+    /// Returns the entries of the tab list of `area`: the documents that have their tabs there, sorted by name ignoring case (DOCWELL-031, DOCWELL-069).
     pub(crate) fn tab_list_entries(&self, area: DocumentArea, app: &App) -> Vec<OpenTab<'_>> {
         let mut entries: Vec<(String, OpenTab<'_>)> = self.tabs_in(area).map(|tab| (tab.entry.title(app).to_lowercase(), tab)).collect();
         entries.sort_by(|(first_name, first), (second_name, second)| first_name.cmp(second_name).then_with(|| first.entry.path().cmp(second.entry.path())));

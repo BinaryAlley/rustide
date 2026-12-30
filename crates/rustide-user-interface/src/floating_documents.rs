@@ -1,4 +1,4 @@
-//! The [`FloatingDocuments`] type: the windows of the floating documents, and docking one by dragging it (DOCWELL-057 to DOCWELL-064).
+//! The [`FloatingDocuments`] type: the windows of the floating documents, and docking one by dragging it (DOCWELL-067 to DOCWELL-074).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,7 +52,7 @@ enum DocumentDrop {
 }
 
 /// Opens a window for each document that floats, unless it is a panel inside the main window, and closes it once the document is docked or closed. While such a
-/// document is moved over the document well, it shows where the document can go, and docks it when it is let go there (DOCWELL-061).
+/// document is moved over the document well, it shows where the document can go, and docks it when it is let go there (DOCWELL-071).
 #[derive(Debug)]
 pub(crate) struct FloatingDocuments {
     /// The open documents.
@@ -125,7 +125,7 @@ impl FloatingDocuments {
     }
 
     /// Opens the window of a document that is `floating`. When it cannot be at its place, the document keeps that, so that the window is back at it once its
-    /// monitor is (DOCWELL-064). It closes again when the main window is gone before it is there.
+    /// monitor is (DOCWELL-074). It closes again when the main window is gone before it is there.
     fn open_window(&mut self, floating: &FloatingDocument, context: &mut Context<'_, Self>) {
         let FloatingDocument { id, place } = floating.clone();
         let monitors = Monitor::all(context);

@@ -158,7 +158,7 @@ project, 2026-12-19).
   - A tab that was not opened yet closes with its solution and stays remembered. One that was opened stays open, as it
     does without this (RECENTSLN-008).
 - **SOLSTATE-036** (stage 1) — **Documents that floated** float again, at their place and as large as they were
-  (DOCWELL-057, DOCWELL-064), the tabs of SOLSTATE-035 too (operator, 2026-12-30). The place is kept with the document. A
+  (DOCWELL-067, DOCWELL-074), the tabs of SOLSTATE-035 too (operator, 2026-12-30). The place is kept with the document. A
   floating document is on screen, so it is read with the first ones (SOLSTATE-022). A place that makes no sense, such as one
   without a size, is left out, and the document comes back with a tab (decision). A file from before this has no places,
   and an older Rustide that reads a newer one opens those documents as tabs. A document that is open already when the

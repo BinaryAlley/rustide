@@ -1,4 +1,4 @@
-//! The [`FloatingDocumentWindow`] type: a document in a window of its own (DOCWELL-058).
+//! The [`FloatingDocumentWindow`] type: a document in a window of its own (DOCWELL-068).
 
 use gpui::{
     App, AppContext as _, AsyncApp, Bounds, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, NavigationDirection, ParentElement as _,
@@ -186,7 +186,7 @@ pub(crate) fn floating_title(documents: &Entity<DocumentWell>, solution: &Entity
     Some(session.map_or_else(|| name.clone(), |open| format!("{} - {name}", open.solution().name()).into()))
 }
 
-/// Closes the document in the window or the panel `id` as the close button of its tab does, which asks about unsaved changes (DOCWELL-063).
+/// Closes the document in the window or the panel `id` as the close button of its tab does, which asks about unsaved changes (DOCWELL-073).
 pub(crate) fn close_floating(documents: &Entity<DocumentWell>, id: FloatingDocumentId, app: &mut App) {
     let Some(path) = floating_entry(documents, id, app).map(|entry| entry.path().to_string_lossy().into_owned()) else { return };
     let outcome = CommandDispatcher::run(CLOSE_DOCUMENT, &CommandArguments::default().with("path", path), app);
@@ -194,7 +194,7 @@ pub(crate) fn close_floating(documents: &Entity<DocumentWell>, id: FloatingDocum
 }
 
 /// Makes the way to close `window`, which has the document `id`, close the document. The window itself stays until the document is gone, which the user can
-/// still prevent, and while another window waits for an answer nothing closes (DOCWELL-063).
+/// still prevent, and while another window waits for an answer nothing closes (DOCWELL-073).
 fn close_with_document(documents: &Entity<DocumentWell>, id: FloatingDocumentId, window: &Window, app: &App) {
     let documents = documents.clone();
     window.on_window_should_close(app, move |closed_window, close_app| {
@@ -208,7 +208,7 @@ fn close_with_document(documents: &Entity<DocumentWell>, id: FloatingDocumentId,
 }
 
 /// Returns how to open the window of a document at `place`, on the monitor of `monitors` that this is on, with the title bar of the desktop as the main window
-/// has it, and with the keys when `is_in_front`. It lies above the main window only when the setting says so (DOCWELL-065).
+/// has it, and with the keys when `is_in_front`. It lies above the main window only when the setting says so (DOCWELL-075).
 pub(crate) fn document_window_options(place: &FloatingDocumentPlace, is_in_front: bool, monitors: &[Monitor], app: &App) -> WindowOptions {
     let metrics = ActiveTheme::of(app).metrics;
     let mut options = program_window_options(app);

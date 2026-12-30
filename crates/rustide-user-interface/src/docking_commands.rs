@@ -482,7 +482,7 @@ pub fn show_tool_window(docking: &Entity<DockingService>, id: ToolWindowId, app:
 /// Returns that no document is open.
 fn go_to_active_document(docking: &Entity<DockingService>, app: &mut App) -> Result<(), String> {
     activating(app, activate_again)?;
-    // The window of a floating document comes forward with the focus (DOCWELL-062).
+    // The window of a floating document comes forward with the focus (DOCWELL-072).
     let is_floating = main_document_well(app).is_some_and(|well| well.read(app).active().is_some_and(|active| well.read(app).is_floating(active.path())));
     if !is_floating && WindowActivation::is_any_active(app) && !ModalDialog::is_any_open(app) {
         docking.update(app, |_, context| context.emit(DockingEvent::WorkGoesOnInMainWindow));
