@@ -193,11 +193,7 @@ internal static class MessageCodec
             {
                 throw new InvalidMessageException("the field `character` is not one character");
             }
-            if (message is OrganizeUsingsRequest { Action: not (OrganizeUsingsAction.Sort or OrganizeUsingsAction.RemoveAndSort) } unknownAction)
-        {
-            throw new InvalidMessageException($"the field `action` is not a known action: `{unknownAction.Action}`");
-        }
-        if (message is SymbolLocationRequest { Relation: not (SymbolRelation.Definition or SymbolRelation.Base or SymbolRelation.Implementation) } unknownRelation)
+            if (message is SymbolLocationRequest { Relation: not (SymbolRelation.Definition or SymbolRelation.Base or SymbolRelation.Implementation) } unknownRelation)
             {
                 throw new InvalidMessageException($"the field `relation` is not a known relation: `{unknownRelation.Relation}`");
             }

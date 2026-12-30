@@ -92,6 +92,24 @@ public sealed class UsingsOrganizerTests
         Assert.Equal([UsingsLeftUndone.PreprocessorDirectives], leftUndone);
     }
 
+    /// <summary>Covers USINGS-024: where the directives are in order already, or are once some are removed, nothing stayed undone and nothing is said.</summary>
+    [Theory]
+    [InlineData(Sort, "using System;\n#region Ours\nusing A;\n#endregion\nclass C { }\n", "using System;\n#region Ours\nusing A;\n#endregion\nclass C { }\n")]
+    [InlineData(Sort, "using A; // first\n#if X\nusing Q;\n#endif\n// second\nusing  B;\nclass C { }\n", "using A; // first\n#if X\nusing Q;\n#endif\n// second\nusing  B;\nclass C { }\n")]
+    [InlineData(
+        RemoveAndSort,
+        "using System;\n#region Ours\nusing System.Text;\n#endregion\nusing System.IO;\nclass C { Action a; StringBuilder s; }\n",
+        "using System;\n#region Ours\nusing System.Text;\n#endregion\nclass C { Action a; StringBuilder s; }\n")]
+    public async Task OrganizeAsync_WhenAPreprocessorDirectiveIsBetweenDirectivesInOrder_ShouldSayNothing(string action, string before, string after)
+    {
+        // Act
+        (string text, _, IReadOnlyList<string> leftUndone) = await new UsingsFile(before).OrganizeAsync(action);
+
+        // Assert
+        Assert.Equal(after, text);
+        Assert.Empty(leftUndone);
+    }
+
     /// <summary>Covers USINGS-029.</summary>
     [Theory]
     [InlineData("using B\nusing A;\nclass C { }\n")]

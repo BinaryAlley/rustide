@@ -396,7 +396,7 @@ impl LanguageDocument for CSharpLanguageDocument {
         let snapshot = snapshot.clone();
         answer(pending, move |answered| {
             let MessageFromHost::OrganizeUsingsResponse(response) = answered else { return None };
-            Some(organized_imports(&snapshot, response.outcome))
+            Some(organized_imports(&snapshot, action, response.outcome))
         })
     }
 

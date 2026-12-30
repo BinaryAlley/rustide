@@ -1,6 +1,6 @@
 //! Unit tests for what the language host's answer about using directives makes of a text.
 
-use rustide_host_protocol::{DocumentChange, OrganizeUsingsOutcome, UsingsLeftUndone, Utf16Offset};
+use rustide_host_protocol::{DocumentChange, OrganizeUsingsAction, OrganizeUsingsOutcome, UsingsLeftUndone, Utf16Offset};
 use rustide_language::{FormattedCode, ImportsLeftUndone, ImportsReport, LanguageServiceError, OrganizedImports};
 use rustide_text::{ByteOffset, TextEdit, TextSnapshot, TextVersion};
 
@@ -19,29 +19,73 @@ fn change(start: u32, end: u32, text: &str) -> DocumentChange {
 fn organized_imports_when_the_edits_fit_should_return_them_in_bytes_with_the_report() {
     // Arrange
     let snapshot = TextSnapshot::new(TEXT, TextVersion::new(4));
-    let left_undone = vec![
-        UsingsLeftUndone::NoProject,
-        UsingsLeftUndone::MissingReferences,
-        UsingsLeftUndone::Errors,
-        UsingsLeftUndone::OtherProjects,
-        UsingsLeftUndone::PreprocessorDirectives,
+    let between = (UsingsLeftUndone::PreprocessorDirectives, ImportsLeftUndone::PreprocessorDirectives);
+    let cases = [
+        (1, vec![between]),
+        (0, vec![(UsingsLeftUndone::NoProject, ImportsLeftUndone::NoProject), between]),
+        (0, vec![(UsingsLeftUndone::MissingReferences, ImportsLeftUndone::MissingReferences), between]),
+        (0, vec![(UsingsLeftUndone::Errors, ImportsLeftUndone::Errors), between]),
+        (0, vec![(UsingsLeftUndone::OtherProjects, ImportsLeftUndone::OtherProjects)]),
     ];
-    let outcome = OrganizeUsingsOutcome::Organized { edits: vec![change(4, 22, "using A;\n")], removed_count: 1, left_undone };
 
-    // Act
-    let organized = organized_imports(&snapshot, outcome);
+    for (removed_count, reasons) in cases {
+        let (left_undone, expected): (Vec<_>, Vec<_>) = reasons.into_iter().unzip();
+        let outcome = OrganizeUsingsOutcome::Organized { edits: vec![change(4, 22, "using A;\n")], removed_count, left_undone };
 
-    // Assert
-    let left_undone = vec![
-        ImportsLeftUndone::NoProject,
-        ImportsLeftUndone::MissingReferences,
-        ImportsLeftUndone::Errors,
-        ImportsLeftUndone::OtherProjects,
-        ImportsLeftUndone::PreprocessorDirectives,
+        // Act
+        let organized = organized_imports(&snapshot, OrganizeUsingsAction::RemoveAndSort, outcome);
+
+        // Assert
+        let edits = vec![TextEdit::new(ByteOffset::new(5)..ByteOffset::new(23), "using A;\n")];
+        let code = FormattedCode { version: TextVersion::new(4), edits };
+        assert_eq!(organized, Ok(OrganizedImports { code, report: ImportsReport { removed_count, left_undone: expected } }));
+    }
+}
+
+/// Covers USINGS-042 and USINGS-043: an answer whose parts cannot all be true is refused whole, though its edit would fit.
+#[test]
+fn organized_imports_when_the_answer_contradicts_itself_should_refuse_it() {
+    // Arrange
+    let snapshot = TextSnapshot::new(TEXT, TextVersion::new(4));
+    let (sort, remove) = (OrganizeUsingsAction::Sort, OrganizeUsingsAction::RemoveAndSort);
+    let (errors, between) = (UsingsLeftUndone::Errors, UsingsLeftUndone::PreprocessorDirectives);
+    let cases = [
+        ("sorting removed one", sort, 1, vec![]),
+        ("sorting says why it removed none", sort, 0, vec![errors]),
+        ("one was removed and none was", remove, 1, vec![errors]),
+        ("none was removed for two reasons", remove, 0, vec![UsingsLeftUndone::NoProject, errors]),
+        ("a reason is there twice", remove, 0, vec![errors, errors]),
+        ("the last reason is there twice", remove, 0, vec![between, between]),
+        ("the reasons are in another order", remove, 0, vec![between, errors]),
     ];
-    let edits = vec![TextEdit::new(ByteOffset::new(5)..ByteOffset::new(23), "using A;\n")];
-    let code = FormattedCode { version: TextVersion::new(4), edits };
-    assert_eq!(organized, Ok(OrganizedImports { code, report: ImportsReport { removed_count: 1, left_undone } }));
+
+    for (case, action, removed_count, left_undone) in cases {
+        let outcome = OrganizeUsingsOutcome::Organized { edits: vec![change(4, 22, "using A;\n")], removed_count, left_undone };
+
+        // Act
+        let refused = organized_imports(&snapshot, action, outcome);
+
+        // Assert
+        assert!(matches!(&refused, Err(LanguageServiceError::Failed { message }) if message.contains("contradicts itself")), "{case}: {refused:?}");
+    }
+}
+
+/// Covers USINGS-032: of a long message with several lines the first one is told, and a very long one is cut.
+#[test]
+fn organized_imports_when_the_host_failed_with_many_lines_should_tell_the_first() {
+    // Arrange
+    let snapshot = TextSnapshot::new(TEXT, TextVersion::new(4));
+    let long = "a".repeat(20_000);
+
+    for (message, is_cut) in [("broken\nat Program.Main".to_owned(), false), ("broken\r\nat Program.Main".to_owned(), false), (format!("{long}\n{long}"), true)] {
+        // Act
+        let failed = organized_imports(&snapshot, OrganizeUsingsAction::Sort, OrganizeUsingsOutcome::Failed { message });
+
+        // Assert
+        let Err(LanguageServiceError::Failed { message: told }) = failed else { panic!("the failure is told: {failed:?}") };
+        assert!(!told.contains(['\r', '\n']) && told.len() < long.len(), "{told}");
+        assert_eq!((told == "broken", told.ends_with('â€¦')), (!is_cut, is_cut), "{told}");
+    }
 }
 
 /// Covers USINGS-043: one wrong edit is enough to refuse the answer, and the reason says where it is.
@@ -55,7 +99,7 @@ fn organized_imports_when_an_edit_is_wrong_should_say_which() {
         let outcome = OrganizeUsingsOutcome::Organized { edits: vec![change(4, 13, ""), wrong], removed_count: 1, left_undone: Vec::new() };
 
         // Act
-        let refused = organized_imports(&snapshot, outcome);
+        let refused = organized_imports(&snapshot, OrganizeUsingsAction::RemoveAndSort, outcome);
 
         // Assert
         assert!(matches!(&refused, Err(LanguageServiceError::Failed { message }) if message.contains(place)), "{case}: {refused:?}");
@@ -69,8 +113,8 @@ fn organized_imports_when_the_host_did_nothing_should_return_why() {
     let snapshot = TextSnapshot::new(TEXT, TextVersion::new(4));
 
     // Act
-    let cancelled = organized_imports(&snapshot, OrganizeUsingsOutcome::Cancelled);
-    let failed = organized_imports(&snapshot, OrganizeUsingsOutcome::Failed { message: "broken".to_owned() });
+    let cancelled = organized_imports(&snapshot, OrganizeUsingsAction::Sort, OrganizeUsingsOutcome::Cancelled);
+    let failed = organized_imports(&snapshot, OrganizeUsingsAction::Sort, OrganizeUsingsOutcome::Failed { message: "broken".to_owned() });
 
     // Assert
     assert_eq!(cancelled, Err(LanguageServiceError::Outdated));

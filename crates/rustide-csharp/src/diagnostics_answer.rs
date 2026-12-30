@@ -49,7 +49,7 @@ fn place_of(snapshot: &TextSnapshot, start: Utf16Offset, length: u32) -> Option<
 }
 
 /// Returns `message`, cut before a whole character when it is longer than [`MAX_MESSAGE_LENGTH`], with [`CUT`] behind it, which counts.
-fn cut_message(mut message: String) -> String {
+pub(crate) fn cut_message(mut message: String) -> String {
     // A text has at least as many bytes as code units.
     if message.len() <= MAX_MESSAGE_LENGTH || message.encode_utf16().count() <= MAX_MESSAGE_LENGTH {
         return message;

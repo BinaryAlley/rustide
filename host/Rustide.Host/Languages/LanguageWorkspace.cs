@@ -1442,10 +1442,14 @@ internal sealed class LanguageWorkspace : IDisposable
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>
     /// The edits, none when nothing has to change; or cancelled when the document is not open at that version or the request was cancelled; or failed when a
-    /// directive has an error of syntax.
+    /// directive has an error of syntax or the protocol does not define the action.
     /// </returns>
     public async Task<OrganizeUsingsOutcome> OrganizeUsingsAsync(OrganizeUsingsRequest request, CancellationToken cancellationToken)
     {
+        if (request.Action is not (OrganizeUsingsAction.Sort or OrganizeUsingsAction.RemoveAndSort))
+        {
+            return new OrganizeUsingsOutcome.Failed("The action of the request is not known.");
+        }
         using IDisposable waiting = _backgroundWork.GiveWay();
         Document? roslynDocument;
         bool isLoose;

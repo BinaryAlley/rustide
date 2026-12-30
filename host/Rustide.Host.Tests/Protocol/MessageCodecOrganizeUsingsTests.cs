@@ -12,10 +12,11 @@ public sealed class MessageCodecOrganizeUsingsTests
     private const string RequestLine =
         """{"type":"organizeUsingsRequest","body":{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"action":"sort","systemFirst":true,"separateGroups":false}}""";
 
-    /// <summary>Covers USINGS-040.</summary>
+    /// <summary>Covers USINGS-040: an action the protocol does not define is read too, and answered as one that failed.</summary>
     [Theory]
     [InlineData("sort")]
     [InlineData("removeAndSort")]
+    [InlineData("Sort")]
     public void DecodeMessageToHost_WhenLineIsOrganizeUsingsRequest_ShouldReturnTheRequest(string action)
     {
         // Act
@@ -28,7 +29,6 @@ public sealed class MessageCodecOrganizeUsingsTests
     /// <summary>Covers USINGS-040.</summary>
     [Theory]
     [InlineData("without its action", "\"action\":\"sort\",", "")]
-    [InlineData("with an action the protocol does not define", "\"sort\"", "\"Sort\"")]
     [InlineData("with a null action", "\"sort\"", "null")]
     [InlineData("without a setting", "\"systemFirst\":true,", "")]
     [InlineData("with a setting that is a number", "\"separateGroups\":false", "\"separateGroups\":0")]

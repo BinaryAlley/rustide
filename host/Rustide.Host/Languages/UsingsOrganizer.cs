@@ -41,12 +41,17 @@ internal static class UsingsOrganizer
             ? await UnnecessaryUsings.RemoveAsync(document, isLoose, providers, cancellationToken).ConfigureAwait(false)
             : (document, null);
         List<string> reasons = leftUndone is null ? [] : [leftUndone];
-        if ((await PlacesInAsync(kept, cancellationToken).ConfigureAwait(false)).Any(place => place.IsInterrupted))
+        foreach (UsingsPlace place in (await PlacesInAsync(kept, cancellationToken).ConfigureAwait(false)).Where(place => place.IsInterrupted))
         {
-            reasons.Add(UsingsLeftUndone.PreprocessorDirectives);
+            if (await HasOtherOrderAsync(kept, place, request, cancellationToken).ConfigureAwait(false))
+            {
+                reasons.Add(UsingsLeftUndone.PreprocessorDirectives);
+                break;
+            }
         }
 
-        Document sorted = await SortedAsync(kept, request, cancellationToken).ConfigureAwait(false);
+        SourceText keptText = await kept.GetTextAsync(cancellationToken).ConfigureAwait(false);
+        Document sorted = await SortedAsync(kept, keptText, request, cancellationToken).ConfigureAwait(false);
         IReadOnlyList<UsingsPlace> sortedPlaces = await PlacesInAsync(sorted, cancellationToken).ConfigureAwait(false);
         if (places.Count != sortedPlaces.Count)
         {
@@ -65,8 +70,27 @@ internal static class UsingsOrganizer
     private static async Task<IReadOnlyList<UsingsPlace>> PlacesInAsync(Document document, CancellationToken cancellationToken) =>
         await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false) is { } root ? UsingsPlace.In(root) : [];
 
-    /// <summary>Returns <paramref name="document"/> with its directives in order, by the <c>.editorconfig</c> files as they are now and then by the request (USINGS-022).</summary>
-    private static async Task<Document> SortedAsync(Document document, OrganizeUsingsRequest request, CancellationToken cancellationToken)
+    /// <summary>
+    /// Returns whether the directives of <paramref name="place"/>, which is one of <paramref name="document"/>, would be in another order if no preprocessor
+    /// directives stood between them, so that these keep something undone (USINGS-024).
+    /// </summary>
+    private static async Task<bool> HasOtherOrderAsync(Document document, UsingsPlace place, OrganizeUsingsRequest request, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> now = [.. place.Directives.Select(TokensOf)];
+        SourceText onlyDirectives = SourceText.From(string.Join('\n', now) + "\n");
+        Document sorted = await SortedAsync(document, onlyDirectives, request, cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<UsingsPlace> places = await PlacesInAsync(sorted, cancellationToken).ConfigureAwait(false);
+        return !places.SelectMany(sortedPlace => sortedPlace.Directives).Select(TokensOf).SequenceEqual(now);
+    }
+
+    /// <summary>Returns the text of <paramref name="directive"/> without comments and line breaks.</summary>
+    private static string TokensOf(SyntaxNode directive) => string.Join(' ', directive.DescendantTokens().Select(token => token.Text));
+
+    /// <summary>
+    /// Returns <paramref name="document"/> with <paramref name="text"/> and the directives of that in order, by the <c>.editorconfig</c> files as they are now
+    /// and then by the request (USINGS-022).
+    /// </summary>
+    private static async Task<Document> SortedAsync(Document document, SourceText text, OrganizeUsingsRequest request, CancellationToken cancellationToken)
     {
         // A global file of the lowest level gives way to every `.editorconfig` file.
         string fallback = $"""
@@ -76,7 +100,6 @@ internal static class UsingsOrganizer
             dotnet_separate_import_directive_groups = {(request.SeparateGroups ? "true" : "false")}
 
             """;
-        SourceText text = await document.GetTextAsync(cancellationToken).ConfigureAwait(false);
         Document standIn = await FormattingStyle.StandInAsync(document, text, fallback, cancellationToken).ConfigureAwait(false);
         return await Formatter.OrganizeImportsAsync(standIn, cancellationToken).ConfigureAwait(false);
     }
