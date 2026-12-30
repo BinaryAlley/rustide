@@ -96,5 +96,6 @@ mod type_text;
 mod value_list;
 mod values_view;
 mod view_commands;
+mod wanted_source;
 
 pub use memory_profiler_service::{MemoryProfilerService, register_memory_profiler};

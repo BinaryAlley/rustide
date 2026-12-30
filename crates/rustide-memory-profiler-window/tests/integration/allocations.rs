@@ -76,7 +76,7 @@ fn allocated(samples: &[(u64, u64, &[u64], u64)]) -> AllocationEvent {
 
 /// Returns a shell with a session that records, and in which the program has allocated 1,000 bytes of arrays and 60 bytes of delegates by the inner method and
 /// 300 bytes of arrays by the middle one.
-fn recorded() -> ProfilerShell {
+pub(crate) fn recorded() -> ProfilerShell {
     let shell = profiling(&FakeHeapStep::small_heap());
     shell.run("memory-profiler.record-allocations", &[]);
     let calls: &[u64] = &[INNER, MIDDLE, START];
@@ -95,14 +95,14 @@ fn state(shell: &ProfilerShell, pointer: &str) -> Value {
 }
 
 /// Runs the command `id` with `pairs`, which has to work, and waits for the answer.
-fn ask(shell: &ProfilerShell, id: &'static str, pairs: &[(&str, &str)]) {
+pub(crate) fn ask(shell: &ProfilerShell, id: &'static str, pairs: &[(&str, &str)]) {
     let outcome = shell.run(id, pairs);
     assert_eq!(outcome, CommandOutcome::Completed, "{id} {pairs:?}");
     shell.wait_until(|waiting| state(waiting, "/question/state") != "working");
 }
 
 /// Asks for everything in a time that is longer than any test.
-fn ask_for_everything(shell: &ProfilerShell) {
+pub(crate) fn ask_for_everything(shell: &ProfilerShell) {
     ask(shell, "memory-profiler.show-allocations", &[("start", "0"), ("end", "100000000")]);
 }
 
@@ -114,7 +114,7 @@ fn rows(shell: &ProfilerShell) -> Vec<(String, u64)> {
 }
 
 /// Returns the row of what is called `name`, as the commands take it.
-fn row_of(shell: &ProfilerShell, name: &str) -> String {
+pub(crate) fn row_of(shell: &ProfilerShell, name: &str) -> String {
     let listed = state(shell, "/rows").as_array().cloned().unwrap_or_default();
     let found = listed.iter().find(|row| row.get("name").is_some_and(|shown| shown == name));
     found.and_then(|row| row.get("row")?.as_str().map(str::to_owned)).unwrap_or_default()

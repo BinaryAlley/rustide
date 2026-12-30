@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     allocation_answer::AllocationRequest,
-    allocation_question::{AllocationQuestion, AllocationView},
+    allocation_question::{AllocationQuestion, AllocationView, subject_of_row},
     allocation_table::AllocationTable,
     background_work::BackgroundWork,
     beside_allocations::{BesideAllocations, BesideRequest, beside},
@@ -18,6 +18,7 @@ use crate::{
     profiled_session::{ProfiledSession, sentence},
     session_graph::{NO_SESSION, refusal_state},
     shown_allocations::ShownAllocations,
+    wanted_source::WantedSource,
 };
 
 /// Why a command about allocations does nothing before the first question.
@@ -336,6 +337,26 @@ impl MemoryAnalysis {
         }
         context.notify();
         Ok(())
+    }
+
+    /// Returns the type or the method in the row `row` or in the selected one, whose declaration can be searched: of the allocations while they are shown
+    /// (MEMPROF-093), or else of the table of types (MEMPROF-052).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none.
+    pub(crate) fn source_in_row(&self, row: Option<&str>, app: &App) -> Result<WantedSource, String> {
+        let Some(shown) = self.allocations().filter(|_| self.are_allocations_shown()) else { return self.type_in_row(row, app).map(WantedSource::of_type) };
+        let selected = || shown.listed().and_then(|list| list.table.values(list.selected()?)?.named);
+        let subject = row.map_or_else(selected, subject_of_row).ok_or("No type or method is selected.")?;
+        shown.check_contains(subject)?;
+        let name = shown.selection.as_ref().map(|selection| selection.name(subject)).unwrap_or_default();
+        let source = match subject {
+            AllocationSubject::Type(_) => Some(WantedSource::of_told_type(name)),
+            AllocationSubject::Method(_) | AllocationSubject::Place(_) => WantedSource::of_told_method(name),
+            AllocationSubject::Part(..) => None,
+        };
+        source.ok_or_else(|| "The row is of no type and no method.".to_owned())
     }
 
     /// Returns the question about the allocations, to change what is shown of its answer.

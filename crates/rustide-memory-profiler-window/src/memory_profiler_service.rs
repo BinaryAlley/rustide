@@ -344,27 +344,27 @@ impl MemoryProfilerService {
         self.documents.update(context, |well, well_context| well.activate(&path, well_context)).map_err(|error| error.to_string())
     }
 
-    /// Returns whether the selected row is a type for whose declaration can be looked now.
+    /// Returns whether the selected row is a type or a method for whose declaration can be looked now.
     pub(crate) fn can_go_to_source(&self, app: &App) -> bool {
-        self.solution.read(app).tree().is_some() && self.current().is_some_and(|analysis| analysis.read(app).type_in_row(None, app).is_ok())
+        self.solution.read(app).tree().is_some() && self.current().is_some_and(|analysis| analysis.read(app).source_in_row(None, app).is_ok())
     }
 
-    /// Looks in the background for the declaration of the type in the row `row` or in the selected one, and opens it on behalf of whoever is behind this now
-    /// (MEMPROF-052). What comes of it is said in the status bar, unless it is just the declaration.
+    /// Looks in the background for the declaration of the type or the method in the row `row` or in the selected one, and opens it on behalf of whoever is
+    /// behind this now (MEMPROF-052, MEMPROF-093). What comes of it is said in the status bar, unless it is just the declaration.
     ///
     /// # Errors
     ///
     /// Returns at once that there is no type there, or that no solution is open.
     pub(crate) fn go_to_source(&mut self, row: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let wanted = self.current().ok_or(NOT_OPEN)?.read(context).type_in_row(row, context)?;
+        let wanted = self.current().ok_or(NOT_OPEN)?.read(context).source_in_row(row, context)?;
         let tree = self.solution.read(context).tree().ok_or("No solution is open, so there is no source code to go to.")?;
-        let search = SourceSearch::new(WantedType::of(&wanted), tree, &self.documents, context);
+        let search = SourceSearch::new(WantedType::of(&wanted.kind), tree, &self.documents, context).for_member(wanted.member);
         let (canceling, origin, documents) = (search.canceling(), CommandDispatcher::origin(context), self.documents.clone());
         let searching = context.background_spawn(async move { search.run() });
         let task = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let found = searching.await;
             task_context.update(|app| {
-                show_declaration(&wanted.full_name, &found, origin, &documents, app);
+                show_declaration(&wanted.shown, &found, origin, &documents, app);
                 // This ends the task, which has nothing left to do.
                 if service.update(app, |this, _| this.source_search = None).is_err() {
                     tracing::debug!("the Memory Profiler is gone");
@@ -579,8 +579,8 @@ fn kept_state(stored: &StoredSnapshot) -> Value {
     json!({ "kept": kept_name(stored), "name": stored.name, "program": stored.program, "takenAt": seconds, "bytes": stored.bytes })
 }
 
-/// Opens the first of the declarations `found` of the type `name` in `documents` on behalf of `origin`, and says in the status bar when there are more or none.
-/// That names a type of the program, so it is kept from agents as the snapshot is (MEMPROF-143).
+/// Opens the first of the declarations `found` of the type or method `name` in `documents` on behalf of `origin`, and says in the status bar when there are
+/// more or none. That names a type of the program, so it is kept from agents as the snapshot is (MEMPROF-143).
 fn show_declaration(name: &str, found: &[FoundDeclaration], origin: CommandOrigin, documents: &Entity<DocumentWell>, app: &mut App) {
     let say = |text: String, status_app: &mut App| StatusMessage::set_guarded(status_app, Guarded::new(text, Some(&READ_PROGRAM_OUTPUT)));
     if AgentConnections::has_ended(app, origin) {

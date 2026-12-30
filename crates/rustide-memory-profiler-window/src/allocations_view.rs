@@ -30,6 +30,7 @@ use crate::{
     profiler_commands::run_later,
     session_page::missing_text,
     shown_allocations::ShownAllocations,
+    snapshot_commands::GO_TO_SOURCE,
 };
 
 /// What a list says while its rows are worked out.
@@ -165,8 +166,16 @@ impl AllocationsView {
             ColumnListEvent::Selected { key, .. } => run_later(SELECT_ALLOCATION_ROW, number_arguments(key, is_beside), context),
             ColumnListEvent::Activated(key) => {
                 run_later(SELECT_ALLOCATION_ROW, number_arguments(key, is_beside), context);
-                if self.expansion_of(key, is_beside, context).is_some_and(|expansion| expansion != RowExpansion::None) {
-                    run_later(TOGGLE_ALLOCATION_ROW, number_arguments(key, is_beside), context);
+                let list = self.analysis.read(context).allocations().and_then(|shown| shown.list_at(is_beside));
+                let named = list.and_then(|known| known.table.values(key)?.named);
+                match (self.expansion_of(key, is_beside, context), named) {
+                    (Some(RowExpansion::Collapsed | RowExpansion::Expanded), _) => {
+                        run_later(TOGGLE_ALLOCATION_ROW, number_arguments(key, is_beside), context);
+                    }
+                    (_, Some(subject @ (AllocationSubject::Method(_) | AllocationSubject::Type(_)))) => {
+                        run_later(GO_TO_SOURCE, row_arguments(subject), context)
+                    }
+                    (_, Some(AllocationSubject::Part(..) | AllocationSubject::Place(_)) | None) => {}
                 }
             }
             ColumnListEvent::ContextMenuRequested { key: Some(key), position } => {
@@ -318,7 +327,10 @@ fn row_menu(subject: AllocationSubject, shown: &ShownAllocations) -> Vec<MenuIte
         AllocationSubject::Part(..) => vec![(AllocationView::Types, "Show Allocated Types"), (AllocationView::Methods, "Show Allocating Methods")],
     };
     let mut items: Vec<MenuItem> = views.into_iter().chain(calls).map(|(view, label)| to_view(view, label)).collect();
-    if matches!(subject, AllocationSubject::Part(..)) {
+    if !matches!(subject, AllocationSubject::Part(..)) {
+        items.insert(0, MenuItem::CommandRow(MenuCommandRow::new(GO_TO_SOURCE).with_argument("row", &row)));
+        items.insert(1, MenuItem::Separator);
+    } else {
         let label = if shown.without.contains(&subject) { "Put Back" } else { "Take Out" };
         items.insert(0, MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_ALLOCATION_PART).with_argument("row", &row).with_label(label)));
         items.insert(1, MenuItem::Separator);

@@ -1,4 +1,4 @@
-//! Finding the declaration of a type of a snapshot in the files of the open solution (MEMPROF-052).
+//! Finding the declaration of a type or a method in the files of the open solution (MEMPROF-052, MEMPROF-093).
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -12,7 +12,7 @@ use std::{
 };
 
 use gpui::{App, Entity, Task};
-use rustide_editor::NavigationOutline;
+use rustide_editor::{NavigationOutline, NavigationType};
 use rustide_editor_view::StructureProviders;
 use rustide_text::{Bias, ByteOffset, EncodingDetection, TextSnapshot, TextVersion};
 use rustide_user_interface::{DocumentWell, FileAccess, SystemEncoding, TextSurfaceHandle};
@@ -52,6 +52,8 @@ pub(crate) struct FoundDeclaration {
 pub(crate) struct SourceSearch {
     /// The type.
     wanted: WantedType,
+    /// The member of it whose declaration is wanted, if it is not that of the type (MEMPROF-093).
+    member: Option<String>,
     /// The files.
     tree: Arc<SolutionTree>,
     /// What finds the types in a text.
@@ -136,6 +138,7 @@ impl SourceSearch {
         let shown = entries.into_iter().filter_map(|entry| Some((entry.path().to_path_buf(), entry.text_snapshot(app)?))).collect();
         Self {
             wanted,
+            member: None,
             tree,
             providers: StructureProviders::now(app),
             shown,
@@ -143,6 +146,19 @@ impl SourceSearch {
             detection: SystemEncoding::detection(app),
             is_canceled: Arc::default(),
         }
+    }
+
+    /// Returns the look for the member called `member` of the type, or for the type itself without one.
+    pub(crate) fn for_member(self, member: Option<String>) -> Self {
+        Self { member, ..self }
+    }
+
+    /// Returns where `declared` has the names that are wanted: those of all members with the name, or its own when it has none, as for a constructor that the
+    /// compiler has added.
+    fn names_in(&self, declared: &NavigationType) -> Vec<Range<ByteOffset>> {
+        let members = declared.members.iter().filter(|member| self.member.as_ref() == Some(&member.name));
+        let names: Vec<Range<ByteOffset>> = members.map(|member| member.name_range.clone()).collect();
+        if names.is_empty() { vec![declared.name.clone()] } else { names }
     }
 
     /// Returns the way to stop it.
@@ -163,8 +179,9 @@ impl SourceSearch {
             let outline = self.providers.of(path).and_then(|provider| provider.navigation_outline(&text));
             for declared in outline.iter().flat_map(NavigationOutline::types) {
                 let Some(is_sure) = self.wanted.matches(&declared.full_name) else { continue };
-                let found = FoundDeclaration { path: path.to_path_buf(), text: text.clone(), name: declared.name.clone(), is_of_document };
-                if is_sure { sure.push(found) } else { possible.push(found) }
+                let of_name = |name| FoundDeclaration { path: path.to_path_buf(), text: text.clone(), name, is_of_document };
+                let found = self.names_in(declared).into_iter().map(of_name);
+                if is_sure { sure.extend(found) } else { possible.extend(found) }
             }
         }
         if sure.is_empty() { possible } else { sure }

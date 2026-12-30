@@ -629,7 +629,12 @@ Each stage is useful by itself.
   the tooltip of a size says the exact number, from how many samples it comes, and that it is rough. The menu of a row has
   the same type, method or part in the other views; what they then show is named above them, with a link to everything.
 - **MEMPROF-093** (stage 5) — **A method** goes to its source with a double-click in a list, when it is of the solution
-  (decision), and by its context menu to the same method in the other views (documented P18).
+  (decision), and by its context menu to the same method in the other views (documented P18). Details (decisions, 2026-12-30): it
+  is found by its type as in MEMPROF-052 and then by its name; of several with the name the first is opened, and the status bar
+  says how many there are. What the compiler has made of a method leads to that method: the state of an asynchronous one, a
+  function inside of one, and the accessors of a property. Where no member has the name, as for a constructor that nobody has
+  written, the type is opened. A type in a list goes to its source in the same way, and both have Go to Source in their menus. In
+  a tree a double-click opens and closes the row.
 - **MEMPROF-094** (stage 5) — **Which code created an object**: Call Tree and Callers of a set and Created At of an object
   (documented P10) know only objects that were samples and were followed since (MEMPROF-044). The others are counted in a
   row "Not recorded" (decision); the product has such rows for what came before the session and for what it skipped
