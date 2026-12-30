@@ -323,7 +323,7 @@ fn row_state(window: &PackagesWindow, row: PackageRow, is_open: bool, outside: &
         PackageRow::Installed(place) => list?
             .entries()
             .get(place)
-            .map(|entry| withheld_package(window, &entry.key, outside).unwrap_or_else(|| installed_entry_state(window, entry, is_open))),
+            .map(|entry| withheld_package(window, &entry.package.name, outside).unwrap_or_else(|| installed_entry_state(window, entry, is_open))),
         PackageRow::Found(place) => {
             let found = window.search_results()?.found().get(place)?;
             let is_told = reach_of(window, &found.package.name, outside) == PackageReach::Usable;
@@ -389,7 +389,7 @@ fn installed_state(window: &PackagesWindow, part: StatePart, app: &App) -> Value
         .iter()
         .skip(part.start())
         .take(part.count())
-        .map(|entry| withheld_package(window, &entry.key, &outside).unwrap_or_else(|| installed_entry_state(window, entry, withheld.is_none())));
+        .map(|entry| withheld_package(window, &entry.package.name, &outside).unwrap_or_else(|| installed_entry_state(window, entry, withheld.is_none())));
     json!({ "packages": part.read_items(shown), "firstPackage": part.start(), "packageCount": entries.len(), "withheld": withheld })
 }
 
