@@ -8,7 +8,7 @@ use gpui::{
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, to_color, to_pixels};
+use rustide_user_interface::{ActiveTheme, ScrollArea, to_color, to_pixels};
 
 use crate::{
     allocation_cells::estimate_text,
@@ -133,8 +133,6 @@ impl CallBarsView {
             .debug_selector(|| "memory-profiler-bars".to_owned())
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
             .on_mouse_down(MouseButton::Left, context.listener(Self::mouse_down))
             .on_mouse_move(context.listener(Self::mouse_move))
             .on_hover(context.listener(|this, is_over: &bool, _, hover_context| {
@@ -142,7 +140,7 @@ impl CallBarsView {
                     hover_context.notify();
                 }
             }))
-            .child(drawing);
+            .child(ScrollArea::new("memory-profiler-bars-page", div().size_full(), drawing).track_scroll(&self.scroll).with_rows_of(bar_height));
         let told = self.hovered.or(bars.selected).and_then(|row| table.values(row).map(|values| (table.name_of(&values), values)));
         let line = told.map(|(name, values)| {
             let text = sizes_label("memory-profiler-bars-line", |write| {

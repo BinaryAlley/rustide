@@ -3,7 +3,7 @@
 use gpui::{App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled, div};
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, to_color, to_pixels};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, ScrollArea, to_color, to_pixels};
 use serde_json::{Value, json};
 
 use crate::{
@@ -53,7 +53,7 @@ pub(crate) fn summary_state(tools: &DiagnosticTools, app: &App) -> Value {
 pub(crate) fn render_summary(tools: &DiagnosticTools, app: &App) -> impl IntoElement + use<> {
     let theme = ActiveTheme::of(app);
     let rows = parts(tools).map(|part| render_part(part, &theme, app));
-    div().id("diagnostic-tools-summary").size_full().overflow_y_scroll().children(rows)
+    ScrollArea::new("diagnostic-tools-summary", div().size_full(), div().children(rows))
 }
 
 /// Returns one heading with its link below it.

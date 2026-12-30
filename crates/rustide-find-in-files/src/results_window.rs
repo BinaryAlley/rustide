@@ -4,14 +4,14 @@ use std::{mem, ops::Range, rc::Rc};
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, Styled as _, Subscription, Window, div, point, px, uniform_list,
+    Render, Styled as _, Subscription, UniformListScrollHandle, Window, div, point, px, uniform_list,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnSorting, CommandDispatcher, DockingService, FileAccess, ListRows as _, MenuChoice,
-    MenuPopup, MenuPopupEvent, NavigationService, SelectionChange, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId,
-    ToolWindowNavigation, ToolbarButtonBounds, menu_rows_state, progress_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
+    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnSorting, CommandDispatcher, DockingService, FileAccess, KeptScrollBar, ListRows as _,
+    ListScrollBar, MenuChoice, MenuPopup, MenuPopupEvent, NavigationService, SelectionChange, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle,
+    ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, menu_rows_state, progress_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -67,6 +67,8 @@ pub(crate) struct ResultsWindow {
     open_list: Option<(CommandId, Entity<MenuPopup>, Subscription)>,
     /// The list of a column's values, while the user has it open or waits for it.
     pub(crate) column_filter: Option<ColumnFilterList>,
+    /// How far the list of the files that a replacement could not change is scrolled.
+    unwritten_scroll: UniformListScrollHandle,
     /// Where the context menu opens when the window is drawn next.
     pending_context_menu: Option<Point<Pixels>>,
     /// The open context menu.
@@ -117,6 +119,7 @@ impl ResultsWindow {
             service: service.clone(),
             set: set.clone(),
             tool_window,
+            unwritten_scroll: UniformListScrollHandle::new(),
             docking: docking.clone(),
             list,
             is_text: false,
@@ -383,7 +386,14 @@ impl ResultsWindow {
             shown.iter().map(|file| div().h(row_height).px(inset).truncate().text_color(color).child(text(file))).collect()
         };
         let height = row_height * files.len().min(MOST_UNWRITTEN_ROWS);
-        (!files.is_empty()).then(|| uniform_list("find-results-unwritten-files", files.len(), rows).flex_none().h(height))
+        let is_scrolled = files.len() > MOST_UNWRITTEN_ROWS;
+        let scroll = self.unwritten_scroll.0.borrow().base_handle.clone();
+        let bar = is_scrolled.then(|| KeptScrollBar::new("find-results-unwritten-scroll-bar", &scroll, row_height));
+        let right_inset = px(if is_scrolled { ListScrollBar::WIDTH } else { 0.0 });
+        (!files.is_empty()).then(|| {
+            let list = uniform_list("find-results-unwritten-files", files.len(), rows).track_scroll(&self.unwritten_scroll).pr(right_inset).h(height);
+            div().relative().flex_none().h(height).child(list).children(bar)
+        })
     }
 
     /// Returns the toolbar as state, with what its boxes say and what can be done in this window, also while another one was used last (FINDFILES-073).

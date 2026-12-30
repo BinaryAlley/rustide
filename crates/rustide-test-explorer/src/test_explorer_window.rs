@@ -15,7 +15,7 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
-    MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SettingsRegistry, SolutionService, SplitAxis,
+    MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, ScrollArea, SelectionChange, SettingsRegistry, SolutionService, SplitAxis,
     StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarItem, ToolbarOverflow, ViewSplit, ViewSplitBorder, ViewSplitLayout,
     ViewSplitStyle, copy_to_clipboard, follow_column_setting, icon, menu_rows_state, moving_line, open_main_at_place, overflowing_toolbar, pointer_capture,
     register_column_commands, register_tool_window, severity_icon, share_argument, share_number, to_color, to_pixels, tool_window, tool_window_toolbar,
@@ -610,22 +610,15 @@ impl TestExplorerWindow {
         let (lines, texts) = self.shown_details(context);
         let (drawn, layouts) = DetailLine::render_all(&lines, self.details_selection.of(&texts), theme, window, context);
         self.details_selection.set_drawn(layouts, &texts);
-        let text = div()
-            .id("test-explorer-details-text")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.details_selection.scroll)
-            .cursor_text()
-            .on_mouse_down(
-                MouseButton::Left,
-                context.listener(|this, event: &MouseDownEvent, _, press_context| {
-                    let (_, shown) = this.shown_details(press_context);
-                    this.details_selection.begin(shown, event.position);
-                    press_context.notify();
-                }),
-            )
-            .child(drawn);
+        let place = div().flex_1().min_h_0().cursor_text().on_mouse_down(
+            MouseButton::Left,
+            context.listener(|this, event: &MouseDownEvent, _, press_context| {
+                let (_, shown) = this.shown_details(press_context);
+                this.details_selection.begin(shown, event.position);
+                press_context.notify();
+            }),
+        );
+        let text = ScrollArea::new("test-explorer-details-text", place, div().child(drawn)).track_scroll(&self.details_selection.scroll);
         let dragging = self.details_selection.is_dragging().then(|| {
             pointer_capture(
                 context.listener(|this, event: &MouseMoveEvent, _, move_context| {

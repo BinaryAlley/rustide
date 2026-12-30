@@ -108,6 +108,31 @@ fn render_when_some_values_are_hidden_should_have_a_square_in_the_box_for_all() 
     }
 }
 
+/// Covers SCROLLBAR-006, SCROLLBAR-010 and SCROLLBAR-014: values that do not all fit have a scroll bar beside them, whose arrow scrolls by one of them and
+/// chooses none.
+#[test]
+fn scroll_bar_when_the_values_do_not_fit_should_be_beside_them_and_scroll_them() {
+    let texts: Vec<String> = (0..200).map(|index| format!(".x{index}")).collect();
+    for (count, has_bar) in [(2, false), (200, true)] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let values: Vec<_> = texts.iter().take(count).map(|text| (text.as_str(), true)).collect();
+        let (opened, window) = open(&mut context, &values);
+        let (first, bar) = (window.debug_bounds("values-3"), window.debug_bounds("values-scroll-bar"));
+
+        // Act
+        if let Some(arrow) = window.debug_bounds("values-scroll-arrow-down") {
+            window.simulate_click(arrow.center(), Modifiers::none());
+            window.run_until_parked();
+        }
+
+        // Assert
+        assert_eq!((bar.is_some(), window.debug_bounds("values-3").is_none()), (has_bar, has_bar), "{count} values");
+        assert!(bar.is_none_or(|place| first.is_some_and(|row| row.right() <= place.left())), "{first:?} is beside {bar:?}");
+        assert_eq!(told(&opened, window), vec![], "{count} values");
+    }
+}
+
 /// Covers FINDFILES-086 and FINDFILES-089: other values take the place of those before, also wider ones, and a column can be filtered by a value that is gone.
 #[test]
 fn set_values_when_called_should_show_these() {

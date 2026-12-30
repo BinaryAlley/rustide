@@ -9,7 +9,7 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, ToolbarButton, outlined_check_box, pointer_capture, to_color, to_pixels, triangle};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, ScrollArea, ToolbarButton, outlined_check_box, pointer_capture, to_color, to_pixels, triangle};
 
 use crate::{
     exception_window::{ExceptionWindow, ShownException},
@@ -69,20 +69,15 @@ impl Render for ExceptionWindow {
 
 impl ExceptionWindow {
     /// Returns the shown part of the text, with the type in bold. It scrolls when it has no room.
-    fn render_text(&self, shown: &ShownException, theme: &Theme) -> Stateful<Div> {
+    fn render_text(&self, shown: &ShownException, theme: &Theme) -> ScrollArea {
         let metrics = &theme.metrics;
         let part = shown.text.parts.get(shown.part).cloned().unwrap_or_default();
         let bold_length = if shown.part == 0 { shown.text.bold_length } else { 0 };
         let bold = (bold_length > 0).then(|| (0..bold_length, HighlightStyle { font_weight: Some(FontWeight::BOLD), ..HighlightStyle::default() }));
-        let area = div()
-            .id("exception-window-text")
-            .debug_selector(|| "exception-window-text".to_owned())
-            .px(to_pixels(metrics.exception_window_inset))
-            .mb(to_pixels(metrics.exception_window_inset))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll);
+        let inset = to_pixels(metrics.exception_window_inset);
+        let area = div().debug_selector(|| "exception-window-text".to_owned()).mb(inset);
         let area = if self.size().is_some() { area.flex_1().min_h_0() } else { area.max_h(to_pixels(metrics.exception_window_text_height)) };
-        area.child(StyledText::new(part).with_highlights(bold))
+        ScrollArea::new("exception-window-text", area, div().px(inset).child(StyledText::new(part).with_highlights(bold))).track_scroll(&self.scroll)
     }
 }
 

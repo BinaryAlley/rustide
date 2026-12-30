@@ -9,8 +9,8 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
-    ActiveTheme, DialogButton, DialogButtonRole, ToolbarButtonBounds, dialog_drop_down_box, dialog_text_box, icon, outlined_check_box, progress_line,
-    radio_button, to_color, to_pixels,
+    ActiveTheme, DialogButton, DialogButtonRole, ScrollArea, ToolbarButtonBounds, dialog_drop_down_box, dialog_text_box, icon, outlined_check_box,
+    progress_line, radio_button, to_color, to_pixels,
 };
 
 use crate::{
@@ -331,18 +331,20 @@ impl Render for FindWindow {
         }
         let progress = self.has_moving_line(context).then(|| progress_line(("find-window-progress", "find-window-progress-part"), context));
         let contents = div()
+            .pl(to_pixels(metrics.find_window_left_inset))
+            .pr(to_pixels(metrics.find_window_right_inset))
+            .child(controls.child(gap()).child(self.render_buttons(&theme, context)));
+        // The line stays at the edge when the window is too low for everything and scrolls.
+        div()
             .id("find-window")
             .key_context(FIND_KEY_CONTEXT)
             .capture_key_down(context.listener(Self::give_key_to_list))
             .on_key_down(context.listener(Self::press_key))
+            .relative()
             .size_full()
-            .overflow_y_scroll()
-            .pl(to_pixels(metrics.find_window_left_inset))
-            .pr(to_pixels(metrics.find_window_right_inset))
-            .child(controls.child(gap()).child(self.render_buttons(&theme, context)))
-            .children(self.open_list.as_ref().map(|list| list.popup.clone()));
-        // The line stays at the edge when the window is too low for everything and scrolls.
-        div().relative().size_full().child(contents).children(progress)
+            .child(ScrollArea::new("find-window-page", div().size_full(), contents))
+            .children(self.open_list.as_ref().map(|list| list.popup.clone()))
+            .children(progress)
     }
 }
 

@@ -10,7 +10,8 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_platform::is_same_path;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DialogButton, DialogButtonRole, MenuChoice, TextField, TextFieldEvent, TooltipView, dialog_text_field_style, icon, to_color, to_pixels,
+    ActiveTheme, DialogButton, DialogButtonRole, MenuChoice, ScrollArea, TextField, TextFieldEvent, TooltipView, dialog_text_field_style, icon, to_color,
+    to_pixels,
 };
 
 use crate::{
@@ -401,14 +402,11 @@ impl Render for PlacePageView {
         let heading = self.dialog.read(context).form().map_or("", |form| form.heading());
         let boxes = self.place(context).map(|place| self.render_boxes(place, &theme, window, context));
         let page = div()
-            .id("project-place-page")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
             .child(dialog_heading(heading, &theme))
             .child(div().pt(gap).pb(gap).child(kind_line(self.dialog.read(context).selected_kind(), "project-place-kind", &theme)))
             .children(boxes);
-        div().size_full().child(page).children(self.open_list.as_ref().map(|(_, (popup, _))| popup.clone()))
+        let area = ScrollArea::new("project-place-page", div().size_full(), page).track_scroll(&self.scroll);
+        div().size_full().child(area).children(self.open_list.as_ref().map(|(_, (popup, _))| popup.clone()))
     }
 }
 
