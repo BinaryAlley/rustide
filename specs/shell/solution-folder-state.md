@@ -207,6 +207,10 @@ None.
 For a session that may use the product, on our own sample solution:
 
 1. Are the caret, the selection and the scroll position restored in each document, or only in the active one?
+   **Observed 2026-12-30** (Visual Studio 2022; the program closed and started again, captures as in question 3): caret
+   and scroll place in every document tried, the active one and one behind it, to the same line at the top; the
+   selection in none, only the caret where it ended (2026-12-30-15-21-23.png and 2026-12-30-15-21-33.png before,
+   2026-12-30-15-25-20.png and 2026-12-30-15-25-24.png after).
 2. Does a document come back whose file was deleted meanwhile, and what is said about it?
 3. What does the product bring back when the program is closed and started again with the same solution (SOLSTATE-040)?
    **Observed 2026-12-30** (Visual Studio 2022, main window of 1920 × 1040 px at 100% display scale, dark theme; a
@@ -232,7 +236,7 @@ For a session that may use the product, on our own sample solution:
    | Test results above the tests, marks of the coverage | no |
    | Places for Navigate Backward | no, the button is dimmed |
 
-   Whether the selection had come back later in another way was not followed. The scroll place of a document was not
-   tried, nor that of Git Changes, whose list was too short, nor closing only the solution. The Test Explorer was
+   Whether the selection had come back later in another way was not followed. The scroll place of
+   Git Changes was not tried, as its list was too short, nor closing only the solution. The Test Explorer was
    closed.
    Differs from SOLSTATE-040, by which the tree is at the same place again: only projects and folders were.
