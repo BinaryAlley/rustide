@@ -14,7 +14,7 @@ use rustide_language::{
     FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, ImportsAction, ImportsLeftUndone, ImportsReport, LanguageServiceError, OrganizedImports,
 };
 use rustide_text::{Bias, ByteOffset, LineIndex, TextEdit, TextSnapshot, TextVersion};
-use rustide_user_interface::{AgentConnections, CommandDispatcher, SolutionService, StatusMessage, drop_in_background};
+use rustide_user_interface::{AgentConnections, CommandDispatcher, FileAccess, SolutionService, StatusMessage, drop_in_background};
 
 use crate::{
     EditorView,
@@ -222,8 +222,12 @@ pub(crate) fn register_code_formatting(app: &mut App) -> Result<(), CommandError
 
 impl EditorView {
     /// Returns whether `command` can run: the document is open and may be changed, its language can do it, and for using directives its file belongs to a
-    /// loaded project (FORMAT-012, USINGS-002).
+    /// loaded project (FORMAT-012, USINGS-002). It also can when the document is closed to the agent that asks, so that the run is refused with that reason
+    /// (MCPOPTIONS-059).
     fn can_run_formatting(&self, command: FormattingCommand, app: &App) -> bool {
+        if FileAccess::now(app).check(self.file_path(), self.destination.as_ref()).is_err() {
+            return true;
+        }
         let is_able = match command.imports_action() {
             None => self.has_formatter(),
             Some(_) => self.organizes_imports() && self.is_in_loaded_project(app),
