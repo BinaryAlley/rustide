@@ -54,6 +54,7 @@ fn deserialize_no_fields<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(
     /// What has no fields.
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
+    #[expect(clippy::empty_structs_with_brackets, reason = "without the brackets serde would not read an object")]
     struct NoFields {}
 
     NoFields::deserialize(deserializer).map(|NoFields {}| ())

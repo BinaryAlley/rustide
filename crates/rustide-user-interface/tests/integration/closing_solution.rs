@@ -100,19 +100,21 @@ impl Solutions {
         Some(path.parent()?.file_name()?.to_string_lossy().into_owned())
     }
 
-    /// Waits until the solution `name` is open.
+    /// Waits until the solution `name` is open and nothing of it is loading any more.
     pub(crate) fn wait_for(&self, name: &str) {
         let (signal, opened) = async_channel::bounded::<()>(1);
         let expected = self.path(name);
         let _subscription = self.shell.context.update(|app| {
             app.observe(&self.shell.solution, move |service, observer_app| {
-                if service.read(observer_app).session().is_some_and(|session| session.solution().path() == expected) {
+                let read = service.read(observer_app);
+                if !read.is_loading() && read.session().is_some_and(|session| session.solution().path() == expected) {
                     signal.close();
                 }
             })
         });
         self.shell.context.executor().allow_parking();
-        if self.open_name().as_deref() != Some(name) {
+        let is_loading = self.shell.context.read(|app| self.shell.solution.read(app).is_loading());
+        if is_loading || self.open_name().as_deref() != Some(name) {
             let _closed = self.shell.context.foreground_executor().block_test(opened.recv());
         }
         self.shell.context.run_until_parked();

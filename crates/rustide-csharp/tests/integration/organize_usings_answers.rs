@@ -305,10 +305,12 @@ fn answer_when_an_edit_is_wrong_should_be_refused_whole() {
         let request = shell.ask(REMOVE_AND_SORT, 1).unwrap_or_else(|reason| panic!("case: {case}: {reason}"));
 
         // Act
-        let text = shell.text_after(&request, &outcome).expect("the application reads");
+        shell.text_after(&request, &outcome).expect("the application reads");
+        // Many megabytes take longer to read than the application takes to settle.
+        shell.opened.shell.wait_until(|_| shell.status().contains(REFUSED));
 
         // Assert
-        assert_eq!((text.as_str(), shell.changes()), (USE, before), "case: {case}");
+        assert_eq!((shell.text().as_str(), shell.changes()), (USE, before), "case: {case}");
         let status = shell.status();
         assert!(status.contains(REFUSED) && !status.contains(['\r', '\n']), "case: {case}: the status bar says {status:?}");
         let operation = shell.last_operation();
