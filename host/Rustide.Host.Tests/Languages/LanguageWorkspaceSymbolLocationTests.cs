@@ -40,6 +40,50 @@ public sealed class LanguageWorkspaceSymbolLocationTests(CompletionSolution solu
     public async Task FindSymbolLocationsAsync_WhenTheRelationIsImplementation_ShouldReturnTheImplementations(string symbol, string marked) =>
         await AssertInLooseAsync("implementation", marked, $"GODEF-004 {symbol}");
 
+    /// <summary>
+    /// Covers GODEF-004: a symbol that nothing implements is found where it is declared, which the frontend asks for once it knows the name of the symbol and no
+    /// implementation.
+    /// </summary>
+    [Theory]
+    [InlineData("an extension method, called on a value", "static class Labels { public static string «ToLabel»(this int value) => \"\"; }\nclass Use { string _label = 1.$$ToLabel(); }")]
+    [InlineData("an extension method, called on its class", "static class Labels { public static string «ToLabel»(this int value) => \"\"; }\nclass Use { string _label = Labels.$$ToLabel(1); }")]
+    [InlineData("a generic extension method, its type inferred", "static class Labels { public static T «Same»<T>(this T value) => value; }\nclass Use { int _same = 1.$$Same(); }")]
+    [InlineData("a generic extension method, its type given", "static class Labels { public static T «Same»<T>(this T value) => value; }\nclass Use { int _same = 1.$$Same<int>(); }")]
+    [InlineData("a static method", "class Shelf { static void «Add»() { } void Fill() { Shelf.$$Add(); } }")]
+    [InlineData("a constructor, which stands for its type", "class «Shelf» { public Shelf(int size) { } }\nclass Use { Shelf s = new $$Shelf(1); }")]
+    [InlineData("a property", "class Shelf { int «Size» { get; } int Twice() => $$Size * 2; }")]
+    [InlineData("a field", "class Shelf { int «_size»; int Twice() => $$_size * 2; }")]
+    [InlineData("a local variable", "class Shelf { int Twice() { int «size» = 1; return $$size * 2; } }")]
+    [InlineData("a parameter", "class Shelf { int Twice(int «size») => $$size * 2; }")]
+    [InlineData("a method that nothing overrides, called through base", "class Base { public virtual void «Go»() { } }\nclass Derived : Base { void Run() { base.$$Go(); } }")]
+    [InlineData("a member of an interface that nothing implements", "interface IRun { void «Go»(); }\nclass Use { void Run(IRun run) { run.$$Go(); } }")]
+    public async Task FindSymbolLocationsAsync_WhenNothingImplementsTheSymbol_ShouldNameItAndFindItsDeclaration(string symbol, string marked)
+    {
+        // Arrange
+        (string text, uint position, IReadOnlyList<SymbolLocation> expected) = LocatedText.Parse(SampleCode.LoosePath, marked);
+        using LanguageWorkspace workspace = new();
+        workspace.OpenDocument(SampleCode.LoosePath, 1, text);
+
+        // Act
+        SymbolLocationOutcome implementations =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, 1, position, SymbolRelation.Implementation, TestContext.Current.CancellationToken);
+        SymbolLocationOutcome definitions =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, 1, position, SymbolRelation.Definition, TestContext.Current.CancellationToken);
+
+        // Assert
+        LocatedText.AssertLocations([], implementations, $"GODEF-004 {symbol}");
+        Assert.NotEmpty(Assert.IsType<SymbolLocationOutcome.Completed>(implementations).Symbol);
+        LocatedText.AssertLocations(expected, definitions, $"GODEF-004 {symbol}");
+    }
+
+    /// <summary>Covers GODEF-004: the part of a partial member with the body implements it.</summary>
+    [Theory]
+    [InlineData("a call of a partial method", "partial class Shelf { partial void Add(); }\npartial class Shelf { partial void «Add»() { } void Fill() { $$Add(); } }")]
+    [InlineData("the declaration of a partial method", "partial class Shelf { partial void $$Add(); }\npartial class Shelf { partial void «Add»() { } }")]
+    [InlineData("a use of a partial property", "partial class Shelf { public partial int Size { get; } }\npartial class Shelf { public partial int «Size» => 1; int Twice() => $$Size * 2; }")]
+    public async Task FindSymbolLocationsAsync_WhenTheMemberIsPartial_ShouldReturnThePartWithItsBody(string symbol, string marked) =>
+        await AssertInLooseAsync("implementation", marked, $"GODEF-004 {symbol}");
+
     /// <summary>Covers GODEF-011: no symbol at the position gives no places.</summary>
     [Theory]
     [InlineData("a keyword", "public $$class Shelf;")]

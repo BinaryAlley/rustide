@@ -152,7 +152,17 @@ impl EditorView {
         self.peek_definition_task = None;
         let origin = CommandDispatcher::origin(context);
         let task = context.spawn(async move |view, task_context| {
-            let answer = request.await;
+            let mut answer = request.await;
+            if is_symbol_without_implementation(relation, &answer) {
+                let asked = view.update(task_context, |this, _| {
+                    this.language_document().map(|document| document.find_symbol_locations(&snapshot, position, SymbolRelation::Definition))
+                });
+                // An editor that has closed has nobody left to go anywhere.
+                let Ok(declaration) = asked else { return };
+                if let Some(declaration) = declaration {
+                    answer = declaration.await;
+                }
+            }
             let resolved = view.update(task_context, |this, update_context| {
                 let grouping = this.finish_symbol_navigation(relation, version, answer, origin, update_context);
                 if grouping.is_none() {
@@ -284,6 +294,12 @@ impl EditorView {
     pub(crate) fn is_go_to_definition_click(modifiers: Modifiers, app: &App) -> bool {
         SettingsRegistry::get(app, &ENABLE_GO_TO_DEFINITION_ON_CLICK) && SettingsRegistry::get(app, &GO_TO_DEFINITION_CLICK_MODIFIER).matches(modifiers)
     }
+}
+
+/// Returns whether `answer` to a question for `relation` names a symbol that nothing implements, overrides or derives from. Go To Implementation goes to its
+/// declaration (GODEF-004, GODEF-005).
+fn is_symbol_without_implementation(relation: SymbolRelation, answer: &Result<SymbolLocations, LanguageServiceError>) -> bool {
+    relation == SymbolRelation::Implementation && answer.as_ref().is_ok_and(|found| found.locations.is_empty() && !found.symbol.is_empty())
 }
 
 /// Returns the command's label for the relation.
