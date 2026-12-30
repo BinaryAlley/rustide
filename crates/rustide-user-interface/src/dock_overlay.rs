@@ -23,13 +23,22 @@ struct TargetColors {
     border: ThemeColor,
 }
 
+/// What a dragged window would take, as it is shown before it is let go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum DropPreview {
+    /// The area of a dock target (DOCK-016).
+    Area(Bounds<Pixels>),
+    /// A page and its tab among those of a pane (DOCK-074).
+    PageWithTab(PageWithTab),
+}
+
 /// What is shown of the guides at one moment of a drag.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShownGuides {
     /// The guides.
     pub(crate) guides: DockGuides,
-    /// The area that the dragged window would take, when the pointer is on a target that is implemented (DOCK-016, DOCK-056).
-    pub(crate) preview: Option<Bounds<Pixels>>,
+    /// What the dragged window would take, when the pointer is on a target that is implemented (DOCK-016, DOCK-056, DOCK-074).
+    pub(crate) preview: Option<DropPreview>,
     /// The top left corner of the area that holds the panes, in the coordinates of the guides.
     pub(crate) origin: Point<Pixels>,
 }
@@ -40,7 +49,7 @@ pub(crate) fn render_dock_overlay(shown: &ShownGuides, theme: &Theme) -> AnyElem
     let origin = *origin;
     let colors = &theme.colors;
     let mut overlay = div().absolute().top(px(0.0)).left(px(0.0)).size_full();
-    if let Some(bounds) = preview {
+    if let Some(DropPreview::Area(bounds)) = preview {
         overlay = overlay.child(
             placed(*bounds, origin, "drop-preview".to_owned())
                 .bg(to_color(colors.drop_preview_fill))
@@ -61,6 +70,10 @@ pub(crate) fn render_dock_overlay(shown: &ShownGuides, theme: &Theme) -> AnyElem
         overlay = overlay
             .child(placed(cross.plate, origin, "dock-cross-plate".to_owned()).child(cross_plate(theme)))
             .children(cross.guides.iter().map(|guide| render_target(*guide, in_cross, origin, theme)));
+    }
+    // The targets can be seen through it (DOCK-074).
+    if let Some(DropPreview::PageWithTab(shape)) = preview {
+        overlay = overlay.child(render_page_with_tab(*shape, origin, theme));
     }
     overlay.into_any_element()
 }

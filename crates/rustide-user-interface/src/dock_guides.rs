@@ -176,6 +176,24 @@ impl PageWithTab {
     }
 }
 
+/// Returns the place among `tabs`, which are in their order, of a tab that is dropped at `position` on their row: before the first one whose middle is right of
+/// it, or behind all (DOCK-074).
+pub(crate) fn place_among_tabs(tabs: impl IntoIterator<Item = Bounds<Pixels>>, position: Point<Pixels>) -> usize {
+    tabs.into_iter().take_while(|tab| tab.center().x <= position.x).count()
+}
+
+/// Returns the look of a tool window in `pane` whose tab is `width` wide and has tabs `before` it that are that wide together. The tab stays within the pane.
+pub(crate) fn tool_window_with_tab(pane: Bounds<Pixels>, before: Pixels, width: Pixels, metrics: &ThemeMetrics) -> PageWithTab {
+    let row = px(metrics.tab_strip_height.get()).min(pane.size.height);
+    let width = width.min(pane.size.width);
+    let left = pane.left() + before.min(pane.size.width - width);
+    PageWithTab {
+        page: Bounds::new(pane.origin, size(pane.size.width, pane.size.height - row)),
+        tab: Bounds::new(point(left, pane.bottom() - row), size(width, row)),
+        tab_side: DockSide::Bottom,
+    }
+}
+
 /// Returns half the width of an arm of the cross's plate.
 fn half_arm(metrics: &ThemeMetrics) -> f32 {
     metrics.dock_target_size.get() / 2.0 + metrics.dock_plate_margin.get()
@@ -240,7 +258,7 @@ pub fn target_glyph(guide: DockGuide, metrics: &ThemeMetrics) -> TargetGlyph {
     let whole = Bounds::new(guide.bounds.origin + point(inset, inset), guide.bounds.size - size(inset * 2.0, inset * 2.0));
     let strip_of = |window: Bounds<Pixels>| Bounds::new(window.origin, size(window.size.width, px(metrics.dock_glyph_title_strip.get())));
     match guide.target {
-        DockTarget::Group { position: GroupPosition::Center, .. } | DockTarget::Documents(GroupPosition::Center) => {
+        DockTarget::Group { position: GroupPosition::Center, .. } | DockTarget::Tab { .. } | DockTarget::Documents(GroupPosition::Center) => {
             TargetGlyph { window: whole, title_strip: strip_of(whole), divider: None, arrow: None }
         }
         DockTarget::Group { position: GroupPosition::Inside(side), .. } | DockTarget::Documents(GroupPosition::Inside(side)) => {
@@ -288,7 +306,7 @@ pub fn drop_preview(target: DockTarget, area: Bounds<Pixels>, pane: Bounds<Pixel
     match target {
         DockTarget::MainWindowEdge(side) => side_part(area, side, edge_share),
         DockTarget::Documents(GroupPosition::Outside(side)) => side_part(pane, side, BESIDE_DOCUMENTS_SHARE),
-        DockTarget::Group { position: GroupPosition::Center, .. } | DockTarget::Documents(GroupPosition::Center) => pane,
+        DockTarget::Group { position: GroupPosition::Center, .. } | DockTarget::Tab { .. } | DockTarget::Documents(GroupPosition::Center) => pane,
         DockTarget::Group { position: GroupPosition::Inside(side), .. } | DockTarget::Documents(GroupPosition::Inside(side)) => side_part(pane, side, 0.5),
         DockTarget::Group { position: GroupPosition::Outside(side), .. } => side_part(outer, side, 0.5),
     }

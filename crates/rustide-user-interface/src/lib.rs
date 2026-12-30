@@ -324,6 +324,7 @@ mod several_files_change;
 mod shared_search;
 mod shell_commands;
 mod shell_states;
+mod shown_drag;
 mod shown_line;
 mod shown_text;
 mod shown_toolbars;

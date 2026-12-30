@@ -5,7 +5,9 @@ use rustide_theme::Theme;
 
 use crate::{
     DockSide, DockTarget, GroupId, GroupPosition, PageWithTab,
-    dock_guides::{DockGuide, DockGuides, DockPane, cross_guides, drop_preview, edge_guides, guide_at, plate_outline, target_glyph},
+    dock_guides::{
+        DockGuide, DockGuides, DockPane, cross_guides, drop_preview, edge_guides, guide_at, place_among_tabs, plate_outline, target_glyph, tool_window_with_tab,
+    },
 };
 
 /// The four sides.
@@ -156,7 +158,7 @@ fn cross_guides_when_the_pane_is_the_document_area_should_be_the_same_cross_for_
             .iter()
             .filter_map(|guide| match guide.target {
                 DockTarget::Group { position, .. } => Some(DockGuide { target: DockTarget::Documents(position), bounds: guide.bounds }),
-                DockTarget::MainWindowEdge(_) | DockTarget::Documents(_) => None,
+                DockTarget::MainWindowEdge(_) | DockTarget::Tab { .. } | DockTarget::Documents(_) => None,
             })
             .collect();
         assert_eq!((over_documents.plate, over_documents.guides), (over_group.plate, expected), "{pane:?}");
@@ -384,4 +386,42 @@ fn at_when_the_cross_covers_an_edge_target_should_not_return_the_edge_target() {
     assert_eq!(uncovered, Some(left));
     assert_eq!(covered, None);
     assert_eq!(beside_the_cross, Some(right));
+}
+
+/// Covers DOCK-074: a tab goes before the first one whose middle is right of the pointer, and behind the last one where there is none.
+#[test]
+fn place_among_tabs_when_the_position_differs_should_go_by_the_middles_of_the_tabs() {
+    // Arrange
+    let tab = |left: f32, width: f32| Bounds::new(point(px(left), px(500.0)), size(px(width), px(20.0)));
+    let tabs = [tab(100.0, 40.0), tab(140.0, 100.0)];
+    let cases = [(100.0, 0), (119.0, 0), (121.0, 1), (189.0, 1), (191.0, 2), (400.0, 2)];
+
+    for (x, expected) in cases {
+        // Act
+        let place = place_among_tabs(tabs, point(px(x), px(510.0)));
+
+        // Assert
+        assert_eq!(place, expected, "{x}");
+    }
+    assert_eq!(place_among_tabs([], point(px(0.0), px(0.0))), 0, "no tabs");
+}
+
+/// Covers DOCK-074: the page is the pane without the row of tabs, and the tab hangs from it behind the ones before it, never beyond the pane.
+#[test]
+fn tool_window_with_tab_when_called_should_split_the_pane_into_page_and_row_of_tabs() {
+    // Arrange
+    let metrics = Theme::dark().metrics;
+    let pane = Bounds::new(point(px(700.0), px(100.0)), size(px(300.0), px(500.0)));
+    let cases = [(0.0, 80.0, 700.0, 80.0), (60.0, 80.0, 760.0, 80.0), (280.0, 80.0, 920.0, 80.0), (60.0, 900.0, 700.0, 300.0)];
+
+    for (before, width, expected_left, expected_width) in cases {
+        // Act
+        let shape = tool_window_with_tab(pane, px(before), px(width), &metrics);
+
+        // Assert
+        assert_eq!((shape.tab.left(), shape.tab.size.width), (px(expected_left), px(expected_width)), "{before}, {width}");
+        assert_eq!((shape.page.origin, shape.page.size.width, shape.page.bottom()), (pane.origin, pane.size.width, shape.tab.top()), "{before}, {width}");
+        assert_eq!((shape.tab.bottom(), shape.tab.size.height), (pane.bottom(), px(metrics.tab_strip_height.get())), "{before}, {width}");
+        assert_eq!(shape.tab_side, DockSide::Bottom);
+    }
 }
