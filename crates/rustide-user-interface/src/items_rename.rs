@@ -23,6 +23,7 @@ use crate::{
     files_in_change::file_key,
     files_on_disk::{DiskProblem, FileOnDisk, FilesOnDisk, UnchangedFiles},
     several_files_change::{hold_files, not_written, wait_for_unknown_documents, with_left},
+    writing_start::WritingStart,
 };
 
 /// How a rename ended.
@@ -194,6 +195,7 @@ impl ItemsRename {
             renames: placed,
             saves,
             is_given_up,
+            start: WritingStart::default(),
             is_patient: true,
             are_names_in_texts: true,
         };

@@ -631,6 +631,31 @@ fn change_files_and_rename_when_the_permission_goes_meanwhile_should_change_all_
     assert!(late_steps.len() <= 1, "the writing began after the loss: {late_steps:?}");
 }
 
+/// Covers RENAME-034 and RENAME-037: when only a name changes, and the permission goes before the file has the new one, the file keeps its name.
+#[test]
+fn change_files_and_rename_when_the_permission_goes_before_the_name_should_keep_it() {
+    for step_count in 0..MOST_STEPS {
+        // Arrange
+        let shell = shell(true);
+        let origin = agent(&shell, &[RENAME_AND_MOVE_FILES.name]);
+        let started = shell.start_renaming_for(origin, RENAME, Vec::new(), rename(&shell, "old.txt", "new.txt"));
+        (0..step_count).all(|_| shell.context.executor().tick());
+        if names(&shell) != ["b.txt", "old.txt"] {
+            break;
+        }
+
+        // Act
+        shell.context.update(|app| switch_agent_permissions_off(app, &[RENAME_AND_MOVE_FILES.name]));
+        shell.context.run_until_parked();
+
+        // Assert
+        let case = format!("after {step_count} steps");
+        let refusal = permission_refusal(&RENAME_AND_MOVE_FILES);
+        assert_eq!(started.outcome(), Some(Err(FileChangesError::Refused { refusal })), "{case}");
+        assert_unchanged(&shell, true, &case);
+    }
+}
+
 /// Covers RENAME-034: an agent needs the permission to take the name back too, also when no closed file is written.
 #[test]
 fn undo_when_an_agent_takes_a_rename_back_should_need_the_permission() {
