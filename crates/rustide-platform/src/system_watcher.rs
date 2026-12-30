@@ -1,6 +1,7 @@
 //! The [`SystemWatcher`] type.
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -138,10 +139,11 @@ fn configuration() -> Config {
 }
 
 /// Returns the paths to report for an event of the kind `kind` at `real_path`, one for each of `folders` that it concerns. Folders that have gone with what was
-/// there are reported by their own path and taken out of `folders`. The files that Rustide itself needs for a moment while it saves are reported to nobody.
+/// there are reported by their own path and taken out of `folders`. The files that Rustide itself needs for a moment while it saves are reported to nobody, and
+/// neither is a folder that only something in it has changed.
 fn reported_paths(folders: &mut Vec<FollowedFolder>, real_path: &Path, kind: EventKind) -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if is_temporary_file(real_path) {
+    if is_temporary_file(real_path) || is_touched_folder(real_path, kind) {
         return paths;
     }
     folders.retain(|followed| {
@@ -150,6 +152,13 @@ fn reported_paths(folders: &mut Vec<FollowedFolder>, real_path: &Path, kind: Eve
         !has_gone
     });
     paths
+}
+
+/// Returns whether an event of the kind `kind` only says that the times or attributes of the folder at `path` are others. Windows reports that when something
+/// in the folder has changed, which it reports too, and sometimes when the folder was only read. It would look like a folder that has just come.
+fn is_touched_folder(path: &Path, kind: EventKind) -> bool {
+    matches!(kind, EventKind::Modify(ModifyKind::Any | ModifyKind::Data(_) | ModifyKind::Metadata(_) | ModifyKind::Other))
+        && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
 /// Returns whether an event of the kind `kind` says that what its path named is no longer there.

@@ -227,3 +227,31 @@ fn start_watcher_when_its_thread_is_held_up_during_many_changes_should_report_ea
         assert_eq!(missing, 0, "folder {index}: changes were lost without a word");
     }
 }
+
+/// Covers SETOOL-028: a folder that only something in it has changed is not reported as if it had just come, while a changed file, a new folder and a folder
+/// with another name are.
+#[test]
+fn handle_event_when_a_folder_was_only_touched_should_report_nothing_of_it() {
+    // Arrange
+    let folder = TempDir::new().expect("a temporary folder can be created");
+    let (inner, file) = (folder.path().join("Inner"), folder.path().join("notes.txt"));
+    fs::create_dir_all(&inner).and_then(|()| fs::write(&file, "")).expect("the folder and the file can be made");
+    let cases = [
+        (EventKind::Modify(ModifyKind::Any), &inner, false),
+        (EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)), &inner, false),
+        (EventKind::Modify(ModifyKind::Any), &file, true),
+        (EventKind::Create(CreateKind::Any), &inner, true),
+        (EventKind::Modify(ModifyKind::Name(RenameMode::To)), &inner, true),
+    ];
+
+    for (kind, path, is_expected) in cases {
+        let mut handled = HandledFolder::new(folder.path(), folder.path());
+
+        // Act
+        handled.changes.handle_event(Ok(Event::new(kind).add_path(path.clone())));
+
+        // Assert
+        let expected = is_expected.then(|| FolderWatchEvent::Changed { paths: vec![path.clone()] });
+        assert_eq!(waiting_event(&mut handled.events), expected, "case: {kind:?} at {}", path.display());
+    }
+}
