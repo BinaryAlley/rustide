@@ -24,7 +24,7 @@ pub struct DeletionPlan {
 /// One of the files and folders that somebody wants to delete, which goes as a whole or not at all (FILEOP-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeletedItem {
-    /// The path of the file or folder, which goes last.
+    /// The path of the file or folder, which goes first.
     path: PathBuf,
     /// Whether it is a folder.
     is_folder: bool,
@@ -111,9 +111,9 @@ impl DeletedItem {
         &self.tied
     }
 
-    /// Returns everything that is deleted with it on the disk: the tied files, then the item itself.
+    /// Returns everything that is deleted with it on the disk: the item itself, then the tied files.
     pub fn paths(&self) -> impl Iterator<Item = &Path> {
-        self.tied.iter().map(PathBuf::as_path).chain([self.path.as_path()])
+        [self.path.as_path()].into_iter().chain(self.tied.iter().map(PathBuf::as_path))
     }
 }
 

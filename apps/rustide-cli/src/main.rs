@@ -16,8 +16,8 @@ use rustide_cli::{CliArguments, USAGE, run_console_host, serve_attached_mcp, sta
 use rustide_containers_window::{ContainerEngineClient, EngineLimits, use_container_engine_clients};
 use rustide_debug_console::CONSOLE_COMMAND;
 use rustide_git::GitServiceOptions;
-use rustide_platform::{configuration_folder, local_state_folder};
-use rustide_user_interface::{AgentPermissions, SettingsRegistry, SolutionState};
+use rustide_platform::{RecycleBin, configuration_folder, local_state_folder};
+use rustide_user_interface::{AgentPermissions, RecycleBinInUse, SettingsRegistry, SolutionState};
 
 /// What is said while MCP is off (MCPOPTIONS-011).
 const SWITCHED_OFF: &str = "MCP is switched off. Only the user can switch it on, in Tools > Options > MCP.";
@@ -46,6 +46,7 @@ fn main() -> ExitCode {
         let git_options = GitServiceOptions::for_installed_git(configuration_folder());
         use_container_engine_clients(app, ContainerEngineClient::from_environment(), EngineLimits::default());
         use_real_console_windows(app);
+        RecycleBinInUse::set(app, RecycleBin::of_the_system());
         if let Err(message) = start_headless_mcp(app, arguments, git_options, BufReader::new(io::stdin()), io::stdout()) {
             // Quitting instead would end the process with success on macOS. Nothing has started yet that must be finished.
             process::exit(i32::from(fail(&message)));

@@ -71,7 +71,7 @@ fn plan_of((folder, session): &(TempDir, SolutionSession), names: &[&str]) -> Re
     DeletionPlan::new(session, &items, EncodingDetection::default())
 }
 
-/// Covers FILEOP-055: what the project ties to the file, or to one that goes along, is deleted with it, whatever its name is, and before it.
+/// Covers FILEOP-055: what the project ties to the file, or to one that goes along, is deleted with it, whatever its name is, and after it.
 #[test]
 fn new_when_files_are_tied_to_the_file_should_delete_them_with_it() {
     // Arrange
@@ -82,7 +82,7 @@ fn new_when_files_are_tied_to_the_file_should_delete_them_with_it() {
 
     // Assert
     let paths: Vec<_> = plan.items().iter().flat_map(DeletedItem::paths).map(Path::to_path_buf).collect();
-    assert_eq!(paths, ["Models/Order.Texts.cs", "Models/Other.de.cs", "Models/Order.cs"].map(|name| path_in(&desk.0, name)));
+    assert_eq!(paths, ["Models/Order.cs", "Models/Order.Texts.cs", "Models/Other.de.cs"].map(|name| path_in(&desk.0, name)));
     assert_eq!((plan.items().len(), plan.project_files().len(), plan.file_paths().len(), plan.folder_paths().len()), (1, 0, 3, 0));
 }
 

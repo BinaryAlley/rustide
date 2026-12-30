@@ -28,7 +28,8 @@ use crate::recycle_bin::windows as system;
 /// Where deleted files and folders go, so that the user can bring them back: the recycle bin of Windows, the Trash of macOS, or on Linux the trash that
 /// desktops share (FILEOP-052).
 ///
-/// Nothing is ever deleted for good here: when the bin does not take something, that stays where it is (FILEOP-053).
+/// [`Self::take`] never deletes anything for good: when the bin does not take something, that stays where it is (FILEOP-053). Only
+/// [`Self::delete_for_good`] does, for whoever was asked. A program that was given no bin has [`Self::that_takes_nothing`], which deletes nothing at all.
 #[derive(Debug, Clone)]
 pub struct RecycleBin {
     /// Where it is.
@@ -38,6 +39,8 @@ pub struct RecycleBin {
 /// Where a [`RecycleBin`] is.
 #[derive(Debug, Clone)]
 enum BinPlace {
+    /// Nowhere: nothing is deleted.
+    Nowhere,
     /// Where the operating system has it, which does all the work.
     #[cfg(any(windows, target_os = "macos"))]
     System,
@@ -57,6 +60,11 @@ impl RecycleBin {
         #[cfg(not(target_os = "linux"))]
         let place = BinPlace::System;
         Self { place }
+    }
+
+    /// Returns one that serves nothing, takes nothing and deletes nothing for good either, for a program that must leave every file alone.
+    pub const fn that_takes_nothing() -> Self {
+        Self { place: BinPlace::Nowhere }
     }
 
     /// Returns a bin in `folder`, in the form that desktops on Linux share, which keeps nothing that is larger than `largest_item` bytes.
@@ -91,6 +99,7 @@ impl RecycleBin {
     pub fn serves(&self, item: &Path) -> io::Result<bool> {
         fs::symlink_metadata(item)?;
         match &self.place {
+            BinPlace::Nowhere => Ok(false),
             #[cfg(any(windows, target_os = "macos"))]
             BinPlace::System => system::serves(item),
             #[cfg(target_os = "linux")]
@@ -109,6 +118,7 @@ impl RecycleBin {
     pub fn take(&self, item: &Path) -> Result<PathBuf, RecycleBinError> {
         fs::symlink_metadata(item)?;
         match &self.place {
+            BinPlace::Nowhere => Err(RecycleBinError::Missing),
             #[cfg(any(windows, target_os = "macos"))]
             BinPlace::System => system::take(item),
             #[cfg(target_os = "linux")]
@@ -116,5 +126,23 @@ impl RecycleBin {
             #[cfg(any(test, feature = "fixtures"))]
             BinPlace::Folder(folder) => folder.take(item),
         }
+    }
+
+    /// Deletes the file or folder at `item` so that nothing brings it back, for what no bin takes and only after somebody has agreed to exactly that. A link
+    /// goes as the link, and nothing is followed (FILEOP-056). This blocks, so it belongs on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the operating system, or that this one deletes nothing. A part of a folder can be gone then.
+    pub fn delete_for_good(&self, item: &Path) -> io::Result<()> {
+        if matches!(self.place, BinPlace::Nowhere) {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        let metadata = fs::symlink_metadata(item)?;
+        if metadata.is_dir() {
+            return fs::remove_dir_all(item);
+        }
+        // Windows takes a link to a folder for a folder.
+        if metadata.is_symlink() && cfg!(windows) && fs::remove_dir(item).is_ok() { Ok(()) } else { fs::remove_file(item) }
     }
 }

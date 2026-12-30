@@ -158,7 +158,9 @@ mod held_repeat;
 mod hidden_values;
 mod icon;
 mod indicator_margin;
+mod items_deletion;
 mod items_rename;
+mod items_to_delete;
 mod joined_text;
 mod key_bindings;
 mod language_host;
@@ -541,7 +543,8 @@ pub use edit_target::EditTarget;
 pub use editor_font::{character_width, editor_font};
 pub use environment_general_page::register_environment_general_page;
 pub use error::{
-    DebugServiceError, DialogError, DockingError, DocumentError, FileChangesError, FileRenameError, LeftFile, PausePlaceError, QuestionError, RegistrationError,
+    DebugServiceError, DeletionError, DialogError, DockingError, DocumentError, FileChangesError, FileRenameError, LeftFile, PausePlaceError, QuestionError,
+    RegistrationError,
 };
 pub use error_grouping::{ErrorGroup, ErrorGrouping};
 pub use error_list_column::{ERROR_COLUMNS_SETTING, ErrorColumn};
@@ -584,7 +587,9 @@ pub use held_repeat::HeldRepeat;
 pub use hidden_values::HiddenValues;
 pub use icon::{FAILED_PROJECT_ICON, file_icon, icon, icon_asset_path, icon_of_size, project_icon, project_kind_picture, severity_icon};
 pub use indicator_margin::{IndicatorMargin, MarginBox, MarginBoxLines, MarginMenu, MarginPress, register_indicator_margin};
+pub use items_deletion::{DeletionConsent, DeletionOutcome, DeletionProgress, delete_items};
 pub use items_rename::rename_items;
+pub use items_to_delete::{FoundEntry, FoundItem, ItemsToDelete};
 pub use joined_text::{JoinedText, SelectInJoinedText};
 pub use key_bindings::{RunCommandAction, install_key_bindings};
 pub use language_host::LanguageHost;

@@ -21,11 +21,11 @@ use crate::{ChangedFile, FileRenameError, LeftFile, UndoDirection, file_rename::
 /// How many files are written at the same time at most. Each waits for the disk most of the time.
 const MAXIMUM_WRITER_COUNT: usize = 8;
 
-/// How long Rustide waits before it tries again to give a file its name that another program uses.
-const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(100);
+/// How long Rustide waits before it tries again to rename or delete a file that another program uses.
+pub(crate) const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(100);
 
 /// How often it tries again, so that it gives up after a second (FILEOP-181).
-const FURTHER_TRY_COUNT: usize = 10;
+pub(crate) const FURTHER_TRY_COUNT: usize = 10;
 
 /// A file on disk with what one or several actions did to it.
 #[derive(Debug, Clone)]

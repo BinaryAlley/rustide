@@ -74,6 +74,7 @@ mod folder_programs;
 mod global_actions;
 mod global_shell;
 mod grouped_column_list;
+mod items_deletion;
 mod items_rename;
 mod l3_sweep;
 mod language_host;

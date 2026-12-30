@@ -257,7 +257,7 @@ impl ItemsRename {
 /// # Errors
 ///
 /// Returns that the file has changed since the change was worked out, or that it cannot be read or written, as far as that is known before.
-fn new_project_file(change: &ProjectFileChange, destination: PathDestination, detection: EncodingDetection) -> Result<FileOnDisk, FileChangesError> {
+pub(crate) fn new_project_file(change: &ProjectFileChange, destination: PathDestination, detection: EncodingDetection) -> Result<FileOnDisk, FileChangesError> {
     let in_the_way = |reason| FileChangesError::File { path: change.path().to_path_buf(), reason };
     let real_path = destination.path().unwrap_or_else(|| change.path());
     let file = read_closed_file(real_path, detection).map_err(in_the_way)?;
@@ -277,7 +277,7 @@ fn new_project_file(change: &ProjectFileChange, destination: PathDestination, de
 /// # Errors
 ///
 /// Returns which file has some.
-fn check_saved(project_files: &[FileOnDisk], app: &App) -> Outcome {
+pub(crate) fn check_saved(project_files: &[FileOnDisk], app: &App) -> Outcome {
     if project_files.is_empty() {
         return Ok(());
     }
@@ -290,7 +290,7 @@ fn check_saved(project_files: &[FileOnDisk], app: &App) -> Outcome {
 }
 
 /// Returns the error that says why the files on disk were left as they were.
-fn not_renamed(unchanged: UnchangedFiles) -> FileChangesError {
+pub(crate) fn not_renamed(unchanged: UnchangedFiles) -> FileChangesError {
     match unchanged {
         UnchangedFiles { cause: Some(DiskProblem::Text(path, TextFileError::Changed { .. })), left } => with_left(FileChangesError::Outdated { path }, left),
         other => not_written(other),

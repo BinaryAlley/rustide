@@ -508,3 +508,42 @@ mod on_other_drives {
         assert!(!home.exists());
     }
 }
+
+/// Covers FILEOP-050 and FILEOP-056: what somebody has agreed to lose for good is gone, a folder with everything in it, and of a link only the link.
+#[test]
+fn delete_for_good_when_an_item_is_there_should_leave_nothing_of_it_but_what_a_link_leads_to() -> io::Result<()> {
+    // Arrange
+    let desk = Desk::new()?;
+    link_folder(&desk.path("App/Deep"), &desk.path("link"))?;
+    let bin = desk.bin();
+
+    // Act
+    bin.delete_for_good(&desk.path("link"))?;
+    let after_link = names_in(&desk.path("App/Deep"));
+    bin.delete_for_good(&desk.path("App"))?;
+    bin.delete_for_good(&desk.path("notes.txt"))?;
+    let missing = bin.delete_for_good(&desk.path("notes.txt")).map_err(|error| error.kind());
+
+    // Assert
+    assert_eq!(after_link, BTreeSet::from(["Drawer.cs".to_owned()]));
+    assert_eq!((names_in(&desk.path("")).len(), names_in(&desk.bin_folder()).len(), missing), (0, 0, Err(io::ErrorKind::NotFound)));
+    Ok(())
+}
+
+/// Covers FILEOP-053: a program that must leave every file alone serves, takes and deletes nothing.
+#[test]
+fn that_takes_nothing_when_asked_should_delete_nothing() -> io::Result<()> {
+    // Arrange
+    let desk = Desk::new()?;
+    let before = desk.everything();
+    let bin = RecycleBin::that_takes_nothing();
+
+    // Act
+    let outcomes = ["notes.txt", "App"]
+        .map(|name| desk.path(name))
+        .map(|item| (bin.serves(&item).ok(), matches!(bin.take(&item), Err(RecycleBinError::Missing)), bin.delete_for_good(&item).is_err()));
+
+    // Assert
+    assert_eq!((outcomes, desk.everything()), ([(Some(false), true, true); 2], before));
+    Ok(())
+}

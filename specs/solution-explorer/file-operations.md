@@ -282,6 +282,20 @@ operations must look and work the same.
   (decision).
 - **FILEOP-056** (stage 2) — **A link of the file system to a folder** elsewhere on the disk is deleted as a link; what
   it points to stays (decision).
+- **FILEOP-057** (stage 2) — **What the question showed is what goes** (decision, 2026-12-30):
+  - **Looked at again.** Between the question and the deletion each file and folder is looked at once more. It stays when
+    it is another file by then, a folder has more or fewer files in it or became a link, or a file was changed. The reason
+    is "it has changed since the question". The same holds for unsaved edits that the question did not name.
+  - **No recycle bin for some.** When one of several items has none, the question says for all that nothing will bring them
+    back. Those that have one go there all the same.
+  - **Refused by the recycle bin.** Rustide asks again (FILEOP-053) when the item is too large for it, or the system gives
+    no reason that Rustide has words for. When the item is in use or the user has no permission, it could not be deleted
+    for good either, so the status bar says so and nobody is asked. The second question is only about what was refused.
+  - **A file with others tied to it** (FILEOP-055) goes first. When it cannot be deleted, they stay. When one of them cannot
+    be, it is told by its own name.
+  - **For good, in part.** A folder that has no recycle bin can be deleted in part when something in it is in use. Then the
+    entries of the files that are gone go, and those of the others stay.
+  - Files that lie in `.git` keep a folder from being deleted by an agent, wherever in it they are (FILEOP-212).
 
 ### Renaming
 

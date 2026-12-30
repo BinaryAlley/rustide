@@ -253,6 +253,35 @@ pub enum FileChangesError {
     GivenUp,
 }
 
+/// Why a file or folder was not deleted (FILEOP-053, FILEOP-180). The texts follow "because".
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DeletionError {
+    /// Something else is there than when the question was asked, or it was changed since.
+    #[error("it has changed since the question")]
+    Changed,
+    /// Its document has unsaved edits that the question did not name.
+    #[error("it has unsaved edits by now")]
+    Unsaved,
+    /// The recycle bin does not take it, although there seemed to be one. It can only be deleted for good, which has to be asked first.
+    #[error("{reason}")]
+    NotTaken {
+        /// Why the bin does not take it.
+        reason: String,
+    },
+    /// Whoever wanted it is gone or may not delete any more.
+    #[error("the permission was taken away")]
+    NotAllowed,
+    /// This is a project file: the entries of what could not be deleted were taken out of it, and could not be put back. The log has the reason.
+    #[error("the entries of what was not deleted could not be put back into it")]
+    EntriesLost,
+    /// The operating system could not do it.
+    #[error("{reason}")]
+    Failed {
+        /// Why.
+        reason: FailureReason,
+    },
+}
+
 /// Why a file does not get another name (RENAME-037).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FileRenameError {
