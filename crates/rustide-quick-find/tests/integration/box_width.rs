@@ -89,6 +89,26 @@ fn box_when_the_window_becomes_narrow_should_stay_inside_the_text_area() {
     assert!(whole.left() >= area.left() && whole.right() < area.right() && whole.size.width >= first, "{whole:?} over {area:?}");
 }
 
+/// Covers SPLIT-038: in a pane that is narrower than the box, the box gets narrower with it and stays inside.
+#[test]
+fn box_when_its_pane_is_narrow_should_get_narrower_and_stay_inside_the_pane() {
+    // Arrange
+    let mut shell = QuickFindShell::new().expect("the shell can be set up");
+    shell.open("Shop.txt", "cart one\ncart two\n").expect("the file opens");
+    window(&mut shell).simulate_resize(size(px(700.0), px(600.0)));
+    shell.run("window.split-editor", &[("direction", "side-by-side"), ("share", "0.7")]);
+    shell.run("window.next-split-pane", &[]);
+
+    // Act
+    shell.run(QUICK_FIND, &[]);
+
+    // Assert
+    let (whole, pane) = (bounds_of(&mut shell, BOX), bounds_of(&mut shell, "editor-pane-right"));
+    assert!(whole.size.width > px(0.0) && pane.size.width > px(0.0), "{whole:?} in {pane:?}");
+    assert!(whole.left() >= pane.left() && whole.right() <= pane.right(), "{whole:?} in {pane:?}");
+    assert!(whole.top() >= pane.top() && whole.bottom() <= pane.bottom(), "{whole:?} in {pane:?}");
+}
+
 /// Covers QUICKFIND-043 and QUICKFIND-054: all boxes have the same width, open or opened later, and the state says it for each document.
 #[test]
 fn grip_when_dragged_should_change_the_width_of_every_box() {

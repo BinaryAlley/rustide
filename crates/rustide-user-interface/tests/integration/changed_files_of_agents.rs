@@ -1,14 +1,17 @@
 //! Integration tests for what the shell does for an agent with the changed files of a feature that are not documents, such as project files: what Save All
-//! and Save Selected Items answer, and on whose behalf a feature saves (BUILDCONFIG-054, MCPOPTIONS-054, MCPOPTIONS-059).
+//! and Save Selected Items answer, and on whose behalf a feature saves (BUILDCONFIG-054, MCPOPTIONS-054, MCPOPTIONS-059); and what the other commands that
+//! go on after they return answer (DOCWELL-060).
 
 use std::{
     cell::RefCell,
+    fs,
     path::{Path, PathBuf},
     rc::Rc,
 };
 
 use gpui::Task;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_testkit::link_folder;
 use rustide_user_interface::{ANSWER_QUESTION, ChangedFilesHook, CommandDispatcher, register_changed_files, save_document};
 
 use crate::{
@@ -212,4 +215,38 @@ fn answer_question_when_an_agent_answers_save_before_the_solution_closes_should_
     assert_eq!(*calls.borrow(), [(None, AGENT)]);
     assert!(!shell.state("workspace.solution").is_null(), "the solution was closed with a file that was not saved");
     assert_eq!(shell.status(), "Demo.csproj was left out");
+}
+
+/// Covers DOCWELL-060: where a file really is takes a look at the disk, so an agent is told that restoring its tab has started, each time with another number,
+/// and never that it is done: a file that a link leads out of its folders stays closed, and the status bar says why. A person's command is done at once.
+#[test]
+fn restore_closed_tab_when_an_agent_runs_it_should_say_that_it_has_started() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let [folder, elsewhere] = [(); 2].map(|()| tempfile::tempdir().expect("a temporary folder can be created"));
+    fs::write(folder.path().join("a.txt"), "inside").expect("the folder is writable");
+    fs::write(elsewhere.path().join("b.txt"), "outside").expect("the folder is writable");
+    link_folder(elsewhere.path(), &folder.path().join("leads-out")).expect("the folder can be linked");
+    shell.open_solution_in(folder.path()).expect("the solution can be written");
+    let restore = CommandId::new("window.restore-closed-tab");
+    let open_and_close = |path: PathBuf| {
+        let opened = shell.open(&path.to_string_lossy());
+        shell.run("window.close-document", &[]);
+        opened
+    };
+    let inside = open_and_close(folder.path().join("a.txt"));
+    let of_the_inside = run_as_the_agent(&shell, restore, &CommandArguments::default());
+    let after_the_inside = shell.tabs().0;
+    let linked = open_and_close(folder.path().join("leads-out").join("b.txt"));
+
+    // Act
+    let of_the_linked = run_as_the_agent(&shell, restore, &CommandArguments::default());
+    let (after_the_linked, status) = (shell.tabs().0, shell.status());
+    let by_a_person = shell.run("window.restore-closed-tab", &[]);
+
+    // Assert
+    assert_eq!((of_the_inside, of_the_linked), (CommandOutcome::Started { operation: 1 }, CommandOutcome::Started { operation: 2 }));
+    assert_eq!((&after_the_inside, &after_the_linked), (&vec![inside.clone()], &vec![inside.clone()]), "status: {status}");
+    assert!(status.contains("This did not run."), "status: {status}");
+    assert_eq!((by_a_person, shell.tabs().0), (CommandOutcome::Completed, vec![inside, linked]));
 }

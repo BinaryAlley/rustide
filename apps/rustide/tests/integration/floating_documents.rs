@@ -120,3 +120,20 @@ fn exit_when_a_floating_document_has_changes_should_ask_and_stay_after_cancel() 
     assert_eq!((text(&shell, FIRST), is_floating(&shell, FIRST)), (format!("{TYPED}{OPENED}"), true));
     assert_eq!(shell.context.windows().len(), window_count);
 }
+
+/// Covers DOCWELL-073: when the user says Save as Rustide exits, the text that was typed in the floating window is in the file, and Rustide goes.
+#[test]
+fn exit_when_a_floating_document_is_to_be_saved_should_write_its_text_and_go() {
+    // Arrange
+    let shell = SavingShell::new(Way::Exit).expect("the workbench opens");
+    let _window = float_typed(&shell, FIRST).expect("the document floats");
+
+    // Act
+    shell.run("file.exit", &[]);
+    shell.answer("save");
+    shell.settle();
+
+    // Assert
+    assert_eq!(shell.seen(FIRST).on_disk, Some(format!("{TYPED}{OPENED}").into_bytes()));
+    assert!(shell.goes_on(Way::Exit), "Rustide does not exit");
+}

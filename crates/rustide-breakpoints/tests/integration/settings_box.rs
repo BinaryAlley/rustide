@@ -268,6 +268,27 @@ fn condition_when_enter_is_pressed_should_be_taken_over_and_say_so_for_a_moment(
     assert_eq!((is_saved_shown, open.is_drawn("breakpoint-box-saved")), (true, false));
 }
 
+/// Covers DOCWELL-067 with BREAKPOINT-033: a condition and a message that were typed right before the document floats, or is docked again, are taken over.
+#[test]
+fn texts_when_the_document_goes_to_another_window_should_be_taken_over() {
+    for (edit, field, setting) in [(CONDITIONS, "breakpoint-box-condition-text", "expression"), (ACTIONS, "breakpoint-box-message-text", "message")] {
+        // Arrange
+        let mut open = OpenShell::new().expect("the shell can be set up");
+        open.open(edit, 5);
+        open.click(field);
+        open.type_text("isFull");
+        let before = open.setting(5, setting);
+
+        // Act
+        let outcome = open.shell.run("window.float-document", &[]);
+        open.shell.context.run_until_parked();
+
+        // Assert
+        assert_eq!((before, outcome), (Value::Null, CommandOutcome::Completed), "{setting}");
+        assert_eq!(open.setting(5, setting), json!("isFull"), "{setting}: {}", open.state());
+    }
+}
+
 /// Covers BREAKPOINT-033 and BREAKPOINT-098: a text is taken over when another control gets the focus, and an empty one stays to be edited.
 #[test]
 fn condition_when_another_control_is_clicked_should_be_taken_over_unless_it_is_empty() {

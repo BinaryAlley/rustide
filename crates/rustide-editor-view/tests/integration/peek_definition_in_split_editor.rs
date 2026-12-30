@@ -456,6 +456,30 @@ fn peek_view_when_the_editor_is_split_should_be_drawn_in_its_pane_and_take_no_ro
     assert!(!surfaces.iter().any(|quad| in_upper_pane(quad.bounds.top().as_f32())), "nothing of the view is in the upper pane");
 }
 
+/// Covers SPLIT-038: in a narrow pane beside another one the peek view, its strip included, is drawn inside its pane only.
+#[test]
+fn peek_view_when_its_pane_is_narrow_and_beside_another_should_stay_inside_it() {
+    for (pane, share, goes_right) in [("editor-pane-left", "0.3", false), ("editor-pane-right", "0.7", true)] {
+        // Arrange
+        let (mut shell, _service, _target) = peeking_shell_on(&long_text()).expect("the window can be set up");
+        shell.run(SPLIT, &[("direction", "side-by-side"), ("share", share)]);
+        if goes_right {
+            shell.run(NEXT_PANE, &[]);
+        }
+        shell.run("editor.set-selection", &[("anchor", "12"), ("head", "12")]);
+
+        // Act
+        shell.run("edit.peek-definition", &[]);
+        shell.draw();
+
+        // Assert
+        let (area, view, tab) = (bounds(&mut shell, pane), bounds(&mut shell, "editor-embedded"), bounds(&mut shell, "peek-file-tab"));
+        assert!(view.size.width > px(0.0) && tab.size.width > px(0.0), "{pane}: the view is drawn: {view:?}, {tab:?}");
+        assert!(view.left() >= area.left() && view.right() <= area.right(), "{pane}: {view:?} in {area:?}");
+        assert!(tab.left() >= area.left() && tab.left() < area.right(), "{pane}: {tab:?} in {area:?}");
+    }
+}
+
 /// Covers PEEK-021 and SPLIT-015: each pane keeps its own rows whichever has the focus: with the focus in the pane without the view a page of the caret goes
 /// by its lines, and back in the pane of the view its room is where it was.
 #[test]

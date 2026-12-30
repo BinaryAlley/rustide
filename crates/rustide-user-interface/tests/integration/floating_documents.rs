@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use gpui::{AnyWindowHandle, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext, point, px, size};
 use rustide_commands::CommandOutcome;
-use rustide_user_interface::{FloatingHost, Setting, SettingsRegistry};
-use rustide_workspace::fixtures::SolutionOnDisk;
+use rustide_user_interface::{FloatingHost, Setting, SettingsRegistry, open_at_name, open_at_place};
+use rustide_workspace::{SourcePosition, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
 use crate::{
@@ -243,6 +243,69 @@ fn exit_when_a_floating_document_has_changes_should_ask_about_it() {
     // Assert
     assert_eq!(question.pointer("/items/0/path"), Some(&json!(third.to_string_lossy())), "{question}");
     assert_eq!((floats.is_floating(&third), floats.shell.changes_and_saves(&third)), (true, Some((true, 0))));
+}
+
+/// Covers DOCWELL-073: closing the solution asks about a floating document with changes; Cancel and a save that fails keep the document, its window, its
+/// changes and the solution, and otherwise its window goes with it.
+#[test]
+fn close_solution_when_a_floating_document_has_changes_should_lose_nothing_unasked() {
+    for (answer, does_saving_fail, stays) in [("cancel", false, true), ("save", true, true), ("save", false, false), ("dont-save", false, false)] {
+        // Arrange
+        let mut floats = FloatShell::new(FloatingHost::OwnWindow).expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        floats.shell.start_with_solution_in(folder.path()).expect("the solution can be written");
+        let third = floats.paths[2].clone();
+        floats.float(&third);
+        floats.shell.change(&third);
+        if does_saving_fail {
+            floats.shell.fail_saving(&third, "the disk is full");
+        }
+
+        // Act
+        floats.shell.run("file.close-solution", &[]);
+        let was_asked = (floats.is_asked(), floats.is_floating(&third));
+        floats.answer(answer);
+
+        // Assert
+        let case = format!("{answer}, saving fails: {does_saving_fail}");
+        assert_eq!(was_asked, (true, true), "{case}: the document waits for the answer");
+        assert_eq!((floats.is_floating(&third), floats.others().is_empty()), (stays, !stays), "{case}");
+        if stays {
+            assert_eq!(floats.shell.changes_and_saves(&third).map(|(is_dirty, _)| is_dirty), Some(true), "{case}");
+        }
+    }
+}
+
+/// Covers DOCWELL-072: going to a definition, and to an error or the line where the debugger stopped, goes to the place in the document that floats, which
+/// stays where it is, and brings its window forward.
+#[test]
+fn open_at_place_when_the_document_floats_should_go_there_in_its_window() {
+    for is_name in [true, false] {
+        // Arrange
+        let mut floats = FloatShell::new(FloatingHost::OwnWindow).expect("the shell can be set up");
+        let [first, ..] = floats.paths.clone();
+        floats.shell.set_lines(&first, &["one", "two", "three"]);
+        floats.float(&first);
+        let window = floats.others().first().copied();
+        floats.main.update(|main, _| main.activate_window());
+        floats.shell.run("window.activate-document", &[("path", &floats.paths[1].to_string_lossy())]);
+        let before = (floats.shell.context.update(|app| app.active_window()) == window, floats.shell.tabs().1);
+        let place = SourcePosition { line: 3, column: Some(2) };
+        let documents = floats.shell.documents.clone();
+
+        // Act
+        let outcome = floats.shell.context.update(|app| {
+            if is_name { open_at_name(&documents, &first, place..place, app) } else { open_at_place(&documents, &first, Some(place..place), app) }
+        });
+        floats.shell.settle();
+
+        // Assert
+        assert_eq!((outcome, before), (Ok(()), (false, Some(floats.paths[1].clone()))), "a name: {is_name}");
+        assert_eq!((floats.shell.tabs().1, floats.is_floating(&first)), (Some(first.clone()), true), "a name: {is_name}");
+        assert_eq!(floats.shell.caret(&first), Some((2, 1)), "a name: {is_name}");
+        assert_eq!(floats.shell.context.update(|app| app.active_window()), window, "a name: {is_name}: its window is in front");
+        assert_eq!(floats.others().len(), 1, "a name: {is_name}: it has no second window");
+    }
 }
 
 /// Covers DOCWELL-071: a tab that is dragged out of the strip shows a frame on the way and floats where it is let go; let go on the strip again, or after Esc,

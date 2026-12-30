@@ -171,6 +171,33 @@ fn start_when_rustide_starts_again_should_have_the_tool_windows_where_they_were(
     }
 }
 
+/// Covers DOCK-049 and DOCK-077: tabs that the user has put in another order, docked or floating, are in that order after a restart.
+#[test]
+fn start_when_tabs_were_reordered_should_have_them_in_that_order() {
+    for is_floating in [false, true] {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let first = LayoutShell::open(folder.path(), &USUAL).expect("the commands are new");
+        if is_floating {
+            float(&first, EXPLORER, 420);
+        }
+        first.dock_beside(OUTPUT, EXPLORER);
+        let before = first.place_of(OUTPUT).map(|place| place.tabs);
+        let moved = if before.as_ref().and_then(|tabs| tabs.first()) == Some(&OUTPUT.id) { EXPLORER } else { OUTPUT };
+        let group = first.context.read(|app| first.docking.read(app).layout().group_of(moved.id).map_or(0, |group| group.id.0));
+        let outcome = first.run(DOCK_TOOL_WINDOW, moved, &[("target", &format!("group:{group}:tab:0"))]);
+        first.settle();
+        let reordered = first.place_of(OUTPUT).map(|place| place.tabs);
+
+        // Act
+        let second = LayoutShell::open(folder.path(), &USUAL).expect("the commands are new");
+
+        // Assert
+        assert_eq!((outcome, reordered == before), (CommandOutcome::Completed, false), "floating: {is_floating}: {before:?}");
+        assert_eq!(second.place_of(OUTPUT).map(|place| place.tabs), reordered, "floating: {is_floating}");
+    }
+}
+
 /// Covers DOCK-049 and DOCK-023: Dock still knows the last docked place, also of a window that is closed, or that left nothing behind there.
 #[test]
 fn dock_when_the_window_floated_before_the_restart_should_put_it_back_where_it_was_docked() {

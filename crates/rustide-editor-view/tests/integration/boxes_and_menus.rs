@@ -150,3 +150,32 @@ fn box_about_a_symbol_when_its_answer_arrives_while_a_menu_is_open_should_not_op
         drop(menu);
     }
 }
+
+/// Covers SPLIT-038: in a narrow left pane the list moves to the left as far as it takes to end at the right edge of the pane, but not beyond its left edge,
+/// and in the right pane it does not stick out over the left one.
+#[test]
+fn completion_list_when_the_panes_are_side_by_side_should_begin_in_its_own_pane() {
+    for (pane, share) in [("editor-pane-left", "0.3"), ("editor-pane-right", "0.7")] {
+        // Arrange
+        let mut shell = shell_with_names();
+        shell.shell.run("window.split-editor", &[("direction", "side-by-side"), ("share", share)]);
+        if pane == "editor-pane-right" {
+            shell.shell.run("window.next-split-pane", &[]);
+        }
+        shell.put_caret(CART.1);
+        shell.shell.draw();
+
+        // Act
+        shell.shell.run("edit.complete-word", &[]);
+        shell.shell.draw();
+
+        // Assert
+        let (list, area) = (shell.drawn(LIST).unwrap_or_default(), shell.drawn(pane).unwrap_or_default());
+        assert!(list.size.width > px(0.0) && area.size.width > px(0.0), "{pane}: {list:?} in {area:?}");
+        assert!(list.left() >= area.left() && list.left() < area.right(), "{pane}: {list:?} in {area:?}");
+        assert!(
+            list.right() <= area.right() || list.size.width > area.size.width * 0.5,
+            "{pane}: only a list that has no room sticks out: {list:?} in {area:?}"
+        );
+    }
+}

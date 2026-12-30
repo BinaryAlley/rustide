@@ -303,3 +303,7 @@ impl Render for FloatingDocuments {
         div().absolute().inset_0().children(overlay)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/floating_documents.rs"]
+mod tests;

@@ -255,8 +255,8 @@ impl SettingsBox {
     }
 
     /// Watches the rows with the text boxes in `window`: a text is taken over when the focus leaves its row (BREAKPOINT-033). It stays while a list of the row
-    /// is open and while the user works in another program. When the box comes from another window with its document, which floats or is docked now, the keyboard
-    /// has left the rows there, so their texts are taken over too (DOCWELL-067).
+    /// is open and while the user works in another program. When the box comes from another window with its document, which floats or is docked now, the
+    /// keyboard has left the rows there, so their texts are taken over too (DOCWELL-067).
     pub(crate) fn watch_focus(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let shown_in = window.window_handle();
         if self.focus_watch.as_ref().is_some_and(|(watched, _)| *watched == shown_in) {
