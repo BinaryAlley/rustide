@@ -12,7 +12,7 @@ use rustide_commands::CommandOutcome;
 use rustide_editor_view::{ComparisonDocument, ComparisonWithFile};
 use rustide_host_protocol::{DocumentChange, FileEdits, Utf16Offset};
 use rustide_text::{ComparedSide, TextEncoding};
-use rustide_user_interface::{FileRename, GlobalActions, SavePurpose, StateRegistry, follow_changed_files, save_changed_documents};
+use rustide_user_interface::{FileRename, GlobalActions, SavePurpose, SolutionService, StateRegistry, follow_changed_files, save_changed_documents};
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
@@ -316,6 +316,36 @@ fn close_document_tabs_when_files_are_compared_should_close_the_comparisons_afte
     let outcome = unchanged.run("window.close-document-tabs", &[]);
     let left = unchanged.context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
     assert_eq!((outcome, titles(&left["documents"])), (CommandOutcome::Completed, Vec::new()));
+}
+
+/// Covers COMPARE-109 with FILECMD-035: the solution closes and "Save" is chosen, but the file cannot be written. The solution, the comparison and the unsaved
+/// text stay, and once nothing is in the way any more the same answer writes the text and closes the solution.
+#[test]
+fn close_solution_when_saving_the_document_fails_should_keep_the_text_and_the_solution() {
+    // Arrange
+    let shell = Changed::new().expect("the comparison opens");
+    shell.fixture.open_solution("<Solution />", []).expect("the solution opens");
+    let protect = |is_protected: bool| {
+        let mut permissions = fs::metadata(&shell.file).expect("the file is there").permissions();
+        permissions.set_readonly(is_protected);
+        fs::set_permissions(&shell.file, permissions).expect("the protection can be changed");
+    };
+    let is_open = || shell.fixture.context.read(|app| SolutionService::main(app).is_some_and(|solution| solution.read(app).tree().is_some()));
+    protect(true);
+
+    // Act
+    let asked = shell.run("file.close-solution");
+    let question = shell.question();
+    let is_answered = shell.answer(&asked, "save");
+
+    // Assert
+    assert!(is_answered, "{asked:?}");
+    assert_eq!(question["kind"], json!("documents.save-changes-before-closing-solution"));
+    assert_eq!((shell.document(), shell.tabs().len(), shell.on_disk().as_str(), is_open()), (typed(), 1, NOW, true), "{}", shell.state());
+    protect(false);
+    let asked_again = shell.run("file.close-solution");
+    assert!(shell.answer(&asked_again, "save"), "{asked_again:?}");
+    assert_eq!((shell.document(), shell.tabs().len(), shell.on_disk().as_str(), is_open()), (None, 0, TYPED, false), "{}", shell.state());
 }
 
 /// Covers COMPARE-109: what opens the file gives it a tab with the same unsaved text and history. Closing that tab again asks nothing while the comparison is

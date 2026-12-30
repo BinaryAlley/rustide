@@ -18,7 +18,7 @@ use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DockArea, DockingService, DocumentWell, DocumentWellView, MainWindow, Setting, SettingsRegistry, SolutionService,
     StateRegistry, StatusMessage, register_shell_commands, register_shell_states,
 };
-use rustide_workspace::HostLaunchOptions;
+use rustide_workspace::{HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -178,6 +178,24 @@ impl EditorFixture {
         let path = self.file(name, text)?;
         let outcome = self.run("file.open-file", &[("path", &path.to_string_lossy())]);
         if outcome == CommandOutcome::Completed { Ok(path) } else { Err(format!("{outcome:?}")) }
+    }
+
+    /// Opens the solution that `text` says in the file `Shop.slnx` of the folder, and tells of its projects with `events`. The file itself is not written.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the solution could not be read or opened.
+    pub(crate) fn open_solution(&self, text: &str, events: impl IntoIterator<Item = SolutionLoadEvent>) -> Result<(), String> {
+        let solution_file = SolutionFile::parse(&self.folder.path().join("Shop.slnx"), text).map_err(|error| error.to_string())?;
+        let solution = self.context.read(SolutionService::main).ok_or("the shell has no solution")?;
+        let (sender, received) = async_channel::unbounded();
+        let load = SolutionLoad::with_events(received);
+        self.context.update(|app| solution.update(app, |service, service_context| service.open_load(load, service_context)));
+        for event in [SolutionLoadEvent::SolutionRead(solution_file)].into_iter().chain(events).chain([SolutionLoadEvent::Finished]) {
+            sender.try_send(event).map_err(|error| error.to_string())?;
+        }
+        self.settle();
+        Ok(())
     }
 
     /// Runs the command `id` with `arguments`, as automation does.

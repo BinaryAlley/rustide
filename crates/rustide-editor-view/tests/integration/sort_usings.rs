@@ -6,12 +6,15 @@ use gpui::App;
 use rustide_commands::{AgentAccess, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
 use rustide_language::{FormattedCode, ImportsAction, ImportsLeftUndone, ImportsReport, LanguageServiceError, OrganizedImports, fixtures::FakeLanguageService};
-use rustide_text::{ByteOffset, TextEdit};
-use rustide_user_interface::{CommandDispatcher, SolutionService, StateRegistry, StatusMessage};
-use rustide_workspace::{SolutionFile, SolutionLoad, SolutionLoadEvent};
+use rustide_text::{ByteOffset, ComparedSide, TextEdit};
+use rustide_user_interface::{CommandDispatcher, StateRegistry, StatusMessage};
+use rustide_workspace::SolutionLoadEvent;
 use serde_json::{Value, json};
 
-use crate::editor_fixture::EditorFixture;
+use crate::{
+    comparison_document::{compare, side},
+    editor_fixture::EditorFixture,
+};
 
 /// A file with directives that are out of order, and the caret in its class.
 const MARKED: &str = "using System.Text;\nusing System;\n\nclass U¦se;\n";
@@ -104,19 +107,8 @@ impl UsingsFixture {
     ///
     /// Returns why that did not work.
     fn load(&self, project: PathBuf, outcome: ProjectEvaluationOutcome) -> Result<(), String> {
-        let text = r#"<Solution><Project Path="Shop.csproj" /></Solution>"#;
-        let solution_file = SolutionFile::parse(&project.with_file_name("Shop.slnx"), text).map_err(|error| error.to_string())?;
-        let solution = self.editor.context.read(SolutionService::main).ok_or("the shell has no solution")?;
-        let (sender, events) = async_channel::unbounded();
-        self.editor
-            .context
-            .update(|app| solution.update(app, |service, service_context| service.open_load(SolutionLoad::with_events(events), service_context)));
         let evaluated = SolutionLoadEvent::ProjectEvaluated { project_path: project, outcome };
-        for event in [SolutionLoadEvent::SolutionRead(solution_file), evaluated, SolutionLoadEvent::Finished] {
-            sender.try_send(event).map_err(|error| error.to_string())?;
-        }
-        self.editor.settle();
-        Ok(())
+        self.editor.open_solution(r#"<Solution><Project Path="Shop.csproj" /></Solution>"#, [evaluated])
     }
 
     /// Answers the request numbered `call` with `edits` and what `report` says.
@@ -300,6 +292,80 @@ fn remove_and_sort_usings_when_a_line_above_goes_should_keep_the_view() {
 
     // Assert
     assert_eq!(first_line(&fixture.editor.state()).map(|line| line + 1), Some(before), "the line that was the first is one further up now");
+}
+
+/// Covers USINGS-030: a caret, and a selection, in a directive that goes are put to the nearest place that is left, and what is typed then comes there.
+#[test]
+fn remove_and_sort_usings_when_the_caret_is_in_a_directive_that_goes_should_put_it_to_the_nearest_place() {
+    for (anchor, head) in [(9, 9), (3, 12)] {
+        // Arrange
+        let fixture = UsingsFixture::open(MARKED).expect("the file opens");
+        fixture.editor.run("editor.set-selection", &[("anchor", &anchor.to_string()), ("head", &head.to_string())]);
+        fixture.editor.run(REMOVE_AND_SORT, &[]);
+
+        // Act
+        fixture.answer(0, vec![without_first()], removed(1));
+
+        // Assert
+        let left = plain(MARKED).replace(FIRST, "");
+        assert_eq!((fixture.editor.text(), fixture.editor.selection()), (left.clone(), (0, 0)), "{anchor}-{head}");
+        fixture.editor.run("editor.insert-text", &[("text", "x")]);
+        assert_eq!(fixture.editor.text(), format!("x{left}"), "{anchor}-{head}: nothing but the typed text is new");
+    }
+}
+
+/// Covers USINGS-003 and USINGS-030: in a split editor both parts show the result, each with its caret at the same place in the code.
+#[test]
+fn remove_and_sort_usings_when_the_editor_is_split_should_change_both_parts() {
+    // Arrange
+    let fixture = UsingsFixture::open(MARKED).expect("the file opens");
+    fixture.editor.run("window.split-editor", &[]);
+    fixture.editor.run("window.next-split-pane", &[]);
+    let end = plain(MARKED).len().to_string();
+    fixture.editor.run("editor.set-selection", &[("anchor", &end), ("head", &end)]);
+    fixture.editor.run(REMOVE_AND_SORT, &[]);
+
+    // Act
+    fixture.answer(0, vec![without_first()], removed(1));
+
+    // Assert
+    let left = MARKED.replace(FIRST, "");
+    let mut shown = vec![fixture.marked_text()];
+    fixture.editor.run("window.next-split-pane", &[]);
+    shown.push(fixture.marked_text());
+    assert_eq!(shown, [format!("{}¦", plain(&left)), left]);
+}
+
+/// Covers USINGS-003: at the right of a comparison the document changes in one step, unsaved text and all, the earlier version at the left stays, and Undo
+/// takes back only that.
+#[test]
+fn sort_usings_when_the_file_is_compared_should_change_the_document_and_lose_nothing() {
+    // Arrange
+    let service = Arc::new(FakeLanguageService::default());
+    service.offer_organizing_imports();
+    let editor = EditorFixture::new().expect("the shell can be set up");
+    editor.classify_csharp_semantically_with(&service);
+    let now = plain(MARKED);
+    let earlier = now.replace("Use", "Earlier");
+    let (file, comparison) = compare(&editor, &earlier, &now).expect("the comparison opens");
+    let fixture = UsingsFixture { editor, service };
+    fixture.load_project(&["Sample.cs"]).expect("the solution opens");
+    fixture.editor.type_text("z");
+    let text_at = |compared: ComparedSide| side(&fixture.editor, &comparison, compared).map_or_default(|(text, ..)| text);
+    let typed = text_at(ComparedSide::Right);
+    let outcome = fixture.editor.run(SORT, &[]);
+
+    // Act
+    fixture.answer(0, exchanged(), removed(0));
+
+    // Assert
+    let sorted = text_at(ComparedSide::Right);
+    assert!(typed != now && typed.contains('z'), "{typed}");
+    assert_eq!(sorted, typed.replace(&format!("{FIRST}{SECOND}"), &format!("{SECOND}{FIRST}")), "{outcome:?}, {}", fixture.status());
+    assert_eq!(text_at(ComparedSide::Left), earlier);
+    assert_eq!(fs::read_to_string(file).ok(), Some(now), "nothing is written");
+    fixture.editor.run("edit.undo", &[]);
+    assert_eq!(text_at(ComparedSide::Right), typed);
 }
 
 /// Covers USINGS-031 and USINGS-032: with nothing to change there is no step, and the document does not count as changed.

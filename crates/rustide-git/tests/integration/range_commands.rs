@@ -104,13 +104,14 @@ fn revert_selected_range_when_a_line_was_removed_beside_the_caret_should_bring_i
     go_to(&mut window, "31");
 
     // Act
-    let outcome = window.run(REVERT, &[]);
+    let question = question_before_reverting(&mut window);
+    window.answer("undo");
     let is_reverted = wait_until(&mut window, |shown| text(shown) != changed());
     let reverted = text(&window);
     window.run("edit.undo", &[]);
 
     // Assert
-    assert!(is_reverted, "{outcome:?}");
+    assert!(is_reverted, "{question}");
     assert_eq!(reverted, changed().replace("line 29\n", "line 29\nline 30\n"));
     assert_eq!(text(&window), changed(), "one step back brings the text back");
     assert_eq!(fs::read_to_string(window.repo.path(FILE)).unwrap_or_default(), changed(), "nothing is written");
@@ -124,12 +125,13 @@ fn revert_selected_range_when_everything_is_selected_should_give_the_text_of_the
     window.run("edit.select-all", &[]);
 
     // Act
-    let outcome = window.run(REVERT, &[]);
+    let question = question_before_reverting(&mut window);
+    window.answer("undo");
     let is_reverted = wait_until(&mut window, |shown| text(shown) == committed());
     window.run("edit.undo", &[]);
 
     // Assert
-    assert!(is_reverted, "{outcome:?}, {}", text(&window));
+    assert!(is_reverted, "{question}, {}", text(&window));
     assert_eq!(text(&window), changed());
 }
 
@@ -326,13 +328,14 @@ fn range_commands_when_the_file_is_compared_should_act_on_the_side_of_the_workin
     go_to(&mut window, "2");
 
     // Act
-    let outcome = window.run(REVERT, &[]);
+    let question = question_before_reverting(&mut window);
+    window.answer("undo");
     let is_reverted = wait_until(&mut window, |shown| text(shown).starts_with("one\ntwo\n"));
 
     // Assert
     assert_eq!(at_left, [false; 3]);
     assert!(is_file(&window));
-    assert!(is_reverted, "{outcome:?}, {}", text(&window));
+    assert!(is_reverted, "{question}, {}", text(&window));
     assert!(text(&window).ends_with("six\n"), "the other difference stays");
 }
 
@@ -351,6 +354,8 @@ fn range_commands_when_an_agent_runs_them_should_need_the_permission_only_for_re
     let is_staged = wait_until(&mut window, |shown| staged(shown).contains("line ten"));
     let reverting = run_as_agent(&window.git.shell, None, &[DISCARD_UNSAVED_WORK.name], REVERT, &[]);
     let reverted_end = end_of_command(&window.git.shell, &reverting);
+    let before_answer = text(&window);
+    window.answer("undo");
 
     // Assert
     assert!(!matches!(refused, CommandOutcome::Completed | CommandOutcome::Started { .. }), "{refused:?}");
@@ -358,6 +363,7 @@ fn range_commands_when_an_agent_runs_them_should_need_the_permission_only_for_re
     assert_eq!(staged_end.1, None);
     assert!(is_staged, "{staging:?}");
     assert_eq!(reverted_end.1, None);
+    assert_eq!(before_answer, changed(), "nothing changes before the answer");
     assert!(text(&window).contains("line 10\n"));
 }
 
