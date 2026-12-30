@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashSet,
-    mem,
+    iter, mem,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -13,12 +13,12 @@ use async_channel::Receiver;
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::{
-    DiscoverTestsRequest, RequestId, RunTestsRequest, RunTestsResponse, TestProjectSelection, TestRequestOutcome, TestResultsNotification,
-    TestsDiscoveredNotification,
+    DiscoverTestsRequest, RequestId, RunTestsRequest, RunTestsResponse, TestCollector, TestProjectSelection, TestRequestOutcome, TestResultsNotification,
+    TestsCollectedNotification, TestsDiscoveredNotification,
 };
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, Evaluations, ExitWork, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService,
-    StateRegistry, StatusMessage, drop_in_background, register_exit_work,
+    StateRegistry, StatusMessage, TestRunEnd, TestRunEnding, TestRunPlan, TestedProject, drop_in_background, register_exit_work,
 };
 use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputEntry, OutputLimits, OutputLineKind, OutputText, ProjectState, SolutionSession};
 use serde_json::{Value, json};
@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use crate::{
     TestExplorerOptions, TestExplorerService, TestState,
     ended_run::{EndedRun, RunEnding},
+    run_participants::{Answers, ask_participants, tell_participants},
     run_selection::{ChosenTests, RunScope, RunSelection},
     run_tally::RunTally,
     searched_projects::SearchedProjects,
@@ -156,8 +157,14 @@ struct ActiveWork {
     test_count: Option<u32>,
     /// When the host was started.
     hosting_started: Option<Instant>,
-    /// How the run ended, while the rows of the list do not show that yet.
+    /// How the run ended, while the rows of the list do not show that yet, or while features that take part in it are not done.
     ending: Option<RunEnding>,
+    /// Whether features take part in the run and were not told yet how it ended (TESTEXP-100).
+    is_shared: bool,
+    /// Waits for the features that were told how the run ended.
+    finishing: Option<Task<()>>,
+    /// What the collectors of those features left.
+    collected: Vec<TestsCollectedNotification>,
 }
 
 impl ActiveWork {
@@ -179,6 +186,9 @@ impl ActiveWork {
             test_count: None,
             hosting_started: None,
             ending: None,
+            is_shared: false,
+            finishing: None,
+            collected: Vec::new(),
         }
     }
 }
@@ -509,7 +519,12 @@ impl TestRunService {
         let serial = work.serial;
         work.following = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let Ok(chosen) = asked.recv().await else { return };
-            let started = service.update(task_context, |this, update_context| this.start_run_host(serial, chosen, update_context));
+            let Ok(asking) = service.update(task_context, |this, update_context| this.ask_participants(serial, &chosen, update_context)) else { return };
+            let answers = match asking {
+                Some(asked_features) => asked_features.await,
+                None => Answers::default(),
+            };
+            let started = service.update(task_context, |this, update_context| this.start_run_host(serial, chosen, answers, update_context));
             if let Ok(Some(events)) = started {
                 Self::take_events(&service, serial, &events, task_context).await;
             }
@@ -519,9 +534,41 @@ impl TestRunService {
         context.notify();
     }
 
-    /// Starts the host of the run `serial`, which covers the tests `chosen`, and returns what receives everything the host says. Without tests to
-    /// run, or when the run was cancelled meanwhile, the run ends instead.
-    fn start_run_host(&mut self, serial: u64, chosen: ChosenTests, context: &mut Context<'_, Self>) -> Option<Receiver<TestHostEvent>> {
+    /// Asks the features that take part in the run `serial`, which covers the tests `chosen`, what they add to it, or returns `None` when there is no such
+    /// feature or the run will not get as far as its tests (TESTEXP-100).
+    fn ask_participants(
+        &mut self,
+        serial: u64,
+        chosen: &ChosenTests,
+        context: &mut Context<'_, Self>,
+    ) -> Option<impl Future<Output = Answers<Vec<TestCollector>>> + use<>> {
+        let work = self.active.as_mut().filter(|active| active.serial == serial && !active.is_cancelling && !chosen.selection.is_empty())?;
+        let projects = chosen.projects.as_ref().map(|wanted| {
+            let tested = |project: &TestProjectSelection| TestedProject {
+                path: PathBuf::from(&project.project_path),
+                target_framework: project.target_framework.clone(),
+            };
+            wanted.iter().map(tested).collect()
+        });
+        let test_count = match &*chosen.selection {
+            RunSelection::All => None,
+            RunSelection::Tests(names) => Some(names.len()),
+        };
+        let plan = TestRunPlan { number: work.run_number?, build_number: work.build_number, projects, test_count };
+        let asking = ask_participants(&plan, context)?;
+        work.is_shared = true;
+        Some(asking)
+    }
+
+    /// Starts the host of the run `serial`, which covers the tests `chosen`, with the collectors of `answers`, and returns what receives everything the host
+    /// says. Without tests to run, or when the run was cancelled meanwhile, the run ends instead.
+    fn start_run_host(
+        &mut self,
+        serial: u64,
+        chosen: ChosenTests,
+        answers: Answers<Vec<TestCollector>>,
+        context: &mut Context<'_, Self>,
+    ) -> Option<Receiver<TestHostEvent>> {
         let work = self.active.as_ref().filter(|active| active.serial == serial)?;
         let (number, origin, is_cancelling) = (work.run_number?, work.origin, work.is_cancelling);
         let ChosenTests { selection, projects, searched } = chosen;
@@ -558,8 +605,10 @@ impl TestRunService {
             None => self.solution.read(context).session().and_then(loaded_beside_unloaded).map(|loaded| loaded.into_iter().map(all_tests_of).collect()),
         };
         let request = RunTestsRequest { request_id: REQUEST_ID, solution_path, configuration, platform, projects };
-        let heading = Some(format!("Test run {number} started."));
-        let events = self.start_host((TestHostRequest::Run(request), clearance), heading, context)?;
+        let late = answers.late.into_iter().map(|name| format!("{name} was not ready in time, so the tests run without it."));
+        let heading: Vec<String> = iter::once(format!("Test run {number} started.")).chain(late).collect();
+        let collectors = answers.said.into_iter().flatten().collect();
+        let events = self.start_host((TestHostRequest::Run(request, collectors), clearance), Some(heading.join("\n")), context)?;
         let started = self.active.as_mut()?;
         started.selection = Some(selection);
         started.searched = Some(searched);
@@ -652,6 +701,7 @@ impl TestRunService {
                         model.finish_tests(results);
                     }));
                 }
+                TestHostEvent::Collected(collected) => work.collected.push(collected),
                 // Results before the run has begun are of nothing that is known (TESTEXP-130).
                 TestHostEvent::Results(_) => {}
                 TestHostEvent::Outputs { warning_count, error_count } => {
@@ -760,11 +810,46 @@ impl TestRunService {
         context.notify();
     }
 
-    /// Ends the run for good once the rows of the list show how it ended: says so in the status line and in the output, and lets builds go on.
+    /// Tells the features that take part in the run that goes on how it ended, and ends the run for good when they are done (TESTEXP-100).
+    fn finish_participants(&mut self, context: &mut Context<'_, Self>) {
+        let tally = self.tests.read(context).rows().tally();
+        let Some(work) = self.active.as_mut().filter(|active| active.finishing.is_none()) else { return };
+        let (Some(number), Some(ending)) = (work.run_number, &work.ending) else { return };
+        let ending = match ending {
+            RunEnding::Finished | RunEnding::Incomplete(_) => TestRunEnding::Completed,
+            RunEnding::Cancelled => TestRunEnding::Cancelled,
+            RunEnding::BuildFailed | RunEnding::Failed | RunEnding::BrokenOff(_) | RunEnding::NoTests => TestRunEnding::BrokenOff,
+        };
+        let collected = mem::take(&mut work.collected);
+        let end = TestRunEnd { number, ending, test_count: tally.finished_count(), failed_count: tally.failed_count, collected };
+        let telling = tell_participants(&end, context);
+        work.finishing = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let answers = telling.await;
+            let ended = service.update(task_context, |this, update_context| {
+                for name in answers.late {
+                    let text = format!("{name} was not done in time after the tests.");
+                    this.written_output(update_context).append_as(OutputLineKind::Warning, [OutputEntry { text, project_number: None, message: None }]);
+                }
+                if let Some(finished) = this.active.as_mut().filter(|active| active.run_number == Some(number)) {
+                    finished.is_shared = false;
+                }
+                this.follow_rows(update_context);
+            });
+            if ended.is_err() {
+                tracing::debug!("a run of tests ended after the Test Explorer was gone");
+            }
+        }));
+    }
+
+    /// Ends the run for good once the rows of the list show how it ended and the features that take part in it are done: says so in the status line and in
+    /// the output, and lets builds go on.
     fn follow_rows(&mut self, context: &mut Context<'_, Self>) {
         let rows = self.tests.read(context).rows();
         let (tally, left_out) = (rows.tally(), rows.left_out());
         let is_shown = |work: &ActiveWork| work.ending.is_some() && work.run_number == Some(tally.number) && tally.is_ended;
+        if self.active.as_ref().is_some_and(|work| is_shown(work) && work.is_shared) {
+            return self.finish_participants(context);
+        }
         let Some(work) = self.active.take_if(|work| is_shown(work)) else { return };
         // The request of the process names every chosen test.
         drop_in_background(work.host, context);
@@ -957,8 +1042,21 @@ impl TestRunService {
 
     /// Forgets everything of the solution that was open: what went on is given up, and its tests, its last run and its output are gone.
     fn forget_solution(&mut self, context: &mut Context<'_, Self>) {
+        let is_told = self.active.as_mut().is_some_and(|work| mem::take(&mut work.is_shared) && work.finishing.is_none());
+        let shared = self.active.as_ref().filter(|_| is_told).map(|work| (work.run_number, work.host.as_ref().map(|handle| Arc::clone(handle.run()))));
+        let finishing = self.active.as_mut().and_then(|work| work.finishing.take());
         self.give_up_active(context);
-        SolutionBuilds::release(context, HOLDER);
+        match (shared, finishing) {
+            (Some((Some(number), host)), _) => Self::end_with_the_solution(number, host, context),
+            // The features were told already, and builds wait until they are done.
+            (_, Some(waiting)) => context
+                .spawn(async move |_, task_context: &mut AsyncApp| {
+                    waiting.await;
+                    task_context.update(|app| SolutionBuilds::release(app, HOLDER));
+                })
+                .detach(),
+            _ => SolutionBuilds::release(context, HOLDER),
+        }
         let (retired, output) = (mem::take(&mut self.retired), self.output.clone());
         context
             .background_spawn(async move {
@@ -982,6 +1080,24 @@ impl TestRunService {
         self.error_count = 0;
         self.tests.read(context).replace_tests(Vec::new());
         context.notify();
+    }
+
+    /// Ends the run `number`, whose solution was closed, for the features that take part in it: once the process of `host` is gone they are told, and builds
+    /// are held off until they are done (TESTEXP-100).
+    fn end_with_the_solution(number: u64, host: Option<Arc<TestHostRun>>, context: &mut Context<'_, Self>) {
+        let is_gone = context.background_spawn(async move {
+            if let Some(run) = host {
+                run.end_and_wait();
+            }
+        });
+        context
+            .spawn(async move |_, task_context: &mut AsyncApp| {
+                is_gone.await;
+                let end = TestRunEnd { number, ending: TestRunEnding::SolutionClosed, test_count: 0, failed_count: 0, collected: Vec::new() };
+                task_context.update(|app| tell_participants(&end, app)).await;
+                task_context.update(|app| SolutionBuilds::release(app, HOLDER));
+            })
+            .detach();
     }
 
     /// Returns how far the run that goes on is, as the rows of the list show it; nothing of another run.

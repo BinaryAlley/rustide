@@ -35,6 +35,7 @@ mod sources_on_a_share;
 mod sources_with_slashes;
 mod stack_trace;
 mod status_counts;
+mod taking_part_in_runs;
 mod test_explorer_shell;
 mod test_explorer_window;
 mod test_host;
