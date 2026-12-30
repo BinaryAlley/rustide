@@ -11,7 +11,7 @@ use rustide_host_protocol::{EvaluatedProject, ProjectItem};
 use rustide_platform::{PathMap, is_same_path, normalize_lexically, path_after_rename};
 
 use crate::{
-    ChangedFiles, EntryRemoval, ProjectChange, ProjectContents, ProjectModel,
+    ChangedFiles, EntryRemoval, ProjectChange, ProjectContents, ProjectKind, ProjectModel,
     entry_rename::usual_kind,
     file_nesting::file_name_of,
     project_membership::patterns_after,
@@ -40,8 +40,16 @@ impl LoadedProject {
     /// The type of the items that the language services compile.
     pub const COMPILED_ITEM: &'static str = "Compile";
 
-    /// Creates the project at `path` from its evaluation.
-    pub(crate) fn new(path: PathBuf, project: EvaluatedProject) -> Self {
+    /// Creates the project at `path` from its evaluation. What the evaluation says of a container project as if it were a C# project is left out, so that
+    /// nothing takes it for one (SETREE-047).
+    pub(crate) fn new(path: PathBuf, mut project: EvaluatedProject) -> Self {
+        if ProjectKind::is_container_project(&path) {
+            project.is_web_project = false;
+            project.is_test_project = false;
+            project.start_target = None;
+            project.package_references = Vec::new();
+            project.restore = None;
+        }
         Self::with_contents(path, ProjectContents::new(project))
     }
 

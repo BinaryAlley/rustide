@@ -7,7 +7,7 @@ use std::{
 
 use rustide_platform::{PathSet, is_same_path, normalize_lexically};
 use rustide_text::EncodingDetection;
-use rustide_workspace::{DependentProjects, ProjectReferences, ProjectState, SolutionEntry, SolutionSession, TextFile};
+use rustide_workspace::{DependentProjects, ProjectKind, ProjectReferences, ProjectState, SolutionEntry, SolutionSession, TextFile};
 
 use crate::reference_rows::{BlockedReason, OtherProject};
 
@@ -47,9 +47,11 @@ impl ReferenceFacts {
     pub(crate) fn of_session(session: &SolutionSession, target: &Path) -> Self {
         let mut projects = Vec::new();
         add_projects(session.solution().entries(), &mut projects);
-        projects.retain(|project| !is_same_path(&project.path, target));
-        projects.sort_by_cached_key(|project| (project.name.to_lowercase(), project.path.clone()));
         let referenced: PathSet = evaluated_references(session, target).into_iter().collect();
+        // A container project cannot be referenced (SETREE-047), but a reference to one that is there can go.
+        let can_be_offered = |path: &Path| !ProjectKind::is_container_project(path) || referenced.contains(path);
+        projects.retain(|project| !is_same_path(&project.path, target) && can_be_offered(&project.path));
+        projects.sort_by_cached_key(|project| (project.name.to_lowercase(), project.path.clone()));
         let known = projects.iter().map(|project| ProjectFact { is_referenced: referenced.contains(&project.path), ..ProjectFact::default() }).collect();
         Self { version: session.version(), projects: projects.into(), known, problem: None }
     }

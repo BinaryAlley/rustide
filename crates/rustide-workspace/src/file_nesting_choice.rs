@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::file_nesting::NestingRules;
+use crate::{ProjectKind, file_nesting::NestingRules};
 
 /// Whether related files nest under each other in a solution's tree, and by which set of rules (SENEST-005). The set stays chosen while nesting is off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -17,11 +17,10 @@ impl FileNestingChoice {
     /// Returns the rules by which files nest in `project`, whose file is at `project_path`, or `None` when no file nests at all, not even as the project
     /// itself says (SENEST-003, SENEST-005, SENEST-009).
     pub(crate) fn rules_for(self, project_path: &Path, is_web_project: bool) -> Option<NestingRules> {
-        let is_container_project = project_path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dcproj"));
         self.is_on.then_some(match self.set {
             FileNestingSet::Web => NestingRules::WebFiles,
             FileNestingSet::Default if is_web_project => NestingRules::WebFiles,
-            FileNestingSet::Default if is_container_project => NestingRules::YamlFiles,
+            FileNestingSet::Default if ProjectKind::is_container_project(project_path) => NestingRules::YamlFiles,
             FileNestingSet::Default => NestingRules::Nothing,
         })
     }

@@ -222,6 +222,24 @@ public sealed class TestProgramTests(TestedSolution solution) : IClassFixture<Te
         Assert.Equal(filesBefore, Directory.EnumerateFileSystemEntries(notBuilt.Folder, "*", SearchOption.AllDirectories).Order());
     }
 
+    /// <summary>SETREE-047: a container project is no test project, though a file that all projects of the folder include says so.</summary>
+    [Fact]
+    public async Task Run_WhenAContainerProjectHasThePropertyOfATestProject_ShouldNotCountItAmongTheTestProjects()
+    {
+        // Arrange
+        using BuildSolution solution = new("Compose/Compose.dcproj", "Shop.Later/Shop.Later.csproj");
+        solution.WriteFile("Directory.Build.props", "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
+        solution.WriteFile("Compose/Compose.dcproj", """<Project Sdk="Microsoft.Docker.Sdk"><ItemGroup><None Include="compose.yml" /></ItemGroup></Project>""");
+        solution.WriteLibrary("Shop.Later", "public class Nothing;");
+
+        // Act
+        TestReport report = await TestProgram.RunAsync(solution.SolutionPath, projects: null);
+
+        // Assert
+        Assert.Equal("completed", report.RunResponse.Outcome);
+        Assert.Equal([solution.PathOf("Shop.Later/Shop.Later.csproj")], report.RunResponse.NotBuiltProjectPaths);
+    }
+
     // Returns whether the program with the id has ended. An id that the system gave to another program meanwhile counts as running.
     private static bool HasEnded(int processId)
     {

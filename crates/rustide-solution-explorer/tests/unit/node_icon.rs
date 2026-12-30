@@ -21,7 +21,7 @@ fn every_kind() -> Vec<NodeKind> {
         FileKind::Http,
         FileKind::Other,
     ];
-    let projects = [ProjectKind::CSharp, ProjectKind::Web, ProjectKind::Test, ProjectKind::Other];
+    let projects = [ProjectKind::CSharp, ProjectKind::Web, ProjectKind::Test, ProjectKind::Container, ProjectKind::Other];
     let mut kinds = vec![
         NodeKind::Solution,
         NodeKind::SolutionFolder,
@@ -110,6 +110,7 @@ fn node_icon_when_kinds_differ_in_meaning_should_tell_them_apart() {
         (NodeKind::Folder, NodeKind::PropertiesFolder),
         (NodeKind::PropertiesFolder, NodeKind::WebRootFolder),
         (NodeKind::FailedProject, NodeKind::Project(ProjectKind::Other)),
+        (NodeKind::Project(ProjectKind::Container), NodeKind::Project(ProjectKind::Other)),
         (NodeKind::FailedProject, NodeKind::UnloadedProject),
         (NodeKind::File(FileKind::CSharp), NodeKind::File(FileKind::Json)),
     ];

@@ -69,6 +69,7 @@ pub const fn project_icon(kind: ProjectKind) -> &'static str {
         ProjectKind::CSharp => "csharp-project",
         ProjectKind::Web => "web-project",
         ProjectKind::Test => "test-project",
+        ProjectKind::Container => "container-project",
         ProjectKind::Other => "project-reference",
     }
 }

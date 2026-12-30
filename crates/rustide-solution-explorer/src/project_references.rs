@@ -19,7 +19,7 @@ use rustide_user_interface::{
     SaveProblem, SavePurpose, StatusMessage, SystemEncoding, WaitingAccess, follow_changed_files, main_document_well, open_document, permission_refusal,
     restore_packages_after_change, save_documents,
 };
-use rustide_workspace::{DependencyGroupKind, NodeId, NodeKey, NodeKind, ProjectReferences, ProjectState, SolutionNode, TextFile};
+use rustide_workspace::{DependencyGroupKind, NodeId, NodeKey, NodeKind, ProjectKind, ProjectReferences, ProjectState, SolutionNode, TextFile};
 
 use crate::{
     SolutionExplorer,
@@ -107,6 +107,10 @@ impl SolutionExplorer {
         add_projects(session.solution().entries(), &mut projects);
         let known = projects.into_iter().find(|project| is_same_path(&project.path, &path));
         let project = known.unwrap_or_else(|| OtherProject { name: project_name(&path), path });
+        if ProjectKind::is_container_project(&project.path) {
+            let refused = Err(format!("{} is a container project, which has no references to projects.", project.name));
+            return Ok(FoundProject { project, loaded: refused });
+        }
         let loaded = match session.project_state(&project.path) {
             Some(ProjectState::Loaded(_)) => Ok(()),
             Some(ProjectState::Loading) => Err(format!("{} is still loading.", project.name)),
@@ -173,7 +177,7 @@ impl SolutionExplorer {
         let mut projects = Vec::new();
         add_projects(session.solution().entries(), &mut projects);
         // An agent cannot find out that way which projects there are outside of its folders (REFS-052).
-        projects.retain(|candidate| access.check(&candidate.path, None).is_ok());
+        projects.retain(|candidate| access.check(&candidate.path, None).is_ok() && !ProjectKind::is_container_project(&candidate.path));
         let words: Vec<&str> = text.split(';').map(str::trim).filter(|word| !word.is_empty()).collect();
         if words.is_empty() {
             return Err("Name at least one project.".to_owned());

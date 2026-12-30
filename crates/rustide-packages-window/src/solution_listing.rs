@@ -10,7 +10,7 @@ use std::{
 use gpui::{AsyncApp, Entity};
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::PackageFailure;
-use rustide_workspace::{LoadedProject, ProjectState, SolutionSession};
+use rustide_workspace::{LoadedProject, ProjectKind, ProjectState, SolutionSession};
 
 use crate::{
     bounded_work::{PROJECTS_AT_ONCE, try_bounded},
@@ -100,6 +100,10 @@ impl ListingPlan {
         let mut plan = Self { asked: Vec::new(), kept: HashMap::new(), failed: Vec::new() };
         for path in session.solution().project_paths() {
             let path: PathBuf = path;
+            // A container project has no packages, whatever became of it (SETREE-047).
+            if ProjectKind::is_container_project(&path) {
+                continue;
+            }
             match session.project_state(&path) {
                 Some(ProjectState::Loading) => return None,
                 Some(ProjectState::Failed { message }) => {

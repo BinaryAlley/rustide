@@ -124,6 +124,45 @@ public sealed class ProjectEvaluationTests : IDisposable
         Assert.Equal("ReleaseNamespace", project.RootNamespace);
     }
 
+    /// <summary>SETREE-046, SETREE-047: a container project loads with its files, and has nothing of a C# project.</summary>
+    [Fact]
+    public async Task AnswerRequestAsync_WhenProjectIsAContainerProject_ShouldReportItsFilesAndNothingOfACSharpProject()
+    {
+        // Arrange
+        _projects.WriteFile(
+            "Compose/Compose.dcproj",
+            """
+            <Project ToolsVersion="15.0" Sdk="Microsoft.Docker.Sdk">
+              <PropertyGroup>
+                <DockerTargetOS>Linux</DockerTargetOS>
+              </PropertyGroup>
+              <ItemGroup>
+                <None Include="compose.override.yml">
+                  <DependentUpon>compose.yml</DependentUpon>
+                </None>
+                <None Include="compose.yml" />
+                <None Include="launchSettings.json" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        // Act
+        EvaluatedProject project = await EvaluateOneAsync(_projects.PathOf("Compose/Compose.dcproj"));
+
+        // Assert
+        Assert.Equal(
+            [
+                new ProjectItem("None", _projects.PathOf("Compose/compose.override.yml"), null, "compose.yml"),
+                new ProjectItem("None", _projects.PathOf("Compose/compose.yml"), null, null),
+                new ProjectItem("None", _projects.PathOf("Compose/launchSettings.json"), null, null),
+            ],
+            project.Items);
+        Assert.False(project.IsSdkStyle || project.IsWebProject || project.IsTestProject);
+        Assert.Null(project.StartTarget);
+        Assert.Null(project.Restore);
+        Assert.Empty(project.PackageReferences);
+    }
+
     [Fact]
     public async Task AnswerRequestAsync_WhenProjectFileIsMalformed_ShouldReportTheProjectAsFailedAndComplete()
     {

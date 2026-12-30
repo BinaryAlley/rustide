@@ -40,7 +40,10 @@ fn of_project_when_called_should_choose_the_kind_from_extension_and_evaluation()
         ("C# library", "Sample.Library.csproj", Some(&library), ProjectKind::CSharp),
         ("web project", "Sample.App.CSPROJ", Some(&web), ProjectKind::Web),
         ("test project", "Sample.Tests.csproj", Some(&test), ProjectKind::Test),
-        ("container project", "docker-compose.dcproj", Some(&web), ProjectKind::Other),
+        ("container project", "compose.dcproj", Some(&web), ProjectKind::Container),
+        ("container project not evaluated yet", "compose.DCPROJ", None, ProjectKind::Container),
+        ("project of another kind", "Sample.Database.sqlproj", Some(&test), ProjectKind::Other),
+        ("name that only contains the extension", "dcproj", None, ProjectKind::Other),
     ];
 
     for (case, path, evaluation, expected) in cases {

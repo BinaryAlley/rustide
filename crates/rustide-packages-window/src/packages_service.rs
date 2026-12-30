@@ -13,7 +13,7 @@ use rustide_user_interface::{
     CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, Evaluations, ExitWork, FileAccess, GroupPlace, MANAGE_SOLUTION_PACKAGES, MenuGroup,
     QuestionService, RegistrationError, SolutionService, StatusMessage, package_turns, register_exit_work, register_menu_group,
 };
-use rustide_workspace::EvaluationWork;
+use rustide_workspace::{EvaluationWork, ProjectKind};
 
 use crate::{
     change_planning::ChangePlanning,
@@ -331,8 +331,11 @@ impl PackagesService {
             }
             first
         };
+        let name = project.file_stem().unwrap_or_default().to_string_lossy();
+        if ProjectKind::is_container_project(&project) {
+            return Err(format!("{name} is a container project, which has no NuGet packages."));
+        }
         if session.is_unloaded(&project) {
-            let name = project.file_stem().unwrap_or_default().to_string_lossy();
             return Err(format!("{name} is unloaded, so its packages cannot be shown. Reload the project first."));
         }
         Ok((project, folder))

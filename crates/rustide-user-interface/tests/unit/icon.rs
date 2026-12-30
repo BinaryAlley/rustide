@@ -77,7 +77,7 @@ fn severity_icon_when_given_each_severity_should_name_its_own_icon() {
     assert_eq!([Severity::Error, Severity::Warning, Severity::Message].map(severity_icon), ["error", "warning", "message"]);
 }
 
-/// Covers DOCWELL-042: each project kind names the icon the project list shows.
+/// Covers DOCWELL-042 and SETREE-046: each project kind names the icon the project list shows.
 #[test]
 fn project_icon_when_given_each_project_kind_should_name_its_own_icon() {
     // Arrange
@@ -85,6 +85,7 @@ fn project_icon_when_given_each_project_kind_should_name_its_own_icon() {
         (ProjectKind::CSharp, "csharp-project"),
         (ProjectKind::Web, "web-project"),
         (ProjectKind::Test, "test-project"),
+        (ProjectKind::Container, "container-project"),
         (ProjectKind::Other, "project-reference"),
     ];
 

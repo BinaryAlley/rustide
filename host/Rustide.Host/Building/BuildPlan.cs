@@ -421,7 +421,9 @@ internal sealed class BuildPlan
                         .Select(framework => Load(new Dictionary<string, string>(properties, StringComparer.OrdinalIgnoreCase) { ["TargetFramework"] = framework })));
                 }
                 string[] references = [.. instances.SelectMany(each => each.GetItems("ProjectReference")).Select(item => Path.GetFullPath(item.GetMetadataValue("FullPath")))];
-                bool isTestProject = instances.Any(each => string.Equals(each.GetPropertyValue("IsTestProject").Trim(), "true", StringComparison.OrdinalIgnoreCase));
+                // A container project can get the property from a file that MSBuild includes in all projects of a folder, and has no tests all the same.
+                bool isTestProject = !Path.GetExtension(project.Path).Equals(".dcproj", StringComparison.OrdinalIgnoreCase)
+                    && instances.Any(each => string.Equals(each.GetPropertyValue("IsTestProject").Trim(), "true", StringComparison.OrdinalIgnoreCase));
                 string ownTargets = instance.GetPropertyValue(OwnTargetsProperty).Trim();
                 string restoreFolder = instance.GetPropertyValue("MSBuildProjectExtensionsPath").Trim();
                 return new Evaluation(true, targetFramework.Length == 0 ? null : targetFramework, references, isTestProject)

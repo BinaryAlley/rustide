@@ -101,6 +101,23 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   - *Revised (observed 2026-12-30):* below a project that the user unloaded, the row says in our own words that the project
     file was unloaded: "The project file is unloaded.", and has no tooltip. Such a project is collapsed when it is
     unloaded (SECTX-056). Below one that failed to load the row stays as it is.
+- **SETREE-046** — **A container project**, one whose project file ends with `.dcproj` in any letter case, has an icon of its
+  own (see Icons), here and wherever projects are listed with icons (operator, 2026-12-30). Its row shows the name without
+  the extension, as that of any project (SETREE-018), and below it stand the files that the project names, with the icons of
+  their types and nested as `file-nesting.md` says (SENEST-003) (capture, 2026-12-30). There is a **Dependencies** node only
+  if the project is one of the .NET SDK style (SETREE-022), which such a project usually is not. While it is not loaded it
+  looks like any other project that is not (SETREE-042).
+- **SETREE-047** — **A container project is no C# project** (operator, 2026-12-30), whatever properties it has: a file that
+  MSBuild includes in all projects of a folder can give it those of a test project or packages, for example. So Rustide
+  (decision):
+  - does not count it among the web projects or the test projects, and runs no tests in it;
+  - does not start it, and does not list it among the projects that can be started (STARTBAR-014);
+  - shows no NuGet window for it, leaves it out of the one for the solution, and does not miss packages in it;
+  - gives it no references to projects, and does not offer it as one that others can reference;
+  - does not hand it to the C# language services.
+
+  It loads like any project, by its evaluation with MSBuild, and building it is what MSBuild makes of it. Nothing of this
+  starts a container engine or asks one.
 - **SETREE-019** — A folder inside a project shows its name and the folder icon.
 - **SETREE-020** — A folder icon looks the same whether the folder is expanded or collapsed. This holds for solution
   folders and for project folders.
@@ -255,6 +272,7 @@ drawings must be our own and visibly different in detail.
 | Class library project (C#) | A light gray rectangular frame with a green "C#" mark inside. |
 | Web application project | A window outline (light gray, with a title strip) with a blue globe over its lower left corner. |
 | Test project | A window outline (light gray) with a green laboratory flask over its lower left corner. |
+| Container project (`.dcproj`) | A small blue whale that carries containers (operator, 2026-12-30). The observed one is another company's logo, so ours is a drawing of its own: a whale with an eye that looks to the right, its tail raised at the left, and three pale blue boxes in one row above its back. |
 | Project that failed to load | Two overlapping light gray window outlines with a blue disc over the lower right corner, in which there is a mark. |
 | Project unloaded by the user | The same two window outlines without the disc. |
 | Dependencies | Three small light gray boxes joined by connector lines, like a tiny dependency graph. |
@@ -341,8 +359,8 @@ appearance is recorded here.
 - **A connected services node** at the top of a web project, above **Dependencies**, with a blue cloud-like icon,
   listing configured services (one child seen: a secrets entry with a gold key icon and the text
   `<name>.json (Local)`).
-- **Container orchestration project nodes** with a blue whale-like icon, and container build files with the same
-  icon. Rustide must draw its own container metaphor and must not use the container vendor's logo.
+- **Container build files** with a blue whale-like icon. Rustide must draw its own container metaphor and must not use the
+  container vendor's logo. (The nodes of container projects are in SETREE-046.)
 - **The warning triangle of a package that was not restored** (open question 19): what the language host reports of a project
   does not say whether its packages were restored.
 - **The References node** of a project of the older format (open question 18): the language host does not report such a
