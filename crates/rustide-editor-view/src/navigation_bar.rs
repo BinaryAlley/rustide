@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
-    Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, anchored, canvas, deferred, div, point,
+    prelude::FluentBuilder as _, px, transparent_black,
 };
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_editor::{NavigationMember, NavigationType};
@@ -18,8 +18,8 @@ use rustide_language::Accessibility;
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, FAILED_PROJECT_ICON, RowHighlight, Setting, SettingsRegistry, SolutionService, TooltipView,
-    UNLOADED_PROJECT_ICON, dotted_outline, icon, pointer_capture, popup_backdrop, project_icon, text_width, to_color, to_pixels, triangle,
+    ActiveTheme, CommandDispatcher, CommandHandler, FAILED_PROJECT_ICON, RowHighlight, RowScrollBar, ScrollArrow, ScrollBarSizes, Setting, SettingsRegistry,
+    SolutionService, TooltipView, UNLOADED_PROJECT_ICON, dotted_outline, icon, popup_backdrop, project_icon, text_width, to_color, to_pixels,
 };
 use rustide_workspace::NodeKind;
 use serde_json::{Value, json};
@@ -30,7 +30,7 @@ use crate::{
     completion_list_view::{accessibility_name, kind_name},
     completion_popup::{icon_name, overlay_icon},
     editor_commands::{KEY_CONTEXT, target_editor},
-    editor_geometry::{row_thumb, to_count, to_float},
+    editor_geometry::{to_count, to_float},
     editor_navigation::NavigationReport,
     editor_view::PlaceToShow,
 };
@@ -243,17 +243,6 @@ struct NavigationListKey {
     tree_version: Option<u64>,
 }
 
-/// A drag of an open list's scroll bar thumb under way.
-#[derive(Debug, Clone, Copy)]
-struct ThumbDrag {
-    /// Where the pointer pressed the thumb.
-    press_y: Pixels,
-    /// The first visible row when the drag started.
-    start_row: usize,
-    /// How many rows the list moves for each pixel the pointer moves.
-    rows_per_pixel: f32,
-}
-
 /// A navigation list that is open.
 #[derive(Debug, Clone)]
 struct OpenNavigationList {
@@ -269,8 +258,6 @@ struct OpenNavigationList {
     first_row: usize,
     /// How wide the widest row's text is, measured when the list was first drawn.
     item_width: Option<f32>,
-    /// The drag of the scroll bar's thumb, while one is under way.
-    scroll_drag: Option<ThumbDrag>,
 }
 
 /// Where the keyboard focus goes with the next drawing.
@@ -663,24 +650,6 @@ fn opening_first_row(highlight: Option<usize>, visible: usize, total: usize) -> 
     first_row_showing(highlight, 0, visible, total)
 }
 
-/// Which way a triangle points.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TriangleDirection {
-    /// Apex at the top.
-    Up,
-    /// Apex at the bottom.
-    Down,
-}
-
-/// Returns a triangle of `color` that fills a box `width` by `height`.
-fn triangle_shape(color: Hsla, direction: TriangleDirection, width: f32, height: f32) -> AnyElement {
-    let corners = move |bounds: Bounds<Pixels>| match direction {
-        TriangleDirection::Up => [bounds.bottom_left(), point(bounds.center().x, bounds.top()), bounds.bottom_right()],
-        TriangleDirection::Down => [bounds.origin, point(bounds.right(), bounds.origin.y), point(bounds.center().x, bounds.bottom())],
-    };
-    div().w(px(width)).h(px(height)).flex_none().child(triangle(corners, color).size_full()).into_any_element()
-}
-
 /// Returns the icon of `entry`, with its accessibility overlay when it has one.
 fn entry_icon(entry: &NavigationEntry, theme: &Theme, window: &Window) -> Div {
     let size = to_pixels(theme.metrics.icon_size);
@@ -696,16 +665,10 @@ fn entry_icon(entry: &NavigationEntry, theme: &Theme, window: &Window) -> Div {
 /// Returns the arrow a navigation box shows at its right end.
 fn box_arrow(theme: &Theme) -> AnyElement {
     let metrics = &theme.metrics;
-    div()
-        .flex_none()
-        .mr(to_pixels(metrics.navigation_box_arrow_right))
-        .child(triangle_shape(
-            to_color(theme.colors.navigation_box_arrow),
-            TriangleDirection::Down,
-            metrics.navigation_box_arrow_width.get(),
-            metrics.navigation_box_arrow_height.get(),
-        ))
-        .into_any_element()
+    let (width, height) = (metrics.navigation_box_arrow_width.get(), metrics.navigation_box_arrow_height.get());
+    let shape = ScrollArrow::Down.shape(height, width, to_color(theme.colors.navigation_box_arrow));
+    let place = div().w(px(width)).h(px(height)).flex_none().child(shape.size_full());
+    div().flex_none().mr(to_pixels(metrics.navigation_box_arrow_right)).child(place).into_any_element()
 }
 
 /// Returns the rows of `entries` shown on the screen, with the index of each.
@@ -721,21 +684,6 @@ struct RowDrawing<'entry> {
     theme: &'entry Theme,
     /// The window.
     window: &'entry Window,
-}
-
-/// Where an open list's scroll bar sits.
-#[derive(Debug, Clone, Copy)]
-struct ScrollBarPlace {
-    /// How many rows the list holds.
-    total: usize,
-    /// How many rows are in view.
-    visible: usize,
-    /// The first row in view.
-    first_row: usize,
-    /// The top of the scroll bar's column in the window.
-    top: f32,
-    /// The height of the scroll bar's column.
-    height: f32,
 }
 
 /// Returns the panel of an open navigation list, with its rows and scroll bar (DOCWELL-045, DOCWELL-046).
@@ -1055,21 +1003,13 @@ impl EditorView {
         let left = right - width;
         let height = to_float(visible_rows) * row_height + 2.0 * border;
         let highlight = open.highlight.row();
-        let is_dragging = open.scroll_drag.is_some();
         let entries = open.entries.as_slice();
         let row_elements: Vec<AnyElement> = (first_row..first_row.saturating_add(visible_rows))
             .filter_map(|index| entries.get(index).map(|entry| (index, entry)))
             .map(|(index, entry)| Self::render_navigation_row(RowDrawing { index, entry, is_highlighted: highlight == Some(index), theme, window }, context))
             .collect();
         let inner_height = to_float(visible_rows) * row_height;
-        let scroll_bar = has_scroll_bar.then(|| {
-            navigation_scroll_bar(
-                ScrollBarPlace { total: entries.len(), visible: visible_rows, first_row, top: top + border, height: inner_height },
-                theme,
-                is_dragging,
-                context,
-            )
-        });
+        let scroll_bar = has_scroll_bar.then(|| navigation_scroll_bar((first_row, visible_rows, entries.len()), inner_height, theme));
         let panel_row = navigation_list_panel(theme, width, height, inner_height, row_elements, scroll_bar);
         let backdrop = popup_backdrop(window, |_, _, backdrop_app| run_command(CLOSE_NAVIGATION_LIST, &CommandArguments::default(), backdrop_app));
         Some(
@@ -1155,15 +1095,8 @@ impl EditorView {
         let key = self.navigation_list_key(context);
         let visible = max_visible_rows(&ActiveTheme::of(context));
         let first_row = opening_first_row(current, visible, entries.len());
-        self.navigation.open = Some(OpenNavigationList {
-            box_kind: kind,
-            entries,
-            key,
-            highlight: RowHighlight::marking(current),
-            first_row,
-            item_width: None,
-            scroll_drag: None,
-        });
+        self.navigation.open =
+            Some(OpenNavigationList { box_kind: kind, entries, key, highlight: RowHighlight::marking(current), first_row, item_width: None });
         context.notify();
         Ok(())
     }
@@ -1247,41 +1180,6 @@ impl EditorView {
         let moved = current.saturating_add(rows).clamp(0, isize::try_from(max_first).unwrap_or(isize::MAX));
         open.first_row = usize::try_from(moved).unwrap_or(0);
         context.notify();
-    }
-
-    /// Starts dragging the open list's scroll bar thumb from `press_y`, moving `rows_per_pixel` rows for each pixel the pointer moves
-    /// (DOCWELL-046).
-    fn start_navigation_scroll_drag(&mut self, press_y: Pixels, rows_per_pixel: f32, context: &mut Context<'_, Self>) {
-        let Some(open) = self.navigation.open.as_mut() else { return };
-        open.scroll_drag = Some(ThumbDrag { press_y, start_row: open.first_row, rows_per_pixel });
-        context.notify();
-    }
-
-    /// Moves the open list with the scroll bar thumb dragged to the pointer of `event` (DOCWELL-046).
-    fn drag_navigation_scroll(&mut self, event: &MouseMoveEvent, context: &mut Context<'_, Self>) {
-        let Some(open) = self.navigation.open.as_mut() else { return };
-        let Some(drag) = open.scroll_drag else { return };
-        if event.pressed_button != Some(MouseButton::Left) {
-            open.scroll_drag = None;
-            context.notify();
-            return;
-        }
-        let visible = max_visible_rows(&ActiveTheme::of(context));
-        let max_first = open.entries.len().saturating_sub(visible);
-        let moved = to_float(drag.start_row) + f32::from(event.position.y - drag.press_y) * drag.rows_per_pixel;
-        let first_row = to_count(moved.round().clamp(0.0, to_float(max_first)));
-        if first_row != open.first_row {
-            open.first_row = first_row;
-            context.notify();
-        }
-    }
-
-    /// Ends the drag of the open list's scroll bar thumb (DOCWELL-046).
-    fn end_navigation_scroll_drag(&mut self, context: &mut Context<'_, Self>) {
-        let Some(open) = self.navigation.open.as_mut() else { return };
-        if open.scroll_drag.take().is_some() {
-            context.notify();
-        }
     }
 
     /// Moves the keyboard focus to the next or previous box (DOCWELL-047).
@@ -1369,79 +1267,22 @@ impl EditorView {
     }
 }
 
-/// Returns one arrow of an open list's scroll bar, which scrolls the list `rows` rows when clicked (DOCWELL-046).
-fn scroll_arrow(theme: &Theme, selector: &'static str, direction: TriangleDirection, at_top: bool, left: f32, rows: isize) -> AnyElement {
+/// Returns the scroll bar of an open list, which is `height` high (DOCWELL-046). `rows` are the first row in view, how many are in view, and how many there
+/// are.
+fn navigation_scroll_bar(rows: (usize, usize, usize), height: f32, theme: &Theme) -> AnyElement {
     let metrics = &theme.metrics;
-    let inset = metrics.navigation_list_scroll_arrow_inset.get();
-    let width = metrics.navigation_list_scroll_arrow_width.get();
-    let height = metrics.navigation_list_scroll_arrow_height.get();
-    let color = to_color(theme.colors.navigation_scroll_arrow);
-    let mut arrow = div().debug_selector(move || selector.to_owned()).absolute().left(px(left));
-    arrow = if at_top { arrow.top(px(inset)) } else { arrow.bottom(px(inset)) };
-    arrow
-        .child(triangle_shape(color, direction, width, height))
-        .on_mouse_down(MouseButton::Left, move |_, _, click_app| {
-            click_app.stop_propagation();
-            let arguments = CommandArguments::default().with("rows", rows.to_string());
-            run_command(SCROLL_NAVIGATION_LIST, &arguments, click_app);
-        })
-        .into_any_element()
-}
-
-/// Returns the scroll bar of an open list (DOCWELL-046).
-fn navigation_scroll_bar(place: ScrollBarPlace, theme: &Theme, is_dragging: bool, context: &Context<'_, EditorView>) -> AnyElement {
-    let metrics = &theme.metrics;
-    let colors = &theme.colors;
-    let width = metrics.navigation_list_scroll_bar_width.get();
-    let arrow_width = metrics.navigation_list_scroll_arrow_width.get();
-    let arrow_height = metrics.navigation_list_scroll_arrow_height.get();
-    let arrow_inset = metrics.navigation_list_scroll_arrow_inset.get();
-    let thumb_width = metrics.navigation_list_scroll_thumb_width.get();
-    let usable_height = (place.height - 2.0 * (arrow_inset + arrow_height)).max(0.0);
-    let (thumb_top, thumb_length) = row_thumb(place.first_row, place.total, place.visible, usable_height, metrics.navigation_list_scroll_min_thumb.get());
-    let thumb_top = arrow_inset + arrow_height + thumb_top;
-    let arrow_left = (width - arrow_width) / 2.0;
-    let thumb_left = (width - thumb_width) / 2.0;
-    let column_top = place.top;
-    let arrow_up = scroll_arrow(theme, "navigation-list-scroll-up", TriangleDirection::Up, true, arrow_left, -1);
-    let arrow_down = scroll_arrow(theme, "navigation-list-scroll-down", TriangleDirection::Down, false, arrow_left, 1);
-    let thumb_start = thumb_top;
-    let thumb_end = thumb_start + thumb_length;
-    let drag = is_dragging.then(|| {
-        pointer_capture(
-            context.listener(|view, event: &MouseMoveEvent, _, listener_context| view.drag_navigation_scroll(event, listener_context)),
-            context.listener(|view, _: &MouseUpEvent, _, listener_context| view.end_navigation_scroll_drag(listener_context)),
-        )
+    let sizes = ScrollBarSizes {
+        width: metrics.navigation_list_scroll_bar_width.get(),
+        thumb_width: metrics.navigation_list_scroll_thumb_width.get(),
+        minimum_thumb: metrics.navigation_list_scroll_min_thumb.get(),
+        arrow_length: metrics.navigation_list_scroll_arrow_height.get(),
+        arrow_breadth: metrics.navigation_list_scroll_arrow_width.get(),
+        arrow_inset: metrics.navigation_list_scroll_arrow_inset.get(),
+    };
+    let bar = RowScrollBar::new("navigation-list-scroll-bar", rows, sizes, |count, app| {
+        run_command(SCROLL_NAVIGATION_LIST, &CommandArguments::default().with("rows", count.to_string()), app);
     });
-    div()
-        .debug_selector(|| "navigation-list-scroll-bar".to_owned())
-        .relative()
-        .flex_none()
-        .w(px(width))
-        .h(px(place.height))
-        .on_mouse_down(
-            MouseButton::Left,
-            context.listener(move |view, event: &MouseDownEvent, _, listener_context| {
-                listener_context.stop_propagation();
-                let y = f32::from(event.position.y) - column_top;
-                if y >= thumb_start && y < thumb_end {
-                    let travel = usable_height - thumb_length;
-                    let max_first = place.total.saturating_sub(place.visible);
-                    if travel > 0.0 && max_first > 0 {
-                        view.start_navigation_scroll_drag(event.position.y, to_float(max_first) / travel, listener_context);
-                    }
-                    return;
-                }
-                let page = isize::try_from(place.visible).unwrap_or(isize::MAX);
-                let rows = if y < thumb_start { -page } else { page };
-                view.scroll_navigation_list(rows, listener_context);
-            }),
-        )
-        .child(arrow_up)
-        .child(arrow_down)
-        .child(div().absolute().top(px(thumb_top)).left(px(thumb_left)).w(px(thumb_width)).h(px(thumb_length)).bg(to_color(colors.scroll_bar_thumb)))
-        .children(drag)
-        .into_any_element()
+    div().relative().flex_none().w(px(sizes.width)).h(px(height)).child(bar).into_any_element()
 }
 
 #[cfg(test)]

@@ -61,6 +61,7 @@ use crate::{
     failed_requests::FailedRequests,
     followed_settings::{EditorSwitch, FollowedSettings},
     go_to_line::GoToLineForm,
+    held_track::HeldTrack,
     horizontal_scroll_bar::{HeldThumb, HorizontalScrollBarPlace},
     inheritance_margin::InheritanceMargin,
     inheritance_menu::InheritanceMenu,
@@ -504,6 +505,8 @@ pub(crate) enum PointerDrag {
     HorizontalThumb(HeldThumb),
     /// An arrow of a scroll bar, held where it is (EDITOR-138).
     Arrow(HeldArrow),
+    /// The track of a scroll bar beside its thumb (EDITOR-137).
+    Track(HeldTrack),
 }
 
 impl fmt::Debug for EditorView {
@@ -1815,7 +1818,7 @@ impl EditorView {
     /// (EDITOR-138).
     pub(crate) fn needs_horizontal_scroll_bar(&self, model: &EditorModel, scroll_left: f32) -> bool {
         let is_too_wide = || self.shown_columns().is_some_and(|columns| model.widest_columns() > columns);
-        scroll_left > 0.0 || is_too_wide() || self.held_horizontal_thumb().is_some() || self.holds_horizontal_arrow()
+        scroll_left > 0.0 || is_too_wide() || self.held_horizontal_thumb().is_some() || self.holds_horizontal_arrow_or_track()
     }
 
     /// Returns how many whole columns of text are in view, or `None` before the text was drawn.

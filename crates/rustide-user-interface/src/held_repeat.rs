@@ -21,11 +21,11 @@ pub struct HeldRepeat {
 impl HeldRepeat {
     /// Calls `repeat` with the view after a pause and then again and again, until it returns `false`, which it does when the button is not held any more. What
     /// was started before ends.
-    pub fn start<V: 'static>(&mut self, repeat: fn(&mut V, &mut Context<'_, V>) -> bool, context: &mut Context<'_, V>) {
+    pub fn start<V: 'static>(&mut self, repeat: impl Fn(&mut V, &mut Context<'_, V>) -> bool + 'static, context: &mut Context<'_, V>) {
         let executor = context.background_executor().clone();
         self.task = Some(context.spawn(async move |view, task_context| {
             executor.timer(PAUSE).await;
-            while view.update(task_context, repeat).unwrap_or(false) {
+            while view.update(task_context, &repeat).unwrap_or(false) {
                 executor.timer(INTERVAL).await;
             }
         }));

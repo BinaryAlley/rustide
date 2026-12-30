@@ -3,23 +3,9 @@
 
 use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window};
 use rustide_commands::CommandArguments;
-use rustide_user_interface::{CommandDispatcher, GO_TO_MESSAGE, OutputPlace, ScrollAxis};
+use rustide_user_interface::{CommandDispatcher, GO_TO_MESSAGE, OutputPlace};
 
 use crate::OutputWindow;
-
-/// What the pointer drags.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum PointerDrag {
-    /// The end of the selection.
-    Text,
-    /// The thumb of a scroll bar.
-    Thumb {
-        /// Which scroll bar it is.
-        axis: ScrollAxis,
-        /// How far from its start it was grabbed.
-        grabbed_at: f32,
-    },
-}
 
 impl OutputWindow {
     /// Handles a press of the left button on the text. The first click places the caret, or extends the selection with Shift; the second one opens the place
@@ -28,13 +14,13 @@ impl OutputWindow {
         let Some(place) = self.place_at(event.position, context) else { return };
         self.click_count = self.click_count.saturating_add(1);
         let extends = event.modifiers.shift;
-        self.drag = Some(PointerDrag::Text);
+        self.is_selecting = true;
         self.change_reading(context, |reading, snapshot| reading.place_caret(place, extends, snapshot));
         if event.click_count < 2 || extends {
             return;
         }
         if CommandDispatcher::is_enabled(context, GO_TO_MESSAGE) {
-            self.drag = None;
+            self.is_selecting = false;
             if event.click_count == 2 {
                 Self::open_place(context);
             }
@@ -59,28 +45,25 @@ impl OutputWindow {
         context.notify();
     }
 
-    /// Handles the pointer moving while it drags something, anywhere in the window.
+    /// Handles the pointer moving while it selects, anywhere in the window.
     pub(crate) fn drag_to(&mut self, event: &MouseMoveEvent, _: &mut Window, context: &mut Context<'_, Self>) {
-        match self.drag.filter(|_| event.pressed_button.is_some()) {
-            Some(PointerDrag::Text) => {
-                let (rows, columns) = self.geometry.map_or((0.0, 0), |geometry| geometry.steps_towards(event.position));
-                if rows != 0.0 || columns != 0 {
-                    self.change_reading(context, |reading, snapshot| reading.scroll_by(rows, columns, snapshot));
-                }
-                if let Some(place) = self.place_at(event.position, context) {
-                    self.change_reading(context, |reading, snapshot| reading.place_caret(place, true, snapshot));
-                }
-            }
-            Some(PointerDrag::Thumb { axis, grabbed_at }) => self.drag_thumb(axis, grabbed_at, event.position, context),
-            None => self.drag = None,
+        self.is_selecting &= event.pressed_button.is_some();
+        if !self.is_selecting {
+            return;
+        }
+        let (rows, columns) = self.geometry.map_or((0.0, 0), |geometry| geometry.steps_towards(event.position));
+        if rows != 0.0 || columns != 0 {
+            self.change_reading(context, |reading, snapshot| reading.scroll_by(rows, columns, snapshot));
+        }
+        if let Some(place) = self.place_at(event.position, context) {
+            self.change_reading(context, |reading, snapshot| reading.place_caret(place, true, snapshot));
         }
     }
 
-    /// Handles a release of a button: whatever is dragged stays where it is.
+    /// Handles a release of a button: what is selected stays as it is.
     pub(crate) fn stop_dragging(&mut self, _: &MouseUpEvent, _: &mut Window, context: &mut Context<'_, Self>) {
-        if self.drag.take().is_some() {
-            context.notify();
-        }
+        self.is_selecting = false;
+        context.notify();
     }
 
     /// Handles the wheel, which scrolls along the lines with Shift, as in the editor. With Ctrl, which zooms there, it does nothing.

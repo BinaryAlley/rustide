@@ -12,8 +12,8 @@ use rustide_theme::Theme;
 use serde_json::{Value, json};
 
 use crate::{
-    ActiveTheme, RowHighlight, icon, middle_ellipsis::shorten_in_middle, mixed_check_box, outlined_check_box, popup_backdrop, popup_layer::PopupFocus,
-    popup_panel, text_width, to_color, to_pixels,
+    ActiveTheme, KeptScrollBar, ListScrollBar, RowHighlight, icon, middle_ellipsis::shorten_in_middle, mixed_check_box, outlined_check_box, popup_backdrop,
+    popup_layer::PopupFocus, popup_panel, text_width, to_color, to_pixels,
 };
 
 /// The row that shows all values again.
@@ -291,21 +291,28 @@ impl Render for ValueFilterList {
         // Beside the text are the check box, the gap, the insets and the borders of the row and of the list.
         let around = metrics.check_box_width.get() + metrics.value_filter_gap.get() + 2.0 * metrics.value_filter_inset.get() + 4.0;
         let widest = *self.widest.get_or_insert_with(|| width_of_widest(&self.values, &theme, window));
-        let width = (f32::from(widest) + around).min(window.viewport_size().width.into());
         let row_height = to_pixels(metrics.menu_row_height);
         let above = row_height * 2.0 + to_pixels(metrics.menu_separator_height) + px(2.0);
         let room = window.viewport_size().height - self.origin.y - above - to_pixels(metrics.menu_shadow);
         let values_height = (row_height * self.values.len()).min(room.max(row_height * 3.0)).min(row_height * metrics.value_filter_rows);
+        // The bar is beside the rows while the values do not all fit (SCROLLBAR-006).
+        let is_scrolled = row_height * self.values.len() > values_height;
+        let bar_width = if is_scrolled { ListScrollBar::WIDTH } else { 0.0 };
+        let width = (f32::from(widest) + around + bar_width).min(window.viewport_size().width.into());
         let list_theme = theme.clone();
         let values = uniform_list(
             "values",
             self.values.len(),
             context.processor(move |this, range: Range<usize>, list_window, list_context| {
-                this.render_values(range, width - around, &list_theme, list_window, list_context)
+                this.render_values(range, width - around - bar_width, &list_theme, list_window, list_context)
             }),
         )
         .track_scroll(&self.scroll)
+        .pr(px(bar_width))
         .h(values_height);
+        let scroll = self.scroll.0.borrow().base_handle.clone();
+        let bar = is_scrolled.then(|| KeptScrollBar::new(format!("{}-scroll-bar", self.name), &scroll, row_height));
+        let values = div().relative().flex_none().h(values_height).child(values).children(bar);
         let is_filtered = self.is_filtered;
         let clear_icon = icon(if is_filtered { "clear-all-filters" } else { "clear-all-filters-disabled" }, window);
         let clear = vec![clear_icon.into_any_element(), CLEAR_LABEL.into_any_element()];

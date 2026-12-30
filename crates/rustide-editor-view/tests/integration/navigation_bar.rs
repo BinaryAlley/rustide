@@ -909,8 +909,8 @@ fn navigation_bar_when_the_scroll_bar_arrows_or_track_are_clicked_should_scroll_
     // Arrange
     let mut shell = NavShell::new(many_members_outline, "Big.cs", "class Big { }\n");
     shell.run("editor.navigation-bar.open", &[("box", "member")]);
-    let down = shell.bounds("navigation-list-scroll-down").expect("the down arrow is drawn");
-    let up = shell.bounds("navigation-list-scroll-up").expect("the up arrow is drawn");
+    let down = shell.bounds("navigation-list-scroll-arrow-down").expect("the down arrow is drawn");
+    let up = shell.bounds("navigation-list-scroll-arrow-up").expect("the up arrow is drawn");
     let bar = shell.bounds("navigation-list-scroll-bar").expect("the scroll bar is drawn");
 
     // Act
@@ -918,7 +918,7 @@ fn navigation_bar_when_the_scroll_bar_arrows_or_track_are_clicked_should_scroll_
     let after_down = navigation(&shell.fixture);
     shell.click(&up);
     let after_up = navigation(&shell.fixture);
-    let track_middle = point(px(bar.center().x.as_f32() / shell.scale), px((bar.bottom().as_f32() - 3.0) / shell.scale));
+    let track_middle = point(px(bar.center().x.as_f32() / shell.scale), px((down.top().as_f32() - 3.0) / shell.scale));
     shell.window.simulate_click(track_middle, Modifiers::none());
     shell.draw();
     let after_page = navigation(&shell.fixture);

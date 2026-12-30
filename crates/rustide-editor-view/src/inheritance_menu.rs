@@ -9,11 +9,13 @@ use gpui::{
 };
 use rustide_language::{InheritanceMarginItem, InheritanceRelationship, InheritanceTarget};
 use rustide_theme::{LogicalPixels, Theme};
-use rustide_user_interface::{ActiveTheme, PopupFocus, PressBeside, RowHighlight, icon_of_size, popup_backdrop, popup_panel, text_width, to_color};
+use rustide_user_interface::{
+    ActiveTheme, PopupFocus, PressBeside, RowHighlight, RowScrollBar, ScrollBarSizes, icon_of_size, popup_backdrop, popup_panel, text_width, to_color,
+};
 
 use crate::{
     completion_popup::{POPUP_PRIORITY, icon_name},
-    editor_geometry::{row_thumb, to_count, to_float},
+    editor_geometry::{to_count, to_float},
 };
 
 /// The border width of the list, which the panel's frame draws.
@@ -303,8 +305,6 @@ struct ListLayout {
     viewport_height: f32,
     /// How many whole rows fit in the viewport.
     visible_rows: usize,
-    /// How far the list scrolls, in rows.
-    max_scroll: usize,
     /// Where the list's top left corner is in the window.
     origin: Point<Pixels>,
 }
@@ -525,7 +525,6 @@ impl InheritanceMenu {
             scroll_column: if scrolls { scroll_column } else { 0.0 },
             viewport_height,
             visible_rows,
-            max_scroll,
             origin: point(px(x), px(y)),
         }
     }
@@ -617,40 +616,26 @@ impl InheritanceMenu {
             .into_any_element()
     }
 
-    /// Returns the scroll bar of the list: its arrows, its thumb and its track (INHERIT-010).
-    fn render_scroll_bar(&self, layout: &ListLayout, theme: &Theme) -> Vec<AnyElement> {
+    /// Returns the scroll bar of the list, beside its rows and the distance above and below them (INHERIT-010).
+    fn render_scroll_bar(&self, layout: &ListLayout, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let metrics = &theme.metrics;
-        let colors = &theme.colors;
         let padding = metrics.inheritance_menu_padding.get();
-        let arrow_width = metrics.inheritance_menu_scroll_arrow_width.get();
-        let arrow_height = metrics.inheritance_menu_scroll_arrow_height.get();
-        let column_left = layout.rows_width;
-        let arrow_left = column_left + (layout.scroll_column - arrow_width) / 2.0;
-        let track_top = padding + arrow_height + padding;
-        let track_height = (layout.viewport_height - 2.0 * (arrow_height + padding)).max(0.0);
-        let (thumb_offset, thumb_height) = if layout.max_scroll == 0 {
-            (0.0, track_height)
-        } else {
-            row_thumb(self.scroll_row, self.rows.len(), layout.visible_rows, track_height, metrics.menu_row_height.get())
+        let sizes = ScrollBarSizes {
+            width: layout.scroll_column,
+            thumb_width: metrics.inheritance_menu_scroll_width.get(),
+            minimum_thumb: metrics.menu_row_height.get(),
+            arrow_length: metrics.inheritance_menu_scroll_arrow_height.get(),
+            arrow_breadth: metrics.inheritance_menu_scroll_arrow_width.get(),
+            arrow_inset: padding,
         };
-        let inner_width = layout.width - 2.0 * BORDER;
-        let thumb_left = inner_width - metrics.inheritance_menu_scroll_inset.get() - metrics.inheritance_menu_scroll_width.get();
-        let arrow_color = to_color(colors.inheritance_menu_scroll_arrow);
-        let up = scroll_arrow(true, arrow_width, arrow_height, arrow_color);
-        let down = scroll_arrow(false, arrow_width, arrow_height, arrow_color);
-        vec![
-            up.absolute().left(px(arrow_left)).top(px(padding)).into_any_element(),
-            down.absolute().left(px(arrow_left)).top(px(padding + layout.viewport_height - arrow_height)).into_any_element(),
-            div()
-                .debug_selector(|| "inheritance-menu-scroll-thumb".to_owned())
-                .absolute()
-                .left(px(thumb_left))
-                .top(px(track_top + thumb_offset))
-                .w(px(metrics.inheritance_menu_scroll_width.get()))
-                .h(px(thumb_height))
-                .bg(to_color(colors.scroll_bar_thumb))
-                .into_any_element(),
-        ]
+        let menu = context.weak_entity();
+        let bar = RowScrollBar::new("inheritance-menu-scroll-bar", (self.scroll_row, layout.visible_rows, self.rows.len()), sizes, move |rows, app| {
+            if menu.update(app, |this, menu_context| this.scroll_by(rows, menu_context)).is_err() {
+                tracing::debug!("the inheritance margin list closed before it was scrolled");
+            }
+        });
+        let place = div().absolute().left(px(layout.rows_width)).top_0().w(px(layout.scroll_column)).h(px(layout.viewport_height + 2.0 * padding));
+        place.child(bar).into_any_element()
     }
 
     /// Returns the panel with its rows and scroll bar.
@@ -678,7 +663,7 @@ impl InheritanceMenu {
             .h(px(layout.viewport_height))
             .overflow_hidden()
             .children(rows);
-        let scroll_bar = (layout.scroll_column > 0.0).then(|| self.render_scroll_bar(layout, theme));
+        let scroll_bar = (layout.scroll_column > 0.0).then(|| self.render_scroll_bar(layout, theme, context));
         let scroll_listener = context.listener(Self::scrolled);
         popup_panel(theme)
             .id("inheritance-menu")
@@ -690,7 +675,7 @@ impl InheritanceMenu {
             .overflow_hidden()
             .on_scroll(scroll_listener)
             .child(viewport)
-            .children(scroll_bar.unwrap_or_default())
+            .children(scroll_bar)
             .into_any_element()
     }
 }
@@ -718,27 +703,6 @@ impl Render for InheritanceMenu {
             .child(backdrop)
             .child(deferred(anchored().position(layout.origin).child(panel)).with_priority(POPUP_PRIORITY))
     }
-}
-
-/// Returns an arrow of the scroll bar, pointing up when `is_up`, centered in the box it fills (INHERIT-010).
-fn scroll_arrow(is_up: bool, width: f32, height: f32, color: gpui::Hsla) -> gpui::Div {
-    div().w(px(width)).h(px(height)).child(gpui::canvas(
-        |_, _, _| (),
-        move |bounds, (), paint_window, _| {
-            let (left, top, right, bottom) = (bounds.origin.x, bounds.origin.y, bounds.right(), bounds.bottom());
-            let points = if is_up {
-                [point((left + right) / 2.0, top), point(right, bottom), point(left, bottom)]
-            } else {
-                [point(left, top), point(right, top), point((left + right) / 2.0, bottom)]
-            };
-            let mut builder = gpui::PathBuilder::fill();
-            builder.add_polygon(&points, true);
-            match builder.build() {
-                Ok(path) => paint_window.paint_path(path, color),
-                Err(error) => tracing::debug!(%error, "an arrow of the inheritance margin list could not be built"),
-            }
-        },
-    ))
 }
 
 #[cfg(test)]

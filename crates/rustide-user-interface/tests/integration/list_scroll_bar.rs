@@ -31,7 +31,7 @@ fn simulate_mouse_move_when_the_thumb_is_dragged_should_scroll_the_list_and_sele
     // Arrange
     let (shell, mut window, document) = open_list(60).expect("the shell can be set up");
     let bar = bounds_of(&mut window, "undo-list-scroll-bar");
-    let start = point(bar.center().x, bar.top() + px(5.0));
+    let start = bounds_of(&mut window, "undo-list-scroll-thumb").center();
 
     // Act
     window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
@@ -54,7 +54,8 @@ fn simulate_mouse_move_when_the_button_was_released_outside_the_window_should_en
     // Arrange
     let (_shell, mut window, _document) = open_list(60).expect("the shell can be set up");
     let bar = bounds_of(&mut window, "undo-list-scroll-bar");
-    window.simulate_mouse_down(point(bar.center().x, bar.top() + px(5.0)), MouseButton::Left, Modifiers::none());
+    let thumb = bounds_of(&mut window, "undo-list-scroll-thumb");
+    window.simulate_mouse_down(thumb.center(), MouseButton::Left, Modifiers::none());
 
     // Act
     drag_to(&mut window, bar.center(), None);
@@ -64,17 +65,23 @@ fn simulate_mouse_move_when_the_button_was_released_outside_the_window_should_en
     assert!(window.debug_bounds("undo-list-row-0").is_some(), "the list did not scroll");
 }
 
+/// Covers SCROLLBAR-010, SCROLLBAR-011 and SCROLLBAR-014: a click on the lower arrow scrolls by a row and one below the thumb by a page; neither selects or
+/// chooses a row.
 #[test]
-fn simulate_click_when_the_bar_is_clicked_below_its_thumb_should_leave_the_list_as_it_is() {
+fn simulate_click_when_the_bar_is_clicked_below_its_thumb_should_scroll_and_select_nothing() {
     // Arrange
     let (shell, mut window, document) = open_list(60).expect("the shell can be set up");
-    let bar = bounds_of(&mut window, "undo-list-scroll-bar");
+    let arrow = bounds_of(&mut window, "undo-list-scroll-arrow-down");
 
     // Act
-    window.simulate_click(point(bar.center().x, bar.bottom() - px(3.0)), Modifiers::none());
+    window.simulate_click(arrow.center(), Modifiers::none());
+    window.run_until_parked();
+    let after_a_step = ["undo-list-row-0", "undo-list-row-1"].map(|row| window.debug_bounds(row).is_some());
+    window.simulate_click(point(arrow.center().x, arrow.top() - px(3.0)), Modifiers::none());
     window.run_until_parked();
 
     // Assert
+    assert_eq!(after_a_step, [false, true], "one row is scrolled out of view");
+    assert!(window.debug_bounds("undo-list-row-5").is_none() && window.debug_bounds("undo-list-row-12").is_some(), "a page further");
     assert_eq!((selected_count(&shell), shell.taken(&document)), (Some(1), vec![]));
-    assert!(window.debug_bounds("undo-list-row-0").is_some());
 }

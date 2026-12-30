@@ -4,8 +4,8 @@ use rustide_editor::{DisplayRow, EditorSettings, ZoomLevel};
 use rustide_theme::Theme;
 
 use crate::editor_geometry::{
-    EditorArea, EditorGeometry, InheritanceMarginPlace, columns_for_thumb, height_of_rows, horizontal_thumb, mark_top, row_thumb, rows_to_hold,
-    scroll_for_thumb, to_count, to_float, vertical_thumb,
+    EditorArea, EditorGeometry, InheritanceMarginPlace, columns_for_thumb, height_of_rows, horizontal_thumb, mark_top, rows_to_hold, scroll_for_thumb,
+    to_count, to_float, vertical_thumb,
 };
 
 /// The character width the tests use at 100%.
@@ -261,22 +261,6 @@ fn columns_for_thumb_when_given_a_thumb_position_should_invert_horizontal_thumb_
     assert!(before_the_bar.abs() < f32::EPSILON, "{before_the_bar}");
     assert!((past_the_bar - 300.0).abs() < 0.01, "the last column is the last one in view: {past_the_bar}");
     assert!(all_in_view.abs() < f32::EPSILON, "a text that fits does not scroll: {all_in_view}");
-}
-
-#[test]
-fn row_thumb_when_the_track_is_short_or_the_list_is_scrolled_to_its_ends_should_stay_inside_the_track() {
-    for track in TRACKS {
-        for first in [0, 50, 91, 200] {
-            // Act
-            let (top, height) = row_thumb(first, 100, 9, track, 10.0);
-
-            // Assert
-            let end = track.max(0.0);
-            assert!(height >= 0.0 && top >= 0.0 && top + height <= end + 0.01, "COMPLETION-106: {top} and {height} in {track}");
-        }
-    }
-    let (last_top, height) = row_thumb(91, 100, 9, 600.0, 10.0);
-    assert!((last_top + height - 600.0).abs() < 0.01, "COMPLETION-106: at the last row the thumb touches the end");
 }
 
 /// Covers INHERIT-001: the inheritance margin lies between the indicator margin and the line numbers, 18 px wide at 100%, and moves them right.

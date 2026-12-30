@@ -14,6 +14,7 @@ use crate::{
     ActiveTheme, CLOSE_REDO_LIST, CLOSE_UNDO_LIST, CommandDispatcher, MenuPopupEvent, REDO_STEPS, UNDO_STEPS, UndoDirection,
     list_scroll_bar::ListScrollBar,
     popup_layer::{Popup, PopupFocus, popup_backdrop, popup_panel},
+    scroll_source::Scrolled as _,
     to_color,
     undo_service::UndoService,
 };
@@ -158,7 +159,7 @@ impl UndoListPopup {
             .child(self.render_block(selected_count, theme))
             .child(list)
             .on_mouse_move(context.listener(|this, event: &MouseMoveEvent, _, context| {
-                if !this.scroll_bar.is_dragged() {
+                if !this.scroll_bar.is_held() {
                     this.select_down_to(event.position, context);
                 }
             }))
@@ -203,8 +204,9 @@ impl UndoListPopup {
         let (colors, metrics, names) = (&theme.colors, &theme.metrics, ListNames::of(self.direction));
         let count = UndoService::step_count(self.direction, context);
         let height = metrics.menu_row_height.get() * f32::from(u16::try_from(count.min(MAXIMUM_VISIBLE_ROWS)).unwrap_or(u16::MAX));
-        let scroll_bar = (count > MAXIMUM_VISIBLE_ROWS)
-            .then(|| self.scroll_bar.render(&self.scroll.0.borrow().base_handle, names.scroll_bar, |list: &mut Self| &mut list.scroll_bar, theme, context));
+        let scroll = self.scroll.0.borrow().base_handle.with_rows_of(px(metrics.menu_row_height.get()));
+        let scroll_bar =
+            (count > MAXIMUM_VISIBLE_ROWS).then(|| self.scroll_bar.render(&scroll, names.scroll_bar, |list: &mut Self| &mut list.scroll_bar, theme, context));
         let rows_width = metrics.undo_list_width.get() - 2.0 - if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 };
         let rows = self.render_rows(count, rows_width, height, theme, context);
         let count_line = div()

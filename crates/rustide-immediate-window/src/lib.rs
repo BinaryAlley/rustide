@@ -12,6 +12,7 @@ mod new_lines;
 mod sheet;
 mod sheet_completion;
 mod sheet_pointer;
+mod sheet_scroll_bar;
 mod sheet_text_area;
 mod window_commands;
 

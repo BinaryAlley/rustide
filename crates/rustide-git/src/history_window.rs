@@ -21,9 +21,9 @@ use rustide_platform::is_same_path;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DocumentEntry, DocumentView, DocumentVisibility, DocumentWell, FileAccess, ListScrollBar, MenuPopup,
-    MenuPopupEvent, ModalDialog, RowExpansion, SecondView, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, TextPart,
-    ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeRow, TreeRowButton, TreeView, TreeViewEvent, copy_to_clipboard, dialog_text_field_style,
-    icon, icon_of_size, is_context_menu_key, menu_rows_state, pointer_capture, show_row_for_menu, to_color, to_pixels, toolbar_state,
+    MenuPopupEvent, ModalDialog, RowExpansion, Scrolled as _, SecondView, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent,
+    TextFieldStyle, TextPart, ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeRow, TreeRowButton, TreeView, TreeViewEvent, copy_to_clipboard,
+    dialog_text_field_style, icon, icon_of_size, is_context_menu_key, menu_rows_state, pointer_capture, show_row_for_menu, to_color, to_pixels, toolbar_state,
 };
 
 use crate::{
@@ -3662,7 +3662,8 @@ impl GitRepositoryWindow {
         .track_scroll(&self.scroll)
         .size_full();
         let scroll_bar = self.scroll_bar.is_needed(&self.scroll.0.borrow().base_handle).then(|| {
-            self.scroll_bar.render(&self.scroll.0.borrow().base_handle, "git-history-scroll-bar", |view: &mut Self| &mut view.scroll_bar, theme, context)
+            let rows_scroll = self.scroll.0.borrow().base_handle.with_rows_of(to_pixels(metrics.git_history_row_height));
+            self.scroll_bar.render(&rows_scroll, "git-history-scroll-bar", |view: &mut Self| &mut view.scroll_bar, theme, context)
         });
         let pr = if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 };
         let mut list_body = div().debug_selector(|| "git-history-area".to_owned()).relative().size_full().flex().flex_col().on_scroll(context.listener(

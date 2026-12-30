@@ -9,13 +9,14 @@ use std::{
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable as _, FontWeight, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px, size, transparent_black, uniform_list,
+    Subscription, UniformListScrollHandle, WeakEntity, Window, div, prelude::FluentBuilder as _, px, size, transparent_black, uniform_list,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ModalDialog, TextField, TextFieldEvent,
-    dialog_drop_down_box, dialog_frame, dialog_text_box, dialog_text_field_style, icon_of_size, move_focus, outlined_check_box, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, KeptScrollBar, ListScrollBar, ModalDialog, TextField,
+    TextFieldEvent, dialog_drop_down_box, dialog_frame, dialog_text_box, dialog_text_field_style, icon_of_size, move_focus, outlined_check_box, to_color,
+    to_pixels,
 };
 
 use crate::{
@@ -95,6 +96,8 @@ pub(crate) struct BranchDialogView {
     base_focus: FocusHandle,
     /// The focus of the filter box of the "Based on:" list.
     base_filter_focus: FocusHandle,
+    /// How far the list "Based on:" is scrolled.
+    base_scroll: UniformListScrollHandle,
     /// The focus of the tabs of the "Based on:" list.
     tabs_focus: [FocusHandle; 2],
     /// The focus of "Checkout branch".
@@ -174,6 +177,7 @@ impl BranchDialogView {
             name_focus,
             base_focus: context.focus_handle(),
             base_filter_focus,
+            base_scroll: UniformListScrollHandle::new(),
             tabs_focus: [context.focus_handle(), context.focus_handle()],
             checkout_focus: context.focus_handle(),
             track_focus: context.focus_handle(),
@@ -431,6 +435,7 @@ impl BranchDialogView {
         let wanted = BASE_LIST_HEADER + row_count * row_height;
         let panel_height = wanted.clamp(min_height, max_height);
         let list_height = (panel_height - BASE_LIST_HEADER).max(row_height);
+        let is_scrolled = row_count * row_height > list_height + 0.5;
         let list = uniform_list(
             "git-branch-base-list-rows",
             rows.len(),
@@ -445,7 +450,11 @@ impl BranchDialogView {
                 elements
             }),
         )
+        .track_scroll(&self.base_scroll)
+        .pr(px(if is_scrolled { ListScrollBar::WIDTH } else { 0.0 }))
         .h(px(list_height));
+        let scroll = self.base_scroll.0.borrow().base_handle.clone();
+        let bar = is_scrolled.then(|| KeptScrollBar::new("git-branch-base-scroll-bar", &scroll, px(row_height)));
         let filter_focus = self.base_filter_focus.clone();
         let filter_box = div()
             .id("git-branch-base-filter-box")
@@ -497,8 +506,11 @@ impl BranchDialogView {
                 .child(text)
         });
         let top = f32::from(to_pixels(metrics.dialog_text_box_height)) + 2.0;
-        let listed: Option<AnyElement> =
-            if is_empty { empty.map(IntoElement::into_any_element) } else { Some(div().h(px(list_height)).child(list).into_any_element()) };
+        let listed: Option<AnyElement> = if is_empty {
+            empty.map(IntoElement::into_any_element)
+        } else {
+            Some(div().relative().h(px(list_height)).child(list).children(bar).into_any_element())
+        };
         div()
             .debug_selector(|| "git-branch-base-list".to_owned())
             .absolute()

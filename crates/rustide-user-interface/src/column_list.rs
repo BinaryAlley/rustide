@@ -23,6 +23,7 @@ use crate::{
     list_scroll_bar::ListScrollBar,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture, pointer_capture},
     row_drag::{RowDrag, RowLanding, can_be_dragged},
+    scroll_source::Scrolled as _,
     side_scroll::SideScroll,
     single_line::CUT_OFF_MARK,
     text_drop_area_at,
@@ -1723,8 +1724,15 @@ impl<R: ListRows> ColumnList<R> {
         rows.style().restrict_scroll_to_axis = Some(true);
         let vertical = self.scroll.0.borrow().base_handle.clone();
         let has_scroll_bar = right_inset > 0.0;
-        let scroll_bar =
-            has_scroll_bar.then(|| self.scroll_bar.render(&vertical, format!("{name}-scroll-bar"), |list: &mut Self| &mut list.scroll_bar, theme, context));
+        let scroll_bar = has_scroll_bar.then(|| {
+            self.scroll_bar.render(
+                &vertical.with_rows_of(self.row_height(context)),
+                format!("{name}-scroll-bar"),
+                |list: &mut Self| &mut list.scroll_bar,
+                theme,
+                context,
+            )
+        });
 
         div()
             .id("area")
@@ -1755,6 +1763,10 @@ impl<R: ListRows> Render for ColumnList<R> {
             ColumnListLook::Table => Some(self.render_headings(&frame, &theme, window, context)),
             ColumnListLook::Text | ColumnListLook::Rows => None,
         };
+        let side_bar = self.side_scroll.render_bar(self.name, px(right_inset), |list: &mut Self| &mut list.side_scroll.bar, &theme, context).map(|bar| {
+            let corner = has_scroll_bar.then(|| ListScrollBar::corner(format!("{}-scroll-bar-corner", self.name), &theme));
+            div().relative().flex_none().w_full().child(bar).children(corner)
+        });
         let dragging = self.render_drag(context);
         let dragged_row = self.render_row_drag(&theme, window);
         let usual_background = if self.card.is_some() { theme.colors.card_list_fill } else { theme.colors.tool_window_background };
@@ -1768,7 +1780,7 @@ impl<R: ListRows> Render for ColumnList<R> {
             .text_color(to_color(theme.colors.text_primary))
             .children(headings)
             .child(self.render_area(frame, &theme, context).when_some(text_font, |text, font| text.font(font).text_size(px(theme.fonts.editor_size.get()))))
-            .children(self.side_scroll.render_bar(self.name, px(right_inset), |list: &mut Self| &mut list.side_scroll.bar, &theme, context))
+            .children(side_bar)
             .children(dragging)
             .children(dragged_row)
     }

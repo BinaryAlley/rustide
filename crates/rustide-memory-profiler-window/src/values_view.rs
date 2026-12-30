@@ -7,7 +7,7 @@ use gpui::{
 use rustide_commands::CommandArguments;
 use rustide_heap_snapshot::ObjectNumber;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, ListScrollBar, group_digits, to_color, to_pixels};
+use rustide_user_interface::{ActiveTheme, ListScrollBar, Scrolled as _, group_digits, to_color, to_pixels};
 use rustide_workspace::{KeptHeap, MemorySnapshotId, shown_program_name};
 
 use crate::{
@@ -70,8 +70,9 @@ impl ValuesView {
     /// Returns `body`, which `scroll` scrolls, with its scroll bar.
     fn with_scroll_bar(&self, body: AnyElement, scroll: &ScrollHandle, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let is_needed = self.scroll_bar.is_needed(scroll);
-        let bar =
-            is_needed.then(|| self.scroll_bar.render(scroll, "memory-profiler-values-scroll-bar", |this: &mut Self| &mut this.scroll_bar, theme, context));
+        let rows_scroll = scroll.with_rows_of(to_pixels(theme.metrics.tree_row_height));
+        let bar = is_needed
+            .then(|| self.scroll_bar.render(&rows_scroll, "memory-profiler-values-scroll-bar", |this: &mut Self| &mut this.scroll_bar, theme, context));
         let room = px(if is_needed { ListScrollBar::WIDTH } else { 0.0 });
         let inside = div().size_full().pr(room).child(body);
         div().relative().size_full().child(inside).child(self.scroll_bar.keep_in_step(scroll, is_needed, context)).children(bar).into_any_element()

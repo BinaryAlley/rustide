@@ -12,8 +12,8 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogKey, ListScrollBar, MenuChoice, MenuPopup, MenuPopupEvent, ModalDialog,
-    TextField, TextFieldEvent, TooltipView, corner_grip, dialog_drop_down_box, dialog_frame, dialog_text_box, dialog_text_field_style, icon, move_focus,
-    radio_button, to_color, to_pixels,
+    Scrolled as _, TextField, TextFieldEvent, TooltipView, corner_grip, dialog_drop_down_box, dialog_frame, dialog_text_box, dialog_text_field_style, icon,
+    move_focus, radio_button, to_color, to_pixels,
 };
 use rustide_workspace::LaunchAction;
 
@@ -550,7 +550,7 @@ impl StartupPageDialog {
         .track_scroll(&self.profile_scroll.0)
         .flex_1()
         .min_h_0();
-        let base = self.profile_scroll.0.0.borrow().base_handle.clone();
+        let base = self.profile_scroll.0.0.borrow().base_handle.with_rows_of(to_pixels(metrics.startup_page_row_height));
         let bar = self.profile_scroll.1.render(&base, "startup-page-profile-scroll", |dialog: &mut Self| &mut dialog.profile_scroll.1, &theme, context);
         let list = self.list_frame(PageControl::Profiles, &theme, window).flex().child(rows).child(bar);
         let is_shared = page.selected_profile().is_some_and(|profile| profile.key.is_shared);
@@ -648,7 +648,7 @@ impl StartupPageDialog {
         .track_scroll(&self.table_scroll.0)
         .flex_1()
         .min_h_0();
-        let base = self.table_scroll.0.0.borrow().base_handle.clone();
+        let base = self.table_scroll.0.0.borrow().base_handle.with_rows_of(to_pixels(metrics.startup_page_row_height));
         let bar = self.table_scroll.1.render(&base, "startup-page-table-scroll", |dialog: &mut Self| &mut dialog.table_scroll.1, &theme, context);
         let table = self
             .list_frame(PageControl::Table, &theme, window)

@@ -26,6 +26,7 @@ mod switching_on;
 mod time_area;
 mod time_painter;
 mod time_press;
+mod time_scroll;
 mod time_text;
 mod tools_toolbars;
 mod window_commands;

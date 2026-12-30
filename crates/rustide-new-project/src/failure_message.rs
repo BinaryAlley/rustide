@@ -3,14 +3,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, size,
+    App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString, Size, Styled as _,
+    Subscription, Window, div, size,
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ModalDialog, dialog_frame, dialog_text_block, dialog_text_height, icon,
-    to_pixels,
+    ActiveTheme, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ModalDialog, ScrollArea, dialog_frame, dialog_text_block,
+    dialog_text_height, icon, to_pixels,
 };
 
 use crate::dialog_commands::{CLOSE_MESSAGE, run_later};
@@ -71,7 +71,8 @@ impl Render for FailureMessage {
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
         // What the .NET SDK says can be longer than the screen is high.
-        let text = div().id("project-failure-text").flex_1().min_w_0().max_h_full().overflow_y_scroll().child(dialog_text_block(&self.text, "project-failure"));
+        let text =
+            ScrollArea::new("project-failure-text", div().flex_1().min_w_0().max_h_full(), div().child(dialog_text_block(&self.text, "project-failure")));
         let row = div().flex_1().min_h_0().flex().items_start().gap(to_pixels(metrics.dialog_list_gap)).child(icon("error", window)).child(text);
         let button = DialogButton::new("OK".into(), CLOSE_MESSAGE, CommandArguments::default(), DialogButtonRole::Default, self.button_focus.clone());
         let buttons = div().flex_none().flex().justify_end().pt(to_pixels(metrics.dialog_button_top)).pb(to_pixels(metrics.dialog_button_bottom)).child(button);

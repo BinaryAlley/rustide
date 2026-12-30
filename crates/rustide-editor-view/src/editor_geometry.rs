@@ -356,13 +356,6 @@ pub(crate) fn columns_for_thumb(thumb_left: f32, columns: f32, visible: f32, tra
     ScrollThumb { start, length }.position_at(thumb_left, track) * (columns - visible).max(0.0)
 }
 
-/// Returns the top and height of the thumb in a track `track` tall beside a list whose first visible row is `first` and that shows `visible` of `rows` rows.
-/// The thumb is at least `minimum` tall, but never taller than the track or outside it.
-pub(crate) fn row_thumb(first: usize, rows: usize, visible: usize, track: f32, minimum: f32) -> (f32, f32) {
-    let thumb = ScrollThumb::new(to_float(first) / to_float(rows.saturating_sub(visible).max(1)), to_float(visible) / to_float(rows.max(1)), track, minimum);
-    (thumb.start, thumb.length)
-}
-
 /// Returns the rows to scroll down so the thumb's top is at `thumb_top`, the inverse of [`vertical_thumb`].
 pub(crate) fn scroll_for_thumb(thumb_top: f32, rows: usize, visible: usize, track: f32) -> f32 {
     let (start, length) = vertical_thumb(0.0, rows, visible, track);

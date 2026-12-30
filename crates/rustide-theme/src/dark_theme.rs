@@ -771,6 +771,8 @@ const fn dark_metrics() -> ThemeMetrics {
         scroll_arrow_length: LogicalPixels::new(5.0),
         scroll_arrow_breadth: LogicalPixels::new(9.0),
         scroll_arrow_inset: LogicalPixels::new(6.0),
+        scroll_arrow_row_step: LogicalPixels::new(19.0), // SCROLLBAR-010
+        scroll_arrow_side_step: LogicalPixels::new(8.0), // SCROLLBAR-010
         editor_horizontal_thumb_height: LogicalPixels::new(9.0),
         editor_horizontal_scroll_bar_room: LogicalPixels::new(120.0),
         editor_scroll_caret_mark: LogicalPixels::new(2.0),

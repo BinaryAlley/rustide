@@ -359,9 +359,9 @@ fn scroll_bars_when_they_are_used_should_scroll_the_sheet() {
     let before = thumbs(&mut window);
 
     // Act
-    for name in ["immediate-vertical-bar", "immediate-horizontal-bar"] {
-        let end = place_of(&mut window, name).bottom_right() - point(px(3.0), px(3.0));
-        window.simulate_click(end, Modifiers::none());
+    let (down, right) = (place_of(&mut window, "immediate-vertical-arrow-down"), place_of(&mut window, "immediate-horizontal-arrow-right"));
+    for beside in [point(down.center().x, down.top() - px(3.0)), point(right.left() - px(3.0), right.center().y)] {
+        window.simulate_click(beside, Modifiers::none());
     }
     let after_presses = thumbs(&mut window);
     for thumb in after_presses {

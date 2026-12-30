@@ -12,6 +12,7 @@ use crate::{
     ActiveTheme, TextField, TextFieldStyle,
     list_scroll_bar::ListScrollBar,
     pointer_capture,
+    scroll_source::Scrolled as _,
     text_field::{FieldLines, scroll_to_caret},
     text_field_caret::DrawnText,
     text_rows::TextRows,
@@ -101,10 +102,15 @@ impl TextField {
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .child(text.w(text_size.width).h(text_size.height));
         let theme = ActiveTheme::of(context);
-        let bar = self
-            .scrolling
-            .has_bar
-            .then(|| self.scrolling.bar.render(&self.scrolling.handle, SCROLL_BAR, |field: &mut Self| &mut field.scrolling.bar, &theme, context));
+        let bar = self.scrolling.has_bar.then(|| {
+            self.scrolling.bar.render(
+                &self.scrolling.handle.with_rows_of(line_height),
+                SCROLL_BAR,
+                |field: &mut Self| &mut field.scrolling.bar,
+                &theme,
+                context,
+            )
+        });
         let drag = self.is_dragging.then(|| pointer_capture(context.listener(Self::drag_to), context.listener(Self::pointer_up)));
         div().relative().size_full().child(text_area).children(bar).children(drag).into_any_element()
     }

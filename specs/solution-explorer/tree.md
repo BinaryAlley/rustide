@@ -52,7 +52,8 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   it (SETREE-039), and the full text shows in a tooltip (SETREE-040).
 - **SETREE-014** — When the rows are taller than the tree, a vertical scroll bar appears at the right edge of the tree.
   It has an arrow button at each end (a small filled triangle pointing up or down), a track and a thumb whose length
-  is proportional to the visible fraction of the rows.
+  is proportional to the visible fraction of the rows. What the mouse does on it is in SCROLLBAR-010 to SCROLLBAR-014
+  ([../shell/scroll-bars.md](../shell/scroll-bars.md)).
 - **SETREE-039** — **Horizontal scroll bar.** As soon as a visible row is wider than the tree, a horizontal scroll bar
   appears at the bottom of the tree, as high as the vertical one is wide, with the same parts (observed 2026-12-23).
   - The rows in view decide, so it comes and goes while the user scrolls up and down, and the rest of the tree need not be

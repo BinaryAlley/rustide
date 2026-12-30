@@ -10,7 +10,7 @@ use gpui::{
 use rustide_commands::CommandArguments;
 use rustide_host_protocol::ProjectKindOptionType;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, MenuChoice, TextField, TextFieldEvent, TooltipView, dialog_text_field_style, icon, to_color, to_pixels};
+use rustide_user_interface::{ActiveTheme, MenuChoice, ScrollArea, TextField, TextFieldEvent, TooltipView, dialog_text_field_style, icon, to_color, to_pixels};
 
 use crate::{
     dialog_commands::{SET_FRAMEWORK, SET_OPTION, run_later},
@@ -318,14 +318,11 @@ impl Render for OptionPageView {
             framework.into_iter().chain(rows).map(IntoElement::into_any_element).collect()
         });
         let page = div()
-            .id("project-option-page")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
             .child(dialog_heading(heading, &theme))
             .child(div().pt(gap).pb(gap).child(kind_line(dialog.selected_kind(), "project-kind", &theme)))
             .child(div().flex().flex_col().gap(to_pixels(theme.metrics.project_dialog_box_gap)).children(options));
-        div().size_full().child(page).children(self.open_list.as_ref().map(|(_, (popup, _))| popup.clone()))
+        let area = ScrollArea::new("project-option-page", div().size_full(), page).track_scroll(&self.scroll);
+        div().size_full().child(area).children(self.open_list.as_ref().map(|(_, (popup, _))| popup.clone()))
     }
 }
 

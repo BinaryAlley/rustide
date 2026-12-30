@@ -189,6 +189,7 @@ impl HoldingView {
             .child(self.horizontal_bar.keep_in_step(&self.scroll, is_wide, context))
             .children(vertical)
             .children(horizontal)
+            .children((is_tall && is_wide).then(|| ListScrollBar::corner("memory-profiler-holding-scroll-bar-corner", theme)))
     }
 }
 

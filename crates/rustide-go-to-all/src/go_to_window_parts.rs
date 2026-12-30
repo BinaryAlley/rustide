@@ -10,7 +10,7 @@ use rustide_commands::CommandArguments;
 use rustide_text_search::SearchOption;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, FileAccess, ListScrollBar, dialog_frame_with_buttons, dialog_text_box, dialog_title_button, icon, to_color, to_pixels,
+    ActiveTheme, FileAccess, ListScrollBar, Scrolled as _, dialog_frame_with_buttons, dialog_text_box, dialog_title_button, icon, to_color, to_pixels,
 };
 
 use crate::{
@@ -129,7 +129,15 @@ impl GoToWindow {
         let handle = self.scroll_handle();
         let has_bar = self.scroll_bar.is_needed(&handle);
         let list = uniform_list("go-to-all-rows", count, rows).track_scroll(&self.scroll).size_full().when(has_bar, |list| list.pr(px(ListScrollBar::WIDTH)));
-        let bar = has_bar.then(|| self.scroll_bar.render(&handle, "go-to-all-scroll-bar", |this: &mut Self| &mut this.scroll_bar, theme, context));
+        let bar = has_bar.then(|| {
+            self.scroll_bar.render(
+                &handle.with_rows_of(to_pixels(theme.metrics.go_to_all_row_height)),
+                "go-to-all-scroll-bar",
+                |this: &mut Self| &mut this.scroll_bar,
+                theme,
+                context,
+            )
+        });
         area.child(list).child(self.scroll_bar.keep_in_step(&handle, has_bar, context)).children(bar)
     }
 

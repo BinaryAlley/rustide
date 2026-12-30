@@ -1,6 +1,6 @@
 //! Integration tests for scrolling along long lines, and for what a drag does outside the text (OUTPUT-004, OUTPUT-030, OUTPUT-043).
 
-use gpui::{Modifiers, MouseButton, MouseDownEvent, Pixels, Point, ScrollDelta, ScrollEvent, point, px};
+use gpui::{Focusable as _, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, ScrollDelta, ScrollEvent, point, px};
 use serde_json::json;
 
 use crate::output_window_shell::{OutputWindowShell, numbered, plain};
@@ -54,7 +54,8 @@ fn horizontal_scroll_bar_when_used_should_scroll_along_the_lines() {
     let thumb_center = |read: &mut OutputWindowShell| read.bounds("output-horizontal-scroll-thumb").center();
 
     // Act
-    let press = point(bar.right() - px(2.0), bar.center().y);
+    let arrow = shell.bounds("output-horizontal-scroll-arrow-right");
+    let press = point(arrow.left() - px(2.0), bar.center().y);
     shell.window.simulate_click(press, Modifiers::none());
     shell.window.run_until_parked();
     let after_a_page = first_column(&mut shell, 0);
@@ -76,18 +77,36 @@ fn horizontal_scroll_bar_when_used_should_scroll_along_the_lines() {
 fn vertical_scroll_bar_when_pressed_beside_the_thumb_should_scroll_by_a_page() {
     // Arrange
     let (mut shell, _output) = OutputWindowShell::with_lines(numbered(1_000)).expect("the shell can be set up");
-    let bar = shell.bounds("output-vertical-scroll-bar");
+    let arrow = shell.bounds("output-vertical-scroll-arrow-up");
     let before = shell.number("firstVisibleLine").expect("the state says which line is first");
     let page = shell.wholly_visible_lines().len();
 
     // Act
-    shell.window.simulate_click(point(bar.center().x, bar.top() + px(2.0)), Modifiers::none());
+    shell.window.simulate_click(point(arrow.center().x, arrow.bottom() + px(2.0)), Modifiers::none());
     shell.window.run_until_parked();
 
     // Assert
     let after = shell.number("firstVisibleLine").expect("the state says which line is first");
     assert!(after < before && before - after <= page, "{before} became {after}, with {page} lines in view");
     assert_eq!(shell.field("isFollowing"), json!(false));
+}
+
+/// Covers SCROLLBAR-010 and SCROLLBAR-014: a press on an arrow scrolls by one line, gives the window the focus, and leaves the caret where it is.
+#[test]
+fn scroll_arrow_when_pressed_without_the_focus_should_scroll_by_a_line_and_take_it() {
+    // Arrange
+    let (mut shell, _output) = OutputWindowShell::with_lines(numbered(1_000)).expect("the shell can be set up");
+    let view = shell.view.clone();
+    let (caret, before) = (shell.caret(), shell.number("firstVisibleLine").expect("the state says which line is first"));
+    shell.window.update(|window, app| window.blur(app));
+
+    // Act
+    shell.click("output-vertical-scroll-arrow-up");
+
+    // Assert
+    let has_focus = shell.window.update(|window, app| view.read(app).focus_handle(app).is_focused(window));
+    assert!(has_focus, "the window does not have the focus");
+    assert_eq!((shell.number("firstVisibleLine"), shell.caret()), (before.checked_sub(1), caret));
 }
 
 /// Covers OUTPUT-030: a drag above the text scrolls towards the pointer and goes on selecting, also to the side.

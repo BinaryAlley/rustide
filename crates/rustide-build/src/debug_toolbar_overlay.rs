@@ -12,7 +12,8 @@ use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, GroupPlace, ListScrollBar, MainWindowOverlay, MenuChoice, MenuGeometry, MenuPopup, MenuPopupEvent, MenuRowShape,
-    RegistrationError, icon, popup_backdrop, popup_panel, refresh_main_window_overlays, register_main_window_overlay, text_width, to_color, to_pixels,
+    RegistrationError, Scrolled as _, icon, popup_backdrop, popup_panel, refresh_main_window_overlays, register_main_window_overlay, text_width, to_color,
+    to_pixels,
 };
 
 use crate::{
@@ -341,7 +342,13 @@ impl DebugToolbarOverlay {
             .text_color(to_color(theme.colors.text_primary))
             .child(items);
         if has_scroll_bar {
-            panel = panel.child(self.scroll_bar.render(&base, "debug-toolbar-list-scroll", |overlay: &mut Self| &mut overlay.scroll_bar, theme, context));
+            panel = panel.child(self.scroll_bar.render(
+                &base.with_rows_of(px(row_height)),
+                "debug-toolbar-list-scroll",
+                |overlay: &mut Self| &mut overlay.scroll_bar,
+                theme,
+                context,
+            ));
         }
         panel.child(self.scroll_bar.keep_in_step(&base, has_scroll_bar, context)).into_any_element()
     }

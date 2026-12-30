@@ -7,13 +7,13 @@ use std::{
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    SharedString, Styled as _, Subscription, Task, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId, Guarded};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DocumentView, READ_PROGRAM_OUTPUT, SplitAxis, ToolWindowTab, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout,
-    ViewSplitStyle, command_tooltip, local_time_text, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
+    ActiveTheme, DocumentView, READ_PROGRAM_OUTPUT, ScrollArea, SplitAxis, ToolWindowTab, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder,
+    ViewSplitLayout, ViewSplitStyle, command_tooltip, local_time_text, to_color, to_pixels, tool_window_tabs, tool_window_toolbar,
 };
 use serde_json::{Map, Value, json};
 
@@ -241,10 +241,11 @@ impl ProfilerDocument {
             });
             div().flex().gap(gap).child(link).child(facts.truncate().text_color(to_color(theme.colors.text_secondary)))
         });
-        let list = div().id("memory-profiler-kept").debug_selector(|| "memory-profiler-kept".to_owned()).flex_1().min_h_0().overflow_y_scroll().px(gap);
+        let place = div().debug_selector(|| "memory-profiler-kept".to_owned()).flex_1().min_h_0();
+        let list = ScrollArea::new("memory-profiler-kept", place, div().px(gap).children(rows));
         let heading = div().flex_none().p(gap).child("Snapshots of earlier sessions");
         let part = div().flex_1().min_h_0().flex().flex_col().border_t_1().border_color(to_color(theme.colors.pane_border));
-        Some(part.child(heading).child(list.children(rows)).into_any_element())
+        Some(part.child(heading).child(list).into_any_element())
     }
 }
 

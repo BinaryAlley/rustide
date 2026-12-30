@@ -128,7 +128,7 @@ fn turn_wheel_when_the_last_line_is_not_reached_should_not_follow() {
 fn scroll_thumb_when_dragged_should_scroll_stop_the_following_and_start_it_again_at_the_end() {
     // Arrange
     let (mut shell, _output) = OutputWindowShell::with_lines(numbered(1_000)).expect("the shell can be set up");
-    let (bar, thumb) = (shell.bounds(SCROLL_BAR), shell.bounds(SCROLL_THUMB));
+    let (bar, arrow, thumb) = (shell.bounds(SCROLL_BAR), shell.bounds("output-vertical-scroll-arrow-down"), shell.bounds(SCROLL_THUMB));
     let expected_width = shell.context.read(|app| ActiveTheme::of(app).metrics.editor_scroll_bar_width);
     let mut drag_to = |position| {
         let grabbed = shell.bounds(SCROLL_THUMB).center();
@@ -145,7 +145,7 @@ fn scroll_thumb_when_dragged_should_scroll_stop_the_following_and_start_it_again
 
     // Assert
     assert_eq!(bar.size.width, px(expected_width.get()));
-    assert!((thumb.bottom() - bar.bottom()).abs() <= px(1.0), "the thumb is not at the end: {thumb:?} in {bar:?}");
+    assert!((thumb.bottom() - arrow.top()).abs() <= px(1.0), "the thumb is not at the end: {thumb:?} above {arrow:?}");
     assert_eq!((at_the_top.0, at_the_top.1), (Some(0), json!(false)));
     assert_eq!((at_the_end.1, at_the_end.2), (json!(true), Some(999)));
 }

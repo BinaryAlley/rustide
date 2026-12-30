@@ -453,6 +453,10 @@ pub struct ThemeMetrics {
     pub scroll_arrow_breadth: LogicalPixels,
     /// The distance of the triangle from the end of the scroll bar, and from the track on its other side.
     pub scroll_arrow_inset: LogicalPixels,
+    /// How far an arrow scrolls up or down what has no rows of one height (SCROLLBAR-010).
+    pub scroll_arrow_row_step: LogicalPixels,
+    /// How far an arrow scrolls to the side what has no columns of characters (SCROLLBAR-010).
+    pub scroll_arrow_side_step: LogicalPixels,
     /// The height of the horizontal scroll bar's thumb in the bottom bar (EDITOR-039).
     pub editor_horizontal_thumb_height: LogicalPixels,
     /// The least room the horizontal scroll bar needs to stay in the bottom bar (EDITOR-039).

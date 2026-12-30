@@ -22,6 +22,7 @@ use crate::{
     open_comparison::{ComparedLines, ComparisonSide, OpenComparison},
     pointer_capture,
     question_dialog::QuestionDialog,
+    scroll_source::Scrolled as _,
     to_color, to_count, to_float,
 };
 
@@ -236,8 +237,15 @@ impl ComparisonView {
         let remembered = Rc::clone(place);
         let is_scrolling = self.scroll_bar.is_needed(&scroll);
         let has_bar = side == ComparisonSide::Right;
-        let bar = (has_bar && is_scrolling)
-            .then(|| self.scroll_bar.render(&scroll, "comparison-scroll-bar", QuestionDialog::comparison_scroll_bar, &style.theme, context));
+        let bar = (has_bar && is_scrolling).then(|| {
+            self.scroll_bar.render(
+                &scroll.with_rows_of(px(style.theme.metrics.editor_line_height.get())),
+                "comparison-scroll-bar",
+                QuestionDialog::comparison_scroll_bar,
+                &style.theme,
+                context,
+            )
+        });
         let keep = has_bar.then(|| self.scroll_bar.keep_in_step(&scroll, is_scrolling, context));
         let has_long_lines = self.side_scroll_bar.is_needed(&scroll);
         let side_bar = has_long_lines.then(|| {

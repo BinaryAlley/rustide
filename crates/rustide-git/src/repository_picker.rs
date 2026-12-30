@@ -10,8 +10,8 @@ use gpui::{
 use rustide_commands::{Command, CommandArguments, CommandError, CommandParameter, ParameterKind};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, GroupPlace, MainWindowOverlay, PopupFocus, RowHighlight, icon_of_size, popup_backdrop, popup_panel,
-    register_main_window_overlay, shorten_in_middle, text_width, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, GroupPlace, KeptScrollBar, ListScrollBar, MainWindowOverlay, PopupFocus, RowHighlight, icon_of_size, popup_backdrop,
+    popup_panel, register_main_window_overlay, shorten_in_middle, text_width, to_color, to_pixels,
 };
 
 use crate::{
@@ -337,7 +337,11 @@ impl Render for RepositoryPicker {
         let border = metrics.git_changes_border.get();
         let width = metrics.git_repository_picker_width.get();
         let (panel_height, list_height) = Self::panel_heights(rows.len(), &theme, window);
-        let list_width = width - 2.0 * border - 2.0 * spacing;
+        // The bar is beside the rows while they do not all fit (SCROLLBAR-006).
+        let row_height = to_pixels(metrics.menu_row_height);
+        let is_scrolled = row_height * rows.len() > px(list_height + 0.5);
+        let bar_width = if is_scrolled { ListScrollBar::WIDTH } else { 0.0 };
+        let list_width = width - 2.0 * border - 2.0 * spacing - bar_width;
         let list_theme = theme.clone();
         let list_rows = Rc::clone(&rows);
         let list = uniform_list(
@@ -352,8 +356,12 @@ impl Render for RepositoryPicker {
             }),
         )
         .track_scroll(&self.scroll)
+        .pr(px(bar_width))
         .h(px(list_height));
-        let panel = popup_panel(&theme).debug_selector(|| PICKER.to_owned()).w(px(width)).h(px(panel_height)).p(px(spacing)).child(list);
+        let scroll = self.scroll.0.borrow().base_handle.clone();
+        let bar = is_scrolled.then(|| KeptScrollBar::new("git-repository-picker-scroll-bar", &scroll, row_height));
+        let listed = div().relative().h(px(list_height)).child(list).children(bar);
+        let panel = popup_panel(&theme).debug_selector(|| PICKER.to_owned()).w(px(width)).h(px(panel_height)).p(px(spacing)).child(listed);
         let backdrop = popup_backdrop(window, |_, _, app| {
             let outcome = CommandDispatcher::run(CLOSE_REPOSITORY_PICKER, &CommandArguments::default(), app);
             tracing::debug!(?outcome, "repository picker closed by a click outside it");

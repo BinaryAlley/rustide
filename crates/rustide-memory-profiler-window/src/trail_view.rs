@@ -6,7 +6,7 @@ use gpui::{
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
-use rustide_user_interface::{ToolbarButton, ToolbarItem, command_tooltip, to_color, to_pixels, tool_window_toolbar};
+use rustide_user_interface::{ScrollArea, ToolbarButton, ToolbarItem, command_tooltip, to_color, to_pixels, tool_window_toolbar};
 
 use crate::{
     command_link::command_link,
@@ -28,13 +28,8 @@ pub(crate) fn render_trail(analysis: &MemoryAnalysis, session: &ProfiledSession,
     let bar = tool_window_toolbar(vec![button(BACK, "Back"), button(FORWARD, "Forward")], app);
     let blocks = analysis.trail.shown().map(|(id, block)| render_block(analysis, (id, block), present, theme, app));
     let page = div().debug_selector(|| "memory-profiler-trail".to_owned()).size_full().flex().flex_col();
-    let list = div()
-        .id("memory-profiler-blocks")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .child(render_session_block(session, present.is_none(), theme))
-        .children(blocks);
+    let listed = div().child(render_session_block(session, present.is_none(), theme)).children(blocks);
+    let list = ScrollArea::new("memory-profiler-blocks", div().flex_1().min_h_0(), listed);
     page.child(bar).child(list).into_any_element()
 }
 

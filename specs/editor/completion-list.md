@@ -331,7 +331,8 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   snippet title) is right-aligned at the right end of the text area.
 - **COMPLETION-106** — When the items do not all fit, a vertical scroll bar 18 px wide takes the right end of the item
   rows: a track with a 9 px wide thumb in its middle and small triangle arrows at both ends, in the colors of
-  THEMEDARK-017 (observed). Without overflow there is no scroll bar and the rows run to the right border.
+  THEMEDARK-017 (observed). Without overflow there is no scroll bar and the rows run to the right border. The mouse does on
+  it what SCROLLBAR-010 to SCROLLBAR-014 say, and the list stays open (decision, 2026-12-30).
 - **COMPLETION-107** — The list has a 1 px border (THEMEDARK-093) on all sides and the background THEMEDARK-092. It
   casts no shadow (observed: the editor background continues right below the border).
 - **COMPLETION-108** — Item text uses the environment's UI font, not the editor font, at the same size as menus and

@@ -1,10 +1,10 @@
 //! The arrows at the ends of the editor's scroll bars, and the track that they leave between them (EDITOR-036, EDITOR-039, EDITOR-138).
 
-use gpui::{AnyElement, App, Bounds, Context, Div, InteractiveElement as _, IntoElement, Pixels, Point, Styled as _, Window, px, relative};
+use gpui::{AnyElement, App, Axis, Bounds, Context, Div, InteractiveElement as _, IntoElement, Pixels, Point, Styled as _, Window, px, relative};
 use rustide_theme::{Theme, ThemeMetrics};
-use rustide_user_interface::{DocumentVisibility, ScrollArrow};
+use rustide_user_interface::{DocumentVisibility, ScrollArrow, ScrollTrack};
 
-use crate::{EditorView, editor_view::PointerDrag, split_editor::SplitPane};
+use crate::{EditorView, editor_view::PointerDrag, held_track::HeldTrack, split_editor::SplitPane};
 
 /// An arrow of a scroll bar while the button that pressed it is held (EDITOR-138).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,21 +26,10 @@ pub(crate) struct VerticalArrows {
     pub(crate) has_up: bool,
 }
 
-/// The part of a vertical scroll bar that the thumb and the marks are in.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ScrollTrack {
-    /// How far below the top of the bar it begins.
-    pub(crate) start: f32,
-    /// How high it is; 0 where the arrows take the whole bar.
-    pub(crate) length: f32,
-}
-
 impl VerticalArrows {
     /// Returns the track of a bar `height` high. In a bar too low for two arrows each gets half of it.
     pub(crate) fn track(self, height: f32) -> ScrollTrack {
-        let arrow = self.room.min(height / 2.0);
-        let start = if self.has_up { arrow } else { 0.0 };
-        ScrollTrack { start, length: (height - arrow - start).max(0.0) }
+        ScrollTrack::between(if self.has_up { self.room } else { 0.0 }, self.room, height)
     }
 }
 
@@ -86,9 +75,15 @@ impl EditorView {
         self.drag = Some(PointerDrag::Arrow(HeldArrow { is_over: held.place.contains(&position), ..held }));
     }
 
-    /// Returns whether an arrow of the horizontal scroll bar is held in the pane that the editor's own fields are about. The bar stays that long.
-    pub(crate) fn holds_horizontal_arrow(&self) -> bool {
-        let is_held = matches!(self.drag, Some(PointerDrag::Arrow(HeldArrow { arrow: ScrollArrow::Left | ScrollArrow::Right, .. })));
+    /// Returns whether an arrow or the track of the horizontal scroll bar is held in the pane that the editor's own fields are about. The bar stays that long.
+    pub(crate) fn holds_horizontal_arrow_or_track(&self) -> bool {
+        let is_held = matches!(
+            self.drag,
+            Some(
+                PointerDrag::Arrow(HeldArrow { arrow: ScrollArrow::Left | ScrollArrow::Right, .. })
+                    | PointerDrag::Track(HeldTrack { axis: Axis::Horizontal, .. })
+            )
+        );
         is_held && self.holds_focused_pane()
     }
 

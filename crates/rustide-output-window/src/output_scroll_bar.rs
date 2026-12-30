@@ -1,42 +1,47 @@
-//! The scroll bars of the text: how they are drawn, and what a press on one and a drag of its thumb do (OUTPUT-004, OUTPUT-022).
+//! The scroll bars of the text (OUTPUT-004, OUTPUT-022).
 
-use gpui::{Context, Div, InteractiveElement as _, MouseButton, MouseDownEvent, Pixels, Point};
+use gpui::{App, Axis, Context, Div, Entity, InteractiveElement as _};
 use rustide_theme::Theme;
-use rustide_user_interface::{ScrollAxis, ScrollThumb, TextGeometry};
+use rustide_user_interface::{OutputService, ScrollBarSizes, ScrollExtent, ScrollMovement, ScrollSource, TextGeometry};
 
-use crate::{OutputWindow, output_pointer::PointerDrag};
+use crate::OutputWindow;
+
+/// The text of the chosen output, as its scroll bars scroll it.
+#[derive(Clone)]
+struct ScrolledOutput {
+    /// The outputs.
+    service: Entity<OutputService>,
+    /// Where the rows and columns are.
+    geometry: TextGeometry,
+}
+
+impl ScrollSource<OutputWindow> for ScrolledOutput {
+    fn extent(&self, axis: Axis, app: &App) -> Option<ScrollExtent> {
+        let (shown, reading) = self.service.read(app).chosen_text();
+        // Both bars are always drawn, also when everything is in view.
+        Some(self.geometry.scroll_extent(axis, &reading, &shown))
+    }
+
+    fn scroll(&self, axis: Axis, movement: ScrollMovement, view: &mut OutputWindow, context: &mut Context<'_, OutputWindow>) -> bool {
+        let mut has_moved = false;
+        view.change_reading(context, |changed, snapshot| has_moved = self.geometry.scroll_text(axis, movement, changed, snapshot));
+        has_moved
+    }
+}
 
 impl OutputWindow {
-    /// Returns the scroll bar of `axis` with its `thumb`, for the side of the text area of `geometry`.
-    pub(crate) fn render_scroll_bar(axis: ScrollAxis, thumb: ScrollThumb, geometry: &TextGeometry, theme: &Theme, context: &Context<'_, Self>) -> Div {
-        let debug_names = match axis {
-            ScrollAxis::Vertical => ["output-vertical-scroll-bar", "output-vertical-scroll-thumb"],
-            ScrollAxis::Horizontal => ["output-horizontal-scroll-bar", "output-horizontal-scroll-thumb"],
-        };
-        axis.render(thumb, geometry, theme, debug_names).on_mouse_down(
-            MouseButton::Left,
-            context.listener(move |this, event: &MouseDownEvent, _, press_context| this.press_scroll_bar(axis, event, press_context)),
-        )
-    }
-
-    /// Grabs the thumb of the scroll bar of `axis` when the press `event` is on it, or scrolls by a page towards the press.
-    fn press_scroll_bar(&mut self, axis: ScrollAxis, event: &MouseDownEvent, context: &mut Context<'_, Self>) {
-        let Some(geometry) = self.geometry else { return };
-        let (shown, reading) = self.service.read(context).chosen_text();
-        let thumb = axis.thumb(&reading, &shown, &geometry);
-        let pressed = axis.along(event.position, &geometry);
-        if thumb.contains(pressed) {
-            self.drag = Some(PointerDrag::Thumb { axis, grabbed_at: pressed - thumb.start });
-            context.notify();
-            return;
-        }
-        self.change_reading(context, |changed, snapshot| axis.scroll_towards(pressed, changed, snapshot, &geometry));
-    }
-
-    /// Scrolls to where the thumb of the scroll bar of `axis`, grabbed `grabbed_at` from its start, is under the pointer at `position`.
-    pub(crate) fn drag_thumb(&mut self, axis: ScrollAxis, grabbed_at: f32, position: Point<Pixels>, context: &mut Context<'_, Self>) {
-        let Some(geometry) = self.geometry else { return };
-        let start = axis.along(position, &geometry) - grabbed_at;
-        self.change_reading(context, |changed, snapshot| axis.drag_to(start, changed, snapshot, &geometry));
+    /// Returns the two scroll bars at the sides of the text area of `geometry`.
+    pub(crate) fn render_scroll_bars(&mut self, geometry: &TextGeometry, theme: &Theme, context: &Context<'_, Self>) -> [Div; 2] {
+        let sizes = ScrollBarSizes::of_texts(&theme.metrics);
+        self.vertical_bar.set_sizes(sizes);
+        self.horizontal_bar.set_sizes(sizes);
+        let source = ScrolledOutput { service: self.service.clone(), geometry: *geometry };
+        let vertical = self.vertical_bar.render(&source, "output-vertical-scroll-bar", |shown: &mut Self| &mut shown.vertical_bar, theme, context);
+        let horizontal = self.horizontal_bar.render(&source, "output-horizontal-scroll-bar", |shown: &mut Self| &mut shown.horizontal_bar, theme, context);
+        // The bars keep their presses to themselves, but these give the window the focus like all others in it (SCROLLBAR-014).
+        [(Axis::Vertical, vertical), (Axis::Horizontal, horizontal)].map(|(axis, bar)| {
+            let take_focus = context.listener(|this, _, window, press_context| window.focus(&this.focus_handle, press_context));
+            geometry.place_scroll_bar(axis, bar, sizes).capture_any_mouse_down(take_focus)
+        })
     }
 }
