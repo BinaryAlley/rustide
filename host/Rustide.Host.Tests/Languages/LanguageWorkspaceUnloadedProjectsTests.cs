@@ -145,6 +145,29 @@ public sealed class LanguageWorkspaceUnloadedProjectsTests : IDisposable
         Assert.Equal(new CountReferencesOutcome.Completed(0, false), outcome);
     }
 
+    /// <summary>Covers SECTX-058 and SOLSTATE-014: paths that no project has are passed over, and one that is named twice is left out all the same.</summary>
+    [Fact]
+    public async Task OpenSolutionAsync_WhenUnloadedPathsAreNoProjectsOrNamedTwice_ShouldLoadAllTheOthers()
+    {
+        // Arrange
+        BuildSolution solution = SolutionWith("Shop.Web/Shop.Web.csproj", null);
+        solution.WriteLibrary("Shop.Web", "public class Page { Customer _buyer; }\n", ["Shop.Core"]);
+        string web = solution.PathOf("Shop.Web/Shop.Web.csproj");
+        string[] hostile = ["", " ", "\0", "Shop.Core.csproj", "a|b<c>?*.csproj", "é𝄞\r\n.csproj", new string('a', 40_000), solution.PathOf("Gone/Gone.csproj"), solution.SolutionPath];
+
+        // Act
+        EvaluationCompletion withAll = await _workspace.OpenSolutionAsync(solution.SolutionPath, TestContext.Current.CancellationToken, unloadedProjects: hostile);
+        CountReferencesOutcome all = await CountAsync(solution, 1);
+        EvaluationCompletion without = await _workspace.OpenSolutionAsync(
+            solution.SolutionPath, TestContext.Current.CancellationToken, unloadedProjects: [web, .. hostile, web]);
+        CountReferencesOutcome others = await CountAsync(solution, 2);
+
+        // Assert
+        Assert.IsType<EvaluationCompletion.Completed>(withAll);
+        Assert.IsType<EvaluationCompletion.Completed>(without);
+        Assert.Equal([new CountReferencesOutcome.Completed(1, false), new CountReferencesOutcome.Completed(0, false)], new[] { all, others });
+    }
+
     private BuildSolution SolutionWith(string path, string? project)
     {
         BuildSolution solution = new("Shop.Core/Shop.Core.csproj", path);
