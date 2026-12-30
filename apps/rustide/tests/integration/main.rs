@@ -82,6 +82,7 @@ mod kept_main_window;
 mod kept_tool_windows;
 mod kept_toolbars;
 mod kept_windows;
+mod kept_windows_limits;
 mod l2_sweep;
 mod later_work_and_agents;
 mod mcp_and_agents;
