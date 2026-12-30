@@ -479,11 +479,11 @@ fn dark_theme_when_called_should_fit_buttons_and_a_long_list_into_the_dialogs_of
 
     // Assert
     let metrics = &theme.metrics;
-    let buttons_width = 2.0f32.mul_add(metrics.question_wide_button_width.get(), metrics.question_wide_button_gap.get());
+    let buttons_width = 2.0_f32.mul_add(metrics.question_wide_button_width.get(), metrics.question_wide_button_gap.get());
     for (width, height) in
         [(metrics.packages_preview_width, metrics.packages_preview_height), (metrics.packages_licenses_width, metrics.packages_licenses_height)]
     {
-        assert!(buttons_width < 2.0f32.mul_add(-metrics.dialog_content_inset.get(), width.get()));
+        assert!(buttons_width < 2.0_f32.mul_add(-metrics.dialog_content_inset.get(), width.get()));
         assert!(height.get() > 2.0 * metrics.question_list_height.get());
     }
     assert!(metrics.question_heading_size > theme.fonts.user_interface_size && metrics.question_heading_size < metrics.tree_row_height);

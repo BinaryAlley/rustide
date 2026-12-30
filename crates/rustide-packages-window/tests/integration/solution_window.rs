@@ -113,7 +113,7 @@ fn consolidate_when_all_versions_are_the_same_should_be_empty() {
     let outcome = changing.shell.run("packages.select-package", &[("package", "Alpha")]);
 
     // Assert
-    assert!(!failure_of(outcome).is_empty());
+    assert_ne!(failure_of(outcome), "");
     assert_eq!((changing.shell.column("name").len(), changing.shell.state("/consolidateCount")), (0, json!(0)));
 }
 
@@ -165,7 +165,7 @@ fn check_project_when_run_should_change_the_checks_until_another_package_is_sele
 
     // Assert
     assert_eq!(checked, [0, 1, 3, 2, 3, 0, 1, 0]);
-    assert!(!failure_of(changing.shell.run("packages.check-project", &[("project", "Not.There.csproj")])).is_empty());
+    assert_ne!(failure_of(changing.shell.run("packages.check-project", &[("project", "Not.There.csproj")])), "");
 }
 
 /// Covers NUGET-099 and NUGET-102: opening the window asks for the packages of each project once.

@@ -202,7 +202,7 @@ impl PackageEntries {
         let Some(group) = group_that_always_counts(elements, index) else { return Err(PackageReferencesError::Conditional { path, package }) };
         let is_alone = elements.attribute(index, "Include").is_some_and(|include| is_same_name(&include, name));
         let is_written = |place: &Range<usize>| !elements.source(place.clone()).contains(['$', '@', '%']);
-        let has = |name: &str| elements.attribute_place(index, name).is_some() || elements.children(index).any(|(_, child)| child.name == name);
+        let has = |wanted: &str| elements.attribute_place(index, wanted).is_some() || elements.children(index).any(|(_, child)| child.name == wanted);
         // Outside of central versions the one that overrides counts for nothing, and with them the other one is an error.
         let version = match (self.kind, has(VERSION), has(VERSION_OVERRIDE)) {
             (PackageEntryKind::CentralReference, false, false) => Some(None),

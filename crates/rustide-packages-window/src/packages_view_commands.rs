@@ -77,12 +77,14 @@ pub(crate) struct PackagesDrawing {
     pub(crate) list_share: f32,
     /// Whether the user has asked for the search box since the window was drawn last.
     pub(crate) wants_search_focus: bool,
+    /// Whether the options below the versions are unfolded.
+    pub(crate) is_options_open: bool,
 }
 
 impl PackagesDrawing {
     /// Returns what a new window has.
     pub(crate) fn new() -> Self {
-        Self { list_share: Theme::dark().metrics.packages_list_fraction, wants_search_focus: false }
+        Self { list_share: Theme::dark().metrics.packages_list_fraction, wants_search_focus: false, is_options_open: false }
     }
 
     /// Returns whether the user has asked for the search box since this was asked last.

@@ -363,11 +363,14 @@ fn key_down_when_undoing_several_changes_should_go_back_one_by_one_to_the_text_t
     assert_eq!(texts, ["newab", "new", "new"]);
 }
 
+/// Something done with a field between two runs of typing.
+type FieldChange = fn(&mut FieldFixture);
+
 /// Covers UNDOREDO-012 with EDITOR-069: a run of typing is taken back at once, and it ends when the caret moves, something is selected, or an input method
 /// composes something.
 #[test]
 fn key_down_when_undoing_what_was_typed_should_take_back_one_run_at_a_time() {
-    let cases: [(&str, fn(&mut FieldFixture), &str); 6] = [
+    let cases: [(&str, FieldChange, &str); 6] = [
         ("typing goes on", |_| (), ""),
         ("the caret moves and comes back", |fixture| fixture.window.simulate_keystrokes("left right"), "one"),
         ("something is selected", |fixture| fixture.window.simulate_keystrokes("shift-left"), "one"),

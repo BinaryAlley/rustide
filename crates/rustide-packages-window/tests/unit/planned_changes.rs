@@ -1,5 +1,7 @@
 //! Unit tests for [`PlannedChanges`].
 
+use std::env;
+
 use rustide_host_protocol::{EvaluatedProject, PackageIdentity, ProjectEvaluationOutcome};
 use rustide_workspace::SolutionFile;
 
@@ -8,7 +10,7 @@ use crate::central_versions::{CentralFollower, CentralVersions};
 
 /// Returns the folder of the solution.
 fn folder() -> PathBuf {
-    normalize_lexically(&std::env::temp_dir().join("water"))
+    normalize_lexically(&env::temp_dir().join("water"))
 }
 
 /// Returns the file of the project `name`.
@@ -57,7 +59,7 @@ fn referencing(project_references: Vec<String>) -> EvaluatedProject {
 
 /// Returns a solution whose projects reference others as `references` says.
 fn session(references: &[(&str, &[&str])]) -> SolutionSession {
-    let elements: String = references.iter().map(|(name, _)| format!("<Project Path=\"{name}/{name}.csproj\" />")).collect();
+    let elements: String = references.iter().map(|(name, _)| format!("<Project Path=\"{name}/{name}.csproj\" />")).collect::<Vec<_>>().concat();
     let solution = SolutionFile::parse(&folder().join("Water.slnx"), &format!("<Solution>{elements}</Solution>")).expect("the solution text is valid");
     let mut session = SolutionSession::new(solution);
     for (name, referenced) in references {

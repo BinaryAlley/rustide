@@ -1,6 +1,11 @@
 //! Asks for the packages of every project of the solution (NUGET-094, NUGET-099, NUGET-102).
 
-use std::{collections::HashMap, convert::Infallible, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui::{AsyncApp, Entity};
 use rustide_commands::CommandOrigin;
@@ -140,6 +145,6 @@ async fn list_project(
 }
 
 /// Returns the name of the project at `path`.
-fn name_of(path: &std::path::Path) -> String {
+fn name_of(path: &Path) -> String {
     path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }

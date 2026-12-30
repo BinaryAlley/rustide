@@ -1,6 +1,6 @@
 //! Integration tests for the allocations of a session, as the commands and the state have them (MEMPROF-090 to MEMPROF-099).
 
-use std::{thread::sleep, time::Duration};
+use std::time::{Duration, Instant};
 
 use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, VisualTestContext, point, px};
 use rustide_commands::CommandOutcome;
@@ -335,7 +335,8 @@ fn take_followed_snapshots(shell: &ProfilerShell) -> [String; 2] {
         shell.run("memory-profiler.take-snapshot", &[]);
         shell.settle();
         // The next snapshot has to be at another millisecond of the session.
-        sleep(Duration::from_millis(5));
+        let taken = Instant::now();
+        shell.wait_until(|_| taken.elapsed() > Duration::from_millis(5));
     }
     [0, 1].map(|place| shell.snapshot_id(place))
 }
@@ -542,14 +543,14 @@ fn simulate_mouse_move_when_a_stretch_is_dragged_should_lead_to_its_allocations(
     draw(&mut window);
     shell.wait_until(|waiting| state(waiting, "/question/state") == "finished");
     draw(&mut window);
-    let (link, cover) = (window.debug_bounds("memory-profiler.show-allocations-stretch"), window.debug_bounds("memory-profiler-stretch-after"));
+    let (button, cover) = (window.debug_bounds("memory-profiler.show-allocations-stretch"), window.debug_bounds("memory-profiler-stretch-after"));
     click(&mut window, "memory-profiler.show-allocations-stretch", MouseButton::Left, 1);
     let page = window.debug_bounds("memory-profiler-allocations-page");
     click(&mut window, "memory-profiler.close-allocations-link", MouseButton::Left, 1);
 
     // Assert
     assert!(line.is_some() && page.is_some());
-    assert!(link.is_some_and(|place| place.bottom() <= graph.top() + px(40.0)), "it stands above the graph: {link:?}");
+    assert!(button.is_some_and(|place| place.bottom() <= graph.top() + px(40.0)), "it stands above the graph: {button:?}");
     assert!(cover.is_some_and(|place| place.right() == graph.right() && place.left() > graph.left()), "{cover:?}");
     assert_eq!(state(&shell, "/question"), Value::Null);
     assert!(window.debug_bounds("memory-profiler-graph").is_some(), "the page of the session is back");
@@ -562,9 +563,9 @@ fn simulate_keystrokes_when_delete_is_pressed_on_a_part_should_take_it_out() {
     let shell = recorded();
     ask_for_everything(&shell);
     let mut window = open_window(&shell);
-    let wait = |window: &mut VisualTestContext| {
+    let wait = |drawn: &mut VisualTestContext| {
         shell.wait_until(|waiting| state(waiting, "/question/state") == "finished");
-        draw(window);
+        draw(drawn);
     };
 
     // Act

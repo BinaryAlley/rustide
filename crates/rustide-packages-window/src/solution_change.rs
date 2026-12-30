@@ -85,9 +85,9 @@ fn bringing(packages: &SolutionPackages, selection: &PackageSelection, version: 
     for place in checked {
         let package = PackageIdentity { name: name.clone(), version: version.to_owned() };
         match use_in(uses, *place).filter(|used| used.is_top_level) {
-            Some(used) if used.has_version(version) => {}
-            Some(used) => {
-                check_changeable(packages, used, name)?;
+            Some(present) if present.has_version(version) => {}
+            Some(present) => {
+                check_changeable(packages, present, name)?;
                 changes.push((*place, vec![PackageChange::Update { package }]));
             }
             None => changes.push((*place, vec![PackageChange::Install { package }])),

@@ -97,7 +97,7 @@ impl CallBarsView {
     /// Returns the names in the bars `parts` that are wide enough for one, in a drawing with `shape`.
     fn render_names(table: &AllocationTable, parts: &[ChartPart], (shape, level_count): (ChartShape, usize), theme: &Theme) -> Vec<AnyElement> {
         let named = parts.iter().filter(|part| part.size_share() * shape.width >= shape.bar_height * LEAST_NAMED_WIDTH);
-        let names = named.filter_map(|part| {
+        let drawn = named.filter_map(|part| {
             let (row, corners) = (part.row?, shape.corners(Some(part), level_count));
             let (left, top) = corners.first().copied()?;
             let name = table.name_of(&table.values(row)?);
@@ -105,7 +105,7 @@ impl CallBarsView {
             let place = place.w(px(part.size_share() * shape.width)).h(px(shape.bar_height)).px(to_pixels(theme.metrics.list_cell_inset));
             Some(place.flex().items_center().overflow_hidden().child(div().min_w_0().truncate().child(name)).into_any_element())
         });
-        names.collect()
+        drawn.collect()
     }
 
     /// Returns the bars of `table` with the line about the selected one, or the one under the pointer, below them.

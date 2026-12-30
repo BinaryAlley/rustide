@@ -72,7 +72,7 @@ fn update_when_the_version_is_central_should_change_only_the_central_file() {
     assert_eq!(changing.project_text(), CENTRAL_PROJECT);
     let others = changing
         .shell
-        .asked(|message| if let MessageToHost::PreparePackageChangeRequest(request) = message { Some(request.central_project_paths.clone()) } else { None });
+        .asked(|sent| if let MessageToHost::PreparePackageChangeRequest(request) = sent { Some(request.central_project_paths.clone()) } else { None });
     let expected = ["Sample.Listing", "Sample.Standard"].map(|project| changing.folder.project_path(project).to_string_lossy().into_owned());
     assert_eq!(others, [expected.to_vec()]);
 }
@@ -226,7 +226,7 @@ fn update_when_the_central_version_is_a_property_should_change_nothing() {
     // Assert
     assert_eq!((result.as_str(), changing.central_text()), ("failed", text));
     assert!(message.contains("Directory.Packages.props"), "{message}");
-    assert!(changing.tried_out().is_empty());
+    assert_eq!(changing.tried_out().len(), 0);
 }
 
 /// Covers NUGET-057 and AGENTS.md rule 63: a central file outside of the solution's folder is refused to an agent like any file there, whatever it is allowed.
@@ -251,7 +251,7 @@ fn change_when_the_central_file_is_outside_should_be_refused_to_an_agent() {
     let uninstalled = changing.shell.run_for(AGENT, "packages.uninstall", &[("package", "Alpha")]);
 
     // Assert
-    assert!(!failure_of(refused).is_empty());
+    assert_ne!(failure_of(refused), "");
     assert_eq!((asked_for_agent, text_after_agent.as_str()), (0, CENTRAL_TEXT));
     assert_eq!((result.as_str(), text_after_person), ("succeeded", CENTRAL_TEXT.replace("1.0.0", "1.1.0")), "{message}");
     assert_eq!((uninstalled, changing.wait_for_end().0.as_str()), (CommandOutcome::Completed, "succeeded"));

@@ -242,7 +242,8 @@ fn finish_project_when_it_was_cleaned_should_remove_its_warnings_too() {
     assert_eq!((before, entries(&context).len()), (1, 0));
 }
 
-/// Covers BUILD-015: a build of some projects takes away what the last restore said of these, and leaves what it said of the others.
+/// Covers BUILD-015: a build of some projects takes away what the last restore said of these, and leaves what it said of the others. A
+/// restore names the file of the project.
 #[test]
 fn forget_restore_of_when_some_projects_are_named_should_keep_the_entries_of_the_others() {
     // Arrange
@@ -256,7 +257,7 @@ fn forget_restore_of_when_some_projects_are_named_should_keep_the_entries_of_the
         reporter.start_project(&restore, &restored);
     }
     let mut found = batch(&[Some(1), Some(2)], 3);
-    for (reported, file) in found.outputs.iter_mut().zip(["/shop/a.cs", "/shop/b.cs"]) {
+    for (reported, file) in found.outputs.iter_mut().zip(["/shop/Shop.Core.csproj", "/shop/Shop.Web.csproj"]) {
         reported.diagnostic.iter_mut().for_each(|diagnostic| diagnostic.file = Some(file.to_owned()));
     }
     reporter.add_outputs(&restore, found);
@@ -268,5 +269,5 @@ fn forget_restore_of_when_some_projects_are_named_should_keep_the_entries_of_the
 
     // Assert
     let files: Vec<Value> = entries(&context).iter().map(|entry| entry["file"].clone()).collect();
-    assert_eq!((before, files), (2, vec![json!("/shop/b.cs")]));
+    assert_eq!((before, files), (2, vec![json!("/shop/Shop.Web.csproj")]));
 }

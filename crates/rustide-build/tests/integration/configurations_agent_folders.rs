@@ -733,10 +733,8 @@ fn build_project_when_an_agent_names_a_project_outside_its_folders_should_not_fi
         let outcomes = [named, "Nothing"].map(|project| run_as_agent(&shell, None, &[RUN_PROGRAMS.name], "build.build-project", &[("projects", project)]));
 
         // Assert
-        let [outside, missing] = outcomes.map(|outcome| match outcome {
-            CommandOutcome::Failed { message } => message,
-            other => format!("{other:?}"),
-        });
+        let [outside, missing] =
+            outcomes.map(|outcome| if let CommandOutcome::Failed { message } = &outcome { message.clone() } else { format!("{outcome:?}") });
         assert!(missing.contains("no project \"Nothing\""), "{missing}");
         assert_eq!(outside, missing.replace("Nothing", named), "case: {named}");
         assert_eq!(shell.state("build.status").get("current"), Some(&Value::Null), "case: {named}");

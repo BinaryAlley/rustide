@@ -223,7 +223,7 @@ fn file_name(path: &str) -> &str {
 /// Returns the solution `Shop` with `projects`, which is written too.
 fn solution_of(files: &SolutionOnDisk, projects: &[ProjectOnDisk]) -> Result<SolutionFile, String> {
     let relative = |project: &ProjectOnDisk| project.path.strip_prefix("Shop/").map_or_else(|| format!("../{}", project.path), str::to_owned);
-    let elements: String = projects.iter().map(|project| format!("<Project Path=\"{}\" />", relative(project))).collect();
+    let elements: String = projects.iter().map(|project| format!("<Project Path=\"{}\" />", relative(project))).collect::<Vec<_>>().concat();
     let text = format!("<Solution>{elements}</Solution>");
     let path = files.write("Shop/Shop.slnx", &text);
     SolutionFile::parse(&path, &text).map_err(|error| error.to_string())

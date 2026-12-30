@@ -407,14 +407,14 @@ fn projects_state(window: &PackagesWindow, part: StatePart, app: &App) -> Value 
         if let Err(reason) = access.check(&project.path, None) {
             return json!({ "name": project.name, "isChecked": is_checked, "withheld": reason });
         }
-        let used = use_in(uses, place);
+        let here = use_in(uses, place);
         json!({
             "name": project.name,
             "path": project.path.to_string_lossy(),
             "isChecked": is_checked,
-            "version": used.and_then(|found| found.named_version.as_ref()),
-            "installed": used.and_then(|found| found.installed_version.as_ref()),
-            "level": used.map(|found| if found.is_top_level { "top-level" } else { "transitive" }),
+            "version": here.and_then(|found| found.named_version.as_ref()),
+            "installed": here.and_then(|found| found.installed_version.as_ref()),
+            "level": here.map(|found| if found.is_top_level { "top-level" } else { "transitive" }),
         })
     };
     let shown = part.read_items(packages.projects().iter().enumerate().skip(part.start()).take(part.count()).map(row));

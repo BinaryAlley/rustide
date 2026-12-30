@@ -95,7 +95,7 @@ fn effect_items(effects: &[PackageEffect]) -> Vec<QuestionItem> {
 /// Returns the lines about what `notes` say: what changes in the central file with every project that it reaches, what stays there, and which ranges go.
 fn note_items(plan: &PlannedChange, notes: &[PackageFileNote]) -> Vec<QuestionItem> {
     let central = plan.central.as_ref();
-    let file = central.map(|versions| file_name(&versions.file)).unwrap_or_default();
+    let file = central.map_or_default(|versions| file_name(&versions.file));
     let (mut items, mut kept, mut ranges) = (Vec::new(), Vec::new(), Vec::new());
     for note in notes {
         match note {

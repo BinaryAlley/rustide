@@ -17,6 +17,7 @@ fn new_when_there_is_a_tree_should_give_each_call_its_share() {
     let bars = CallBars::new(&tree, TOTAL, None).expect("there is a tree");
 
     // Assert
+    #[expect(clippy::cast_possible_truncation, reason = "a share is at most 1, so the number is at most 30")]
     let drawn: Vec<(usize, i32)> = bars.chart.parts().iter().map(|part| (part.level, (part.size_share() * 30.0).round() as i32)).collect();
     assert_eq!(drawn, [(1, 30), (2, 30), (3, 20), (3, 10)]);
     assert_eq!((bars.middle, bars.selected, bars.whole), (None, None, TOTAL));
@@ -32,9 +33,9 @@ fn new_when_a_call_is_in_the_middle_should_draw_only_what_is_below_it() {
 
     // Act
     let bars = CallBars::new(&tree, TOTAL, second).expect("there is such a call");
-    let unknown = CallBars::new(&tree, TOTAL, Some(424_242));
+    let unknown = CallBars::new(&tree, TOTAL, Some(424_242)).err();
 
     // Assert
     assert_eq!((bars.chart.level_count(), bars.chart.parts().len(), bars.selected), (1, 2, second));
-    assert!(unknown.is_err());
+    assert!(unknown.is_some());
 }

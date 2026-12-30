@@ -16,12 +16,15 @@ const NAME: &str = "name";
 /// The columns with the numbers.
 const NUMBERS: [&str; 3] = ["bytes", "own", "collected"];
 
+/// Returns the cells of the row at a position.
+type RowCells = fn(&AllocationTable, usize) -> Vec<ListCell>;
+
 /// Returns the columns of the answer to `view`, whose parts are of the `kind`, as wide as `metrics` say, and what the list shows in them.
 pub(crate) fn allocation_content(view: AllocationView, kind: AllocationPart, metrics: &ThemeMetrics) -> ColumnListContent<AllocationTable> {
     let number = |id, heading| ListColumn { id, heading, width: ColumnWidth::Fixed(metrics.memory_profiler_number_column_width), has_tooltip: false };
     let name = |heading| ListColumn { id: NAME, heading, width: ColumnWidth::Rest, has_tooltip: true };
     let [bytes, own, collected] = NUMBERS;
-    let (columns, cells): (Vec<ListColumn>, fn(&AllocationTable, usize) -> Vec<ListCell>) = match view {
+    let (columns, cells): (Vec<ListColumn>, RowCells) = match view {
         AllocationView::Types => (vec![name("Type"), number(bytes, "Bytes")], |table, position| row_cells(table, position, false)),
         AllocationView::Methods => (vec![name("Method"), number(bytes, "Bytes")], |table, position| row_cells(table, position, false)),
         AllocationView::Parts => {

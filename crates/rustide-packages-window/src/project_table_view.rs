@@ -16,7 +16,7 @@ use crate::{
     packages_window::PackagesWindow,
     row_places::RowPlaces,
     solution_change::use_in,
-    solution_packages::version_count,
+    solution_packages::{SolutionPackages, version_count},
     view_parts::{bold, on_click, with_argument},
 };
 
@@ -108,7 +108,7 @@ impl Render for ProjectTableView {
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
         let shown = self.shown.read(context);
-        let projects = shown.solution_packages().map_or_default(|packages| packages.projects());
+        let projects = shown.solution_packages().map_or_default(SolutionPackages::projects);
         let count = projects.len();
         let versions = shown.solution_packages().zip(shown.selection()).map_or(0, |(packages, selection)| version_count(packages.uses_of(&selection.name)));
         let is_all = count > 0 && shown.checked_projects().len() == count;

@@ -1,5 +1,7 @@
 //! Unit tests for [`WantedChange`].
 
+use std::env;
+
 use rustide_host_protocol::{EvaluatedProject, PackageIdentity, PackageReference, ProjectEvaluationOutcome};
 use rustide_platform::normalize_lexically;
 use rustide_workspace::SolutionFile;
@@ -12,7 +14,7 @@ type NamedProject = (&'static str, &'static [(&'static str, Option<&'static str>
 
 /// Returns the folder of the solution.
 fn folder() -> PathBuf {
-    normalize_lexically(&std::env::temp_dir().join("water"))
+    normalize_lexically(&env::temp_dir().join("water"))
 }
 
 /// Returns the file of the project `name`.
@@ -55,7 +57,7 @@ fn referencing(package_references: Vec<PackageReference>) -> EvaluatedProject {
 
 /// Returns a solution with `projects`, all of them evaluated.
 fn session_of(projects: &[NamedProject]) -> SolutionSession {
-    let elements: String = projects.iter().map(|(name, _)| format!("<Project Path=\"{name}/{name}.csproj\" />")).collect();
+    let elements: String = projects.iter().map(|(name, _)| format!("<Project Path=\"{name}/{name}.csproj\" />")).collect::<Vec<_>>().concat();
     let solution = SolutionFile::parse(&folder().join("Water.slnx"), &format!("<Solution>{elements}</Solution>")).expect("the solution text is valid");
     let mut session = SolutionSession::new(solution);
     for (name, named) in projects {

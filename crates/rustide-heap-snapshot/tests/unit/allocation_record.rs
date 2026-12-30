@@ -55,7 +55,7 @@ fn limit_when_there_is_too_much_should_say_of_what_and_keep_the_rest() {
         assert_eq!(record.sample_count(), 1, "limit: {limit:?}");
         assert_eq!(bytes_between(&record, 0, 10), 10, "limit: {limit:?}");
         assert!(!record.has_unknown_methods(), "nobody is asked for names any more: {limit:?}");
-        assert!(!limit.to_string().is_empty());
+        assert_ne!(limit.to_string(), "");
     }
 }
 

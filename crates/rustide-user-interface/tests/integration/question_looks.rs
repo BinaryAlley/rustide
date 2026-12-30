@@ -35,6 +35,7 @@ fn is_checked(app: &App) -> bool {
 }
 
 /// Registers the command behind the check box.
+#[expect(clippy::expect_used, reason = "a command that cannot be registered must fail the test that needs it")]
 fn register_switch(context: &TestAppContext) {
     let toggle = Rc::new(|_: &CommandArguments, app: &mut App| {
         let is_on = is_checked(app);
@@ -45,12 +46,14 @@ fn register_switch(context: &TestAppContext) {
 }
 
 /// Asks a question with `items` and `look`.
+#[expect(clippy::expect_used, reason = "a question that cannot be asked must fail the test about it")]
 fn ask(context: &TestAppContext, items: Vec<QuestionItem>, look: QuestionLook) -> QuestionId {
     let prepared = PreparedQuestion::new(Question { items, ..question_of(&SAVE) }, |_, _| {}).with_look(look);
     context.update(|app| QuestionService::ask_prepared(app, prepared)).expect("no question is open")
 }
 
 /// Asks a question with two items and the look of the tests in `shell`, and returns its window.
+#[expect(clippy::expect_used, reason = "a dialog that does not open must fail the test that looks at it")]
 fn open(shell: &QuestionShell) -> VisualTestContext {
     register_switch(shell.context());
     let before = shell.context().windows();

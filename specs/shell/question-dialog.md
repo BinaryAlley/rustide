@@ -245,6 +245,7 @@ The contract for features, an extension point (AGENTS.md rule 57). All of it is 
 | Commands | Arguments | For an agent |
 |---|---|---|
 | `window.answer-question` | `question`, `answer` | the answer's permissions; harmless for the way out; not possible for a question for the user only |
+| `window.copy-question` | `question` | harmless: an agent copies only what it may read |
 | reading `shell.question` | `start`, `count` | harmless |
 
 ## What this replaces

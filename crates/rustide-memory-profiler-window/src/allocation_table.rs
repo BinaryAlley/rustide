@@ -85,7 +85,7 @@ impl AllocationTable {
             }
             AllocationRows::Tree(tree) => tree.rows().get(place).map(|row| {
                 let (thread, method) = match row.caller {
-                    AllocationCaller::Thread(number) => (Some(number), None),
+                    AllocationCaller::Thread(thread) => (Some(thread), None),
                     AllocationCaller::Method(method) => (None, Some(AllocationSubject::Method(method))),
                 };
                 let subject = row.place.map(AllocationSubject::Place).or(method);

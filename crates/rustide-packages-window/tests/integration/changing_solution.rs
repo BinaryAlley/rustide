@@ -119,7 +119,7 @@ fn install_when_one_project_file_is_unsaved_should_begin_nothing() {
     let outcome = changing.shell.run("packages.install", &[]);
 
     // Assert
-    assert!(!failure_of(outcome).is_empty());
+    assert_ne!(failure_of(outcome), "");
     assert_eq!((texts(&changing), changing.tried_out().len()), ([PROJECT_TEXT.to_owned(), standard_text()], 0));
 }
 
@@ -137,7 +137,7 @@ fn change_when_nothing_is_checked_or_another_package_is_named_should_begin_nothi
 
     // Assert
     assert!(failure_of(other).contains("Alpha"), "the selected package is named");
-    assert!(!failure_of(unchecked).is_empty());
+    assert_ne!(failure_of(unchecked), "");
     let asked = changing.shell.asked(|message| matches!(message, MessageToHost::PreparePackageChangeRequest(_)).then_some(()));
     assert_eq!((asked.len(), texts(&changing)), (0, [PROJECT_TEXT.to_owned(), standard_text()]));
 }

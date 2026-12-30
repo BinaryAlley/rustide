@@ -12,6 +12,9 @@ fn take(history: &mut TextHistory, direction: UndoDirection) -> Option<(Range<us
     history.take(direction).map(|taken| (taken.replaced, taken.inserted.to_owned(), (taken.anchor, taken.head)))
 }
 
+/// Something that changes a history.
+type HistoryChange = fn(&mut TextHistory);
+
 /// Returns how many steps of `history` can be taken back, and made again.
 const fn counts(history: &TextHistory) -> (usize, usize) {
     (history.steps(UndoDirection::Undo).len(), history.steps(UndoDirection::Redo).len())
@@ -89,7 +92,7 @@ fn record_typing_when_characters_follow_each_other_should_make_one_step() {
 /// elsewhere, one that replaces something, several at once and a line break join nothing, and nothing joins the last two.
 #[test]
 fn record_typing_when_the_run_has_ended_should_start_a_step_of_its_own() {
-    let cases: [(&str, fn(&mut TextHistory), HistoryStep); 9] = [
+    let cases: [(&str, HistoryChange, HistoryStep); 9] = [
         ("the caret was moved", TextHistory::end_typing, step("Typing", 1, "", "b")),
         ("something was pasted", |history| history.record(step("Paste", 1, "", "p")), step("Typing", 2, "", "b")),
         ("it was undone and made again", undo_and_redo, step("Typing", 1, "", "b")),
@@ -137,12 +140,12 @@ fn version_when_the_steps_change_should_differ_each_time() {
     // Arrange
     let mut history = TextHistory::default();
     let mut versions = vec![history.version()];
-    let changes: [fn(&mut TextHistory); 6] = [
-        |history| history.record_typing(step("Typing", 0, "", "a")),
-        |history| history.record_typing(step("Typing", 1, "", "b")),
-        |history| history.record(step("Paste", 2, "", "c")),
-        |history| assert!(history.compose(&(2..3), "d")),
-        |history| drop(history.take(UndoDirection::Undo)),
+    let changes: [HistoryChange; 6] = [
+        |changed| changed.record_typing(step("Typing", 0, "", "a")),
+        |changed| changed.record_typing(step("Typing", 1, "", "b")),
+        |changed| changed.record(step("Paste", 2, "", "c")),
+        |changed| assert!(changed.compose(&(2..3), "d")),
+        |changed| assert!(changed.take(UndoDirection::Undo).is_some()),
         TextHistory::clear,
     ];
 

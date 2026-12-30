@@ -202,8 +202,8 @@ impl MemoryAnalysis {
         }
         shown.check_contains(subject)?;
         shown.toggle(subject);
-        let shown = session.allocations.as_ref().ok_or(NOT_SHOWN)?;
-        let request = request_of(session, shown, shown.question);
+        let changed = session.allocations.as_ref().ok_or(NOT_SHOWN)?;
+        let request = request_of(session, changed, changed.question);
         // What was collected cannot be asked again once the comparison is gone, but it does not depend on the parts either.
         if let Ok(request) = request {
             self.answer_allocations(request, context);
@@ -375,7 +375,7 @@ impl MemoryAnalysis {
         let selected = || shown.listed().and_then(|list| list.table.values(list.selected()?)?.named);
         let subject = row.map_or_else(selected, subject_of_row).ok_or("No type or method is selected.")?;
         shown.check_contains(subject)?;
-        let name = shown.selection.as_ref().map(|selection| selection.name(subject)).unwrap_or_default();
+        let name = shown.selection.as_ref().map_or_default(|selection| selection.name(subject));
         let source = match subject {
             AllocationSubject::Type(_) => Some(WantedSource::of_told_type(name)),
             AllocationSubject::Method(_) | AllocationSubject::Place(_) => WantedSource::of_told_method(name),
@@ -402,7 +402,7 @@ impl MemoryAnalysis {
     /// Returns the allocations as state, with `part` of the rows (MEMPROF-141), or null without a session.
     pub(crate) fn allocations_state(&self, part: StatePart) -> Value {
         let Some(session) = &self.session else { return Value::Null };
-        let (rows, row_count) = session.allocations.as_ref().map(|shown| shown.rows_state(part)).unwrap_or_default();
+        let (rows, row_count) = session.allocations.as_ref().map_or_default(|shown| shown.rows_state(part));
         json!({
             "recording": status_state(&session.memory.allocation_status()),
             "start": refusal_state(self.check_can_record_allocations()),

@@ -196,7 +196,7 @@ fn press_when_close_is_pressed_in_a_floating_window_should_go_back_to_the_docume
 }
 
 /// Covers DOCK-045 and UNDOREDO-010: a shortcut acts on what is in use: Ctrl+Z on the text in the search box, or from the tree on the document, one step each
-/// time.
+/// time. What was typed in one go is one step (UNDOREDO-012).
 #[test]
 fn press_when_undo_is_pressed_in_a_floating_window_should_act_on_the_history_in_use() {
     // Arrange
@@ -211,7 +211,7 @@ fn press_when_undo_is_pressed_in_a_floating_window_should_act_on_the_history_in_
 
     // Assert
     assert_eq!(typed, "abc");
-    assert_eq!((in_the_box.shell.search_text().as_str(), in_the_box.shell.text().as_str()), ("ab", "new one\ntwo\n"));
+    assert_eq!((in_the_box.shell.search_text().as_str(), in_the_box.shell.text().as_str()), ("", "new one\ntwo\n"));
     assert_eq!(in_the_tree.shell.text(), TEXT);
 }
 

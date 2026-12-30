@@ -386,8 +386,9 @@ fn with_changes_when_the_central_file_does_not_name_a_new_package_should_add_it_
     // Assert
     let gamma = "    <PackageReference Include=\"Gamma\"";
     assert_eq!(result.project_text, central_project().replace(gamma, &format!("    <PackageReference Include=\"Beta\" />\n{gamma}")));
-    let gamma = "    <PackageVersion Include=\"Gamma\"";
-    assert_eq!(result.central_text, Some(CENTRAL_VERSIONS.replace(gamma, &format!("    <PackageVersion Include=\"Beta\" Version=\"2.0.0\" />\n{gamma}"))));
+    let central_gamma = "    <PackageVersion Include=\"Gamma\"";
+    let expected = CENTRAL_VERSIONS.replace(central_gamma, &format!("    <PackageVersion Include=\"Beta\" Version=\"2.0.0\" />\n{central_gamma}"));
+    assert_eq!(result.central_text, Some(expected));
     assert_eq!(result.notes, [PackageFileNote::CentralVersionChanged { package: "Beta".to_owned(), former: None, version: "2.0.0".to_owned() }]);
 }
 

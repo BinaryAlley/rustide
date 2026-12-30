@@ -193,6 +193,11 @@ impl PackagesService {
         self.show(PackagesSubject::Solution(file), &folder, context)
     }
 
+    /// Returns whether a solution is open, so that there is a window for it.
+    pub(crate) fn has_solution(&self, app: &App) -> bool {
+        self.solution.read(app).session().is_some()
+    }
+
     /// Opens the window of `subject` in the solution of `folder`, or puts it in front.
     fn show(&mut self, subject: PackagesSubject, folder: &Path, context: &mut Context<'_, Self>) -> Result<(), String> {
         FileAccess::now(context).check(subject.file(), None)?;

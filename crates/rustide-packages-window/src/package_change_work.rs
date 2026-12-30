@@ -484,7 +484,7 @@ fn demands_of(tried: &[TriedChange]) -> Vec<PackageLicenseDemand> {
 /// (NUGET-035). Each sentence stands there once, whatever number of projects it holds for.
 fn success_text(plan: &PlannedChanges, made: &MadeChange) -> String {
     let kept = plan.parts().iter().zip(&made.notes).flat_map(|(part, notes)| {
-        let file = part.central_file().map(file_name).unwrap_or_default();
+        let file = part.central_file().map_or_default(file_name);
         notes.iter().filter_map(move |note| match note {
             PackageFileNote::CentralVersionKept { package, version, chosen } if version != chosen => {
                 Some(format!("{file} names {package} already, so its version {version} there counts and not {chosen}."))

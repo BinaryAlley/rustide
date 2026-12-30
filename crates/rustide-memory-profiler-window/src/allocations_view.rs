@@ -1,6 +1,6 @@
 //! The [`AllocationsView`] type.
 
-use std::time::Duration;
+use std::{ptr, time::Duration};
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
@@ -88,9 +88,9 @@ impl AllocationsView {
         let panes = [("memory-profiler-allocations", false), ("memory-profiler-allocations-beside", true)].map(|(name, is_beside)| {
             let (read, focus_handle) = (analysis.clone(), context.focus_handle());
             let list_focus = focus_handle.clone();
-            let content = allocation_content(AllocationView::Types, AllocationPart::Type, &metrics);
+            let columns = allocation_content(AllocationView::Types, AllocationPart::Type, &metrics);
             let list = context.new(|_| {
-                let list = ColumnList::new(name, content, AllocationTable::none(), move |app| read.read(app).allocation_choice(is_beside), list_focus);
+                let list = ColumnList::new(name, columns, AllocationTable::none(), move |app| read.read(app).allocation_choice(is_beside), list_focus);
                 list.with_fold_clicks().with_minimum_width("name", metrics.memory_profiler_name_column_minimum_width)
             });
             ListPane { is_beside, list, focus_handle, listed: None, message: None }
@@ -150,7 +150,7 @@ impl AllocationsView {
                 continue;
             }
             let has_other_columns = pane.listed.as_ref().is_none_or(|(_, before, before_kind)| (*before, *before_kind) != (view, kind));
-            let has_other_answer = pane.listed.as_ref().is_none_or(|(listed, ..)| !std::ptr::eq(listed.answer(), wanted.0.answer()));
+            let has_other_answer = pane.listed.as_ref().is_none_or(|(listed, ..)| !ptr::eq(listed.answer(), wanted.0.answer()));
             let rows = wanted.0.clone();
             pane.listed = Some(wanted);
             pane.message.clone_from(&message);
@@ -179,7 +179,7 @@ impl AllocationsView {
                         run_later(TOGGLE_ALLOCATION_ROW, number_arguments(key, is_beside), context);
                     }
                     (_, Some(subject @ (AllocationSubject::Method(_) | AllocationSubject::Type(_)))) => {
-                        run_later(GO_TO_SOURCE, row_arguments(subject), context)
+                        run_later(GO_TO_SOURCE, row_arguments(subject), context);
                     }
                     (_, Some(AllocationSubject::Part(..) | AllocationSubject::Place(_)) | None) => {}
                 }
@@ -336,14 +336,14 @@ fn row_menu(subject: AllocationSubject, shown: &ShownAllocations) -> Vec<MenuIte
         AllocationSubject::Part(..) => vec![(AllocationView::Types, "Show Allocated Types"), (AllocationView::Methods, "Show Allocating Methods")],
     };
     let mut items: Vec<MenuItem> = views.into_iter().chain(calls).map(|(view, label)| to_view(view, label)).collect();
-    if !matches!(subject, AllocationSubject::Part(..)) {
-        items.insert(0, MenuItem::CommandRow(MenuCommandRow::new(GO_TO_SOURCE).with_argument("row", &row)));
-        items.insert(1, MenuItem::Separator);
-    } else {
+    let first = if matches!(subject, AllocationSubject::Part(..)) {
         let label = if shown.without.contains(&subject) { "Put Back" } else { "Take Out" };
-        items.insert(0, MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_ALLOCATION_PART).with_argument("row", &row).with_label(label)));
-        items.insert(1, MenuItem::Separator);
-    }
+        MenuCommandRow::new(TOGGLE_ALLOCATION_PART).with_argument("row", &row).with_label(label)
+    } else {
+        MenuCommandRow::new(GO_TO_SOURCE).with_argument("row", &row)
+    };
+    items.insert(0, MenuItem::CommandRow(first));
+    items.insert(1, MenuItem::Separator);
     items
 }
 

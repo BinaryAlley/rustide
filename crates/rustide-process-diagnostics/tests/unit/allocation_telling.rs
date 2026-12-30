@@ -1,6 +1,6 @@
 //! Unit tests for [`AllocationTelling`].
 
-use std::time::Duration;
+use std::{slice, time::Duration};
 
 use crate::{
     RuntimeTypeId, ToldAllocations,
@@ -126,7 +126,7 @@ fn take_when_events_are_missing_should_count_them() {
 fn take_when_a_sequence_point_comes_should_forget_the_stacks() {
     // Arrange
     let event = FakeAllocationTrace::regular(1, ORDER, 100_000);
-    let trace = with_stack(&[0x1001], &[event.clone()]).with_sequence_point(&[]).with_events(&[event]);
+    let trace = with_stack(&[0x1001], slice::from_ref(&event)).with_sequence_point(&[]).with_events(slice::from_ref(&event));
 
     // Act
     let (mut telling, _) = take_all(trace);

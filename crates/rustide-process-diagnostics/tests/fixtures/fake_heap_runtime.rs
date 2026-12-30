@@ -234,9 +234,9 @@ impl FakeHeapRuntime {
     pub fn with_methods(self, present: &[FakeTraceEvent], end: &[FakeTraceEvent]) -> Self {
         let begun = FakeAllocationTrace::begin().with_events(present);
         let length = begun.clone().into_bytes().len();
-        let mut present = begun.with_events(end).into_bytes();
-        let end = present.split_off(length);
-        Self { methods: (present, end), ..self }
+        let mut told_first = begun.with_events(end).into_bytes();
+        let told_last = told_first.split_off(length);
+        Self { methods: (told_first, told_last), ..self }
     }
 
     /// Starts to listen to its allocations, with short waits. Each event is answered with `has_unknown_methods`. Returns what ends it and what it tells.

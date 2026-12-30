@@ -91,7 +91,7 @@ pub(crate) fn answer_question(
         AllocationView::MergedCalls => AllocationRows::Tree(selection.merged_calls(&filter, progress)?),
         AllocationView::Callers => AllocationRows::Tree(selection.callers(&filter, progress)?),
         AllocationView::Collected => {
-            let new_bytes = new_bytes.map(|new_bytes| new_bytes.by_type()).unwrap_or_default();
+            let new_bytes = new_bytes.map_or_default(|new_bytes| new_bytes.by_type());
             AllocationRows::Collected(selection.collected(|key| new_bytes.get(&key).copied().unwrap_or_default(), progress)?)
         }
     };

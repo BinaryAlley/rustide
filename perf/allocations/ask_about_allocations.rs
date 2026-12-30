@@ -79,15 +79,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let everything = AllocationFilter::default();
     let groupings = [AllocationGrouping::Type, AllocationGrouping::Method, AllocationGrouping::Part(AllocationPart::Namespace)];
     for grouping in groupings {
-        let begin = Instant::now();
+        let asked = Instant::now();
         let rows = selection.rows(grouping, &everything, &progress)?;
-        writeln!(output, "{grouping:?}: {:.1?}, {} rows", begin.elapsed(), rows.len())?;
+        writeln!(output, "{grouping:?}: {:.1?}, {} rows", asked.elapsed(), rows.len())?;
     }
-    let begin = Instant::now();
-    let tree = selection.calls(&everything, &progress)?;
-    writeln!(output, "calls: {:.1?}, {} rows", begin.elapsed(), tree.rows().len())?;
-    let begin = Instant::now();
-    let tree = selection.callers(&everything, &progress)?;
-    writeln!(output, "callers: {:.1?}, {} rows", begin.elapsed(), tree.rows().len())?;
+    let calls_asked = Instant::now();
+    let calls_tree = selection.calls(&everything, &progress)?;
+    writeln!(output, "calls: {:.1?}, {} rows", calls_asked.elapsed(), calls_tree.rows().len())?;
+    let callers_asked = Instant::now();
+    let callers_tree = selection.callers(&everything, &progress)?;
+    writeln!(output, "callers: {:.1?}, {} rows", callers_asked.elapsed(), callers_tree.rows().len())?;
     Ok(())
 }

@@ -25,11 +25,11 @@ fn accept_licenses_should_be_for_people_and_decline_by_itself() {
 #[test]
 fn license_question_when_licenses_differ_should_list_every_package_with_its_license() {
     // Arrange
-    let address = "https://example.com/license".to_owned();
+    let address = "https://example.com/license";
     let demands = [
-        demand("Expression", Some(PackageLicense::Expression { expression: "MIT".to_owned(), address: Some(address.clone()) })),
+        demand("Expression", Some(PackageLicense::Expression { expression: "MIT".to_owned(), address: Some(address.to_owned()) })),
         demand("File", Some(PackageLicense::File { address: None })),
-        demand("Address", Some(PackageLicense::Address { address })),
+        demand("Address", Some(PackageLicense::Address { address: address.to_owned() })),
         demand("Nothing", None),
     ];
 
@@ -38,7 +38,6 @@ fn license_question_when_licenses_differ_should_list_every_package_with_its_lice
 
     // Assert
     let line = |item: QuestionItem| item.guarded(Some(&ASK_PACKAGE_SOURCES), "A line about a package");
-    let address = "https://example.com/license";
     let expected = [
         line(QuestionItem::new("Expression").bold()),
         line(QuestionItem::new("License:").with_detail("MIT").with_link(address)),

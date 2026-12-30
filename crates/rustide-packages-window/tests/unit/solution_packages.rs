@@ -1,5 +1,7 @@
 //! Unit tests for [`SolutionPackages`].
 
+use std::env;
+
 use rustide_host_protocol::{EvaluatedProject, PackageReference, ProjectEvaluationOutcome};
 use rustide_platform::normalize_lexically;
 use rustide_workspace::{ProjectState, SolutionFile, SolutionSession};
@@ -30,8 +32,8 @@ fn referencing(package_references: Vec<PackageReference>) -> EvaluatedProject {
 
 /// Returns the packages of a solution whose projects name the packages and versions of `projects`.
 fn solution_of(projects: &[(&str, &[(&str, &str)])]) -> SolutionPackages {
-    let folder = normalize_lexically(&std::env::temp_dir().join("water"));
-    let elements: String = projects.iter().map(|(name, _)| format!("<Project Path=\"{name}/{name}.csproj\" />")).collect();
+    let folder = normalize_lexically(&env::temp_dir().join("water"));
+    let elements: String = projects.iter().map(|(name, _)| format!("<Project Path=\"{name}/{name}.csproj\" />")).collect::<Vec<_>>().concat();
     let solution = SolutionFile::parse(&folder.join("Water.slnx"), &format!("<Solution>{elements}</Solution>")).expect("the solution text is valid");
     let mut session = SolutionSession::new(solution);
     let listed = projects.iter().map(|(name, named)| {
@@ -84,7 +86,7 @@ fn uses_of_when_a_project_lacks_the_package_should_leave_it_out() {
     // Assert
     let uses: Vec<_> = packages.uses_of("alpha").iter().map(|used| (used.project, used.named_version.as_deref(), used.is_range)).collect();
     assert_eq!(uses, [(0, Some("1.0.0"), false), (2, Some("[1.0,2.0)"), true)]);
-    assert!(packages.uses_of("Beta").is_empty());
+    assert_eq!(packages.uses_of("Beta").len(), 0);
 }
 
 /// Covers NUGET-097: a project that names a range is changed even when the version in use is the chosen one.

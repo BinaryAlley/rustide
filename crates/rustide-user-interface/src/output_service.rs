@@ -166,7 +166,7 @@ impl OutputService {
 
     /// Returns what an agent needs to read the output `name` as it is now, which is nothing when that is not there.
     pub fn needs_of(&self, name: &str) -> ReadingNeeds {
-        self.outputs.get(name).map(RegisteredOutput::needs).unwrap_or_default()
+        self.outputs.get(name).map_or_default(RegisteredOutput::needs)
     }
 
     /// Checks whether whoever asks right now may read the chosen output (DEBUGRUN-082).

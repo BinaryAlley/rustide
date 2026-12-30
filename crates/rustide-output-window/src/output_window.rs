@@ -122,7 +122,7 @@ impl OutputWindow {
         let text = ToolWindowText::new(TextSurfaceHandle::new(window), move |reader_app| service.read(reader_app).chosen_name().map(SharedString::new_static))
             .with_needs(move |item, reader_app| {
                 let outputs = asked.read(reader_app);
-                item.map_or_else(|| outputs.chosen_name(), output_of_item).map(|name| outputs.needs_of(name)).unwrap_or_default()
+                item.map_or_else(|| outputs.chosen_name(), output_of_item).map_or_default(|name| outputs.needs_of(name))
             })
             .with_files(move |reader_app| read.upgrade()?.read(reader_app).line_files());
         let registered = tool_window(entry, PLACE).with_navigation(navigation(window)).with_edit_commands(EDIT_COMMANDS).with_text(text);

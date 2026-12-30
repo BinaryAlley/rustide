@@ -651,15 +651,7 @@ impl Render for TreeView {
             .child(in_step)
             .children(side_in_step)
             .children(scroll_bar);
-        // The square is there only when both scroll bars are (SETREE-039).
-        let square = (right_inset > px(0.0)).then(|| {
-            let selector = format!("{name}-scroll-bar-corner");
-            div().debug_selector(move || selector).absolute().top_0().right_0().h_full().w(right_inset).bg(to_color(theme.colors.scroll_bar_corner))
-        });
-        let side_scroll_bar = self
-            .side_scroll
-            .render_bar(&name, right_inset, |view: &mut Self| &mut view.side_scroll.bar, &theme, context)
-            .map(|bar| div().relative().flex_none().w_full().child(bar).children(square));
+        let side_scroll_bar = self.render_side_scroll_bar(right_inset, &theme, context);
         div()
             .id(SharedString::from(format!("{name}-view")))
             .flex()
@@ -680,6 +672,17 @@ impl Render for TreeView {
 }
 
 impl TreeView {
+    /// Returns the scroll bar to the side, if there is anything to scroll to. The vertical one beside it is `right_inset` wide; the square between the two is
+    /// there only when both are (SETREE-039).
+    fn render_side_scroll_bar(&self, right_inset: Pixels, theme: &Theme, context: &Context<'_, Self>) -> Option<Div> {
+        let square = (right_inset > px(0.0)).then(|| {
+            let selector = format!("{}-scroll-bar-corner", self.name);
+            div().debug_selector(move || selector).absolute().top_0().right_0().h_full().w(right_inset).bg(to_color(theme.colors.scroll_bar_corner))
+        });
+        let bar = self.side_scroll.render_bar(&self.name, right_inset, |view: &mut Self| &mut view.side_scroll.bar, theme, context)?;
+        Some(div().relative().flex_none().w_full().child(bar).children(square))
+    }
+
     /// Returns whether rows that are wider than the tree can be scrolled to the side.
     fn scrolls_to_the_side(&self) -> bool {
         self.wide_rows == WideRows::ScrollToTheSide

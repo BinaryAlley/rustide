@@ -8,7 +8,7 @@ use std::{
 
 use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, Guarded, ParameterKind, PermissionNeed};
-use rustide_user_interface::{AgentPermissions, CommandDispatcher, CommandHandler, MANAGE_PACKAGES, MANAGE_SOLUTION_PACKAGES, SolutionState};
+use rustide_user_interface::{AgentPermissions, CommandDispatcher, CommandHandler, MANAGE_PACKAGES, MANAGE_SOLUTION_PACKAGES};
 
 use crate::{
     package_change_run::NOT_CHANGING,
@@ -160,7 +160,8 @@ fn register_solution_commands(app: &mut App, service: &Entity<PackagesService>) 
     let open: CommandHandler = Rc::new(move |_, handler_app| opened.update(handler_app, PackagesService::open_solution));
     let manage = Command::new(MANAGE_SOLUTION_PACKAGES, "Manage NuGet Packages for Solution...").with_icon(PACKAGES_ICON);
     CommandDispatcher::register(app, manage, Some(open))?;
-    CommandDispatcher::set_enablement(app, MANAGE_SOLUTION_PACKAGES, Rc::new(|enabled_app| SolutionState::folder(enabled_app).is_some()));
+    let asked = service.clone();
+    CommandDispatcher::set_enablement(app, MANAGE_SOLUTION_PACKAGES, Rc::new(move |enabled_app| asked.read(enabled_app).has_solution(enabled_app)));
     let check = acting(service, |this, arguments, context| this.check_project(Path::new(argument(arguments, "project")?), context));
     register(app, Command::new(CHECK_PROJECT, "Check Project for Package").with_parameters(TABLE_PARAMETERS), check)?;
     let check_all = acting(service, |this, _, context| this.check_all_projects(context));

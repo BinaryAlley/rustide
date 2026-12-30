@@ -1014,6 +1014,8 @@ const HARMLESS: &[&str] = &[
     "window.tab-well-options",
     "window.undock-to-window",
     "window.windows",
+    // Of the list an agent copies what it may read (QUESTION-072).
+    "window.copy-question",
 ];
 
 /// The commands agents may run only with a permission, with the permissions each is registered with.

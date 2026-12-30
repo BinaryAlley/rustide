@@ -466,8 +466,8 @@ impl AllocationSelection {
     /// Adds the method `name`, which is in the parts with the names `parts`, and returns its number.
     fn add_method(&mut self, name: String, parts: [Arc<str>; 3]) -> u32 {
         let mut numbers = [0; 3];
-        for ((number, name), parts) in numbers.iter_mut().zip(parts).zip(&mut self.parts) {
-            *number = parts.number(name);
+        for ((number, part), known) in numbers.iter_mut().zip(parts).zip(&mut self.parts) {
+            *number = known.number(part);
         }
         self.methods.push(SelectedMethod { name, parts: numbers });
         to_number(self.methods.len() - 1)

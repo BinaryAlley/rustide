@@ -152,7 +152,7 @@ impl GraphArea {
                 }
             },
             move |_, _, app| {
-                released.update(app, |this, press_context| this.release(press_context));
+                released.update(app, Self::release);
             },
         ))
     }

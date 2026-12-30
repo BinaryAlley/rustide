@@ -2,6 +2,7 @@
 //! told with what the program really does. How to use it is described in `perf/README.md`.
 
 use std::{
+    cmp::Reverse,
     collections::BTreeMap,
     env,
     error::Error,
@@ -76,7 +77,7 @@ impl Told {
     fn print(&self, output: &mut impl io::Write) -> io::Result<()> {
         writeln!(output, "{} samples, {} without calls, {} missing events", self.sample_count, self.without_calls, self.lost_count)?;
         let mut types: Vec<_> = self.bytes_of_types.iter().collect();
-        types.sort_unstable_by_key(|(_, (_, bytes))| std::cmp::Reverse(*bytes));
+        types.sort_unstable_by_key(|(_, (_, bytes))| Reverse(*bytes));
         for (type_id, (samples, bytes)) in types.into_iter().take(PRINTED_COUNT) {
             writeln!(output, "type {}: {samples} samples, {} MB", self.types.get(type_id).map_or("?", String::as_str), bytes / 1_000_000)?;
         }
@@ -85,9 +86,9 @@ impl Told {
             calls().fold((0, 0), |(all, unknown), (call, samples)| (all + samples, unknown + if self.method(call).is_none() { samples } else { 0 }));
         writeln!(output, "{} different ways; {} methods; {unknown} of {all} calls have no name", self.bytes_of_ways.len(), self.methods.len())?;
         let mut ways: Vec<_> = self.bytes_of_ways.iter().collect();
-        ways.sort_unstable_by_key(|(_, (_, bytes))| std::cmp::Reverse(*bytes));
-        for (calls, (samples, bytes)) in ways.into_iter().take(PRINTED_COUNT) {
-            let names: Vec<&str> = calls.iter().take(PRINTED_CALLS).map(|call| self.method(*call).unwrap_or("?")).collect();
+        ways.sort_unstable_by_key(|(_, (_, bytes))| Reverse(*bytes));
+        for (way, (samples, bytes)) in ways.into_iter().take(PRINTED_COUNT) {
+            let names: Vec<&str> = way.iter().take(PRINTED_CALLS).map(|call| self.method(*call).unwrap_or("?")).collect();
             writeln!(output, "way: {samples} samples, {} MB: {}", bytes / 1_000_000, names.join(" < "))?;
         }
         Ok(())

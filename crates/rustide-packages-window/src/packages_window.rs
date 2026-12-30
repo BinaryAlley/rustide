@@ -132,8 +132,6 @@ pub(crate) struct PackagesWindow {
     selection: Option<PackageSelection>,
     /// What stands below its versions. It stays for the next package.
     details_page: DetailsPage,
-    /// Whether the options below the versions are unfolded.
-    is_options_open: bool,
     /// What the drawing keeps.
     drawing: PackagesDrawing,
     /// The change of packages that runs, or that has ended last.
@@ -201,7 +199,6 @@ impl PackagesWindow {
             pictures: PackagePictures::default(),
             selection: None,
             details_page: DetailsPage::Readme,
-            is_options_open: false,
             drawing: PackagesDrawing::new(),
             change: None,
             is_changing: false,
@@ -356,7 +353,7 @@ impl PackagesWindow {
 
     /// Returns whether the options are unfolded.
     pub(crate) const fn is_options_open(&self) -> bool {
-        self.is_options_open
+        self.drawing.is_options_open
     }
 
     /// Returns what the drawing keeps.
@@ -1019,7 +1016,7 @@ impl PackagesWindow {
 
     /// Folds or unfolds the options (NUGET-025).
     pub(crate) fn toggle_options(&mut self, context: &mut Context<'_, Self>) {
-        self.is_options_open = !self.is_options_open;
+        self.drawing.is_options_open = !self.drawing.is_options_open;
         context.notify();
     }
 
@@ -1125,7 +1122,7 @@ impl PackagesWindow {
     /// Returns that there is no table, or that it has no such project, which is also what an agent is told of one that it may not use (NUGET-100).
     pub(crate) fn check_project(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), String> {
         let packages = self.project_table()?;
-        let wanted = normalize_lexically(&self.subject.file().parent().unwrap_or(Path::new("")).join(path));
+        let wanted = normalize_lexically(&self.subject.file().parent().unwrap_or_else(|| Path::new("")).join(path));
         let access = FileAccess::now(context);
         let place = packages.projects().iter().position(|project| is_same_path(&project.path, &wanted) && access.check(&project.path, None).is_ok());
         let place = place.ok_or("The table has no project with this file.")?;
