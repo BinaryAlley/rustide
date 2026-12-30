@@ -963,6 +963,58 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
     preview and of a document that was never saved (DOCWELL-058); whether "Close Other Tabs" closes pinned tabs and which
     tabs "Close Document Tabs" leaves (DOCWELL-059); where a restored tab goes, and whether it is pinned again
     (DOCWELL-060).
+    **Observed 2026-12-30** (Visual Studio 2022, main window of 1920 × 1040 px at 100% display scale, dark theme; a
+    sample of our own; captures in `plan/inspiration/observer-2026-12-30-afternoon/`):
+    - **"Set Tab Color"** (2026-12-30-15-10-22.png): "None", a separator, then rows with a swatch of 13 px: "Lavender"
+      #9183EE, "Gold" #D0B132, "Cyan" #31B0CD, "Burgundy" #CE6469, "Green" #6BA02B, "Brown" #BC8F6F, "Royal Blue"
+      #5BB2FA, "Pumpkin" #D67540, "Gray" #BDBDBD, "Volt" #CACD38, "Teal" #2AA0A4, "Magenta" #D957A7, "Mint" #6BC7A4,
+      "Dark Brown" #946A5B, "Blue" #6B8EC7, "Pink" #E0A2A4. No row has a check mark. The colors are those of the
+      operator's dark theme.
+    - **What a color does:** with the tabs colored by file extension it is given to the extension, not to the one tab:
+      after "Gold" on one C# file all C# tabs were gold, those of another project too, and the active fill and the line
+      under the strip with them (2026-12-30-15-10-03.png). The tooltip of a tab says after the path that the color comes
+      from the extension (2026-12-30-15-12-01.png). "None" was not chosen.
+    - **"Set Tab Layout"** (2026-12-30-15-12-19.png): "Place Tabs on the Left", "Place Tabs on the Top" (checked),
+      "Place Tabs on the Right", a separator, "Options..." with a gear glyph (not opened).
+    - **Tabs on the left** (2026-12-30-15-12-23.png): instead of the strip a column of about 255 px at the left of the
+      text, from the line in the tab color down. Its first row has "Tabs" at the left, "8 Tabs" and the gear at the
+      right. Below it the documents stand under the names of their projects, by name within each, 20 px a row, each with
+      its stripe in the tab color and the active one filled. The pinned one is above all others under its own project
+      name, with its pin at the right, and a line under it. In the menu "Show Tabs in Multiple Rows" and "Toggle
+      Multiple Rows with Mouse Wheel" are dimmed then (2026-12-30-15-12-31.png). "Place Tabs on the Top" brought the row
+      back as it was.
+    - **"Git"** depends on the file. Changed: "Commit or Stash...", "Undo Changes"; "View History", "Compare with
+      Unmodified...", "Blame (Annotate)"; "Ignore and Untrack item" (2026-12-30-15-12-46.png). Unchanged: without the
+      first group, "Compare with Unmodified..." dimmed (2026-12-30-15-10-29.png). Not in the repository yet: "Commit or
+      Stash..." and "Ignore this local item" only (2026-12-30-15-09-40.png).
+    - **The menu of a pinned tab** has the same rows with the same "Pin Tab", whose glyph has a border as a pressed
+      button (2026-12-30-15-10-29.png).
+    - **"Close All But Pinned"** shows only while its group has a pinned tab: it was missing in a group without one
+      (2026-12-30-15-10-51.png). That is what the operator's capture of 10:36 shows too. "Float All" was missing in a
+      group with a single tab.
+    - **"New Vertical Document Group"** (2026-12-30-15-10-36.png) puts the tab into a new group at the right with half
+      of the width. Each group has its own strip, navigation bar, scroll bars and bottom bar, a gap of about 6 px
+      between them. The tab that was active before is in front in the left group. Both active tabs are filled with the
+      tab color; only the group with the focus shows the close button on its tab. The gear is only at the first group;
+      each has its own list button.
+    - **"New Horizontal Document Group"** (2026-12-30-15-11-18.png) does the same with the new group below, with half of
+      the height.
+    - **The rows for groups in the menu:** with one group the two "New ..." rows. With two side by side: "New Vertical
+      Document Group", "Move to Next Document Group" and "Move All to Next Document Group" in the left one with several
+      tabs (2026-12-30-15-10-54.png); only "Move to Previous Document Group" in the right one with a single tab
+      (2026-12-30-15-10-51.png). The same in the lower one of two groups one below the other (2026-12-30-15-11-28.png).
+      So the other direction is not offered while there are two groups, and a group of one tab cannot be parted.
+    - **Moving:** the row of the menu brings the tab to the first place of the other group, behind pinned ones, in front
+      and with the focus (2026-12-30-15-11-07.png, 2026-12-30-15-12-14.png). A file that is opened goes to the group
+      with the focus (2026-12-30-15-11-52.png).
+    - **Dragging** a tab out of its strip makes it a floating window that follows the pointer; over the strip of the
+      other group that group is filled translucent violet with a tab-shaped piece at the place where the tab would go,
+      and letting go puts it there (2026-12-30-15-11-59.png, 2026-12-30-15-12-01.png).
+    - **The last tab of a group closed or moved away:** the group goes, and the other takes the whole room at once, its
+      tab in front with the focus (2026-12-30-15-11-12.png, 2026-12-30-15-12-14.png).
+    Differs from DOCWELL-013, where the color is that of a single tab: here it was that of the extension.
+    Still open: the menu of a preview and of a document that was never saved; whether "Close Other Tabs" closes pinned
+    tabs; "Close Document Tabs"; the place of a restored tab; three groups; the width of a group changed by dragging.
 18. In a C# file that begins with top-level statements and has types below them, what do the type box and the member box
     (DOCWELL-042) show with the caret in a statement, on an empty line between the statements and the first type, and
     inside a type, and what do their lists hold?

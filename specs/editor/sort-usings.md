@@ -170,3 +170,15 @@ None: the feature draws nothing. Capture of the options: the one that OPTCSHARP-
 ## Open questions
 
 1. The product may remove directives in a file with errors too. Not observed. Default: USINGS-011, which cannot lose a directive that is needed.
+   **Observed 2026-12-30** (Visual Studio 2022, a sample of our own; Ctrl+R, Ctrl+G; captures in
+   `plan/inspiration/observer-2026-12-30-afternoon/`): yes. Three files with the same four directives, one of them
+   unnecessary and all out of order, were treated alike, although one had an error that has nothing to do with
+   directives (a text assigned to an `int`) and one an unknown type name in a method: the unnecessary one was removed,
+   the others were sorted, within a second, and nothing was said, not in the status bar either (2026-12-30-15-08-12.png
+   without an error, 2026-12-30-15-08-32.png and 2026-12-30-15-08-35.png with the first, 2026-12-30-15-08-50.png and
+   2026-12-30-15-08-52.png with the second).
+   A directive for a namespace that does not exist, marked as an error, was removed as well, and the error was gone
+   (2026-12-30-15-09-18.png, 2026-12-30-15-09-22.png).
+   Those of `System` did not come first: `Alder.Core.Trees` stood before `System` and `System.Text`. This may be a
+   setting of the operator's.
+   Differs from USINGS-011 (nothing is removed while the file has any error) and from the message of USINGS-032.
