@@ -2,7 +2,9 @@
 
 use std::fs;
 
-use crate::run_folder::{RunFolder, recover_runs};
+use crate::run_folder::{HOTSPOTS_FILE, RESULTS_FILE, RunFolder, recover_runs};
+
+mod run_folder_limits;
 
 /// Covers COVERAGE-003: without a collector, or without an assembly to measure, the reason is told.
 #[test]
@@ -56,4 +58,33 @@ fn recover_runs_when_a_run_goes_on_should_leave_its_folder_alone() {
     // Assert
     assert!(is_left_alone);
     assert_eq!(fs::read_dir(root.path()).map(Iterator::count).ok(), Some(0));
+}
+
+/// Covers COVERAGE-081: a folder of a run in which somebody else has put something stays with that, without the files of Rustide, and so do folders that are
+/// not of a run.
+#[test]
+fn recover_runs_when_something_else_is_in_the_folder_of_a_run_should_delete_only_what_is_its_own() {
+    // Arrange
+    let root = tempfile::tempdir().expect("there is a temporary folder");
+    let run = RunFolder::create(root.path()).expect("the folder is created");
+    let results = run.results();
+    fs::create_dir(&results).expect("the folder for the results is created");
+    let own = ["0-0-coverage.json", "12-3-coverage.json", RESULTS_FILE, HOTSPOTS_FILE].map(|name| results.join(name));
+    let mine = ["photo.txt", "0-coverage.json", "one-0-coverage.json"].map(|name| results.join(name));
+    for path in own.iter().chain(&mine) {
+        fs::write(path, "{}").expect("the file is written");
+    }
+    let empty = root.path().join("my empty folder");
+    fs::create_dir(&empty).expect("the folder is created");
+    drop(run);
+
+    // Act
+    let outcome = recover_runs(root.path());
+
+    // Assert
+    assert!(outcome.failures.is_empty(), "{outcome:?}");
+    assert!(own.iter().all(|path| !path.exists()));
+    assert!(mine.iter().all(|path| path.exists()) && empty.exists());
+    let left: Vec<_> = fs::read_dir(results.parent().expect("the results are in the folder of the run")).expect("the folder is there").collect();
+    assert_eq!(left.len(), 1, "{left:?}");
 }

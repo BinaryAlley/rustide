@@ -13,7 +13,7 @@ use crate::{
     coverage_rows::FileMarks,
     coverage_service::{CoverageService, RunCoverage},
     risk_hotspots::{HotspotChoices, HotspotCount, HotspotLimits, HotspotRows},
-    run_folder::RunFolder,
+    run_folder::{HOTSPOTS_FILE, RESULTS_FILE, RunFolder},
     written_results::{write_hotspots, write_results},
 };
 
@@ -33,8 +33,8 @@ impl ResultFile {
     /// Returns the name of the file.
     const fn name(self) -> &'static str {
         match self {
-            Self::Results => "coverage.cobertura.xml",
-            Self::Hotspots(_) => "risk-hotspots.xml",
+            Self::Results => RESULTS_FILE,
+            Self::Hotspots(_) => HOTSPOTS_FILE,
         }
     }
 }
@@ -130,7 +130,7 @@ impl ResultFiles {
             return Ok(());
         }
         access.check(&self.runs_folder, None)?;
-        let is_closed = run.results.files().iter().any(|file| access.check_listed_text(app, &file.path).is_err());
+        let is_closed = run.results.files().iter().any(|file| access.check_named_text(app, &file.path, &file.destination).is_err());
         if is_closed { Err(agent_refusal("The results tell of files in a folder that is closed to AI agents.")) } else { Ok(()) }
     }
 

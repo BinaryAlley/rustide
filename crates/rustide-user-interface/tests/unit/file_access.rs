@@ -462,3 +462,30 @@ fn check_told_file_when_nobody_found_out_where_the_path_leads_should_count_it_as
         assert_eq!((of_agent, of_user), (expected, true), "{known:?}");
     }
 }
+
+/// Covers COVERAGE-120: where a path leads decides whether an agent is told of the file behind it, asked one by one or about many. A person is told of every
+/// one.
+#[test]
+fn check_named_text_when_a_link_leads_out_should_refuse_agents_only() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let elsewhere = tempfile::tempdir().expect("a folder can be made");
+    let [inside, linked] = ["Cart.cs", "linked/Cart.cs"].map(|name| shell.folder.path().join(name));
+    link_folder(elsewhere.path(), &shell.folder.path().join("linked")).expect("the link can be made");
+    let closed = shell.folder.path().join("closed/Cart.cs");
+    let cases = [(&inside, true), (&linked, false), (&closed, false)];
+
+    for (path, expected) in cases {
+        let known = PathDestination::of(path);
+        for (origin, expected) in [(AGENT, expected), (CommandOrigin::User, true)] {
+            // Act
+            let access = shell.access_of(origin);
+            let one = shell.context.read(|app| access.check_named_text(app, path, &known));
+            let many = shell.context.read(|app| access.for_named_texts(app))(path, &known);
+
+            // Assert
+            assert_eq!(one.is_ok(), expected, "case: {path:?}, {origin:?}: {one:?}");
+            assert_eq!(one, many, "case: {path:?}, {origin:?}");
+        }
+    }
+}

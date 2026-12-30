@@ -185,14 +185,39 @@ impl FileAccess {
     /// Returns what decides as [`FileAccess::check_listed_text`] does, by the documents that are open now. It can go along to a background thread, for
     /// somebody who asks about many lines.
     pub fn for_listed_texts(self, app: &App) -> impl Fn(&Path) -> Result<(), String> + Send + use<> {
-        let documents = if self.is_unrestricted() { Vec::new() } else { open_documents(app) };
-        let mut destinations = PathMap::default();
-        for entry in documents {
-            if let Some(destination) = entry.destination(app) {
-                destinations.insert(entry.path(), destination);
-            }
-        }
+        let destinations = if self.is_unrestricted() { PathMap::default() } else { open_destinations(app) };
         move |path| if self.is_unrestricted() { Ok(()) } else { self.check_text(path, destinations.get(path)) }
+    }
+
+    /// Checks whether somebody may be told what another program has found in the file at `path`, which leads to `known`: what an agent may know is in a file
+    /// that it may use, by its name and where that leads. A document that the user has open is no secret from it wherever it lies, unless it is in a closed
+    /// folder (COVERAGE-120).
+    ///
+    /// # Errors
+    ///
+    /// Returns why not.
+    pub fn check_named_text(&self, app: &App, path: &Path, known: &PathDestination) -> Result<(), String> {
+        if self.is_unrestricted() {
+            return Ok(());
+        }
+        let opened = listed_destination(app, path);
+        self.check_named(path, known, opened.as_ref())
+    }
+
+    /// Returns what decides as [`FileAccess::check_named_text`] does, by the documents that are open now. It can go along to a background thread, for somebody
+    /// who asks about many files.
+    pub fn for_named_texts(self, app: &App) -> impl Fn(&Path, &PathDestination) -> Result<(), String> + Send + use<> {
+        let destinations = if self.is_unrestricted() { PathMap::default() } else { open_destinations(app) };
+        move |path, known| self.check_named(path, known, destinations.get(path))
+    }
+
+    /// Does what [`FileAccess::check_named_text`] does, with `opened` for where the path of the document leads if the file is open.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not.
+    fn check_named(&self, path: &Path, known: &PathDestination, opened: Option<&PathDestination>) -> Result<(), String> {
+        if opened.is_some() { self.check_text(path, opened) } else { self.check(path, Some(known)) }
     }
 
     /// Finds out where `path` leads, for everybody, and checks whether the file there may be used. Whoever opens a file keeps the result, so that
@@ -279,6 +304,17 @@ impl FileAccess {
             Some(_) | None => self.follow(path).map(drop),
         }
     }
+}
+
+/// Returns where the paths of the documents that are open lead, as far as that is known.
+fn open_destinations(app: &App) -> PathMap<PathDestination> {
+    let mut destinations = PathMap::default();
+    for entry in open_documents(app) {
+        if let Some(destination) = entry.destination(app) {
+            destinations.insert(entry.path(), destination);
+        }
+    }
+    destinations
 }
 
 /// Returns where the path of the file at `path` leads, which is known only while it is open as a document.

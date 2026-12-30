@@ -13,6 +13,8 @@ use crate::{
     run_reading::{is_changed_since, line_count, read_run},
 };
 
+mod run_reading_limits;
+
 /// Returns what the host says of the files `paths` of a test project.
 fn collected(paths: &[&Path]) -> TestsCollectedNotification {
     TestsCollectedNotification {

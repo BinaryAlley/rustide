@@ -4937,6 +4937,7 @@ name = "rustide-code-coverage"
 version = "0.0.0"
 dependencies = [
  "gpui",
+ "proptest",
  "rustide-commands",
  "rustide-editor",
  "rustide-editor-view",

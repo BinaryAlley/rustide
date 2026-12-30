@@ -84,7 +84,9 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   measure puts the originals back before Rustide says that the run has ended. If that did not happen, because the
   computer or Rustide stopped, the next start, build or test run restores them first or builds them again. No later
   build, package or publish may contain a changed assembly (decision). A build that is started while they are being put
-  back is not refused: it waits, can be cancelled meanwhile, and goes on by itself (decision, 2026-12-30).
+  back is not refused: it waits, can be cancelled meanwhile, and goes on by itself (decision, 2026-12-30). What the next
+  start puts back follows the stricter rule of COVERAGE-015: a file that is not known to be the changed one of its
+  original stays as it is, and the output names it.
 - **COVERAGE-012** (stage 1) — **Marks belong to the sources that were tested**, that is, those that the tested
   assemblies were built from. Marks are never put on lines they do not belong to: a file whose text is another one now,
   in an editor or on disk, is treated as COVERAGE-040 and COVERAGE-041 say (AGENTS.md rule 25; public documentation for
@@ -98,8 +100,23 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
 - **COVERAGE-015** (stage 1) — **What a collector writes is not trusted** (decision, 2026-12-30). A results file that is
   damaged, or larger than 512 MB, gives nothing, and the output says so; the results of the other test projects count
   all the same. Files outside the folder of the solution are left out, except those of its projects that lie elsewhere.
-  A line number that a file cannot have is left out. A list of what to put back into the build output only ever changes
-  assemblies and their symbol files at the places that it names, and only when they were changed by a collector.
+  A line number that a file cannot have is left out.
+  - **A source file behind a link** that leads out of the folder counts for a person, by its path in the folder. For an
+    agent the place decides to which the link leads (COVERAGE-120; decision, 2026-12-30).
+  - **A list of what to put back** into the build output replaces an assembly only when all of this holds: the file there
+    is an assembly with the mark of the collector in it; what was kept is a whole assembly without that mark; both have
+    the same assembly name; and neither the file nor a folder on the way to it below the folder of the output is a link.
+    Otherwise the file stays as it is, and the output names it: a changed file that is known is better than a wrong one
+    that is not (decision, 2026-12-30). The folder of the output is the innermost one that has all files of the list in it.
+  - An assembly that was only partly written, because the program ended meanwhile, is put back when it begins like an
+    assembly, or is empty, and cannot be read as one. A file that never was an assembly is left alone (decision,
+    2026-12-30).
+  - Symbols are put back only together with their assembly, before it, so that an interruption leaves both to be done
+    again (decision, 2026-12-30).
+  - A list larger than 16 MiB is not used, and neither is one that is damaged or names a place with `..` in it. The output
+    says so, and the list stays (decision, 2026-12-30).
+  - While a file is known to be changed still, no coverage is measured, since its changed form would be kept as the
+    original. The tests run without it (decision, 2026-12-30).
 
 ### Marks in the editor
 
@@ -210,7 +227,7 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   namespace has parts (observed). With namespaces the assembly stays the outer group, and inside it stands a group for
   each namespace, cut to so many parts; classes outside of every namespace stand in a group "(no namespace)".
   Before anybody has folded anything, the groups of assemblies are folded when there is more than one, and all others are
-  unfolded (decision, 2026-12-30). What is folded stays so by its name, also after the next run, until the solution is
+  unfolded (decision, 2026-12-30); for an agent, the assemblies that it may know of are counted (COVERAGE-120). What is folded stays so by its name, also after the next run, until the solution is
   closed (decision). The total of lines of a group counts a file once, however many of its classes are in it (decision).
 - **COVERAGE-055** (stage 1) — **Menu rows.** The Test menu has "Toggle Coverage Marks", with a check mark while they
   are on, and "Clear Coverage Results" (decision, operator asked, open question 5; MENUBAR-050). The
@@ -325,7 +342,9 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
 - **COVERAGE-081** (stage 2) — **Where the files are**: in a folder of Rustide's own outside the solution. With a name
   in `code-coverage.results-folder`, they are in a folder of that name in the solution's folder instead, which is
   created when needed (capture: empty; public documentation). The name may not lead out of the solution's folder.
-  Rustide replaces and deletes only files it wrote itself (decision). The setting waits until the options window has
+  Rustide replaces and deletes only files it wrote itself (decision). A folder of a run in which there is something else
+  stays with that, without the files of Rustide, and folders among those of the runs that are not of a run are never
+  touched (decision, 2026-12-30). The setting waits until the options window has
   boxes for text (2026-12-30); until then the first sentence holds alone, and its row is not implemented.
 - **COVERAGE-082** (stage 2) — Files of earlier runs are deleted with the next run, so they never pile up (decision);
   also when the results are cleared or the solution is closed. What stays when Rustide ends is deleted at the next start.
@@ -413,12 +432,16 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   whether coverage is on, whether a run is going on, when the last one was, how many tests it had, why it gave no
   coverage, the summary, and what the window shows: view, grouping, filter, order and how many classes are hidden.
   A class with a file whose text is closed to an agent is neither listed nor in any number that the agent gets
-  (decision, 2026-12-30), and neither are its methods in the other states of this spec.
+  (decision, 2026-12-30), and neither are its methods in the other states of this spec. A file is closed too when its path
+  leads through a link to a place that is closed to the agent. What is folded at first, the levels of namespaces and the
+  assemblies to choose from are worked out for an agent from the classes that it may see, and a command that names
+  anything else answers it as for something that is not there (decision, 2026-12-30).
 - **COVERAGE-121** (stage 1) — **State `code-coverage.file`**, a long state with a file's `path`, that of the active
   document or the one chosen with `code-coverage.choose-file` (decision, 2026-12-30: a state is read without
   arguments): its coverable lines as
   the document has them now, each with its number, kind, how often it ran, and its branches taken and in total. It works
-  for files that are not open (AGENTS.md rule 61). From stage 5, `code-coverage.risk-hotspots`, a long state too, lists
+  for files that are not open (AGENTS.md rule 61). An agent gets the path only of a file that is open to it. For a closed
+  one it gets the same as for a file without results, in every field, and no path (decision, 2026-12-30). From stage 5, `code-coverage.risk-hotspots`, a long state too, lists
   the methods of COVERAGE-070. The state `code-coverage.window` has what the window shows: its toolbar, its views and
   which is chosen, the controls above the table, and the rows on the screen.
 - **COVERAGE-122** (stage 1) — **Commands**: besides those of COVERAGE-052, `code-coverage.choose-file` with

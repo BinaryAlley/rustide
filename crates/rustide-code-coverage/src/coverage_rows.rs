@@ -110,7 +110,9 @@ impl CoverageRows {
                 groups.entry(group).or_default().push((assembly, class));
             }
         }
-        let is_folded_at_first = choices.grouping != CoverageGrouping::All && results.assemblies().len() > 1;
+        // What nobody may tell of does not change what is folded.
+        let told_assemblies = results.assemblies().iter().filter(|assembly| assembly.classes.iter().any(|class| files.may_tell(class)));
+        let is_folded_at_first = choices.grouping != CoverageGrouping::All && told_assemblies.take(2).count() > 1;
         let groups = groups.into_iter().map(|(assembly, classes)| {
             let name = GroupName { assembly: assembly.to_owned(), namespace: None };
             let shown = if choices.grouping == CoverageGrouping::All { ALL } else { assembly };

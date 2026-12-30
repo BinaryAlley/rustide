@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-host-protocol`.
 
+mod collector_messages;
 mod diagnostics;
 mod find_references;
 mod finding_callers;

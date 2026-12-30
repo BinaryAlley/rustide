@@ -1,6 +1,7 @@
 //! The [`RunFolder`] type, and putting back what earlier runs left ([`recover_runs`]).
 
 use std::{
+    ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -8,7 +9,7 @@ use std::{
 use rustide_host_protocol::{TestCollector, TestCollectorSetting};
 use rustide_platform::HeldFolder;
 
-use crate::kept_files::{PutBack, put_back_kept_files};
+use crate::kept_files::{PutBack, has_list, is_link, is_number, kept_folders, put_back_kept_files};
 
 /// The name by which the test platform knows the collector.
 pub(crate) const COLLECTOR_NAME: &str = "XPlat Code Coverage";
@@ -24,6 +25,12 @@ const RESULTS: &str = "files";
 
 /// The folder of a run that takes the originals of what the collector changes.
 const ORIGINALS: &str = "kept";
+
+/// The name of the file with all results, for other tools.
+pub(crate) const RESULTS_FILE: &str = "coverage.cobertura.xml";
+
+/// The name of the file with the risk hotspots.
+pub(crate) const HOTSPOTS_FILE: &str = "risk-hotspots.xml";
 
 /// The folder of one run of tests. While this lives, no other Rustide touches it.
 #[derive(Debug)]
@@ -85,23 +92,33 @@ impl RunFolder {
         put_back_kept_files(&self.held.path().join(ORIGINALS))
     }
 
-    /// Deletes the folder with the results in it, unless there is still something to put back.
+    /// Deletes what Rustide wrote into the folder, and then the folder. It stays while there is something to put back, and when somebody else has put something
+    /// into it, which is never deleted (COVERAGE-081).
     pub(crate) fn delete(self) {
-        let emptied = delete_if_there(&self.results()).and_then(|()| match fs::remove_dir(self.held.path().join(ORIGINALS)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            Ok(()) | Err(_) => Ok(()),
-        });
-        if let Err(error) = emptied.and_then(|()| self.held.remove()) {
-            tracing::warn!(%error, "the folder of a run of tests cannot be deleted yet");
+        let (results, originals) = (self.results(), self.held.path().join(ORIGINALS));
+        let lock_path = self.held.path().join(HeldFolder::LOCK_FILE_NAME);
+        let emptied = delete_results(&results).and_then(|()| remove_if_empty(&results)).and_then(|()| remove_if_empty(&originals));
+        match emptied.and_then(|()| self.held.remove()) {
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                // The file only says that the folder is in use, which it is not any more.
+                if let Err(lock_error) = fs::remove_file(lock_path) {
+                    tracing::debug!(%lock_error, "the file that says that a folder is in use cannot be deleted");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "the folder of a run of tests cannot be deleted yet"),
+            Ok(()) => {}
         }
     }
 }
 
 /// Puts back what earlier runs in `runs_folder` have changed and did not come to put back, because the computer or Rustide stopped (COVERAGE-011), and deletes
-/// their folders. The folder of a run that goes on in another Rustide is left alone. This works on the disk, so it belongs on a background thread, and no build
-/// of the solution may run.
+/// their folders. The folder of a run that goes on in another Rustide is left alone, and so is every folder that is not one of a run (COVERAGE-081). This works
+/// on the disk, so it belongs on a background thread, and no build of the solution may run.
 pub(crate) fn recover_runs(runs_folder: &Path) -> PutBack {
     let mut outcome = PutBack::default();
+    if is_link(runs_folder) {
+        return outcome;
+    }
     let entries = match fs::read_dir(runs_folder) {
         Ok(entries) => entries,
         Err(error) => {
@@ -111,13 +128,11 @@ pub(crate) fn recover_runs(runs_folder: &Path) -> PutBack {
             return outcome;
         }
     };
-    for entry in entries.filter_map(Result::ok) {
+    for entry in entries.filter_map(Result::ok).filter(|entry| is_of_run(&entry.path())) {
         match HeldFolder::take(&entry.path()) {
             Ok(Some(held)) => {
                 let run = RunFolder { held };
-                let PutBack { restored, failures } = run.put_back();
-                outcome.restored.extend(restored);
-                outcome.failures.extend(failures);
+                outcome.add(run.put_back());
                 run.delete();
             }
             Ok(None) => {}
@@ -127,14 +142,63 @@ pub(crate) fn recover_runs(runs_folder: &Path) -> PutBack {
     outcome
 }
 
-/// Deletes the folder at `path` with everything in it, if there is one.
+/// Returns whether the folder at `path` is one of a run: it has a name such as Rustide gives, the file that says who holds it, or a list of originals.
+fn is_of_run(path: &Path) -> bool {
+    if is_link(path) {
+        return false;
+    }
+    let has_own_name = path
+        .file_name()
+        .map(OsStr::as_encoded_bytes)
+        .is_some_and(|name| name.len() == 16 && name.iter().all(|character| character.is_ascii_digit() || matches!(character, b'a'..=b'f')));
+    let originals = path.join(ORIGINALS);
+    let has_originals = || !is_link(&originals) && kept_folders(&originals).is_ok_and(|folders| folders.iter().any(|folder| has_list(folder)));
+    has_own_name || path.join(HeldFolder::LOCK_FILE_NAME).is_file() || has_originals()
+}
+
+/// Deletes the files in the folder `results` that Rustide or its language host wrote there.
+///
+/// # Errors
+///
+/// Returns the error of the operating system, but not that there is no such folder.
+fn delete_results(results: &Path) -> io::Result<()> {
+    if is_link(results) {
+        return Ok(());
+    }
+    let entries = match fs::read_dir(results) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_file() && is_result(&entry.file_name()) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Returns whether a file called `name` is one that Rustide wrote, or one of a collector, before whose name the host writes the numbers of the test project and
+/// of the file.
+fn is_result(name: &OsStr) -> bool {
+    let text = name.to_string_lossy();
+    let mut parts = text.splitn(3, '-');
+    let has_numbers = [parts.next(), parts.next()].into_iter().all(|part| part.is_some_and(|number| is_number(OsStr::new(number))));
+    text == RESULTS_FILE || text == HOTSPOTS_FILE || (has_numbers && parts.next().is_some())
+}
+
+/// Deletes the folder at `path` if there is one and nothing is in it. A link stays, since Rustide makes none.
 ///
 /// # Errors
 ///
 /// Returns the error of the operating system.
-fn delete_if_there(path: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+fn remove_if_empty(path: &Path) -> io::Result<()> {
+    if is_link(path) {
+        return Ok(());
+    }
+    match fs::remove_dir(path) {
+        Err(error) if !matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty) => Err(error),
         Ok(()) | Err(_) => Ok(()),
     }
 }

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rustide_platform::PathMap;
+use rustide_platform::{PathDestination, PathMap};
 
 use crate::{
     collected_coverage::{CollectedCoverage, CollectedMember},
@@ -86,6 +86,8 @@ pub(crate) struct MemberCoverage {
 pub(crate) struct CoveredFile {
     /// Where it is.
     pub(crate) path: PathBuf,
+    /// Where the path led when the results were read, which decides whether an agent may know of it.
+    pub(crate) destination: PathDestination,
     /// How many lines it has, or `None` when it could not be read.
     pub(crate) line_count: Option<u32>,
     /// Whether it is another one now than was tested (COVERAGE-041).
@@ -136,12 +138,14 @@ impl CoverageNumbers {
 }
 
 /// What the disk says of a source file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileFacts {
     /// How many lines it has, or `None` when it cannot be read.
     pub(crate) line_count: Option<u32>,
     /// Whether it was written after the tested assemblies were built from it.
     pub(crate) is_changed: bool,
+    /// Where its path leads, which decides whether an agent may know of it.
+    pub(crate) destination: PathDestination,
 }
 
 impl CoverageResults {
@@ -228,7 +232,8 @@ fn item<Item>(items: &[Item], place: u32) -> Option<&Item> {
 
 /// Returns the file at `path` with what the disk says of it, still without its members.
 fn covered_file(path: &Path, facts: FileFacts) -> CoveredFile {
-    CoveredFile { path: path.to_path_buf(), line_count: facts.line_count, is_changed: facts.is_changed, members: Vec::new() }
+    let FileFacts { line_count, is_changed, destination } = facts;
+    CoveredFile { path: path.to_path_buf(), destination, line_count, is_changed, members: Vec::new() }
 }
 
 /// Returns the coverage of the class `name` with `members`, which are written in `files`.

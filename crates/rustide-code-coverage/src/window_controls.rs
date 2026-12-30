@@ -93,8 +93,14 @@ pub(crate) fn view_tabs(shown: ShownView) -> Vec<ToolWindowTab> {
 }
 
 /// Returns the controls above the list of the chosen view of `view`. `opened` is the box whose list is open. `used` makes them work in a window; the state
-/// does without.
-pub(crate) fn view_controls(view: &CoverageView, metrics: &ThemeMetrics, opened: Option<BoxList>, used: Option<UsedControls<'_>>) -> Vec<ToolbarItem> {
+/// does without. `assembly` is the one whose hotspots are listed, if whoever is told may know of it.
+pub(crate) fn view_controls(
+    view: &CoverageView,
+    assembly: Option<&String>,
+    metrics: &ThemeMetrics,
+    opened: Option<BoxList>,
+    used: Option<UsedControls<'_>>,
+) -> Vec<ToolbarItem> {
     let (choices, hotspots) = (view.choices(), view.hotspot_choices());
     let drop_down = |list: BoxList, command: CommandId, text: String, (label, name): (&'static str, &'static str), tooltip: &'static str| {
         let shown =
@@ -124,9 +130,9 @@ pub(crate) fn view_controls(view: &CoverageView, metrics: &ThemeMetrics, opened:
             search(FILTER, "Filter classes", |[classes, _]| classes),
         ],
         ShownView::RiskHotspots => {
-            let assembly = hotspots.assembly.clone().unwrap_or_else(|| ALL_ASSEMBLIES.to_owned());
+            let chosen = assembly.cloned().unwrap_or_else(|| ALL_ASSEMBLIES.to_owned());
             vec![
-                drop_down(BoxList::Assembly, CHOOSE_ASSEMBLY, assembly, ("Assembly:", "code-coverage-assembly"), "Whose methods are listed"),
+                drop_down(BoxList::Assembly, CHOOSE_ASSEMBLY, chosen, ("Assembly:", "code-coverage-assembly"), "Whose methods are listed"),
                 drop_down(BoxList::Count, SET_COUNT, hotspots.count.label().to_owned(), ("Show:", "code-coverage-count"), "How many methods are listed"),
                 ToolbarItem::Separator,
                 search(FILTER_HOTSPOTS, "Filter methods", |[_, methods]| methods),

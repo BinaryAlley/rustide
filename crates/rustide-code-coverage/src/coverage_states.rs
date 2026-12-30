@@ -8,7 +8,8 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Entity, Task};
-use rustide_user_interface::{CommandDispatcher, FileAccess, RegistrationError, SettingsRegistry, StatePart, StateRegistry, active_document};
+use rustide_platform::PathDestination;
+use rustide_user_interface::{CommandDispatcher, FileAccess, RegistrationError, SettingsRegistry, StatePart, StateRegistry, active_document, open_document};
 use serde_json::{Value, json};
 
 use crate::{
@@ -82,6 +83,26 @@ fn class_state(assembly: &str, class: &ClassCoverage, run: &RunCoverage, service
     })
 }
 
+/// Finds out in the background where the path of the file leads that the state of a file is about, before an agent reads it, and which files have changed. The
+/// disk is asked only about a path that the agent may use by its name.
+fn prepare_file(service: &Entity<CoverageService>, app: &mut App) -> Task<()> {
+    let looking = look_for_changes(service, true, app);
+    let access = FileAccess::now(app);
+    let Some(path) = shown_file(service.read(app), app).filter(|shown| access.check(shown, None).is_ok()) else { return looking };
+    let following = app.background_spawn(async move {
+        let destination = PathDestination::of(&path);
+        (path, destination)
+    });
+    let told = service.downgrade();
+    app.spawn(async move |task_context| {
+        looking.await;
+        let (path, destination) = following.await;
+        if told.update(task_context, |this, _| this.note_destination(path, destination)).is_err() {
+            tracing::debug!("Rustide ended while a path was followed");
+        }
+    })
+}
+
 /// Returns the state of the hotspots that `view` lists, with the part `part` of them.
 fn hotspots_state(view: &Entity<CoverageView>, part: StatePart, app: &App) -> Value {
     let view = view.read(app);
@@ -139,12 +160,26 @@ fn shown_file(service: &CoverageService, app: &App) -> Option<PathBuf> {
     service.chosen_file().map(Path::to_path_buf).or_else(|| active_document(app).map(|entry| entry.path().to_path_buf()))
 }
 
+/// Checks whether somebody with `access` may be told of the file at `path`, by where it was found to lead. While nobody knows that, it counts as closed.
+///
+/// # Errors
+///
+/// Returns why not.
+fn check_shown_file(service: &CoverageService, path: &Path, access: &FileAccess, app: &App) -> Result<(), String> {
+    match service.destination(path) {
+        Some(destination) => access.check_named_text(app, path, destination),
+        None if open_document(app, path).is_some() => access.check_listed_text(app, path),
+        None => access.check_told_file(path, None),
+    }
+}
+
 /// Returns the state of the file that is chosen or active, with the part `part` of its lines.
 fn file_state(service: &Entity<CoverageService>, marks: &Entity<CoverageMarks>, part: StatePart, app: &App) -> Value {
     let service = service.read(app);
     let path = shown_file(service, app);
-    let withheld = path.as_ref().and_then(|shown| FileAccess::now(app).check_listed_text(app, shown).err());
-    let readable = path.as_ref().filter(|_| withheld.is_none());
+    let access = FileAccess::now(app);
+    // Of a file that is closed to it, an agent does not even learn that somebody has chosen it.
+    let readable = path.as_ref().filter(|shown| access.is_unrestricted() || check_shown_file(service, shown, &access, app).is_ok());
     let found = readable.and_then(|shown| service.coverage().and_then(|run| Some((run, run.results.file_at(shown)?))));
     let is_changed = readable.is_some_and(|shown| service.is_changed(shown));
     let document = readable.and_then(|shown| marks.read(app).lines_of(shown));
@@ -170,8 +205,7 @@ fn file_state(service: &Entity<CoverageService>, marks: &Entity<CoverageMarks>, 
         })
     });
     json!({
-        "path": path.as_ref().map(|shown| shown.to_string_lossy()),
-        "withheld": withheld,
+        "path": readable.map(|shown| shown.to_string_lossy()),
         "hasResults": found.is_some(),
         "isFileChanged": is_changed,
         "lineCount": line_count,
@@ -247,7 +281,7 @@ pub(crate) fn register_coverage_states(
     StateRegistry::register_long(
         app,
         FILE,
-        "The code coverage of one source file, that of the active document or the one that code-coverage.choose-file has chosen, which does not have to be open: each line that can run, with its number as the document has it now, whether it is covered, partially covered or uncovered, how often it ran, and how many of its branches were taken. A line whose text was changed since the run is not listed, and neither is any line of a file that was changed outside of the editor.",
+        "The code coverage of one source file, that of the active document or the one that code-coverage.choose-file has chosen, which does not have to be open: each line that can run, with its number as the document has it now, whether it is covered, partially covered or uncovered, how often it ran, and how many of its branches were taken. A line whose text was changed since the run is not listed, and neither is any line of a file that was changed outside of the editor. For an AI agent a file that is closed to it is like one without results, and its path is not said.",
         Rc::new(move |app, part| file_state(&read, &shown, part, app)),
     )
     .map_err(duplicate)?;
@@ -256,6 +290,6 @@ pub(crate) fn register_coverage_states(
         StateRegistry::set_preparation(app, state, Rc::new(move |prepare_app| prepare_view(&of_results, &prepared, prepare_app)));
     }
     let of_file = service.clone();
-    StateRegistry::set_preparation(app, FILE, Rc::new(move |prepare_app| look_for_changes(&of_file, true, prepare_app)));
+    StateRegistry::set_preparation(app, FILE, Rc::new(move |prepare_app| prepare_file(&of_file, prepare_app)));
     Ok(())
 }

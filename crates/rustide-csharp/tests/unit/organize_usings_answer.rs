@@ -14,7 +14,8 @@ fn change(start: u32, end: u32, text: &str) -> DocumentChange {
     DocumentChange { start: Utf16Offset::new(start), end: Utf16Offset::new(end), text: text.to_owned() }
 }
 
-/// Covers USINGS-041 and USINGS-042: edits that change code are taken, in bytes of the version asked about, with everything that is said about them.
+/// Covers USINGS-041 and USINGS-042: edits that change code are taken, in bytes of the version asked about, with everything that is said about them. Errors
+/// can keep some directives while others are removed.
 #[test]
 fn organized_imports_when_the_edits_fit_should_return_them_in_bytes_with_the_report() {
     // Arrange
@@ -22,6 +23,8 @@ fn organized_imports_when_the_edits_fit_should_return_them_in_bytes_with_the_rep
     let between = (UsingsLeftUndone::PreprocessorDirectives, ImportsLeftUndone::PreprocessorDirectives);
     let cases = [
         (1, vec![between]),
+        (1, vec![(UsingsLeftUndone::Errors, ImportsLeftUndone::Errors)]),
+        (2, vec![(UsingsLeftUndone::Errors, ImportsLeftUndone::Errors), between]),
         (0, vec![(UsingsLeftUndone::NoProject, ImportsLeftUndone::NoProject), between]),
         (0, vec![(UsingsLeftUndone::MissingReferences, ImportsLeftUndone::MissingReferences), between]),
         (0, vec![(UsingsLeftUndone::Errors, ImportsLeftUndone::Errors), between]),

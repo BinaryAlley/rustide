@@ -62,4 +62,49 @@ public sealed class KeptFilesTests
         Assert.NotNull(failure);
         Assert.True(File.Exists(Path.Combine(build.KeptFolder, KeptFiles.ListName)));
     }
+
+    /// <summary>COVERAGE-015: the symbols are put back before their assembly, so that what is left after an interruption is still known by the assembly.</summary>
+    [Fact]
+    public void PutBack_WhenTheAssemblyCannotBePutBack_ShouldHavePutBackTheSymbols()
+    {
+        // Arrange
+        using CollectedBuild build = new();
+        string symbols = Path.ChangeExtension(build.AssemblyPath, ".pdb");
+        string original = File.ReadAllText(symbols);
+        KeptFiles kept = KeptFiles.Keep(build.BuiltFolder, ["Shop.Core"], build.KeptFolder);
+        build.ChangeAssembly();
+        File.WriteAllText(symbols, original + " and more");
+        File.Delete(Path.Combine(build.KeptFolder, "0.dll"));
+
+        // Act
+        string? failure = kept.PutBack();
+
+        // Assert
+        Assert.NotNull(failure);
+        Assert.Equal(original, File.ReadAllText(symbols));
+        Assert.NotEqual(CollectedBuild.Original, File.ReadAllText(build.AssemblyPath));
+    }
+
+    /// <summary>COVERAGE-015: a built file that is a link is not given to a collector, since what is behind it is no output of this build.</summary>
+    [Fact]
+    public void Keep_WhenABuiltFileIsALink_ShouldRefuseIt()
+    {
+        // Arrange
+        if (OperatingSystem.IsWindows())
+        {
+            // Links to files need a right there that the user of the tests may not have.
+            return;
+        }
+        using CollectedBuild build = new();
+        string elsewhere = Path.Combine(build.BuiltFolder, "elsewhere.txt");
+        File.Move(build.AssemblyPath, elsewhere);
+        File.CreateSymbolicLink(build.AssemblyPath, elsewhere);
+
+        // Act
+        IOException exception = Assert.Throws<IOException>(() => KeptFiles.Keep(build.BuiltFolder, ["Shop.Core"], build.KeptFolder));
+
+        // Assert
+        Assert.Contains(build.AssemblyPath, exception.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(build.KeptFolder, KeptFiles.ListName)));
+    }
 }

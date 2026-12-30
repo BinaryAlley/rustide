@@ -167,3 +167,18 @@ fn row_of_when_asked_by_the_names_should_find_the_row() {
     assert_eq!(found_class.and_then(|row| row.class.as_deref()), Some("Shop.Core.Cart"));
     assert_eq!(unknown, None);
 }
+
+/// Covers COVERAGE-054, COVERAGE-120: what is folded at first goes by the assemblies that may be told of, so that nobody learns from it that there are more.
+#[test]
+fn new_when_only_one_assembly_may_be_told_of_should_not_fold_it() {
+    // Arrange
+    let results = shop();
+    let number = (0_u32..).zip(results.files()).find(|(_, file)| file.path.ends_with("CartTests.cs")).map(|(number, _)| number).expect("the file is there");
+    let files = FileMarks { closed: [number].into_iter().collect(), ..FileMarks::default() };
+
+    // Act
+    let told = names(&results, &TableChoices::default(), &files);
+
+    // Assert
+    assert_eq!(told, ["Shop.Core", ".Shop.Core.Cart", ".Shop.Core.CartLine", ".Shop.Core.Import.Reader"]);
+}

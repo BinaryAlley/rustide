@@ -371,7 +371,9 @@ impl CoverageWindow {
             Rc::new(move |list: BoxList, window: &mut Window, app: &mut App| this.update(app, |shown, context| shown.open_box(list, window, context)));
         let fields = [self.class_field.clone(), self.hotspot_field.clone()];
         let prepared = Some((&self.boxes, fields, open));
-        let items: Vec<ToolbarItem> = view_controls(self.view.read(context), &ActiveTheme::of(context).metrics, self.opened_box(), prepared);
+        let view = self.view.read(context);
+        let assembly = view.hotspot_choices().assembly.as_ref();
+        let items: Vec<ToolbarItem> = view_controls(view, assembly, &ActiveTheme::of(context).metrics, self.opened_box(), prepared);
         (!items.is_empty()).then(|| div().flex_none().capture_key_down(context.listener(Self::controls_key_down)).child(tool_window_toolbar(items, context)))
     }
 }

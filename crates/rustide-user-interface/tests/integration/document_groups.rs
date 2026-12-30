@@ -341,3 +341,32 @@ fn open_solution_when_there_were_groups_should_bring_them_back() {
     let shares = |state: &Value| [0, 1, 2].map(|index| state.pointer(&format!("/groups/{index}/share")).and_then(Value::as_f64).unwrap_or_default());
     assert!(shares(&left).iter().zip(shares(&returned)).all(|(old, new)| (old - new).abs() < 0.001), "{left} {returned}");
 }
+
+/// Covers SOLSTATE-031 and SOLSTATE-037: for an agent that opens the solution, the documents in its folders come back in their groups, a group without any of
+/// them is left out, and what is remembered stays as it is for the user.
+#[test]
+fn open_solution_when_an_agent_opens_it_should_bring_back_groups_of_its_documents_and_leave_what_is_remembered() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let paths = ["Shop/a.txt", "Outside/b.txt", "Shop/c.txt"].map(|name| files.write(name, "text\n"));
+    let before = ReopeningShell::new(&files);
+    before.open_solution(&files);
+    before.open(&paths.iter().rev().map(PathBuf::as_path).collect::<Vec<_>>());
+    before.run(NEW_VERTICAL, &[("path", &paths[0].to_string_lossy())]);
+    before.run(NEW_VERTICAL, &[("path", &paths[2].to_string_lossy())]);
+    let left = layout(&before.state("shell.documents"));
+    before.close_solution();
+    let of_agent = ReopeningShell::new(&files);
+
+    // Act
+    of_agent.open_solution_as_agent(&files);
+
+    // Assert
+    let told = layout(&of_agent.state("shell.documents"));
+    assert_eq!(left.matches(" | ").count(), 2, "{left}");
+    assert!(told.matches(" | ").count() == 1 && !told.contains("b.txt"), "{told}");
+    of_agent.close_solution();
+    let after = ReopeningShell::new(&files);
+    after.open_solution(&files);
+    assert_eq!(layout(&after.state("shell.documents")), left);
+}

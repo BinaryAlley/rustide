@@ -2,14 +2,18 @@
 
 use std::path::Path;
 
+use rustide_platform::PathDestination;
+
 use crate::{
     collected_coverage::{CollectedCoverage, CollectedMember},
     coverage_line::LineKind,
     coverage_results::{CoverageNumbers, CoverageResults, FileFacts},
 };
 
-/// A file as it was tested, with ten lines.
-const UNCHANGED: FileFacts = FileFacts { line_count: Some(10), is_changed: false };
+/// Returns what the disk says of a file as it was tested, with ten lines.
+fn unchanged() -> FileFacts {
+    FileFacts { line_count: Some(10), is_changed: false, destination: PathDestination::by_name(Path::new("/Shop/Cart.cs")) }
+}
 
 /// Adds a member of the class `class` of `assembly` in `file` whose lines ran as `lines` says.
 fn add(collected: &mut CollectedCoverage, (assembly, class, file): (&str, &str, &str), lines: &[(i64, i64)]) {
@@ -28,7 +32,7 @@ fn new_when_two_assemblies_share_a_file_should_count_it_once_in_the_summary() {
     add(&mut collected, ("Shop.Web", "Shop.Core.Cart", "/Shop/Cart.cs"), &[(1, 0), (2, 3)]);
 
     // Act
-    let results = CoverageResults::new(collected, vec![UNCHANGED]);
+    let results = CoverageResults::new(collected, vec![unchanged()]);
 
     // Assert
     let one_file = |covered_lines| CoverageNumbers { covered_lines, coverable_lines: 2, total_lines: 10, covered_branches: 0, branches: 0 };
@@ -50,7 +54,7 @@ fn new_when_a_line_is_behind_the_end_of_its_file_should_leave_it_out() {
     };
 
     // Act
-    let (unchanged, changed) = (results_with(UNCHANGED), results_with(FileFacts { is_changed: true, ..UNCHANGED }));
+    let (unchanged, changed) = (results_with(unchanged()), results_with(FileFacts { is_changed: true, ..unchanged() }));
 
     // Assert
     assert_eq!((unchanged.summary().coverable_lines, changed.summary().coverable_lines), (1, 2));
@@ -66,7 +70,7 @@ fn namespace_when_a_class_is_inside_another_one_should_be_that_of_the_outer_one(
     }
 
     // Act
-    let results = CoverageResults::new(collected, vec![UNCHANGED]);
+    let results = CoverageResults::new(collected, vec![unchanged()]);
 
     // Assert
     let namespaces: Vec<&str> = results.assemblies().iter().flat_map(|assembly| &assembly.classes).map(|class| class.namespace()).collect();

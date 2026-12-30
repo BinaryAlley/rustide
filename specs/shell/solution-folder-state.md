@@ -188,6 +188,10 @@ project, 2026-12-19).
     group with the focus. If it has one, the documents that are open already and were not remembered stand in the first group
     (decision).
   - Each document that is in front in its group is on screen, so it is read with the first ones (SOLSTATE-022).
+  - The groups belong to the documents, not to the windows of SOLSTATE-040: they are read, brought back and written in one
+    step with the documents and tabs that they name. So the rules of these hold for them: when an agent opened the
+    solution, the documents that it may use come back in their groups, a group without any of them is left out, and
+    nothing is written (SOLSTATE-027, SOLSTATE-031) (decision, 2026-12-30).
 
 ### The windows
 

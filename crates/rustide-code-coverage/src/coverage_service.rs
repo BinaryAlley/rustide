@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use rustide_host_protocol::{TestCollector, TestOutputSeverity, TestsCollectedNotification};
-use rustide_platform::PathMap;
+use rustide_platform::{PathDestination, PathMap};
 use rustide_user_interface::{
     OutputService, SettingsRegistry, SolutionBuilds, SolutionService, StatusMessage, TestRunEnd, TestRunEnding, TestRunParticipant, TestRunPlan, TestRuns,
 };
@@ -78,6 +78,8 @@ pub(crate) struct CoverageService {
     changed_files: PathMap<()>,
     /// The file that the state of a file shows, while somebody has chosen one.
     chosen_file: Option<PathBuf>,
+    /// The file that the state of a file was read for last, with where its path was found to lead then.
+    followed_file: Option<(PathBuf, PathDestination)>,
     /// The subscription to the solution.
     _subscription: Subscription,
 }
@@ -98,6 +100,7 @@ impl CoverageService {
                 failure: None,
                 changed_files: PathMap::default(),
                 chosen_file: None,
+                followed_file: None,
                 _subscription: subscription,
             }
         });
@@ -165,6 +168,17 @@ impl CoverageService {
     pub(crate) fn choose_file(&mut self, path: Option<PathBuf>, context: &mut Context<'_, Self>) {
         self.chosen_file = path;
         context.notify();
+    }
+
+    /// Returns where the path of the file at `path` was found to lead, or `None` while nobody has looked.
+    pub(crate) fn destination(&self, path: &Path) -> Option<&PathDestination> {
+        let followed = self.followed_file.as_ref().filter(|(known, _)| known == path).map(|(_, destination)| destination);
+        followed.or_else(|| Some(&self.coverage.as_ref()?.results.file_at(path)?.destination))
+    }
+
+    /// Notes that the path of the file at `path` leads to `destination`.
+    pub(crate) fn note_destination(&mut self, path: PathBuf, destination: PathDestination) {
+        self.followed_file = Some((path, destination));
     }
 
     /// Forgets all results until the next run (COVERAGE-026).
@@ -235,12 +249,12 @@ impl CoverageService {
         let options = self.options.clone();
         let preparing = context.background_spawn(async move {
             let recovered = recover_runs(&options.runs_folder);
-            let prepared = if recovered.failures.is_empty() {
-                RunFolder::create(&options.runs_folder)
-                    .and_then(|folder| folder.collector(options.collector_folder.as_deref(), &assemblies).map(|collector| (folder, collector)))
-            } else {
+            let prepared = if recovered.has_changed_files {
                 // To measure on top of what was not put back would keep the changed files as the originals.
                 Err("Files that an earlier run has changed could not be put back.".to_owned())
+            } else {
+                RunFolder::create(&options.runs_folder)
+                    .and_then(|folder| folder.collector(options.collector_folder.as_deref(), &assemblies).map(|collector| (folder, collector)))
             };
             (recovered, prepared)
         });
@@ -382,6 +396,7 @@ impl CoverageService {
     fn write_put_back(&mut self, outcome: &PutBack, app: &mut App) {
         let restored = outcome.restored.iter().map(|path| format!("{} was put back as it was before a run of tests.", path.display())).collect();
         self.write(OutputLineKind::Information, restored, app);
+        self.write(OutputLineKind::Information, outcome.left_alone.clone(), app);
         self.write(OutputLineKind::Error, outcome.failures.clone(), app);
     }
 
