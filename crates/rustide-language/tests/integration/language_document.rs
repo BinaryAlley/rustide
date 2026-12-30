@@ -4,8 +4,8 @@
 use std::task::{Context, Poll, Waker};
 
 use rustide_language::{
-    CompletionItemId, CompletionTrigger, DocumentDiagnostics, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument,
-    LanguageServiceError, QuickActionId, QuickActionListId, ReferenceSearchStep, SymbolLocations, SymbolRelation,
+    CompletionItemId, CompletionTrigger, DocumentDiagnostics, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction,
+    LanguageDocument, LanguageServiceError, QuickActionId, QuickActionListId, ReferenceSearchStep, SymbolLocations, SymbolRelation,
     fixtures::FakeLanguageDocumentWithoutCompletion,
 };
 use rustide_text::{ByteOffset, LineEnding, TextSnapshot, TextVersion};
@@ -214,6 +214,24 @@ fn format_when_the_language_has_no_formatter_should_fail_at_once_as_unavailable(
     assert!(!document.has_formatter());
     for trigger in [FormattingTrigger::Typed(';'), FormattingTrigger::NewLineBetweenBraces, FormattingTrigger::Pasted] {
         assert!(!document.formats_after(trigger), "{trigger:?}");
+    }
+}
+
+/// Covers USINGS-002: a language that cannot sort imports says so, and fails at once when it is asked all the same.
+#[test]
+fn organize_imports_when_the_language_cannot_should_fail_at_once_as_unavailable() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+
+    for action in [ImportsAction::Sort, ImportsAction::RemoveAndSort] {
+        // Act
+        let mut pending = document.organize_imports(&snapshot, action);
+
+        // Assert
+        let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert!(matches!(answer, Poll::Ready(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {answer:?}");
+        assert!(!document.organizes_imports());
     }
 }
 

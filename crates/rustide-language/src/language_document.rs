@@ -11,9 +11,9 @@ use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot};
 
 use crate::{
     CallInformation, CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, EndedReferenceSearch,
-    FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError, QuickActionChanges,
-    QuickActionId, QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearch, RenameChanges, RenamePlaces, RenameTarget, SymbolHighlight,
-    SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
+    FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, InheritanceMarginItem, LanguageServiceError,
+    OrganizedImports, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearch, RenameChanges, RenamePlaces,
+    RenameTarget, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -59,6 +59,9 @@ pub type PendingDiagnostics = Pin<Box<dyn Future<Output = Result<DocumentDiagnos
 
 /// The answer to [`LanguageDocument::format`]. Dropping it before it is ready cancels the request.
 pub type PendingFormatting = Pin<Box<dyn Future<Output = Result<FormattedCode, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::organize_imports`]. Dropping it before it is ready cancels the request.
+pub type PendingOrganizedImports = Pin<Box<dyn Future<Output = Result<OrganizedImports, LanguageServiceError>> + Send>>;
 
 /// The answer to [`LanguageDocument::find_quick_actions`]. Dropping it before it is ready cancels the request.
 pub type PendingQuickActions = Pin<Box<dyn Future<Output = Result<QuickActionList, LanguageServiceError>> + Send>>;
@@ -239,6 +242,24 @@ pub trait LanguageDocument: Send {
     fn format(&mut self, snapshot: &TextSnapshot, scope: FormattingScope, style: FormattingStyle) -> PendingFormatting {
         _ = (snapshot, scope, style);
         Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: "the language has no formatter".to_owned() })))
+    }
+
+    /// Returns whether the language can remove and sort imports, so that the user can ask for [`Self::organize_imports`] (USINGS-002). The editor asks each
+    /// time that it shows whether the commands are enabled, so the answer comes from memory.
+    ///
+    /// A language that cannot leaves the default.
+    fn organizes_imports(&self) -> bool {
+        false
+    }
+
+    /// Asks for the edits that do `action` with the imports of `snapshot`, the version last given (specs/editor/sort-usings.md). In which order the imports
+    /// belong is the language's to know, as the user's settings say now. The edits are for `snapshot`, in order, do not overlap, and change nothing but
+    /// imports, their comments and the empty lines beside them. The report names no more than the edits do.
+    ///
+    /// The default fails as unavailable, which only a language that cannot do this leaves.
+    fn organize_imports(&mut self, snapshot: &TextSnapshot, action: ImportsAction) -> PendingOrganizedImports {
+        _ = (snapshot, action);
+        Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: "the language cannot sort imports".to_owned() })))
     }
 
     /// Returns whether the language offers quick actions, so that the editor asks for them and the user can (QUICKACT-020). The editor asks each time that it
