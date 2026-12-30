@@ -13,6 +13,7 @@ mod console_host_window;
 mod containers_limits_over_mcp;
 mod containers_over_mcp;
 mod context_menus_over_mcp;
+mod coverage_of_excluded_code;
 mod dangerous_actions_over_mcp;
 #[cfg(windows)]
 mod debugged_console;

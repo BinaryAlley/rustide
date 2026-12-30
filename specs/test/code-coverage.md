@@ -218,7 +218,15 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
 - **COVERAGE-060** (stage 1) — **Without any settings**, all assemblies that were built from sources of the solution
   count, and the test projects with them (public documentation for the test projects; capture: on). Packages, the .NET
   libraries and test frameworks never count unless they are included by name (decision; the extension may count them).
-  Code marked with the .NET attribute `ExcludeFromCodeCoverage` never counts (public documentation).
+  Code marked with the .NET attribute `ExcludeFromCodeCoverage` never counts (public documentation), wherever the
+  attribute may stand (tried with the collector, 2026-12-30): on a method, also an asynchronous one or an iterator, with
+  the lambda expressions and local functions in it; on a property or one of its accessors; on a constructor; on a class,
+  a structure or a record, with the classes inside it; on one part of a partial class, for all its parts; and on a whole
+  assembly. A class derived from such a class counts, unless it has the attribute itself. What is left out this way is
+  nowhere: it has no marks, no row in the window, and is in no number; an assembly or a class without anything else is
+  not listed. A test project that is left out as a whole is no failure: when the collector took part in its tests
+  without a complaint and the run gave results, the output says only that the project has no code that counts (decision,
+  2026-12-30).
   Test projects that Test Explorer cannot run yet, because they only run the newer way (TESTEXP-011), have no coverage;
   the output of a run names them (decision, 2026-12-30; AGENTS.md rule 30).
 - **COVERAGE-061** (stage 1) — **Excluded at first**: code with the attribute `GeneratedCode`, and files in a folder

@@ -17,6 +17,7 @@ mod coverage_settings;
 mod coverage_states;
 mod kept_files;
 mod marked_lines;
+mod missing_projects;
 mod results_file;
 mod run_folder;
 mod run_reading;
