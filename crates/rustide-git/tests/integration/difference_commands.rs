@@ -362,11 +362,14 @@ fn undo_difference_when_run_should_edit_the_document_in_one_step_and_not_save() 
     assert!(is_staged(&window, COMMITTED));
 }
 
+/// The arguments of a case, and what the question and the button of its answer say.
+type AskedCase = (&'static [(&'static str, &'static str)], &'static str, &'static str);
+
 /// Covers COMPARE-108: the question names what is undone and the file, Cancel is its default button and its way out, and nothing changes before the answer or
 /// after Cancel.
 #[test]
 fn undo_difference_when_a_person_runs_it_should_ask_and_change_nothing_before_the_answer() {
-    let cases: [(&[(&str, &str)], &str, &str); 3] = [
+    let cases: [AskedCase; 3] = [
         (&[("index", "0")], "This change to Cart.cs will be undone.", "Undo Change"),
         (&[("index", "0"), ("firstLine", "3"), ("lastLine", "3")], "The change to line 3 of Cart.cs will be undone.", "Undo Line 3"),
         (&[("index", "0"), ("firstRemovedLine", "2"), ("lastRemovedLine", "2")], "The change to line 2 of Cart.cs will be undone.", "Undo Line 2"),

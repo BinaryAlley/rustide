@@ -115,9 +115,9 @@ fn permalink(page: &str, commit: &str, path: &RepositoryPath, lines: Option<&Ran
         return None;
     }
     let service = HostingService::of(name)?;
-    let page = service.page(&host, repository.trim_matches('/'))?;
+    let shown_page = service.page(&host, repository.trim_matches('/'))?;
     let shown = lines.filter(|range| range.start < range.end).map(|range| (range.start.get().saturating_add(1), range.end.get()));
-    Some(service.address(&page, commit, &escaped(path.as_bytes()), shown))
+    Some(service.address(&shown_page, commit, &escaped(path.as_bytes()), shown))
 }
 
 /// Returns `path` with everything escaped that has a meaning in an address or cannot stand in one, but for the slashes between the folders.

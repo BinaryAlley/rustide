@@ -113,7 +113,7 @@ impl UsingsFixture {
 
     /// Answers the request numbered `call` with `edits` and what `report` says.
     fn answer(&self, call: usize, edits: Vec<TextEdit>, report: ImportsReport) {
-        let version = self.service.organize_calls().get(call).map(|(text, _)| text.version()).unwrap_or_default();
+        let version = self.service.organize_calls().get(call).map_or_default(|(text, _)| text.version());
         self.service.answer_organize_with(call, Ok(OrganizedImports { code: FormattedCode { version, edits }, report }));
         self.editor.settle();
     }
@@ -199,11 +199,12 @@ fn commands_when_the_file_is_in_no_loaded_project_should_be_disabled_and_say_why
     fixture.load_project(&["Other.cs"]).expect("the solution opens");
     let in_no_project = fixture.are_enabled();
     let project = fixture.editor.file("Shop.csproj", "").expect("the file can be written");
+    let path = project.with_file_name("Use.cs");
     fixture.load(project, ProjectEvaluationOutcome::Failed { message: "broken".to_owned() }).expect("the solution opens");
     let in_failed_project = fixture.are_enabled();
 
     // Act
-    let outcome = fixture.editor.run(SORT, &[]);
+    let outcome = fixture.editor.run(SORT, &[("path", &path.to_string_lossy())]);
     fixture.load_project(&["Use.cs"]).expect("the solution opens");
 
     // Assert
@@ -470,7 +471,7 @@ fn commands_when_another_one_is_run_should_give_way_to_it() {
 #[test]
 fn sort_usings_when_it_fails_should_change_nothing_and_say_why() {
     // Arrange
-    let version_of = |fixture: &UsingsFixture| fixture.service.organize_calls().first().map(|(text, _)| text.version()).unwrap_or_default();
+    let version_of = |fixture: &UsingsFixture| fixture.service.organize_calls().first().map_or_default(|(text, _)| text.version());
     let cases = [("the language fails", true), ("an edit does not fit", false)];
 
     for (case, is_failure) in cases {

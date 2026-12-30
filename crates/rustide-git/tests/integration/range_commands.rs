@@ -138,7 +138,7 @@ fn revert_selected_range_when_everything_is_selected_should_give_the_text_of_the
 /// Runs [`REVERT`] as a person, waits until the question is open, and returns it.
 fn question_before_reverting(window: &mut RepositoryWindow) -> Value {
     window.run(REVERT, &[]);
-    wait_until(window, |shown| shown.question()["kind"] == json!(QUESTION));
+    wait_until(window, |shown| shown.question().get("kind") == Some(&json!(QUESTION)));
     window.question()
 }
 

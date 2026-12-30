@@ -212,7 +212,7 @@ fn editor_git_rows_when_the_comparison_is_between_the_lines_should_be_those_of_t
 #[test]
 fn editor_git_rows_when_the_file_is_closed_to_the_agent_should_be_none_for_it() {
     // Arrange
-    let top_folder = work_folder().parent().map(Path::to_path_buf).unwrap_or_default();
+    let top_folder = work_folder().parent().map_or_default(Path::to_path_buf);
     let outside = top_folder.join("Outside.cs");
     let snapshot = RepositorySnapshotFixture::default()
         .create_with(RepositorySnapshotOverrides { top_folder: Override::Fixed(top_folder), ..RepositorySnapshotOverrides::default() });
