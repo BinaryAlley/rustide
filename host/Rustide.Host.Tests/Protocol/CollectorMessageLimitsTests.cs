@@ -178,7 +178,7 @@ public sealed class CollectorMessageLimitsTests
         Assert.Equal("hostReadyNotification", output.MessageTypes[0]);
         Assert.False(output.MessageTypes.Contains("testsCollectedNotification"), turn);
         Assert.False(Directory.Exists(build.FilesFolder) || Directory.Exists(build.KeptFolder), turn);
-        Assert.Equal(CollectedBuild.Original, File.ReadAllText(build.AssemblyPath));
+        Assert.Equal(CollectedBuild.Original, File.ReadAllBytes(build.AssemblyPath));
     }
 
     /// <summary>Returns <see cref="WellFormed"/> after <paramref name="change"/> has changed the body, the collector or the setting in it.</summary>

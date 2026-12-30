@@ -5,17 +5,22 @@ use std::{fs, path::PathBuf};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::json;
 
-use crate::run_folder::{RunFolder, recover_runs};
+use crate::{
+    run_folder::{RunFolder, recover_runs},
+    sample_assembly::sample_assembly,
+};
 
 /// The name that the collector writes into every assembly that it changes.
 const MARK_OF_COLLECTOR: &[u8] = b"Coverlet.Core.Instrumentation.Tracker";
 
-/// What stands for the original of an assembly.
-const ORIGINAL: &str = "MZ the original";
+/// Returns the assembly `Shop` as it was built.
+fn original() -> Vec<u8> {
+    sample_assembly("Shop", b"the original")
+}
 
-/// Returns what stands for an assembly that a collector has changed and that is not whole.
+/// Returns the same assembly after a collector has changed it.
 fn changed() -> Vec<u8> {
-    [b"MZ ", MARK_OF_COLLECTOR].concat()
+    sample_assembly("Shop", MARK_OF_COLLECTOR)
 }
 
 /// Creates a run in `disk/runs` of `files` whose collector has changed `disk/bin/Shop.dll`, and returns it with the folder of its originals.
@@ -31,7 +36,7 @@ fn run_with_a_changed_assembly(files: &SolutionOnDisk) -> Result<(RunFolder, Pat
     let kept = PathBuf::from(collector.kept_folder).join("0");
     let list = json!({ "files": [{ "path": assembly, "copy": "0.dll" }] }).to_string();
     fs::create_dir_all(&kept)
-        .and_then(|()| fs::write(kept.join("0.dll"), ORIGINAL))
+        .and_then(|()| fs::write(kept.join("0.dll"), original()))
         .and_then(|()| fs::write(kept.join("kept.json"), list))
         .map_err(|error| error.to_string())?;
     Ok((run, kept))
@@ -57,7 +62,7 @@ fn recover_runs_when_another_rustide_measures_should_touch_nothing_of_its_run() 
     assert!(during.restored.is_empty() && during.failures.is_empty(), "{during:?}");
     assert_eq!((built_during, is_kept), (changed(), true));
     assert_eq!(after.restored, [files.path("disk/bin/Shop.dll")]);
-    assert_eq!((built(), kept.exists()), (ORIGINAL.as_bytes().to_vec(), false));
+    assert_eq!((built(), kept.exists()), (original(), false));
     drop(own_run);
 }
 
@@ -80,6 +85,7 @@ fn recover_runs_when_a_list_is_damaged_should_keep_the_folder_and_say_so_each_ti
     // Assert
     assert!(is_kept && failed.iter().all(|outcome| outcome.restored.is_empty() && !outcome.failures.is_empty()), "{failed:?}");
     assert_eq!(repaired.restored, [files.path("disk/bin/Shop.dll")]);
+    assert_eq!(fs::read(files.path("disk/bin/Shop.dll")).ok(), Some(original()));
 }
 
 /// Covers COVERAGE-011, COVERAGE-081: a link in the place of a run, in one, or in the place of the folder for all of them is never followed to delete
