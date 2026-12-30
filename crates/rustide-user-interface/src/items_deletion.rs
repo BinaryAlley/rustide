@@ -27,6 +27,7 @@ use crate::{
     files_on_disk::{FURTHER_TRY_COUNT, FileOnDisk, FilesOnDisk, TIME_BETWEEN_TRIES},
     items_rename::{check_saved, new_project_file, not_renamed},
     several_files_change::wait_for_unknown_documents,
+    writing_start::WritingStart,
 };
 
 /// Why an item counts as not taken that the recycle bin says it has taken (FILEOP-053).
@@ -225,6 +226,7 @@ impl ItemsDeletion {
             renames: Arc::default(),
             saves: CommandDispatcher::run_for(app, self.origin, OpenSolutionSaves::now),
             is_given_up: stop,
+            start: WritingStart::default(),
             is_patient: true,
             are_names_in_texts: false,
         }

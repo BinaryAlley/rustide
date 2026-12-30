@@ -568,6 +568,40 @@ fn change_and_write_files_when_the_permission_goes_meanwhile_should_change_all_o
     assert!(refused_count > 1, "it was never refused after the work had begun");
 }
 
+/// Covers RENAME-034 and MCPOPTIONS-041: when the permission goes, or MCP, while no file is written yet, none is written any more, however long the threads
+/// that write wait for their turn, and the agent is told what is off.
+#[test]
+fn change_and_write_files_when_the_permission_goes_before_the_first_file_should_write_none() {
+    let connection = AgentConnectionId::new(7);
+    let off = "This did not run. MCP was switched off meanwhile.".to_owned();
+    for (is_mcp_lost, refusal) in [(false, permission_refusal(&CHANGE_CLOSED_FILES)), (true, off)] {
+        for step_count in 0..200 {
+            // Arrange
+            let shell = shell();
+            let folder = shell.path("a.txt").with_file_name("");
+            shell.context.update(|app| {
+                AgentFolders::give(app, connection, vec![FolderPlace::new(&folder).follow()]);
+                switch_mcp(app, true);
+                switch_agent_permissions_on(app, &[CHANGE_CLOSED_FILES.name]);
+            });
+            let started = shell.start_writing_for(CommandOrigin::Agent(Some(connection)), RENAME, edits(&shell, &NAMES));
+            (0..step_count).all(|_| shell.context.executor().tick());
+            if texts_on_disk(&shell) != ALL_BEFORE {
+                break;
+            }
+
+            // Act
+            shell.context.update(|app| if is_mcp_lost { switch_mcp(app, false) } else { switch_agent_permissions_off(app, &[CHANGE_CLOSED_FILES.name]) });
+            shell.context.run_until_parked();
+
+            // Assert
+            let case = format!("MCP is lost: {is_mcp_lost}, after {step_count} steps");
+            assert_eq!(started.outcome(), Some(Err(FileChangesError::Refused { refusal: refusal.clone() })), "{case}");
+            assert_eq!((shell.texts(NAMES), texts_on_disk(&shell)), (ALL_BEFORE.map(str::to_owned), ALL_BEFORE.map(str::to_owned)), "{case}");
+        }
+    }
+}
+
 /// Covers RENAME-022, UNDOREDO-046 and UNDOREDO-048: one undo or redo goes through open and closed files at once, from the document or from anywhere.
 #[test]
 fn change_and_write_files_when_undone_and_redone_should_go_through_open_and_closed_files() {

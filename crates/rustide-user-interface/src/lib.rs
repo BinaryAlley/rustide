@@ -450,6 +450,7 @@ mod window_placing;
 mod withheld_texts;
 mod work_in_progress;
 mod workspace_load;
+mod writing_start;
 
 pub use active_theme::ActiveTheme;
 pub use agent_connections::{AgentAcceptance, AgentConnections};

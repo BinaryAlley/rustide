@@ -34,6 +34,7 @@ use crate::{
     items_rename::{check_saved, new_project_file, not_renamed},
     loading_from_disk::opened,
     several_files_change::wait_for_unknown_documents,
+    writing_start::WritingStart,
 };
 
 /// How often the entries are worked out again when another program changes a project file in between, before Rustide gives up.
@@ -428,6 +429,7 @@ impl ItemsTransfer {
                 saves: CommandDispatcher::run_for(write_app, self.origin, OpenSolutionSaves::now),
                 // Nobody stops this, since the files have come already.
                 is_given_up: Arc::default(),
+                start: WritingStart::default(),
                 is_patient: true,
                 are_names_in_texts: false,
             })
