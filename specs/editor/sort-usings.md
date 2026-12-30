@@ -83,7 +83,8 @@ Each requirement names its source: **operator**, **documented** (public document
   directly below them change. Everything else keeps its text and its white space, also where it is not in style. A directive that stays is
   written as before, with its spaces.
 - **USINGS-026** — **Comments** (Roslyn). The comment at the top of the file stays at the top, also when it touches the first
-  directive. A comment above another directive moves with it, and stays when the directive is removed. A comment behind a directive in its
+  directive. A comment above another directive moves with it. When that directive is removed the comment stays, and from then on belongs to
+  the directive or the code below it. A comment behind a directive in its
   line moves with it and goes with it.
 - **USINGS-027** — **All of them gone** (Roslyn): the empty lines that were below them go too, so the file begins with its header or its code.
 - **USINGS-028** — **Line ends and encoding** (decision). New line ends are those of the first line of the document. The encoding and
@@ -134,7 +135,7 @@ answer may change only white space (FORMAT-022).
   | `otherProjects` | none removed: the projects of the file need different ones (USINGS-013) | `removeAndSort` |
   | `preprocessorDirectives` | some not sorted: preprocessor directives stand between them (USINGS-024) | both |
 
-  At most one of the first four is there. A file in no project is still sorted by the host; only the editor asks for a project.
+  At most one of the first four is there. A file without directives has nothing left undone. A file in no project is still sorted by the host; only the editor asks for a project.
 - **USINGS-043** — **Bad answers** (as FORMAT-022). The frontend applies an answer as a whole or not at all. It refuses one with an edit that does
   not fit the text of its version, that overlaps another or is out of order, or that lies inside a character. The text stays as it is then,
   and the status bar says that the directives could not be changed. An answer nobody asked for is ignored.

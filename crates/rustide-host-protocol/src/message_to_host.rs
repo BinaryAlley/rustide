@@ -6,10 +6,10 @@ use crate::{
     DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
     EvaluateProjectsRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest, InheritanceMarginRequest, ListDeclarationsRequest,
     ListInstalledPackagesRequest, ListPackageFilesRequest, ListPackageSourcesRequest, ListPackageVersionsRequest, ListProjectKindsRequest,
-    OpenWorkspaceRequest, ParameterInfoRequest, PreparePackageChangeRequest, ProjectPropertiesRequest, QuickActionChangesRequest, QuickActionsRequest,
-    ReadDumpRequest, ReadExpressionRequest, ReadPackageIconRequest, ReadPackageTextRequest, ReferencesTakenNotification, RenamePlacesRequest, RenameRequest,
-    RunTestsRequest, SearchPackagesRequest, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest,
-    WorkspaceClosedNotification,
+    OpenWorkspaceRequest, OrganizeUsingsRequest, ParameterInfoRequest, PreparePackageChangeRequest, ProjectPropertiesRequest, QuickActionChangesRequest,
+    QuickActionsRequest, ReadDumpRequest, ReadExpressionRequest, ReadPackageIconRequest, ReadPackageTextRequest, ReferencesTakenNotification,
+    RenamePlacesRequest, RenameRequest, RunTestsRequest, SearchPackagesRequest, SourceFilesAddedNotification, SourceFilesChangedNotification,
+    SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.
@@ -80,6 +80,8 @@ pub enum MessageToHost {
     ReadExpressionRequest(ReadExpressionRequest),
     /// See [`FormatRequest`].
     FormatRequest(FormatRequest),
+    /// See [`OrganizeUsingsRequest`].
+    OrganizeUsingsRequest(OrganizeUsingsRequest),
     /// See [`BuildSolutionRequest`].
     BuildSolutionRequest(BuildSolutionRequest),
     /// See [`BuildOutputTakenNotification`].

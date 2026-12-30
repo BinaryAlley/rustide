@@ -1435,6 +1435,45 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+    /// <summary>
+    /// Finds the edits that put the using directives of an open document in order (USINGS-010 to USINGS-044), in the text as it is when it is called.
+    /// </summary>
+    /// <param name="request">The document and what is done.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// The edits, none when nothing has to change; or cancelled when the document is not open at that version or the request was cancelled; or failed when a
+    /// directive has an error of syntax.
+    /// </returns>
+    public async Task<OrganizeUsingsOutcome> OrganizeUsingsAsync(OrganizeUsingsRequest request, CancellationToken cancellationToken)
+    {
+        using IDisposable waiting = _backgroundWork.GiveWay();
+        Document? roslynDocument;
+        bool isLoose;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(request.Path, out MirroredDocument? document) || document.Version != request.Version)
+            {
+                return new OrganizeUsingsOutcome.Cancelled();
+            }
+            isLoose = document.IsLoose;
+            roslynDocument = (isLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+        }
+        if (roslynDocument is null)
+        {
+            return new OrganizeUsingsOutcome.Cancelled();
+        }
+        // The document is read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return await UsingsOrganizer.OrganizeAsync(roslynDocument, isLoose, request, RoslynServices.QuickActions, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new OrganizeUsingsOutcome.Cancelled();
+        }
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {

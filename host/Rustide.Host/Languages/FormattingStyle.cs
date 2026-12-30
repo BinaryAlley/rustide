@@ -23,20 +23,44 @@ internal static class FormattingStyle
     /// <returns>The options.</returns>
     public static async Task<OptionSet> OptionsAsync(Document document, FormatStyle style, CancellationToken cancellationToken)
     {
-        ImmutableArray<DocumentInfo> files = await ReadFilesAsync(document.FilePath, cancellationToken).ConfigureAwait(false);
-        // Roslyn gives the options of the files to a document of a project that has them, so an empty document stands at the same path.
-        ProjectId projectId = ProjectId.CreateNewId();
-        DocumentId documentId = DocumentId.CreateNewId(projectId);
-        Solution solution = document.Project.Solution
-            .AddProject(projectId, FileName, FileName, LanguageNames.CSharp)
-            .AddDocument(documentId, document.Name, SourceText.From(string.Empty), filePath: document.FilePath)
-            .AddAnalyzerConfigDocuments([.. files.Select(file => file.WithId(DocumentId.CreateNewId(projectId)))]);
-        OptionSet options = await solution.GetDocument(documentId)!.GetOptionsAsync(cancellationToken).ConfigureAwait(false);
+        Document standIn = await StandInAsync(document, SourceText.From(string.Empty), fallback: null, cancellationToken).ConfigureAwait(false);
+        OptionSet options = await standIn.GetOptionsAsync(cancellationToken).ConfigureAwait(false);
         return options
             .WithChangedOption(FormattingOptions.IndentationSize, LanguageNames.CSharp, (int)style.IndentSize)
             .WithChangedOption(FormattingOptions.TabSize, LanguageNames.CSharp, (int)style.TabSize)
             .WithChangedOption(FormattingOptions.UseTabs, LanguageNames.CSharp, style.UsesTabs)
             .WithChangedOption(FormattingOptions.NewLine, LanguageNames.CSharp, style.LineEnding);
+    }
+
+    /// <summary>
+    /// Returns a document at the path of <paramref name="document"/> in a project of its own that has the <c>.editorconfig</c> files as they are now:
+    /// Roslyn gives the options of such files only to a document of a project that has them.
+    /// </summary>
+    /// <param name="document">The document, in a project or loose.</param>
+    /// <param name="text">The text of the new document.</param>
+    /// <param name="fallback">The text of a global configuration file for what those files do not say, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels the reading.</param>
+    /// <returns>The document.</returns>
+    public static async Task<Document> StandInAsync(Document document, SourceText text, string? fallback, CancellationToken cancellationToken)
+    {
+        ImmutableArray<DocumentInfo> files = await ReadFilesAsync(document.FilePath, cancellationToken).ConfigureAwait(false);
+        ProjectId projectId = ProjectId.CreateNewId();
+        DocumentId documentId = DocumentId.CreateNewId(projectId);
+        Solution solution = document.Project.Solution
+            .AddProject(projectId, FileName, FileName, LanguageNames.CSharp)
+            .AddDocument(documentId, document.Name, text, filePath: document.FilePath)
+            .WithDocumentSourceCodeKind(documentId, document.SourceCodeKind)
+            .AddAnalyzerConfigDocuments([.. files.Select(file => file.WithId(DocumentId.CreateNewId(projectId)))]);
+        if (document.Project.ParseOptions is { } options)
+        {
+            solution = solution.WithProjectParseOptions(projectId, options);
+        }
+        if (fallback is not null)
+        {
+            string path = Path.Combine(Path.GetDirectoryName(document.FilePath) ?? "", ".globalconfig");
+            solution = solution.AddAnalyzerConfigDocument(DocumentId.CreateNewId(projectId), ".globalconfig", SourceText.From(fallback), filePath: path);
+        }
+        return solution.GetDocument(documentId)!;
     }
 
     /// <summary>Reads the <c>.editorconfig</c> files in the folders above <paramref name="path"/>. One that cannot be read says nothing.</summary>
