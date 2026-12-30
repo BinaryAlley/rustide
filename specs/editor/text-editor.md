@@ -1352,7 +1352,8 @@ captured item. Single-pixel samples as above.
     - **In C# code the completion list ends steps**, which explains the "sometimes one word": of `public int Count = 12 + 34;`
       the first Ctrl+Z took back all from `Count` on, and four more were needed for `public int`: probably the space, then
       the word that the space had completed, for each of the two (2026-12-30-04-40-06.png to 2026-12-30-04-40-12.png).
-    - *Differs from EDITOR-069*, by which a space, a sign or Enter after a word ends the step, so that one Ctrl+Z takes back one word.
+    - *Differs from EDITOR-069*, by which a space, a sign or Enter after a word ends the step, so that one Ctrl+Z takes
+      back one word.
 14. After copying a whole line with nothing selected (EDITOR-071), where does Ctrl+V put it when the caret is in the
     middle of another line? *Answered (operator, 2026-12-17):* above the caret's line (EDITOR-071).
 15. After pressing Ctrl+M, is there any sign in the status bar that the editor waits for the second key? *Partly
@@ -1507,5 +1508,5 @@ captured item. Single-pixel samples as above.
 
       So an operator of two signs such as `++` goes as one. *Differs from EDITOR-065* for C# code. Captures
       2026-12-30-04-39-18.png and 2026-12-30-04-39-26.png (text), 2026-12-30-04-40-52.png, 2026-12-30-04-41-08.png and
-      2026-12-30-04-41-25.png (C#, with comments). Ctrl+Delete was not tried again, so whether it does the same in C# code
-      is open.
+      2026-12-30-04-41-25.png (C#, with comments). **Ctrl+Delete** does the same: before `()` and `();` it deleted only
+      the `(` in C# code, and all of the signs in a comment (2026-12-30-04-42-15.png).
