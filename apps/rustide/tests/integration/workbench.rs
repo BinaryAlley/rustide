@@ -131,6 +131,7 @@ const STATES: &[&str] = &[
     "options.window",
     "output.text",
     "packages.installed",
+    "packages.projects",
     "packages.restore",
     "packages.rows",
     "packages.sources",

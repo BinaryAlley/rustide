@@ -9,11 +9,6 @@ internal static class PackageObstacle
     /// <summary>The .NET SDK brings it (NUGET-036).</summary>
     public const string FromSdk = "fromSdk";
 
-    /// <summary>Its version stands in a file for the whole solution.</summary>
-    public const string CentralVersions = "centralVersions";
-
-    /// <summary>The project asks for a range of versions or a floating one. It can be uninstalled, but not updated.</summary>
-    public const string VersionRange = "versionRange";
 
     /// <summary>Only some of the project's frameworks reference it.</summary>
     public const string SomeFrameworks = "someFrameworks";

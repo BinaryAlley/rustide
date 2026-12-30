@@ -261,6 +261,7 @@ mod question_id;
 mod question_item;
 mod question_kind;
 mod question_list;
+mod question_look;
 mod question_row_text;
 mod question_service;
 mod quiet_moment;
@@ -651,7 +652,8 @@ pub use output_viewport::OutputViewport;
 pub use outside_text::outside_text;
 pub use overflowing_toolbar::{OverflowingToolbar, overflowing_toolbar};
 pub use package_restore::{
-    MANAGE_PACKAGES, RESTORE_PACKAGES, RestoreReminder, restore_packages, restore_packages_after_change, set_restore_reminder, with_restore_refusal,
+    MANAGE_PACKAGES, MANAGE_SOLUTION_PACKAGES, RESTORE_PACKAGES, RestoreReminder, restore_packages, restore_packages_after_change, set_restore_reminder,
+    with_restore_refusal,
 };
 pub use package_turns::{PackageRestoreEnd, PackageTurn, PackageTurns, package_turns, set_package_turns};
 pub use path_dialog::PathDialog;
@@ -671,11 +673,12 @@ pub use program_window_options::{ProgramIcon, program_window_options};
 pub use project_used_last::ProjectUsedLast;
 pub use question::Question;
 pub use question_answer::QuestionAnswer;
-pub use question_commands::{ANSWER_QUESTION, OPEN_QUESTION_LINK, register_question_commands};
+pub use question_commands::{ANSWER_QUESTION, COPY_QUESTION, OPEN_QUESTION_LINK, register_question_commands};
 pub use question_dialog::{dialog_text_block, dialog_text_height};
 pub use question_id::QuestionId;
 pub use question_item::QuestionItem;
 pub use question_kind::QuestionKind;
+pub use question_look::{QuestionCheckBox, QuestionLook};
 pub use question_service::QuestionService;
 pub use reading_turns::{PendingTurn, ReadingTurn, ReadingTurns};
 pub use recent_solutions::RecentSolutions;

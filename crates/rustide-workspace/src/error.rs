@@ -1367,7 +1367,7 @@ impl RenamePlanError {
     }
 }
 
-/// Why the references to packages in a project file could not be changed (NUGET-057). The texts are the ones the user sees.
+/// Why the references to packages in a project file, or the versions in a central file, could not be changed (NUGET-057). The texts are the ones the user sees.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PackageReferencesError {
     /// The text is not that of a project file.
@@ -1395,24 +1395,16 @@ pub enum PackageReferencesError {
         package: String,
     },
     /// The reference counts only under a condition.
-    #[error("{} references {package} under a condition, so it has to be changed there by hand.", name_of(path))]
+    #[error("{} names {package} under a condition, so it has to be changed there by hand.", name_of(path))]
     Conditional {
         /// The project file.
         path: PathBuf,
         /// The name of the package.
         package: String,
     },
-    /// There are several entries for the package, or its version is not written in the reference itself.
-    #[error("{} references {package} in several entries or without a version of its own, so it has to be changed there by hand.", name_of(path))]
+    /// There are several entries for the package, or its version is not written where it is changed.
+    #[error("{} names {package} in several entries or without a version of its own, so it has to be changed there by hand.", name_of(path))]
     NotSimple {
-        /// The project file.
-        path: PathBuf,
-        /// The name of the package.
-        package: String,
-    },
-    /// The reference allows several versions.
-    #[error("{} allows several versions of {package}, so the version has to be changed there by hand.", name_of(path))]
-    VersionRange {
         /// The project file.
         path: PathBuf,
         /// The name of the package.

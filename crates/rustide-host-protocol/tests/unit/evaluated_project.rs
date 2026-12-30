@@ -26,7 +26,7 @@ fn serialize_when_called_should_produce_the_wire_format() {
             working_directory: "C:/Sample".to_owned(),
             is_console_program: true,
         }),
-        restore: Some(RestoreFiles { folder: "C:/Sample/obj".to_owned(), inputs: vec!["C:/Sample/Sample.csproj".to_owned()] }),
+        restore: Some(RestoreFiles { folder: "C:/Sample/obj".to_owned(), inputs: vec!["C:/Sample/Sample.csproj".to_owned()], central_versions_file: None }),
         input_files: None,
     };
 

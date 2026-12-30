@@ -37,6 +37,15 @@ public sealed class PackageMessageCodecTests
         """{"type":"preparePackageChangeRequest","body":{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","changes":[{"kind":"install","package":"""
         + River + """},{"kind":"update","package":{"name":"Lake","version":"2.0.0"}},{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1}}""";
 
+    private const string PrepareCentral =
+        """{"type":"preparePackageChangeRequest","body":{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","changes":[{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1,"centralProjectPaths":["C:/Lake/Lake.csproj"]}}""";
+
+    private const string PrepareWithOthers =
+        """{"type":"preparePackageChangeRequest","body":{"requestId":3,"folder":"C:/Water","projectPath":"C:/Water/Water.csproj","restoreFolder":"C:/Water/obj","changes":[{"kind":"uninstall","packageName":"Pond"}],"maximumPendingBatchCount":1,"otherProjects":[{"projectPath":"C:/Lake/Lake.csproj","changes":[{"kind":"uninstall","packageName":"Pond"}]}]}}""";
+
+    // The other project in PrepareWithOthers.
+    private const string LakeProject = """{"projectPath":"C:/Lake/Lake.csproj","changes":[{"kind":"uninstall","packageName":"Pond"}]}""";
+
     private static readonly PackageIdentity RiverPackage = new("River", "1.2.0");
 
     private static IEnumerable<(string Line, IMessageToHost Message)> Requests =>
@@ -52,6 +61,9 @@ public sealed class PackageMessageCodecTests
         (ReadIcon, new ReadPackageIconRequest(3, "C:/Water", null, RiverPackage, 1)),
         (Prepare, new PreparePackageChangeRequest(
             3, "C:/Water", "C:/Water/Water.csproj", "C:/Water/obj", [new PackageChange.Install(RiverPackage), new PackageChange.Update(new("Lake", "2.0.0")), new PackageChange.Uninstall("Pond")], 1)),
+        (PrepareCentral, new PreparePackageChangeRequest(3, "C:/Water", "C:/Water/Water.csproj", "C:/Water/obj", [new PackageChange.Uninstall("Pond")], 1, ["C:/Lake/Lake.csproj"])),
+        (PrepareWithOthers, new PreparePackageChangeRequest(
+            3, "C:/Water", "C:/Water/Water.csproj", "C:/Water/obj", [new PackageChange.Uninstall("Pond")], 1, null, [new("C:/Lake/Lake.csproj", [new PackageChange.Uninstall("Pond")])])),
     ];
 
     private static IEnumerable<(IMessageFromHost Message, string Type, string Outcome)> Responses =>
@@ -76,10 +88,10 @@ public sealed class PackageMessageCodecTests
         (new SearchPackagesResponse(3, new SearchPackagesOutcome.Failed(new PackageFailure.UnknownSource())), "searchPackagesResponse", """{"kind":"failed","failure":{"kind":"unknownSource"}}"""),
         (new ListInstalledPackagesResponse(3, new ListInstalledPackagesOutcome.Listed(
             ["net11.0"],
-            [new("River", "1.2.0", new InstalledPackageLevel.TopLevel("[1.0.0, 2.0.0)", PackageObstacle.VersionRange), ["net11.0"], "Flows.", "Ann"), new("Water", null, new InstalledPackageLevel.Transitive(), ["net11.0"], null, null)],
+            [new("River", "1.2.0", new InstalledPackageLevel.TopLevel("[1.0.0, 2.0.0)", PackageObstacle.FromSdk), ["net11.0"], "Flows.", "Ann"), new("Water", null, new InstalledPackageLevel.Transitive(), ["net11.0"], null, null)],
             2)),
             "listInstalledPackagesResponse",
-            """{"kind":"listed","frameworks":["net11.0"],"packages":[{"name":"River","version":"1.2.0","level":{"kind":"topLevel","versionRange":"[1.0.0, 2.0.0)","obstacle":"versionRange"},"frameworks":["net11.0"],"description":"Flows.","authors":"Ann"},{"name":"Water","version":null,"level":{"kind":"transitive"},"frameworks":["net11.0"],"description":null,"authors":null}],"leftOutCount":2}"""),
+            """{"kind":"listed","frameworks":["net11.0"],"packages":[{"name":"River","version":"1.2.0","level":{"kind":"topLevel","versionRange":"[1.0.0, 2.0.0)","obstacle":"fromSdk"},"frameworks":["net11.0"],"description":"Flows.","authors":"Ann"},{"name":"Water","version":null,"level":{"kind":"transitive"},"frameworks":["net11.0"],"description":null,"authors":null}],"leftOutCount":2}"""),
         (new ListInstalledPackagesResponse(3, new ListInstalledPackagesOutcome.NotRestored()), "listInstalledPackagesResponse", """{"kind":"notRestored"}"""),
         (new ListInstalledPackagesResponse(3, new ListInstalledPackagesOutcome.Cancelled()), "listInstalledPackagesResponse", """{"kind":"cancelled"}"""),
         (new ListInstalledPackagesResponse(3, new ListInstalledPackagesOutcome.Failed(new PackageFailure.NoSdk(null, null))),
@@ -240,6 +252,64 @@ public sealed class PackageMessageCodecTests
         // Assert
         Assert.Equal((isMessage, isMessage), (check is null, prepare is null));
         Assert.IsType<InvalidMessageException>(nothing);
+    }
+
+    /// <summary>Covers NUGET-065 and NUGET-098: how many other projects one request can name.</summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(10_000, true)]
+    [InlineData(10_001, false)]
+    public void DecodeMessageToHost_WhenThereAreManyOtherProjects_ShouldTakeTenThousand(int count, bool isMessage)
+    {
+        // Arrange
+        string others = string.Join(',', Enumerable.Range(0, count).Select(number => LakeProject.Replace("Lake.csproj", $"{number}.csproj", StringComparison.Ordinal)));
+        string line = PrepareWithOthers.Replace(LakeProject, others, StringComparison.Ordinal);
+
+        // Act
+        Exception? exception = Record.Exception(() => MessageCodec.DecodeMessageToHost(line));
+
+        // Assert
+        Assert.NotEqual(PrepareWithOthers, line);
+        Assert.Equal(isMessage, exception is null);
+        Assert.True(exception is null or InvalidMessageException, exception?.ToString());
+    }
+
+    /// <summary>
+    /// Covers NUGET-063, NUGET-065 and NUGET-098: another project has the rules of the project itself, a path and at least one change, at most a hundred, and
+    /// each package once.
+    /// </summary>
+    [Fact]
+    public void DecodeMessageToHost_WhenAnotherProjectIsMalformed_ShouldThrow()
+    {
+        // Arrange
+        const string Change = """{"kind":"uninstall","packageName":"Pond"}""";
+        const string Path = "\"projectPath\":\"C:/Lake/Lake.csproj\"";
+        string tooMany = string.Join(',', Enumerable.Range(0, 101).Select(number => $$"""{"kind":"uninstall","packageName":"P{{number}}"}"""));
+        string tooLong = "C:/" + string.Concat(Enumerable.Repeat("🌊", 32_765));
+        string[] malformed =
+        [
+            "null",
+            "\"C:/Lake/Lake.csproj\"",
+            $$"""{"changes":[{{Change}}]}""",
+            $$"""{"projectPath":null,"changes":[{{Change}}]}""",
+            $$"""{"projectPath":"{{tooLong}}","changes":[{{Change}}]}""",
+            $$"""{{{Path}}}""",
+            $$"""{{{Path}},"changes":null}""",
+            $$"""{{{Path}},"changes":[]}""",
+            $$"""{{{Path}},"changes":[null]}""",
+            $$"""{{{Path}},"changes":[{{Change}},{{Change.Replace("Pond", "pOND", StringComparison.Ordinal)}}]}""",
+            $$"""{{{Path}},"changes":[{{tooMany}}]}""",
+            $$"""{{{Path}},"changes":[{{Change}}],"extra":1}""",
+        ];
+
+        Assert.All(malformed, other =>
+        {
+            // Act
+            Exception? exception = Record.Exception(() => MessageCodec.DecodeMessageToHost(PrepareWithOthers.Replace(LakeProject, other, StringComparison.Ordinal)));
+
+            // Assert
+            Assert.IsType<InvalidMessageException>(exception);
+        });
     }
 
     private static PreparePackageChangeResponse Refusal(PackageChangeRefusal reason) => new(3, new PreparePackageChangeOutcome.Refused(reason));

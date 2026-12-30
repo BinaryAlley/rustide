@@ -39,6 +39,9 @@ internal static class PackageMessageLimits
     /// <summary>The owners of a package, and those that need one.</summary>
     public const int OwnerCount = 32;
 
+    /// <summary>The other projects whose versions are in the same central file.</summary>
+    public const int CentralProjectCount = 10_000;
+
     /// <summary>The length of a README or a license.</summary>
     public const int PackageTextLength = 262_144;
 

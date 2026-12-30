@@ -681,6 +681,8 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
      downward triangle alone; while at least one document has no tab, a short bar stands over the triangle (8 × 2 px,
      2 px above it). *Differs from DOCWELL-015*, which gives the bar at all times. Captures 2026-12-23-19-16-36.png
      (five tabs, triangle alone) and 2026-12-23-19-36-32.png (bar and triangle).
+   - **Observed 2026-12-29:** with 75 documents open it was not there either, in one row or in several
+     (2026-12-29-23-12-09.png, 2026-12-29-23-12-18.png). Stays open.
 8. Please capture the document well with every document closed.
    **Observed 2026-12-23:** with no document open the well is frame background and nothing else: no line where the
    strip would end, no tab list button, no gear (a column of pixels through the place of the strip and the 40 px
@@ -733,6 +735,16 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
     number of rows and scroll? Please capture it.
     **Not observed 2026-12-23:** the sample has 32 files, and showing rows means changing a setting of the
     operator's (in their settings the wheel over the strip switches it). Stays open.
+    **Observed 2026-12-29** (75 documents open, the wheel turned down over the strip; captures in
+    `plan/inspiration/observer-2026-12-29/`): **it grows without limit and does not scroll.**
+    - In a well 1454 px wide the 75 tabs made six rows of 22 px each. The button of the tab list and the gear stand at
+      the right end of the **last** row, and the line in the color of the active tab is below that row
+      (2026-12-29-23-12-18.png). The bar over the triangle of the button stays, though every tab is in view.
+    - With the main window made 900 × 560 px only three tabs fit in a row, and the strip took **the whole well**: 19
+      rows were in view, nothing was left of the document, and the tabs without room, the last row with its two buttons
+      among them, were cut off below. The wheel over the strip did not reach them (2026-12-29-23-12-43.png,
+      2026-12-29-23-13-01.png).
+    - Agrees with the edge case "So many documents that several rows would take most of the well".
 15. Does choosing a hidden document from the tab list move its tab into the visible part of the strip, and where
     (DOCWELL-033)? Please capture the strip before and after choosing a hidden document.
     **Observed 2026-12-23:** yes, as DOCWELL-033 says, and the row's order changes by it.
@@ -761,6 +773,12 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
       without a mark; a document floating in a window of its own is not in it (answer 11).
     - **Scrolling** was not seen: 19 rows fit on the screen, and a list taller than the screen needs more
       documents than the sample has. Stays open.
+    - **Observed 2026-12-29, a list taller than the screen** (75 documents): it goes down to the lower edge of the
+      screen's free area and scrolls. There is no scroll bar; a plain light strip, #DDDDDD, 5 px high and as wide as the
+      list, stands at each end beyond which there are more rows (2026-12-29-23-13-29.png, 2026-12-29-23-13-37.png). Up
+      and Down go from row to row, beginning at the one under the pointer, and scroll the list along; the wheel over the
+      list did nothing. When it was opened once more it stood where it had been left, or had been scrolled by the
+      pointer that rested on the lower strip for 1.5 s; which of the two was not found out.
 17. What does the context menu of a document tab hold?
     **Observed 2026-12-23** (the right click first made the tab the active one; capture 2026-12-23-19-34-09.png, an
     unpinned tab of a saved C# file; "▸" marks a row that opens a further menu, which was not opened):

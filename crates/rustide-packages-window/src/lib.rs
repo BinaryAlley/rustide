@@ -4,6 +4,9 @@
 //! A [`PackagesOptions`] says how the host for packages is started, one process that all windows share. What an agent may have of it goes by
 //! [`ASK_PACKAGE_SOURCES`].
 
+mod bounded_work;
+mod central_versions;
+mod change_planning;
 mod change_report;
 mod harmless_text;
 mod inline_markdown;
@@ -37,15 +40,22 @@ mod packages_view_commands;
 mod packages_window;
 mod picture_content;
 mod planned_change;
+mod planned_changes;
+mod preview_question;
 mod project_file_writer;
+mod project_table_view;
 mod row_places;
 mod shown_pictures;
 mod shown_row;
+mod solution_change;
+mod solution_listing;
+mod solution_packages;
 mod source_commands;
 mod source_draft;
 mod source_pages;
 mod source_settings;
 mod view_parts;
+mod wanted_change;
 
 pub use packages_options::PackagesOptions;
 pub use packages_permission::ASK_PACKAGE_SOURCES;

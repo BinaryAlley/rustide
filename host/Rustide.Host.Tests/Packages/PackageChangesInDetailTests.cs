@@ -26,7 +26,6 @@ public sealed class PackageChangesInDetailTests(PackageChangesInDetailTests.Deta
     [InlineData("Some", "install Pond/1.4.0", "Pond", "someFrameworks")]
     [InlineData("Some", "install River/1.2.0", "River", "someFrameworks")]
     [InlineData("Some", "uninstall River", "River", "someFrameworks")]
-    [InlineData("Ranges", "install River/2.0.0", "River", "versionRange")]
     [InlineData("FromSdk", "install River/2.0.0", "River", "fromSdk")]
     public async Task Change_WhenAnObstacleStandsAgainstIt_ShouldNameItFirst(string project, string change, string package, string obstacle)
     {

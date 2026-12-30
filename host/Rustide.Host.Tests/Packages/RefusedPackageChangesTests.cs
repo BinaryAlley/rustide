@@ -10,11 +10,6 @@ public sealed class RefusedPackageChangesTests(RestoredProjects projects) : ICla
 {
     /// <summary>Covers NUGET-057: every obstacle that the notes of the last restore show, with each change that it stands against.</summary>
     [Theory]
-    [InlineData("Central", "install Pond/1.0.0", "Pond", "centralVersions")]
-    [InlineData("Central", "update River/2.0.0", "River", "centralVersions")]
-    [InlineData("Central", "uninstall River", "River", "centralVersions")]
-    [InlineData("Ranges", "update River/2.0.0", "River", "versionRange")]
-    [InlineData("Ranges", "update Pond/2.0.0", "Pond", "versionRange")]
     [InlineData("Several", "update Pond/1.4.0", "Pond", "someFrameworks")]
     [InlineData("Several", "uninstall Pond", "Pond", "someFrameworks")]
     [InlineData("FromSdk", "update River/2.0.0", "River", "fromSdk")]
@@ -37,6 +32,16 @@ public sealed class RefusedPackageChangesTests(RestoredProjects projects) : ICla
     {
         // Act and assert
         await AssertRefusedAsync("Simple", [change], $$"""{ "kind": "{{reason}}", "packageName": "{{package}}" }""");
+    }
+
+    /// <summary>Covers NUGET-057 and NUGET-064: a central version or a range changes nothing about that.</summary>
+    [Theory]
+    [InlineData("Central")]
+    [InlineData("Ranges")]
+    public async Task Install_WhenThePackageIsReferencedWithoutAPlainVersion_ShouldRefuseAsAlreadyInstalled(string project)
+    {
+        // Act and assert
+        await AssertRefusedAsync(project, ["install River/2.0.0"], """{ "kind": "alreadyInstalled", "packageName": "River" }""");
     }
 
     /// <summary>Covers NUGET-064: all changes or none, whichever of them is refused.</summary>

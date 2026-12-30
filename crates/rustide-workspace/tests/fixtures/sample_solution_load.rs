@@ -192,7 +192,7 @@ impl SampleSolutionLoad {
 
     /// Reports the project `name` as evaluated, with its usual contents and with the notes of its last restore in the folder `restore_folder`.
     pub fn evaluate_restored_project(&self, name: &str, restore_folder: &str) {
-        let restore = RestoreFiles { folder: restore_folder.to_owned(), inputs: Vec::new() };
+        let restore = RestoreFiles { folder: restore_folder.to_owned(), inputs: Vec::new(), central_versions_file: None };
         let project = EvaluatedProject { restore: Some(restore), ..self.project(name, usual_files(name)) };
         let outcome = ProjectEvaluationOutcome::Evaluated { project: Box::new(project) };
         self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(name), outcome });

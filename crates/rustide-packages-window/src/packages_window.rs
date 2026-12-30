@@ -11,7 +11,8 @@ use std::{
 use gpui::{App, Context, Entity, Task};
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{MessageFromHost, PackageFailure, PackageIdentity, PackageMessageLimits, PackageSource, PackageText};
-use rustide_user_interface::{EarlierTexts, SolutionService, SolutionState};
+use rustide_platform::{is_same_path, normalize_lexically};
+use rustide_user_interface::{EarlierTexts, FileAccess, SolutionService, SolutionState};
 use rustide_workspace::{LoadedProject, ProjectState, RememberedPackageChoices};
 
 use crate::{
@@ -29,6 +30,9 @@ use crate::{
     package_trouble::PackageTrouble,
     package_version_number::PackageVersionNumber,
     packages_view_commands::PackagesDrawing,
+    solution_change::lagging_uses,
+    solution_listing::SolutionListing,
+    solution_packages::SolutionPackages,
 };
 
 /// How long the search text has to stay as it is before the sources are asked (NUGET-070).
@@ -40,15 +44,33 @@ pub(crate) const NOT_LISTED: &str = "The page has no package with this name.";
 /// Why a command cannot act on a package.
 pub(crate) const NOTHING_SELECTED: &str = "No package is selected.";
 
-/// The NuGet window of a project, without its drawing: what it shows, and what it asks for that (specs/packages/nuget-window.md).
+/// What a NuGet window is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PackagesSubject {
+    /// The project with this file.
+    Project(PathBuf),
+    /// All projects of the solution with this file.
+    Solution(PathBuf),
+}
+
+impl PackagesSubject {
+    /// Returns the file of the project or of the solution.
+    pub(crate) fn file(&self) -> &Path {
+        match self {
+            Self::Project(file) | Self::Solution(file) => file,
+        }
+    }
+}
+
+/// The NuGet window of a project or of the solution, without its drawing: what it shows, and what it asks for that (specs/packages/nuget-window.md).
 ///
 /// Whatever is asked goes to the [`PackageHost`] on behalf of whoever wants it, so nothing leaves the computer for an agent without Ask Package Sources. Each
 /// request belongs to what it is for, and is cancelled when that is replaced; so an answer can never arrive for something else.
 pub(crate) struct PackagesWindow {
     /// The identifier under which the document well keeps the tab.
     path: PathBuf,
-    /// The file of the project.
-    project: PathBuf,
+    /// What it is about.
+    subject: PackagesSubject,
     /// The host for packages.
     host: Entity<PackageHost>,
     /// The solution with the project.
@@ -77,6 +99,14 @@ pub(crate) struct PackagesWindow {
     installed: Option<Result<Arc<InstalledPackages>, PackageTrouble>>,
     /// The request for them, while it is under way.
     listing: Option<Task<()>>,
+    /// Whether the solution has changed since that request began, so that it is asked once more.
+    is_listing_outdated: bool,
+    /// The packages of each project, in the window of the solution.
+    solution_listing: SolutionListing,
+    /// The places of the projects that are checked in the table.
+    checked_projects: BTreeSet<usize>,
+    /// The version of the solution for which the packages were listed last.
+    listed_version: u64,
     /// What is new about them, by their keys.
     news: HashMap<String, PackageNews>,
     /// The sources that are asked for that.
@@ -122,10 +152,10 @@ struct NewsSource {
 }
 
 impl PackagesWindow {
-    /// Creates the window of `project`, whose tab has the identifier `path`, for whoever is behind this now. It opens on Installed (NUGET-002).
+    /// Creates the window of `subject`, whose tab has the identifier `path`, for whoever is behind this now. It opens on Installed (NUGET-002).
     pub(crate) fn new(
         path: PathBuf,
-        project: PathBuf,
+        subject: PackagesSubject,
         (host, solution): (&Entity<PackageHost>, &Entity<SolutionService>),
         origin: CommandOrigin,
         context: &mut Context<'_, Self>,
@@ -136,7 +166,7 @@ impl PackagesWindow {
         let reading = choices.is_none().then(|| read_choices(context));
         let mut window = Self {
             path,
-            project,
+            subject,
             host: host.clone(),
             solution: solution.clone(),
             origin,
@@ -151,6 +181,10 @@ impl PackagesWindow {
             evaluated: None,
             installed: None,
             listing: None,
+            is_listing_outdated: false,
+            solution_listing: SolutionListing::default(),
+            checked_projects: BTreeSet::new(),
+            listed_version: 0,
             news: HashMap::new(),
             news_sources: Vec::new(),
             updates: Vec::new(),
@@ -177,14 +211,53 @@ impl PackagesWindow {
         &self.path
     }
 
-    /// Returns the file of the project.
-    pub(crate) fn project(&self) -> &Path {
-        &self.project
+    /// Returns what it is about.
+    pub(crate) const fn subject(&self) -> &PackagesSubject {
+        &self.subject
     }
 
-    /// Returns the name of the project.
-    pub(crate) fn project_name(&self) -> String {
-        self.project.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+    /// Returns whether it is about all projects of the solution.
+    pub(crate) const fn is_solution(&self) -> bool {
+        matches!(self.subject, PackagesSubject::Solution(_))
+    }
+
+    /// Returns the file of the project, if it is about one.
+    pub(crate) fn project(&self) -> Option<&Path> {
+        match &self.subject {
+            PackagesSubject::Project(file) => Some(file),
+            PackagesSubject::Solution(_) => None,
+        }
+    }
+
+    /// Returns the name of the project, if it is about one.
+    pub(crate) fn project_name(&self) -> Option<String> {
+        self.project().map(|file| file.file_stem().unwrap_or_default().to_string_lossy().into_owned())
+    }
+
+    /// Returns the packages of the solution by projects, once they are known, if it is about the solution.
+    pub(crate) fn solution_packages(&self) -> Option<&SolutionPackages> {
+        self.shared_solution_packages().map(Arc::as_ref)
+    }
+
+    /// Returns what [`Self::solution_packages`] does, for whoever takes it to another thread.
+    pub(crate) fn shared_solution_packages(&self) -> Option<&Arc<SolutionPackages>> {
+        (self.is_solution() && matches!(self.installed, Some(Ok(_)))).then_some(&self.solution_listing.packages)
+    }
+
+    /// Returns the projects whose packages are not known, with the reasons, unless none is.
+    pub(crate) fn project_troubles(&self) -> &[(String, PackageTrouble)] {
+        if self.solution_packages().is_some() { &self.solution_listing.troubles } else { &[] }
+    }
+
+    /// Returns the places of the projects that are checked in the table (NUGET-096).
+    pub(crate) const fn checked_projects(&self) -> &BTreeSet<usize> {
+        &self.checked_projects
+    }
+
+    /// Returns the files of the projects that are checked in the table.
+    pub(crate) fn checked_project_files(&self) -> impl Iterator<Item = &Path> {
+        let projects = self.solution_packages().map_or_default(SolutionPackages::projects);
+        self.checked_projects.iter().filter_map(|place| projects.get(*place)).map(|project| project.path.as_path())
     }
 
     /// Returns the host for packages.
@@ -310,7 +383,7 @@ impl PackagesWindow {
         let is_listing = self.installed.is_none() || self.listing.is_some();
         match self.page {
             PackagePage::Browse => waits_for_sources || self.typing.is_some() || self.search.as_ref().is_some_and(PackageSearch::is_loading),
-            PackagePage::Installed => is_listing,
+            PackagePage::Installed | PackagePage::Consolidate => is_listing,
             PackagePage::Updates => is_listing || waits_for_sources || self.is_loading_news(),
         }
     }
@@ -404,7 +477,14 @@ impl PackagesWindow {
 
     /// Follows the project: when it was read again, as after a restore, its packages are listed again (NUGET-037, NUGET-070).
     fn follow_project(&mut self, context: &mut Context<'_, Self>) {
-        let state = self.solution.read(context).session().and_then(|session| session.project_state(&self.project));
+        let Some(project_file) = self.project() else {
+            // Many changes come while the solution is opened; only what is another version is looked at, and that in the background.
+            if self.solution.read(context).session().is_some_and(|session| session.version() != self.listed_version) {
+                self.list_solution(CommandOrigin::Rustide, context);
+            }
+            return;
+        };
+        let state = self.solution.read(context).session().and_then(|session| session.project_state(project_file));
         let has_changed = match state.and_then(ProjectState::last_evaluated) {
             Some(project) => self.evaluated.as_ref().is_none_or(|before| !Arc::ptr_eq(before, project)),
             None => matches!(state, Some(ProjectState::Failed { .. })) && !matches!(self.installed, Some(Err(_))),
@@ -418,7 +498,14 @@ impl PackagesWindow {
     /// Lists the installed packages because of `cause`: a person, an agent, or Rustide itself. What is shown stays until then. While the project is being read
     /// this waits, and [`Self::follow_project`] goes on.
     fn list_installed(&mut self, cause: CommandOrigin, context: &mut Context<'_, Self>) {
-        let state = self.solution.read(context).session().and_then(|session| session.project_state(&self.project));
+        let Some(project_file) = self.project().map(Path::to_path_buf) else {
+            // Whoever asks wants every project as it is now.
+            self.solution_listing = self.solution_listing.forgotten();
+            self.listing = None;
+            self.list_solution(cause, context);
+            return;
+        };
+        let state = self.solution.read(context).session().and_then(|session| session.project_state(&project_file));
         let Some(project) = state.and_then(ProjectState::last_evaluated).cloned() else {
             if let Some(ProjectState::Failed { message }) = state {
                 let trouble = PackageTrouble::Failed(PackageFailure::Failed { message: message.clone() });
@@ -428,23 +515,62 @@ impl PackagesWindow {
         };
         self.evaluated = Some(Arc::clone(&project));
         let Some(restore) = &project.restore else {
-            self.take_installed(InstalledPackages::named(&project.package_references), cause, context);
+            self.take_installed(Arc::new(InstalledPackages::named(&project.package_references)), cause, context);
             return;
         };
-        let question = PackageQuestion::Installed { project_path: self.project.to_string_lossy().into_owned(), restore_folder: restore.folder.clone() };
+        let question = PackageQuestion::Installed { project_path: project_file.to_string_lossy().into_owned(), restore_folder: restore.folder.clone() };
         let task = self.ask(
             (question, self.origin),
             read_installed,
             move |this, installed, window_context| match installed {
                 Ok(installed) => {
                     let installed = installed.unwrap_or_else(|| InstalledPackages::named(&project.package_references));
-                    this.take_installed(installed, cause, window_context);
+                    this.take_installed(Arc::new(installed), cause, window_context);
                 }
                 Err(trouble) => this.fail_installed(trouble),
             },
             context,
         );
         self.listing = Some(task);
+    }
+
+    /// Lists the packages of the projects that have changed since the last time, because of `cause`. What is shown stays until then, and a list that is under
+    /// way is finished first (NUGET-099).
+    fn list_solution(&mut self, cause: CommandOrigin, context: &mut Context<'_, Self>) {
+        if self.listing.is_some() {
+            self.is_listing_outdated = true;
+            return;
+        }
+        let Some(session) = self.solution.read(context).session().cloned() else { return };
+        self.listed_version = session.version();
+        self.is_listing_outdated = false;
+        let (before, host, origin) = (self.solution_listing.clone(), self.host.clone(), self.origin);
+        self.listing = Some(context.spawn(async move |window, task_context| {
+            let listed = before.renewed(session, &host, origin, task_context).await;
+            if window.update(task_context, |this, window_context| this.take_solution(listed, cause, window_context)).is_err() {
+                tracing::debug!("the NuGet window of the solution was closed before its packages were listed");
+            }
+        }));
+    }
+
+    /// Shows `listed`, or goes on waiting without it, because a project is still being read.
+    fn take_solution(&mut self, listed: Option<SolutionListing>, cause: CommandOrigin, context: &mut Context<'_, Self>) {
+        self.listing = None;
+        if let Some(listed) = listed {
+            let before = Arc::clone(&self.solution_listing.packages);
+            let places = self.checked_projects.iter().filter_map(|place| listed.packages.place_of(&before.projects().get(*place)?.path));
+            self.checked_projects = places.collect();
+            self.solution_listing = listed;
+            let first_trouble = self.solution_listing.troubles.first().map(|(_, trouble)| trouble.clone());
+            match first_trouble.filter(|_| self.solution_listing.packages.projects().is_empty()) {
+                Some(trouble) => self.fail_installed(trouble),
+                None => self.take_installed(Arc::clone(self.solution_listing.packages.merged()), cause, context),
+            }
+        }
+        if self.is_listing_outdated {
+            self.list_solution(cause, context);
+        }
+        context.notify();
     }
 
     /// Shows that the installed packages are not known because of `trouble`.
@@ -456,20 +582,45 @@ impl PackagesWindow {
 
     /// Shows `installed`, and asks what is new about it. When Rustide itself has listed the packages and they are only what the project file says, nothing is
     /// asked: an agent could have written names into it that would leave the computer on behalf of a person then (NUGET-043).
-    fn take_installed(&mut self, installed: InstalledPackages, cause: CommandOrigin, context: &mut Context<'_, Self>) {
+    fn take_installed(&mut self, installed: Arc<InstalledPackages>, cause: CommandOrigin, context: &mut Context<'_, Self>) {
         self.listing = None;
         let may_ask = cause != CommandOrigin::Rustide || installed.is_restored();
         self.news.clear();
         self.news_sources.clear();
-        if let Some(selection) = &mut self.selection {
-            selection.installed_version = installed.find(&selection.name).and_then(|entry| entry.package.version.clone());
+        let has_other_details = self.follow_installed(&installed);
+        self.installed = Some(Ok(installed));
+        if has_other_details {
+            self.load_details(context);
         }
-        self.installed = Some(Ok(Arc::new(installed)));
         self.arrange_updates();
         if may_ask {
             self.ask_for_news(self.origin, context);
         }
         self.load_pictures(self.origin, context);
+    }
+
+    /// Takes over what `installed` says about the selected package. Returns whether that is another version to show: with a range, it is the one in use.
+    fn follow_installed(&mut self, installed: &InstalledPackages) -> bool {
+        let entry = self.selection.as_ref().and_then(|selection| installed.find(&selection.name));
+        let range = entry.and_then(|entry| self.range_of(entry));
+        let Some(selection) = &mut self.selection else { return false };
+        selection.installed_version = entry.and_then(|entry| entry.package.version.clone());
+        selection.range = range;
+        if !selection.is_range_chosen {
+            return false;
+        }
+        selection.is_range_chosen = selection.range.is_some();
+        let in_use = entry.and_then(InstalledEntry::identity).map(|identity| identity.version);
+        let has_changed = in_use.is_some() && selection.chosen_version != in_use;
+        if has_changed {
+            selection.chosen_version = in_use;
+        }
+        has_changed
+    }
+
+    /// Returns the range of versions that the project names for the package `entry`, if it names no single one (NUGET-022).
+    pub(crate) fn range_of(&self, entry: &InstalledEntry) -> Option<String> {
+        entry.range(self.evaluated.as_ref().map_or(&[], |project| project.package_references.as_slice()))
     }
 
     // What is new about the installed packages.
@@ -552,6 +703,7 @@ impl PackagesWindow {
         let rows = match self.page {
             PackagePage::Browse => (0..self.search.as_ref().map_or(0, |search| search.found().len())).map(PackageRow::Found).collect(),
             PackagePage::Updates => self.updates.iter().copied().filter(fits).map(PackageRow::Installed).collect(),
+            PackagePage::Consolidate => self.divided().iter().copied().filter(fits).map(PackageRow::Installed).collect(),
             PackagePage::Installed => {
                 let top_level_count = entries.iter().take_while(|entry| entry.is_top_level()).count();
                 let groups = [(PackageGroup::TopLevel, 0..top_level_count), (PackageGroup::Transitive, top_level_count..entries.len())];
@@ -567,6 +719,11 @@ impl PackagesWindow {
             }
         };
         self.rows = rows;
+    }
+
+    /// Returns the places of the packages that have different versions in use (NUGET-095).
+    pub(crate) fn divided(&self) -> &[usize] {
+        self.solution_packages().map_or(&[], SolutionPackages::divided)
     }
 
     /// Returns the rows in view.
@@ -623,7 +780,14 @@ impl PackagesWindow {
     // What the commands do. Each comes with whoever is behind it.
 
     /// Shows `page` (NUGET-003).
-    pub(crate) fn show_page(&mut self, page: PackagePage, origin: CommandOrigin, context: &mut Context<'_, Self>) {
+    ///
+    /// # Errors
+    ///
+    /// Returns that only the window of the solution has the page.
+    pub(crate) fn show_page(&mut self, page: PackagePage, origin: CommandOrigin, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if page == PackagePage::Consolidate && !self.is_solution() {
+            return Err("Only the window of the solution has the page consolidate.".to_owned());
+        }
         if self.page != page {
             self.page = page;
             self.selection = None;
@@ -633,6 +797,7 @@ impl PackagesWindow {
         }
         self.start_search(origin, context);
         context.notify();
+        Ok(())
     }
 
     /// Searches for `text` (NUGET-007): on Installed and Updates at once, on Browse when nothing was typed for a moment (NUGET-070).
@@ -902,15 +1067,71 @@ impl PackagesWindow {
                 let update = InstalledPackages::update_of(entry, &self.news, self.includes_prerelease()).ok_or(NOT_LISTED)?;
                 (&entry.package.name, Some(update.to_owned()), None)
             }
+            PackagePage::Consolidate => {
+                let is_divided = |entry: &&InstalledEntry| self.divided().iter().any(|place| entries_of(self.installed.as_ref()).get(*place) == Some(*entry));
+                let entry = installed.filter(is_divided).ok_or(NOT_LISTED)?;
+                (&entry.package.name, entry.identity().map(|identity| identity.version), None)
+            }
         };
         let mut selection = PackageSelection::new(listed_name.clone(), self.page, origin);
         selection.installed_version = installed.and_then(|entry| entry.package.version.clone());
         selection.chosen_version = chosen_version;
         selection.found_at = found_at;
+        selection.range = installed.and_then(|entry| self.range_of(entry));
+        selection.is_range_chosen = selection.range.is_some() && self.page == PackagePage::Installed;
         self.selection = Some(selection);
+        self.checked_projects = self.first_checked_projects();
         self.load_selection(context);
         context.notify();
         Ok(())
+    }
+
+    /// Returns the projects that are checked when a package was just selected on the page (NUGET-096).
+    fn first_checked_projects(&self) -> BTreeSet<usize> {
+        let Some((packages, selection)) = self.solution_packages().zip(self.selection.as_ref()) else { return BTreeSet::new() };
+        match self.page {
+            PackagePage::Consolidate => packages.uses_of(&selection.name).iter().filter(|used| used.is_top_level).map(|used| used.project).collect(),
+            PackagePage::Updates => lagging_uses(self, packages, &selection.name.to_lowercase()).map(|used| used.project).collect(),
+            PackagePage::Browse | PackagePage::Installed => BTreeSet::new(),
+        }
+    }
+
+    /// Checks the project at `path` in the table, or takes its check away (NUGET-096).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no table, that it has no such project, or that an agent may not use it.
+    pub(crate) fn check_project(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let packages = self.project_table()?;
+        let wanted = normalize_lexically(&self.subject.file().parent().unwrap_or(Path::new("")).join(path));
+        FileAccess::now(context).check(&wanted, None)?;
+        let place = packages.projects().iter().position(|project| is_same_path(&project.path, &wanted));
+        let place = place.ok_or("The table has no project with this file.")?;
+        if !self.checked_projects.remove(&place) {
+            self.checked_projects.insert(place);
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Checks every project in the table, or takes all checks away when each has one (NUGET-096).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no table.
+    pub(crate) fn check_all_projects(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let count = self.project_table()?.projects().len();
+        self.checked_projects = if self.checked_projects.len() == count { BTreeSet::new() } else { (0..count).collect() };
+        context.notify();
+        Ok(())
+    }
+
+    /// Returns the packages of the projects when their table is shown.
+    fn project_table(&self) -> Result<&SolutionPackages, String> {
+        if !self.is_solution() {
+            return Err("Only the window of the solution has a table of projects.".to_owned());
+        }
+        self.solution_packages().filter(|_| self.selection.is_some()).ok_or_else(|| NOTHING_SELECTED.to_owned())
     }
 
     /// Returns how the package `name` is written, when it is selected, installed or found by the search.
@@ -922,16 +1143,24 @@ impl PackagesWindow {
         selected.or_else(installed).or_else(found)
     }
 
-    /// Chooses the version `version` of the selected package, on behalf of `origin` (NUGET-022).
+    /// Chooses the version `version` of the selected package, or the range that the project names, on behalf of `origin` (NUGET-022).
     ///
     /// # Errors
     ///
-    /// Returns that nothing is selected, or that this is no plain version.
+    /// Returns that nothing is selected, or that this is neither a plain version nor that range.
     pub(crate) fn choose_version(&mut self, version: &str, origin: CommandOrigin, context: &mut Context<'_, Self>) -> Result<(), String> {
         let selection = self.selection.as_mut().ok_or(NOTHING_SELECTED)?;
-        check_version(version)?;
+        let is_range = selection.range.as_deref() == Some(version);
+        if !is_range {
+            check_version(version)?;
+        }
         selection.origin = origin;
-        selection.chosen_version = Some(version.to_owned());
+        selection.is_range_chosen = is_range;
+        // Before the first restore of a range no version is in use, and the details stay those of the version before.
+        let shown = if is_range { selection.installed_version.clone().filter(|installed| check_version(installed).is_ok()) } else { Some(version.to_owned()) };
+        if shown.is_some() {
+            selection.chosen_version = shown;
+        }
         self.load_details(context);
         context.notify();
         Ok(())

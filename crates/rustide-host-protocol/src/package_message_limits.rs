@@ -8,6 +8,8 @@ pub struct PackageMessageLimits;
 impl PackageMessageLimits {
     /// The length of an address, and of the expression of a license.
     pub const ADDRESS_LENGTH: usize = 2_048;
+    /// The other projects whose versions are in the same central file.
+    pub const CENTRAL_PROJECT_COUNT: usize = 10_000;
     /// The packages in one change.
     pub const CHANGE_COUNT: usize = 100;
     /// The packages in one check.

@@ -12,6 +12,10 @@ pub struct RestoreFiles {
     /// configuration files of NuGet that are there. Those of the .NET SDK, of packages and in `folder` are not among them. They are at most
     /// [`Self::MAXIMUM_INPUT_COUNT`]; of a project with more the host names none, which says that they are not known.
     pub inputs: Vec<String>,
+    /// The absolute path of the file that has the versions of the packages for several projects, or `None`, which is not written, when the project has them
+    /// itself (NUGET-057).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub central_versions_file: Option<String>,
 }
 
 impl RestoreFiles {
@@ -21,7 +25,8 @@ impl RestoreFiles {
     /// Returns whether the files can be what they say: there are inputs, not too many, and every path is absolute. The host is a process of its own that reads
     /// what projects say, so the frontend asks this before it looks at a file. Without it, it does not know whether the packages are there.
     pub fn is_plausible(&self) -> bool {
-        (1..=Self::MAXIMUM_INPUT_COUNT).contains(&self.inputs.len()) && self.inputs.iter().chain([&self.folder]).all(|path| Path::new(path).is_absolute())
+        (1..=Self::MAXIMUM_INPUT_COUNT).contains(&self.inputs.len())
+            && self.inputs.iter().chain([&self.folder]).chain(&self.central_versions_file).all(|path| Path::new(path).is_absolute())
     }
 }
 

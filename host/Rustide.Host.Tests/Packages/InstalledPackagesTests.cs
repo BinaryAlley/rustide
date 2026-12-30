@@ -32,13 +32,13 @@ public sealed class InstalledPackagesTests(RestoredProjects projects) : IClassFi
 
     /// <summary>Covers NUGET-057: a range and a floating version, as NuGet writes them.</summary>
     [Fact]
-    public async Task List_WhenAProjectAsksForRanges_ShouldTellThemAndTheObstacle()
+    public async Task List_WhenAProjectAsksForRanges_ShouldTellThemWithoutAnObstacle()
     {
         // Act and assert
         await AssertListedAsync("Ranges", $$"""
             [
-              { {{Pond}}, "version": "1.4.0", "level": { "kind": "topLevel", "versionRange": "[1.*, )", "obstacle": "versionRange" }, "frameworks": ["net11.0"] },
-              { {{River.Replace("1.2.0", "1.0.0", StringComparison.Ordinal)}}, "level": { "kind": "topLevel", "versionRange": "[1.0.0, 2.0.0)", "obstacle": "versionRange" }, "frameworks": ["net11.0"] },
+              { {{Pond}}, "version": "1.4.0", "level": { "kind": "topLevel", "versionRange": "[1.*, )" }, "frameworks": ["net11.0"] },
+              { {{River.Replace("1.2.0", "1.0.0", StringComparison.Ordinal)}}, "level": { "kind": "topLevel", "versionRange": "[1.0.0, 2.0.0)" }, "frameworks": ["net11.0"] },
               {{Water}}
             ]
             """);
@@ -46,14 +46,14 @@ public sealed class InstalledPackagesTests(RestoredProjects projects) : IClassFi
 
     /// <summary>Covers NUGET-057.</summary>
     [Fact]
-    public async Task List_WhenTheVersionsAreCentral_ShouldTellTheObstacle()
+    public async Task List_WhenTheVersionsAreCentral_ShouldTellNoObstacle()
     {
         // Act
         PackageAnswer answer = await ListAsync("Central");
 
         // Assert
         JsonObject river = Assert.Single(answer.List("listed", "packages"), package => package["name"]!.GetValue<string>() == "River");
-        Assert.Equal(("1.2.0", "topLevel", "centralVersions"), (river["version"]!.GetValue<string>(), river["level"]!["kind"]!.GetValue<string>(), river["level"]!["obstacle"]?.GetValue<string>()));
+        Assert.Equal(("1.2.0", "topLevel", null), (river["version"]!.GetValue<string>(), river["level"]!["kind"]!.GetValue<string>(), river["level"]!["obstacle"]?.GetValue<string>()));
     }
 
     /// <summary>Covers NUGET-036 and NUGET-057.</summary>

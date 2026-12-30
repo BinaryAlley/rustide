@@ -1,6 +1,6 @@
 //! The [`PackagePage`] and [`DetailsPage`] types.
 
-/// A page of the NuGet window of a project (NUGET-003).
+/// A page of a NuGet window (NUGET-003).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PackagePage {
     /// Finds packages at the sources.
@@ -9,12 +9,14 @@ pub(crate) enum PackagePage {
     Installed,
     /// The top-level packages with a newer version.
     Updates,
+    /// The packages of which the projects of the solution use different versions. Only the window of the solution has it (NUGET-095).
+    Consolidate,
 }
 
 impl PackagePage {
     /// Returns the page that commands call `name`, or `None` when none is called so.
     pub(crate) fn from_name(name: &str) -> Option<Self> {
-        [Self::Browse, Self::Installed, Self::Updates].into_iter().find(|page| page.name() == name)
+        [Self::Browse, Self::Installed, Self::Updates, Self::Consolidate].into_iter().find(|page| page.name() == name)
     }
 
     /// Returns what commands and the state call the page.
@@ -23,6 +25,15 @@ impl PackagePage {
             Self::Browse => "browse",
             Self::Installed => "installed",
             Self::Updates => "updates",
+            Self::Consolidate => "consolidate",
+        }
+    }
+
+    /// Returns whether everything that the page lists is known without the sources, so that every agent may read it (NUGET-072).
+    pub(crate) const fn is_local(self) -> bool {
+        match self {
+            Self::Installed | Self::Consolidate => true,
+            Self::Browse | Self::Updates => false,
         }
     }
 }

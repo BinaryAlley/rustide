@@ -27,8 +27,16 @@ pub(crate) struct ShopHost {
     pub(crate) is_silent_about_changes: bool,
     /// What comes of trying a change out. Without it every change fits.
     pub(crate) change: Option<PreparePackageChangeOutcome>,
+    /// The version of Alpha that the projects with these names have, or `None` for one without it. The others have 1.0.0.
+    pub(crate) alpha_versions: Vec<(&'static str, Option<&'static str>)>,
     /// The NuGet configuration files that count, the most important one first.
     pub(crate) files: Vec<PackageFile>,
+    /// Top-level packages that single projects have beside the others: the name of the project, the name of the package and its version.
+    pub(crate) further_packages: Vec<(&'static str, &'static str, &'static str)>,
+    /// The projects with these names whose packages cannot be read, each with the reason.
+    pub(crate) unreadable_projects: Vec<(&'static str, String)>,
+    /// What comes of trying a change out on the projects with these names, before [`Self::change`] counts.
+    pub(crate) changes_of: Vec<(&'static str, PreparePackageChangeOutcome)>,
 }
 
 impl ShopHost {
@@ -49,7 +57,7 @@ impl ShopHost {
                 MessageFromHost::ListPackageFilesResponse(ListPackageFilesResponse { request_id: request.request_id, outcome })
             }
             MessageToHost::ListInstalledPackagesRequest(request) => {
-                let outcome = if self.is_not_restored { ListInstalledPackagesOutcome::NotRestored } else { installed() };
+                let outcome = if self.is_not_restored { ListInstalledPackagesOutcome::NotRestored } else { self.installed_in(&request.project_path) };
                 MessageFromHost::ListInstalledPackagesResponse(ListInstalledPackagesResponse { request_id: request.request_id, outcome })
             }
             MessageToHost::CheckPackagesRequest(request) => {
@@ -79,11 +87,27 @@ impl ShopHost {
             }
             MessageToHost::PreparePackageChangeRequest(request) if !self.is_silent_about_changes => {
                 let fits = PreparePackageChangeOutcome::Prepared { effects: Vec::new(), licenses: Vec::new(), still_needed: Vec::new() };
-                let outcome = self.change.clone().unwrap_or(fits);
+                let own = self.changes_of.iter().find(|(name, _)| is_project(&request.project_path, name)).map(|(_, outcome)| outcome.clone());
+                let outcome = own.or_else(|| self.change.clone()).unwrap_or(fits);
                 MessageFromHost::PreparePackageChangeResponse(PreparePackageChangeResponse { request_id: request.request_id, outcome })
             }
             _ => return None,
         })
+    }
+
+    /// Returns the version of Alpha that the project at `path` has.
+    fn alpha_version_of(&self, path: &str) -> Option<&'static str> {
+        let named = self.alpha_versions.iter().find(|(name, _)| is_project(path, name));
+        named.map_or(Some("1.0.0"), |(_, version)| *version)
+    }
+
+    /// Returns the packages of the project at `path`.
+    fn installed_in(&self, path: &str) -> ListInstalledPackagesOutcome {
+        if let Some((_, reason)) = self.unreadable_projects.iter().find(|(name, _)| is_project(path, name)) {
+            return ListInstalledPackagesOutcome::Failed { failure: PackageFailure::Failed { message: reason.clone() } };
+        }
+        let further = self.further_packages.iter().filter(|(name, _, _)| is_project(path, name)).map(|(_, package, version)| (*package, *version));
+        installed(self.alpha_version_of(path), further)
     }
 
     /// Returns why the source `name` cannot be asked, if it is the one that cannot be reached.
@@ -93,13 +117,18 @@ impl ShopHost {
     }
 }
 
+/// Returns whether `path` is the file of the project `name`.
+fn is_project(path: &str, name: &str) -> bool {
+    path.ends_with(&format!("{name}.csproj"))
+}
+
 /// Returns the source `name`.
 fn source((name, is_enabled): (&str, bool)) -> PackageSource {
     PackageSource { name: name.to_owned(), place: PackageSourcePlace::Server { address: format!("https://{}.example", name.to_lowercase()) }, is_enabled }
 }
 
-/// Returns the packages of the project.
-fn installed() -> ListInstalledPackagesOutcome {
+/// Returns the packages of a project that has Alpha in the version `alpha`, or not at all, and the top-level packages `further` with their versions.
+fn installed<'package>(alpha: Option<&str>, further: impl Iterator<Item = (&'package str, &'package str)>) -> ListInstalledPackagesOutcome {
     let package = |name: &str, version: &str, level| InstalledPackage {
         name: name.to_owned(),
         version: Some(version.to_owned()),
@@ -109,11 +138,10 @@ fn installed() -> ListInstalledPackagesOutcome {
         authors: Some("Shop".to_owned()),
     };
     let top_level = |obstacle| InstalledPackageLevel::TopLevel { version_range: None, obstacle };
-    let packages = vec![
-        package("Gamma", "3.0.0", InstalledPackageLevel::Transitive),
-        package("Alpha", "1.0.0", top_level(None)),
-        package("Sdk.Tools", "5.0.0", top_level(Some(PackageObstacle::FromSdk))),
-    ];
+    let mut packages = vec![package("Gamma", "3.0.0", InstalledPackageLevel::Transitive)];
+    packages.extend(alpha.map(|version| package("Alpha", version, top_level(None))));
+    packages.push(package("Sdk.Tools", "5.0.0", top_level(Some(PackageObstacle::FromSdk))));
+    packages.extend(further.map(|(name, version)| package(name, version, top_level(None))));
     ListInstalledPackagesOutcome::Listed { frameworks: vec!["net11.0".to_owned()], packages, left_out_count: 0 }
 }
 

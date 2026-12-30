@@ -22,7 +22,7 @@ fn accept_licenses_should_be_for_people_and_decline_by_itself() {
 
 /// Covers NUGET-033: every package is listed, whatever it says about its license.
 #[test]
-fn license_question_when_licenses_differ_should_list_every_package() {
+fn license_question_when_licenses_differ_should_list_every_package_with_its_license() {
     // Arrange
     let address = "https://example.com/license".to_owned();
     let demands = [
@@ -36,7 +36,19 @@ fn license_question_when_licenses_differ_should_list_every_package() {
     let question = license_question(&demands, "Shop", CommandOrigin::User);
 
     // Assert
-    assert_eq!(question.items.len(), demands.len());
+    let line = |item: QuestionItem| item.guarded(Some(&ASK_PACKAGE_SOURCES), "A line about a package");
+    let address = "https://example.com/license";
+    let expected = [
+        line(QuestionItem::new("Expression").bold()),
+        line(QuestionItem::new("License:").with_detail("MIT").with_link(address)),
+        line(QuestionItem::new("File").bold()),
+        line(QuestionItem::new("License:").with_detail("a text in the package")),
+        line(QuestionItem::new("Address").bold()),
+        line(QuestionItem::new("License:").with_detail("View License").with_link(address)),
+        line(QuestionItem::new("Nothing").bold()),
+        line(QuestionItem::new("License:").with_detail("none is named")),
+    ];
+    assert_eq!(question.items, expected);
     assert!(question.text.contains('4') && question.text.contains("Shop"), "{}", question.text);
 }
 

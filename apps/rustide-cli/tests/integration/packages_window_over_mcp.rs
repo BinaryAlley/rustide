@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 
 use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, tool_call, tool_result};
 
-/// Covers NUGET-041, NUGET-042, NUGET-043 and NUGET-071: without a permission an agent opens the window of a project and reads it, and what would ask a source
-/// or change the project is refused, with the name of the permission it needs.
+/// Covers NUGET-041, NUGET-042, NUGET-043, NUGET-071, NUGET-093 and NUGET-101: without a permission an agent opens the window of a project and that of the
+/// solution and reads them, and what would ask a source or change the project is refused, with the name of the permission it needs.
 #[test]
 fn serve_mcp_when_an_agent_opens_a_nuget_window_should_let_it_read_and_ask_no_source() {
     // Arrange
@@ -41,10 +41,14 @@ fn serve_mcp_when_an_agent_opens_a_nuget_window_should_let_it_read_and_ask_no_so
     let ((window, _), _) = call("state_packages_window", &json!({}));
     let (_, searched) = call("command_packages_search", &json!({ "text": "tea" }));
     let (_, installed) = call("command_packages_install", &json!({}));
+    let ((_, is_solution_refused), solution_opened) = call("command_packages_manage-solution", &json!({}));
+    let ((solution_window, _), _) = call("state_packages_window", &json!({}));
 
     // Assert
     assert!(!is_opening_refused, "{opened}");
     assert_eq!((&window["project"], &window["page"]), (&json!("Shop"), &json!("installed")), "{window}");
+    assert!(!is_solution_refused, "{solution_opened}");
+    assert_eq!((&solution_window["isSolution"], &solution_window["project"]), (&json!(true), &Value::Null), "{solution_window}");
     assert!(searched.contains("Ask Package Sources"), "{searched}");
     assert!(installed.contains("Run Programs") || installed.contains("Ask Package Sources"), "{installed}");
 }

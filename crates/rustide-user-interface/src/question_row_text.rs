@@ -3,7 +3,11 @@
 use gpui::{Pixels, Window, px};
 use rustide_theme::Theme;
 
-use crate::{QuestionItem, middle_ellipsis::shorten_in_middle, text_measure::text_width};
+use crate::{
+    QuestionItem,
+    middle_ellipsis::shorten_in_middle,
+    text_measure::{text_width, text_width_in_weight},
+};
 
 /// The most characters of a text that are measured or drawn: more than fit in the widest dialog, also in the narrowest letters.
 const MOST_CHARACTERS: usize = 1_000;
@@ -28,10 +32,12 @@ impl QuestionRowText {
     /// Returns the texts of `item`, cut in the middle when both do not fit in `width`. The longer one is cut, and the other one too only when it needs more
     /// than half of the room.
     pub(crate) fn new(item: &QuestionItem, width: Pixels, theme: &Theme, window: &Window) -> Self {
+        let scale = item.emphasis.size(theme) / theme.fonts.user_interface_size.get();
+        let measure_text = |text: &str| f32::from(text_width_in_weight(window, theme, text, item.emphasis.weight())) * scale;
         let measure = |text: &str| f32::from(text_width(window, theme, text));
         let (text, is_text_bounded) = bounded(&item.text);
         let (detail, is_detail_bounded) = item.detail.as_ref().map_or_default(|detail| bounded(detail));
-        let (text_needs, detail_needs) = (measure(&text), measure(&detail));
+        let (text_needs, detail_needs) = (measure_text(&text), measure(&detail));
         let room = (f32::from(width) - gap_width(item.detail.is_some(), theme)).max(0.0);
         let half = room / 2.0;
         let (text_room, detail_room) = if text_needs + detail_needs <= room {
@@ -43,11 +49,11 @@ impl QuestionRowText {
         } else {
             (half, half)
         };
-        let shown_text = shorten_in_middle(&text, text_room, measure);
+        let shown_text = shorten_in_middle(&text, text_room, measure_text);
         let shown_detail = shorten_in_middle(&detail, detail_room, measure);
         Self {
             is_cut: is_text_bounded || is_detail_bounded || shown_text != text || shown_detail != detail,
-            texts_width: measure(&shown_text) + measure(&shown_detail),
+            texts_width: measure_text(&shown_text) + measure(&shown_detail),
             text: shown_text,
             detail: item.detail.is_some().then_some(shown_detail),
         }
