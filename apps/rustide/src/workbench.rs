@@ -14,6 +14,7 @@ use rustide_bookmarks::register_bookmarks;
 use rustide_breakpoints::register_breakpoints;
 use rustide_build::{BuildOptions, register_build, use_console_windows};
 use rustide_call_stack_window::register_call_stack_window;
+use rustide_code_coverage::{CodeCoverageOptions, register_code_coverage};
 use rustide_commands::CommandOrigin;
 use rustide_containers_window::register_containers_window;
 use rustide_csharp::register_csharp;
@@ -180,6 +181,7 @@ impl Workbench {
         let memory_profiler = register_memory_profiler(app, &solution, &documents, start_profiler)?;
         let packages_options = PackagesOptions::new(host_options.clone());
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
+        register_code_coverage(app, &solution, &documents, code_coverage_options(app))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         GoToAll::create(app, &solution, &documents)?;
         register_find_windows(&find_in_files, &docking, app)?;
@@ -230,7 +232,13 @@ fn register_projects(app: &mut App, solution: &Entity<SolutionService>, host_opt
     Ok(())
 }
 
-/// Returns a name for a folder among those of other users that none of them can know beforehand and prepare something in.
+/// Returns where code coverage finds what it needs. Without a folder for settings, as in tests, nothing is kept in the user's folders.
+fn code_coverage_options(app: &App) -> CodeCoverageOptions {
+    let kept_folder = local_state_folder().filter(|_| configuration_folder(app).is_some());
+    CodeCoverageOptions::from_environment(&kept_folder.unwrap_or_else(|| env::temp_dir().join(unforeseen_folder_name())))
+}
+
+/// Returns a name for a folder among those of other users' that none of them can know beforehand and prepare something in.
 fn unforeseen_folder_name() -> String {
     let moment = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     format!("rustide-project-kinds-{}-{}", process::id(), moment.as_nanos())

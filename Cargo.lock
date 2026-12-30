@@ -4755,6 +4755,7 @@ dependencies = [
  "rustide-breakpoints",
  "rustide-build",
  "rustide-call-stack-window",
+ "rustide-code-coverage",
  "rustide-commands",
  "rustide-containers-window",
  "rustide-csharp",
@@ -4927,6 +4928,26 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "rustide-code-coverage"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-editor",
+ "rustide-editor-view",
+ "rustide-host-protocol",
+ "rustide-platform",
+ "rustide-text",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tracing",
 ]
 

@@ -22,6 +22,7 @@ const CRATE_ROLES: [(&str, CrateRole); 45] = [
     ("rustide-editor-view", CrateRole::Layered(Layer::Four)),
     ("rustide-automation", CrateRole::Layered(Layer::Four)),
     ("rustide-bookmarks", CrateRole::Layered(Layer::Features)),
+    ("rustide-code-coverage", CrateRole::Layered(Layer::Features)),
     ("rustide-breakpoints", CrateRole::Layered(Layer::Features)),
     ("rustide-build", CrateRole::Layered(Layer::Features)),
     ("rustide-call-stack-window", CrateRole::Layered(Layer::Features)),
