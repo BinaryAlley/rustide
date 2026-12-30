@@ -41,6 +41,55 @@ public sealed class BackgroundWorkTests
         Assert.Equal(ThreadPriority.Normal, result.After);
     }
 
+    /// <summary>Covers REFHINT-014: on a busy computer work with a lower priority would never end, and its request would wait for ever.</summary>
+    [Fact]
+    public async Task RunAsync_WhenTheWorkTakesLong_ShouldGiveItsThreadsTheirUsualPriority()
+    {
+        // Arrange
+        BackgroundWork work = new(TimeSpan.FromMilliseconds(50));
+
+        // Act
+        (bool isRaised, ThreadPriority[] later) = await work.RunAsync(WaitForUsualPriorityAsync, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.True(isRaised);
+        Assert.All(later, priority => Assert.Equal(ThreadPriority.Normal, priority));
+    }
+
+    /// <summary>Covers REFHINT-014 for a search that somebody waits for.</summary>
+    [Fact]
+    public async Task RunBesideAsync_WhenTheWorkTakesLong_ShouldGiveItsThreadsTheirUsualPriority()
+    {
+        // Act
+        (bool isRaised, ThreadPriority[] later) = await BackgroundWork.RunBesideAsync(
+            () => WaitForUsualPriorityAsync(TestContext.Current.CancellationToken),
+            TimeSpan.FromMilliseconds(50));
+
+        // Assert
+        Assert.True(isRaised);
+        Assert.All(later, priority => Assert.Equal(ThreadPriority.Normal, priority));
+    }
+
+    /// <summary>Covers REFHINT-018: what is read ahead has a lower priority until it ends.</summary>
+    [Fact]
+    public async Task RunAheadAsync_WhenTheWorkTakesLong_ShouldKeepTheLowerPriority()
+    {
+        // Arrange
+        BackgroundWork work = new(TimeSpan.Zero);
+
+        // Act
+        ThreadPriority[] priorities = await work.RunAheadAsync(
+            async stopToken =>
+            {
+                await Task.Delay(100, stopToken);
+                return await PrioritiesAsync(stopToken);
+            },
+            TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.All(priorities, priority => Assert.Equal(ThreadPriority.BelowNormal, priority));
+    }
+
     /// <summary>Covers REFHINT-032.</summary>
     [Fact]
     public async Task RunAsync_WhenSomebodyWaitsForSomethingElse_ShouldStopAndStartAgainOnceNobodyWaits()
@@ -108,6 +157,13 @@ public sealed class BackgroundWorkTests
         // Assert
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
         Assert.False(hasStarted);
+    }
+
+    /// <summary>Says whether the priority of a thread at work becomes the usual one, and which the threads have that join later.</summary>
+    private static async Task<(bool IsRaised, ThreadPriority[] Later)> WaitForUsualPriorityAsync(CancellationToken cancellationToken)
+    {
+        bool isRaised = SpinWait.SpinUntil(() => Thread.CurrentThread.Priority == ThreadPriority.Normal, TimeSpan.FromSeconds(20));
+        return (isRaised, await PrioritiesAsync(cancellationToken));
     }
 
     private static async Task<ThreadPriority[]> PrioritiesAsync(CancellationToken cancellationToken)

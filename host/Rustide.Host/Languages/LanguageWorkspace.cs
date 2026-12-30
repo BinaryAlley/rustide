@@ -2007,8 +2007,8 @@ internal sealed class LanguageWorkspace : IDisposable
             try
             {
                 await _nameReadingWork
-                    .RunAsync(
-                        giveWayToken => _backgroundWork.RunAsync(stopToken => LanguagePreparation.ReadNamesAsync(solution, stopToken), giveWayToken),
+                    .RunAheadAsync(
+                        giveWayToken => _backgroundWork.RunAheadAsync(stopToken => LanguagePreparation.ReadNamesAsync(solution, stopToken), giveWayToken),
                         cancellationToken)
                     .ConfigureAwait(false);
             }

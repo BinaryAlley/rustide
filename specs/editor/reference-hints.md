@@ -51,7 +51,9 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   (decision).
 - **REFHINT-014** (stage 1) — Counting never holds up typing, scrolling, coloring or the completion list (AGENTS.md rule 24).
   A request whose answer nobody needs any more is cancelled (rule 26). An answer for an older text is mapped or dropped
-  (rule 25).
+  (rule 25). Counting has a lower priority than the user's programs, but for ten seconds at most: on a computer whose cores
+  are all busy the number would otherwise never come (decision). The same holds for the host's other work that has a lower
+  priority and that a request waits for.
 - **REFHINT-015** (stage 1) — When counting fails, or the language host is not there, the line shows "- references" or the
   last number, and says nothing else. From the moment a solution is opened until the language host has loaded it, nothing is
   counted, because each file would be counted alone (2026-12-20). When the host is back, or the solution has finished loading, the numbers in view are
