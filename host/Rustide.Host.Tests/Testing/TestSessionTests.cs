@@ -1,4 +1,6 @@
+using System.IO.Pipelines;
 using Rustide.Host.Building;
+using Rustide.Host.Protocol;
 using Rustide.Host.Testing;
 using Rustide.Host.Tests.Fixtures;
 
@@ -64,6 +66,49 @@ public sealed class TestSessionTests
         // Assert
         Assert.Equal(["hostReadyNotification"], output.MessageTypes);
         Assert.Equal(4, diagnostics.ToString().Split('\n').Count(line => line.StartsWith("Ignored", StringComparison.Ordinal)));
+    }
+
+    /// <summary>TESTEXP-120: only the host itself, which does nothing but this run, ends every program that it has started.</summary>
+    [Fact]
+    public async Task RunAsync_WhenTheProcessDoesOtherWorkToo_ShouldNotEndTheProgramsOfThatWork()
+    {
+        // Arrange
+        const string Line = """{"type":"runTestsRequest","body":{"requestId":2,"solutionPath":"C:/this-solution-does-not-exist/Shop.slnx","configuration":null,"platform":null,"projects":null}}""";
+        List<BuildProgram> others = [];
+        Pipe input = new();
+        Pipe output = new();
+        using StreamWriter toSession = new(input.Writer.AsStream()) { AutoFlush = true };
+        using StreamReader fromSession = new(output.Reader.AsStream());
+
+        // Act
+        Task session = new TestSession(new StreamReader(input.Reader.AsStream()), new MessageWriter(output.Writer.AsStream()), TextWriter.Null).RunAsync();
+        await toSession.WriteAsync((Line + "\n").AsMemory(), TestContext.Current.CancellationToken);
+        // Which of them start while the session looks for the SDK is not known, so one follows the other until it has answered or there are many.
+        Task answered = Task.Run(async () =>
+        {
+            while (await fromSession.ReadLineAsync() is { } line && !line.Contains("runTestsResponse", StringComparison.Ordinal))
+            {
+            }
+        }, TestContext.Current.CancellationToken);
+        do
+        {
+            others.Add(new BuildProgram());
+        }
+        while (!answered.IsCompleted && others.Count < 20);
+        await answered;
+        await input.Writer.CompleteAsync();
+        await session;
+
+        // Assert
+        List<int> exitCodes = [];
+        foreach (BuildProgram other in others)
+        {
+            using (other)
+            {
+                exitCodes.Add(await other.CloseAsync());
+            }
+        }
+        Assert.All(exitCodes, exitCode => Assert.Equal(0, exitCode));
     }
 
     [Fact]

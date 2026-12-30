@@ -1,3 +1,4 @@
+using Rustide.Host.Building;
 using Rustide.Host.Protocol;
 
 namespace Rustide.Host.Testing;
@@ -10,7 +11,11 @@ namespace Rustide.Host.Testing;
 /// <param name="input">The frontend's messages, one per line.</param>
 /// <param name="output">Where messages to the frontend go.</param>
 /// <param name="diagnostics">Free-form diagnostics for people: the host's standard error.</param>
-internal sealed class TestSession(TextReader input, MessageWriter output, TextWriter diagnostics)
+/// <param name="track">
+/// Begins to keep together what this process starts, all of which is ended with the work; or <see langword="null"/> in a process that does other work too,
+/// whose programs would be ended as well. Then those of the test platform end by themselves.
+/// </param>
+internal sealed class TestSession(TextReader input, MessageWriter output, TextWriter diagnostics, Func<StartedPrograms>? track = null)
 {
     private readonly CancellationTokenSource _cancellation = new();
     private TestReporter? _reporter;
@@ -62,6 +67,6 @@ internal sealed class TestSession(TextReader input, MessageWriter output, TextWr
     {
         TestReporter reporter = new(output, requestId);
         _reporter = reporter;
-        return Task.Run(() => answer(new SolutionTests(solutionPath, configuration, platform, reporter, diagnostics)));
+        return Task.Run(() => answer(new SolutionTests(solutionPath, configuration, platform, reporter, diagnostics, track)));
     }
 }

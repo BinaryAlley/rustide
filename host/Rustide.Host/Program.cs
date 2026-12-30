@@ -36,7 +36,7 @@ if (args is ["build"])
 if (args is ["test"])
 {
     // The test platform and the test frameworks write to standard error too, from their own threads.
-    await new TestSession(input, output, TextWriter.Synchronized(Console.Error)).RunAsync();
+    await new TestSession(input, output, TextWriter.Synchronized(Console.Error), StartedPrograms.Track).RunAsync();
     // A test platform that did not react to being ended may still have threads; they must not keep the process.
     Environment.Exit(0);
 }

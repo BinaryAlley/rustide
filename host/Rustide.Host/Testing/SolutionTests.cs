@@ -18,7 +18,14 @@ namespace Rustide.Host.Testing;
 /// <param name="platform">The solution platform, or <see langword="null"/> for the default.</param>
 /// <param name="reporter">Who tells the frontend.</param>
 /// <param name="diagnostics">Free-form diagnostics for people: the host's standard error.</param>
-internal sealed class SolutionTests(string solutionPath, string? configuration, string? platform, TestReporter reporter, TextWriter diagnostics)
+/// <param name="track">Begins to keep together what this process starts, as <see cref="TestSession"/> says.</param>
+internal sealed class SolutionTests(
+    string solutionPath,
+    string? configuration,
+    string? platform,
+    TestReporter reporter,
+    TextWriter diagnostics,
+    Func<StartedPrograms>? track)
 {
     // What has not ended so long after a cancellation is ended by force. The frontend waits two seconds for the response.
     private static readonly TimeSpan CancellationLimit = TimeSpan.FromSeconds(1);
@@ -70,7 +77,7 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
     {
         try
         {
-            StartedPrograms programs = StartedPrograms.Track();
+            StartedPrograms? programs = track?.Invoke();
             try
             {
                 Task<bool> task = Task.Run(async () => await FindSdkAsync(cancellationToken).ConfigureAwait(false) && work(), CancellationToken.None);
@@ -92,7 +99,7 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
     }
 
     // Waits for the work, but not for long once it was cancelled.
-    private async Task<string> EndInTimeAsync(Task<bool> task, StartedPrograms programs, CancellationToken cancellationToken)
+    private async Task<string> EndInTimeAsync(Task<bool> task, StartedPrograms? programs, CancellationToken cancellationToken)
     {
         try
         {
@@ -117,11 +124,11 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
         }
     }
 
-    private void End(StartedPrograms programs)
+    private void End(StartedPrograms? programs)
     {
         try
         {
-            programs.EndAll();
+            programs?.EndAll();
         }
         catch (Win32Exception exception)
         {
