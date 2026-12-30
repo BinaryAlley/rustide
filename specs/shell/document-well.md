@@ -598,7 +598,9 @@ says decision, neither the operator nor a capture says it.
 
 - **DOCWELL-067** — **A document is in the well or floats** in a window of its own, which holds that document alone. It is
   the same document in either: its text, the steps of Undo, the mark of unsaved changes, the split of its editor, the
-  carets and selections, the scroll position and the zoom stay as they are, both ways (operator). The place that it floated
+  carets and selections, the scroll position and the zoom stay as they are, both ways (operator). What is typed in a box of
+  a document, such as a page of project properties, counts once the user leaves the box, in whatever window that is, and
+  also when the document changes its window meanwhile (decision; PROJPROP-030, MEMPROF-031). The place that it floated
   at last is not kept once it is docked (decision).
 - **DOCWELL-068** — **The window** is a small main window without menu bar, toolbars and status bar (capture). From top to
   bottom:

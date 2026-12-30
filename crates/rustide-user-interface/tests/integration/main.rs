@@ -81,6 +81,7 @@ mod grouped_column_list;
 mod items_deletion;
 mod items_rename;
 mod items_transfer;
+mod keyboard_loss;
 mod l3_sweep;
 mod language_host;
 mod language_knowledge;

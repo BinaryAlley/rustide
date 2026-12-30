@@ -19,11 +19,13 @@ use crate::profiler_shell::{ProfilerShell, grown_heap, profiling, two_programs};
 struct DocumentRoom {
     /// The documents.
     documents: Entity<DocumentWell>,
+    /// Whether the document is in another window now.
+    is_empty: bool,
 }
 
 impl Render for DocumentRoom {
     fn render(&mut self, _window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        div().size_full().children(self.documents.read(context).active().map(|entry| entry.view().clone()))
+        div().size_full().children(self.documents.read(context).active().filter(|_| !self.is_empty).map(|entry| entry.view().clone()))
     }
 }
 
@@ -33,13 +35,29 @@ pub(crate) fn open_window(shell: &ProfilerShell) -> VisualTestContext {
     let mut context = shell.context.clone();
     let (_, opened) = context.add_window_view(move |_, room_context| {
         room_context.observe(&documents, |_, _, observer_context| observer_context.notify()).detach();
-        DocumentRoom { documents }
+        DocumentRoom { documents, is_empty: false }
     });
     opened.simulate_resize(size(px(1_400.0), px(900.0)));
     let mut window = opened.clone();
     window.update(|activated, _| activated.activate_window());
     draw(&mut window);
     window
+}
+
+/// Takes the document out of `window`, or brings it back into it, as floating and docking do.
+fn show_document(window: &mut VisualTestContext, is_shown: bool) {
+    window.update(|shown, app| {
+        if is_shown {
+            shown.activate_window();
+        }
+        if let Some(Some(room)) = shown.root::<DocumentRoom>() {
+            room.update(app, |changed, context| {
+                changed.is_empty = !is_shown;
+                context.notify();
+            });
+        }
+    });
+    draw(window);
 }
 
 /// Draws the window again, after everything that was started has ended.
@@ -125,6 +143,42 @@ fn simulate_click_when_a_program_is_double_clicked_should_begin_a_session() {
     assert!(menu.is_some(), "the menu of the row opens");
     assert_eq!(shell.state("/session/name"), "Bank");
     assert!(window.debug_bounds("memory-profiler-program").is_some());
+}
+
+/// Covers MEMPROF-031 with DOCWELL-067: a name counts when the document goes to another window, when its box is left there, and when it is left back in the
+/// first window.
+#[test]
+fn simulate_input_when_the_document_changes_its_window_should_rename_once_the_box_is_left() {
+    // Arrange
+    let shell = profiling(&FakeHeapStep::small_heap());
+    let mut well = open_window(&shell);
+    click(&mut well, "memory-profiler.take-snapshot-button", MouseButton::Left, 1);
+    shell.settle();
+    draw(&mut well);
+    let type_name = |window: &mut VisualTestContext, name: &str| {
+        click(window, "memory-profiler.begin-rename-1", MouseButton::Left, 1);
+        window.simulate_input(name);
+    };
+    let leave = |window: &mut VisualTestContext| {
+        window.update(Window::blur);
+        draw(window);
+        shell.state("/snapshots/0/name")
+    };
+
+    // Act
+    type_name(&mut well, "At rest");
+    show_document(&mut well, false);
+    let mut floating = open_window(&shell);
+    let moved = shell.state("/snapshots/0/name");
+    type_name(&mut floating, "Floating");
+    let left_there = leave(&mut floating);
+    show_document(&mut floating, false);
+    show_document(&mut well, true);
+    type_name(&mut well, "Docked");
+    let left_here = leave(&mut well);
+
+    // Assert
+    assert_eq!([moved, left_there, left_here], [json!("At rest"), json!("Floating"), json!("Docked")]);
 }
 
 /// Covers MEMPROF-020, MEMPROF-030 and MEMPROF-031: the buttons and links of a tile, and the name that is changed in it.

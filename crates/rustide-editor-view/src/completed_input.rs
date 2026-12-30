@@ -7,12 +7,12 @@
 
 use std::ops::Range;
 
-use gpui::{App, Context, Entity, FocusHandle, Subscription, Task, Window, WindowId};
+use gpui::{App, Context, Entity, FocusHandle, Task, Window};
 use rustide_commands::{CommandArguments, Guarded};
 use rustide_editor::{CompletionKey, CompletionOpening, KeyDecision};
 use rustide_language::{CompletionInsertion, CompletionItem, CompletionList, CompletionTrigger, LanguageServiceError};
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
-use rustide_user_interface::{READ_PROGRAM_OUTPUT, StatusMessage};
+use rustide_user_interface::{KeyboardLoss, READ_PROGRAM_OUTPUT, StatusMessage};
 use serde_json::Value;
 
 use crate::{
@@ -27,8 +27,8 @@ pub struct InputCompletion {
     open: Option<OpenList>,
     /// The list asked for and not yet given; dropping it cancels the request.
     pending: Option<PendingList>,
-    /// Tells when the text loses the keyboard, with the operating system's window that it is for.
-    keyboard_loss: Option<(WindowId, Subscription)>,
+    /// Tells when the text loses the keyboard.
+    keyboard_loss: KeyboardLoss,
 }
 
 impl InputCompletion {
@@ -255,11 +255,7 @@ pub trait CompletedInput: Sized + 'static {
     /// Closes the list, or gives up the one that is awaited, whenever `focus`, that of the line in `window`, loses the keyboard from now on (IMMEDIATE-034).
     /// The view with the line calls this each time it is drawn.
     fn follow_keyboard_loss(&mut self, focus: &FocusHandle, window: &mut Window, context: &mut Context<'_, Self>) {
-        let id = window.window_handle().window_id();
-        if self.completion().keyboard_loss.as_ref().is_none_or(|(followed, _)| *followed != id) {
-            let loss = context.on_blur(focus, window, |this, _, blur_context| this.close_completion(blur_context));
-            self.completion_mut().keyboard_loss = Some((id, loss));
-        }
+        self.completion_mut().keyboard_loss.follow(focus, window, context, Self::close_completion);
     }
 
     /// Keeps the open list, or the one asked for, on the word at the caret: filters the open one by the word as it is now, and closes it or gives up the

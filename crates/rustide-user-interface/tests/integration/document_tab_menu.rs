@@ -164,6 +164,25 @@ fn tab_menu_when_the_document_is_a_preview_or_has_no_file_should_say_what_applie
     assert!(["Save Untitled", "Copy Full Path (gray)", "Open Containing Folder (gray)"].iter().all(|label| has(&of_the_new_one, label)), "{of_the_new_one:?}");
 }
 
+/// Covers DOCWELL-057 with DOCWELL-070: the menu of a document that floats has the same rows, and there is nothing left to float with Float All.
+#[test]
+fn tab_menu_when_the_only_document_floats_should_dim_float_all() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    open_all(&shell, &["first.txt"]);
+    let before = rows(&shell);
+
+    // Act
+    let outcome = shell.run("window.float-document", &[]);
+
+    // Assert
+    let has = |rows: &[String], label: &str| rows.iter().any(|row| row == label);
+    let after = rows(&shell);
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(has(&before, "Float") && has(&before, "Float All"), "{before:?}");
+    assert!(has(&after, "Float") && has(&after, "Float All (gray)"), "{after:?}");
+}
+
 /// Covers DOCWELL-057: a right click makes the tab's document the active one and opens the menu, and a row acts on that document.
 #[test]
 fn simulate_event_when_a_tab_is_clicked_with_the_right_button_should_open_the_menu_of_that_tab() {

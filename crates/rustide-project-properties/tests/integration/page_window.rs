@@ -13,11 +13,13 @@ use crate::properties_shell::{GATE, PropertiesShell};
 struct DocumentRoom {
     /// The documents.
     documents: Entity<DocumentWell>,
+    /// Whether the document is in another window now.
+    is_empty: bool,
 }
 
 impl Render for DocumentRoom {
     fn render(&mut self, _window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        div().size_full().children(self.documents.read(context).active().map(|entry| entry.view().clone()))
+        div().size_full().children(self.documents.read(context).active().filter(|_| !self.is_empty).map(|entry| entry.view().clone()))
     }
 }
 
@@ -27,13 +29,29 @@ fn open_window(shell: &PropertiesShell) -> VisualTestContext {
     let mut context = shell.context.clone();
     let (_, opened) = context.add_window_view(move |_, room_context| {
         room_context.observe(&documents, |_, _, observer_context| observer_context.notify()).detach();
-        DocumentRoom { documents }
+        DocumentRoom { documents, is_empty: false }
     });
     opened.simulate_resize(size(px(1_400.0), px(2_000.0)));
     let mut window = opened.clone();
     window.update(|activated, _| activated.activate_window());
     draw(&mut window);
     window
+}
+
+/// Takes the document out of `window`, or brings it back into it, as floating and docking do.
+fn show_document(window: &mut VisualTestContext, is_shown: bool) {
+    window.update(|shown, app| {
+        if is_shown {
+            shown.activate_window();
+        }
+        if let Some(Some(room)) = shown.root::<DocumentRoom>() {
+            room.update(app, |changed, context| {
+                changed.is_empty = !is_shown;
+                context.notify();
+            });
+        }
+    });
+    draw(window);
 }
 
 /// Draws the window twice, after everything that was started has ended: what is drawn first notes where it is.
@@ -126,6 +144,47 @@ fn simulate_input_when_a_text_is_typed_should_count_only_once_it_is_accepted() {
     // Assert
     assert_eq!(typed, ("Gate".into(), before));
     assert_eq!(forgotten, Value::Null);
+}
+
+/// Covers PROJPROP-030 with DOCWELL-067: what is typed counts when the page goes to another window, when its box is left there, and when it is left back in the
+/// first window.
+#[test]
+fn simulate_input_when_the_page_changes_its_window_should_count_once_the_box_is_left() {
+    // Arrange
+    let usings = "  <ItemGroup>\r\n    <Using Include=\"Reed\" />\r\n    <Using Include=\"Mill\" />\r\n  </ItemGroup>\r\n\r\n</Project>";
+    let shell = PropertiesShell::with_page(&GATE.replace("</Project>", usings)).expect("the page opens");
+    let mut well = open_window(&shell);
+
+    // Act
+    click(&mut well, "project-property-box-default-namespace", MouseButton::Left);
+    well.simulate_input("River");
+    show_document(&mut well, false);
+    let mut floating = open_window(&shell);
+    shell.wait_until(|waiting| waiting.gate().contains("<RootNamespace>River</RootNamespace>"));
+    shell.wait_until_written();
+    draw(&mut floating);
+    for (name, typed, written) in [
+        ("project-property-box-assembly-name", "Gate", "<AssemblyName>Gate</AssemblyName>"),
+        ("project-using-alias-0", "Water", "<Using Include=\"Reed\" Alias=\"Water\" />"),
+    ] {
+        click(&mut floating, name, MouseButton::Left);
+        floating.simulate_input(typed);
+        floating.simulate_keystrokes("tab");
+        shell.wait_until(|waiting| waiting.gate().contains(written));
+        shell.wait_until_written();
+        draw(&mut floating);
+    }
+    show_document(&mut floating, false);
+    show_document(&mut well, true);
+    click(&mut well, "project-using-alias-1", MouseButton::Left);
+    well.simulate_input("Wheel");
+    well.simulate_keystrokes("tab");
+    shell.wait_until(|waiting| waiting.gate().contains("<Using Include=\"Mill\" Alias=\"Wheel\" />"));
+
+    // Assert
+    let gate = shell.gate();
+    let kept = ["<RootNamespace>River</RootNamespace>", "<AssemblyName>Gate</AssemblyName>", "<Using Include=\"Reed\" Alias=\"Water\" />"];
+    assert!(kept.iter().all(|written| gate.contains(written)), "{gate}");
 }
 
 /// Covers PROJPROP-030 and PROJPROP-032: a check box counts at once.

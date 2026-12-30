@@ -9,7 +9,9 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
-use rustide_user_interface::{ActiveTheme, TextField, TextFieldEvent, dialog_text_box, dialog_text_field_style, outlined_check_box, to_color, to_pixels};
+use rustide_user_interface::{
+    ActiveTheme, KeyboardLoss, TextField, TextFieldEvent, dialog_text_box, dialog_text_field_style, outlined_check_box, to_color, to_pixels,
+};
 use rustide_workspace::GlobalUsing;
 
 use crate::{
@@ -30,8 +32,10 @@ type UsingPlaces = Rc<RefCell<HashMap<UsingControl, Bounds<Pixels>>>>;
 struct UsingBox {
     /// The box.
     field: Entity<TextField>,
+    /// Tells when the user leaves it.
+    loss: KeyboardLoss,
     /// What the table hears of it.
-    _subscriptions: [Subscription; 2],
+    _subscription: Subscription,
 }
 
 /// The table of the global usings of a page.
@@ -104,7 +108,14 @@ impl UsingsTable {
                 self.focuses.entry(control).or_insert_with(|| context.focus_handle());
                 continue;
             }
-            let known = self.boxes.entry(control).or_insert_with(|| Self::using_box(control, window, context));
+            let known = self.boxes.entry(control).or_insert_with(|| Self::using_box(control, context));
+            let focus = known.field.focus_handle(context);
+            known.loss.follow(&focus, window, context, move |this, left_context| {
+                // A new one is added only when the user says so.
+                if let Some(place) = control.place() {
+                    this.page.update(left_context, |page, page_context| page.accept_using(place, page_context));
+                }
+            });
             let page = self.page.read(context);
             // While a change is written, the page still has the text before.
             let wanted = match page.usings_table().typed(control) {
@@ -119,7 +130,7 @@ impl UsingsTable {
     }
 
     /// Returns a box for `control` (PROJPROP-030).
-    fn using_box(control: UsingControl, window: &mut Window, context: &mut Context<'_, Self>) -> UsingBox {
+    fn using_box(control: UsingControl, context: &mut Context<'_, Self>) -> UsingBox {
         let style = dialog_text_field_style(context);
         let field = context.new(|field_context| TextField::new("", style, field_context).keeping_focus());
         let changed = context.subscribe(&field, move |this, changed_field, event: &TextFieldEvent, field_context| {
@@ -131,14 +142,7 @@ impl UsingsTable {
                 (TextFieldEvent::Cancelled, _) => page.forget_typed_using(control, page_context),
             });
         });
-        let focus = field.focus_handle(context);
-        let left = context.on_blur(&focus, window, move |this, _, blur_context| {
-            // A new one is added only when the user says so.
-            if let Some(place) = control.place() {
-                this.page.update(blur_context, |page, page_context| page.accept_using(place, page_context));
-            }
-        });
-        UsingBox { field, _subscriptions: [changed, left] }
+        UsingBox { field, loss: KeyboardLoss::default(), _subscription: changed }
     }
 
     /// Checks the check box `control`, or takes its mark away.

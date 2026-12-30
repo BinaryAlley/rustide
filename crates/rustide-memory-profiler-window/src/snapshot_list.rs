@@ -10,8 +10,8 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, MenuPopup, MenuPopupEvent, TextField, TextFieldEvent, check_box, dialog_text_field_style, group_digits, icon, is_context_menu_key, to_color,
-    to_pixels,
+    ActiveTheme, KeyboardLoss, MenuPopup, MenuPopupEvent, TextField, TextFieldEvent, check_box, dialog_text_field_style, group_digits, icon,
+    is_context_menu_key, to_color, to_pixels,
 };
 use rustide_workspace::{MemorySnapshot, MemorySnapshotId, MemorySnapshotState};
 
@@ -65,8 +65,10 @@ struct NameBox {
     snapshot: MemorySnapshotId,
     /// The box.
     field: Entity<TextField>,
-    /// The subscriptions to its events and to its loss of the focus.
-    _subscriptions: [Subscription; 2],
+    /// Tells when the user leaves it.
+    loss: KeyboardLoss,
+    /// The subscription to its events.
+    _subscription: Subscription,
 }
 
 /// One of the three sizes of a tile.
@@ -192,14 +194,20 @@ impl SnapshotList {
         canvas(check, |_, (), _, _| {}).absolute().top_0().left_0().size_full()
     }
 
-    /// Opens or closes the box for a name, as the analysis wants it (MEMPROF-031).
+    /// Opens or closes the box for a name, as the analysis wants it (MEMPROF-031). Whoever leaves the box means what was typed, as in the Solution Explorer.
     fn follow_renaming(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let wanted = self.analysis.read(context).renaming();
-        if self.renaming.as_ref().map(|open| open.snapshot) == wanted {
-            return;
+        if self.renaming.as_ref().map(|open| open.snapshot) != wanted {
+            self.renaming = wanted.map(|snapshot| self.name_box(snapshot, window, context));
         }
-        self.renaming = None;
-        let Some(snapshot) = wanted else { return };
+        if let Some(NameBox { snapshot, field, loss, .. }) = &mut self.renaming {
+            let (left, focus) = (*snapshot, field.focus_handle(context));
+            loss.follow(&focus, window, context, move |this, left_context| this.leave_name_box(left, left_context));
+        }
+    }
+
+    /// Returns a box for the name of `snapshot`, which gets the focus in `window`.
+    fn name_box(&self, snapshot: MemorySnapshotId, window: &mut Window, context: &mut Context<'_, Self>) -> NameBox {
         let name = self.analysis.read(context).snapshot(snapshot).map_or_default(|known| known.name().to_owned());
         let style = dialog_text_field_style(context);
         let field = context.new(|field_context| {
@@ -214,16 +222,15 @@ impl SnapshotList {
             TextFieldEvent::Submitted(_) => rename(snapshot, submitted.read(field_context).text().to_owned(), field_context),
             TextFieldEvent::Cancelled => run_later(CANCEL_RENAME, CommandArguments::default(), field_context),
         });
-        let left = context.on_blur(&focus_handle, window, move |this, _, blur_context| {
-            // Whoever clicks elsewhere means what was typed, as in the Solution Explorer.
-            if let Some(open) = this.renaming.as_ref().filter(|open| open.snapshot == snapshot) {
-                let text = open.field.read(blur_context).text().to_owned();
-                if this.analysis.read(blur_context).renaming() == Some(snapshot) {
-                    rename(snapshot, text, blur_context);
-                }
-            }
-        });
-        self.renaming = Some(NameBox { snapshot, field, _subscriptions: [events, left] });
+        NameBox { snapshot, field, loss: KeyboardLoss::default(), _subscription: events }
+    }
+
+    /// Gives `snapshot` the name in its box, unless the box is closed already.
+    fn leave_name_box(&self, snapshot: MemorySnapshotId, context: &mut Context<'_, Self>) {
+        let Some(open) = self.renaming.as_ref().filter(|open| open.snapshot == snapshot) else { return };
+        if self.analysis.read(context).renaming() == Some(snapshot) {
+            rename(snapshot, open.field.read(context).text().to_owned(), context);
+        }
     }
 
     /// Returns the tile of `snapshot`, compared with the sizes `before` it, where the largest snapshot has `largest` bytes (MEMPROF-019). That of the snapshot

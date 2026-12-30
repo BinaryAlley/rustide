@@ -16,7 +16,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentView, ListScrollBar, MenuChoice, MenuPopup, MenuPopupEvent, StatusMessage, TextField, TextFieldEvent,
+    ActiveTheme, CommandDispatcher, DocumentView, KeyboardLoss, ListScrollBar, MenuChoice, MenuPopup, MenuPopupEvent, StatusMessage, TextField, TextFieldEvent,
     UndoDirection, dialog_text_field_style, icon, is_context_menu_key, move_focus, scroll_into_view, to_color, to_pixels,
 };
 use serde_json::{Value, json};
@@ -50,8 +50,10 @@ pub(crate) type SectionName = (&'static str, &'static str);
 struct TypedValue {
     /// The box.
     field: Entity<TextField>,
+    /// Tells when the user leaves it.
+    loss: KeyboardLoss,
     /// What the view hears of it.
-    _subscriptions: [Subscription; 2],
+    _subscription: Subscription,
 }
 
 /// The page with the properties of a project in the tabs of the editor (PROJPROP-002). What it shows belongs to its [`PropertiesPage`].
@@ -195,10 +197,11 @@ impl PropertiesDocument {
                     self.focuses.entry(key).or_insert_with(|| context.focus_handle());
                     continue;
                 }
-                if !self.fields.contains_key(&key) {
-                    let typed = Self::typed_value(shown.row, cell, window, context);
-                    self.fields.insert(key.clone(), typed);
-                }
+                let typed = self.fields.entry(key.clone()).or_insert_with(|| Self::typed_value(shown.row, cell, context));
+                let (row, left_place, focus) = (shown.row, cell.place.clone(), typed.field.focus_handle(context));
+                typed.loss.follow(&focus, window, context, move |this, left_context| {
+                    this.page.update(left_context, |page, page_context| page.accept(row.id, &left_place, page_context));
+                });
                 self.follow_value(shown, cell, &key, context);
             }
         }
@@ -227,7 +230,7 @@ impl PropertiesDocument {
     }
 
     /// Returns a box for the value `cell` of `row` (PROJPROP-030).
-    fn typed_value(row: &'static PropertyRow, cell: &PropertyCell, window: &mut Window, context: &mut Context<'_, Self>) -> TypedValue {
+    fn typed_value(row: &'static PropertyRow, cell: &PropertyCell, context: &mut Context<'_, Self>) -> TypedValue {
         let style = dialog_text_field_style(context);
         let text = box_text(row, cell);
         let has_several_lines = row.control == RowControl::SeveralLines;
@@ -248,11 +251,7 @@ impl PropertiesDocument {
                 }
             });
         });
-        let (left_place, focus) = (cell.place.clone(), field.focus_handle(context));
-        let left = context.on_blur(&focus, window, move |this, _, blur_context| {
-            this.page.update(blur_context, |page, page_context| page.accept(row.id, &left_place, page_context));
-        });
-        TypedValue { field, _subscriptions: [changed, left] }
+        TypedValue { field, loss: KeyboardLoss::default(), _subscription: changed }
     }
 
     /// Returns the section at the top of the settings now (PROJPROP-004).
