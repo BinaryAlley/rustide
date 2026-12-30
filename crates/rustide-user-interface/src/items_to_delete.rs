@@ -141,8 +141,8 @@ impl FoundItem {
             return Err(FileChangesError::GivenUp);
         }
         // A folder can hold something that is closed to an agent, such as the data of Git.
-        let below = entries.iter().skip(1).map(FoundEntry::path);
-        below.map(|entry| access.check(entry, None)).collect::<Result<(), _>>().map_err(|refusal| FileChangesError::Refused { refusal })?;
+        let mut below = entries.iter().skip(1).map(FoundEntry::path);
+        below.try_for_each(|entry| access.check(entry, None)).map_err(|refusal| FileChangesError::Refused { refusal })?;
         let has_bin = !entries.is_empty() && bin.serves(path).unwrap_or(false);
         Ok(Self { path: path.to_path_buf(), key: key_of(path), entries, has_bin })
     }

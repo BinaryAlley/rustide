@@ -26,6 +26,7 @@ pub(crate) struct SeveralNodes {
 
 /// What several selected nodes have in common.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "each flag is an independent fact that a row of the menu goes by")]
 pub(crate) struct CommonFacts {
     /// What kind of nodes they are.
     pub(crate) kind: CommonKind,

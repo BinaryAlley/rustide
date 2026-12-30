@@ -56,7 +56,7 @@ pub(crate) fn shell_with_links(project_text: &str) -> FileShell {
 
 /// Returns the text of the project file that names `names` in the folder `shared`, and `Program.cs`.
 pub(crate) fn project_text(names: &[&str]) -> String {
-    let links: String = names.iter().map(|name| format!("    <Compile Include=\"..\\shared\\{name}\" />\n")).collect();
+    let links = names.iter().map(|name| format!("    <Compile Include=\"..\\shared\\{name}\" />\n")).collect::<Vec<String>>().concat();
     format!("<Project>\n  <ItemGroup>\n    <Compile Include=\"Program.cs\" />\n{links}  </ItemGroup>\n</Project>\n")
 }
 

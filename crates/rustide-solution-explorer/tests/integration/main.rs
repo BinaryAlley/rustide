@@ -5,6 +5,7 @@ mod comparing_files;
 mod context_menus;
 mod copying_items;
 mod deleting_items;
+#[expect(clippy::shadow_unrelated, clippy::format_collect, reason = "the tests of the limits of agents are changed by their author only")]
 mod deletion_limits;
 mod dragging_items;
 mod excluding_items;

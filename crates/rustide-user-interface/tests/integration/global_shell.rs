@@ -25,7 +25,7 @@ use rustide_user_interface::{
     FileChangesError, FileRename, GlobalActions, NavigationService, SaveTarget, SolutionService, StateRegistry, StatusMessage, TextFromDisk, TextStep,
     UndoDirection, register_docking_commands, register_document_editor, register_shell_commands, register_shell_states, rename_items,
 };
-use rustide_workspace::{HostLaunchOptions, KnownText, RenamePlan, TextFile};
+use rustide_workspace::{HostLaunchOptions, KnownText, RenamePlan, SolutionFile, SolutionLoad, SolutionLoadEvent, TextFile};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
@@ -309,6 +309,27 @@ impl GlobalShell {
     pub(crate) fn start_for(&self, origin: CommandOrigin, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
         let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
         self.context.update(|app| CommandDispatcher::run_for(app, origin, |run_app| CommandDispatcher::run(CommandId::new(id), &arguments, run_app)))
+    }
+
+    /// Writes a solution without projects into `folder` and opens it for the user, in the place of the one that is open.
+    ///
+    /// # Panics
+    ///
+    /// Panics when that is not possible, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a solution that cannot be opened must fail the test")]
+    pub(crate) fn open_solution_in(&self, folder: &Path) {
+        let path = folder.join("Shop.slnx");
+        fs::write(&path, "<Solution />").expect("the solution file can be written");
+        let solution = SolutionFile::read(&path).expect("the solution file is valid");
+        let (sender, events) = async_channel::unbounded();
+        for event in [SolutionLoadEvent::SolutionRead(solution), SolutionLoadEvent::Finished] {
+            sender.try_send(event).expect("the channel has no limit and is open");
+        }
+        self.context.update(|app| {
+            let service = SolutionService::main(app).expect("the shell has a solution service");
+            service.update(app, |opening, context| opening.open_load(SolutionLoad::with_events(events), context));
+        });
+        self.context.run_until_parked();
     }
 
     /// Opens the file `name` and makes its document the active one.

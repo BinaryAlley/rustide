@@ -485,14 +485,15 @@ impl QuestionService {
             |question| {
                 let comparison = Self::comparison(app).map_or(Value::Null, |open| open.to_json(part, app));
                 let mut told = question.to_json(part, &comparison, is_on, app);
+                let Some(fields) = told.as_object_mut() else { return told };
                 if let Err(withheld) = Self::check_text(app) {
-                    told["question"] = withheld.into();
+                    fields.insert("question".to_owned(), withheld.into());
                 } else if let Some(by_reader) = Self::text_by_reader(app) {
                     let text = by_reader.for_reader(&FileAccess::now(app));
                     if text != by_reader.text() {
-                        told["note"] = Value::Null;
+                        fields.insert("note".to_owned(), Value::Null);
                     }
-                    told["question"] = text.into();
+                    fields.insert("question".to_owned(), text.into());
                 }
                 told
             },

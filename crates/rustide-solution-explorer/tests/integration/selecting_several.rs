@@ -303,7 +303,7 @@ fn rename_when_several_rows_are_selected_should_be_refused() {
     let outcome = shell.run("solution-explorer.rename", &[]);
 
     // Assert
-    assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("several")), "{outcome:?}");
+    assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("disabled")), "{outcome:?}");
 }
 
 /// Covers FILEOP-144: collapsing a node takes the rows inside of it out of the selection.

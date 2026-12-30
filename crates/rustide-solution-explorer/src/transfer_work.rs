@@ -21,6 +21,7 @@ use rustide_workspace::{ProjectFileChange, SolutionSession};
 use crate::{
     SolutionExplorer,
     deletion_work::MOST_FURTHER_PLANS,
+    followed_place::FollowedPlace,
     project_file_question::{ItemProblem, ProjectFileQuestion, ask_about_files, check_may_go_on, unsaved_project_file},
     replace_question::{KEEP_EXISTING, ReplaceQuestion},
 };
@@ -87,6 +88,16 @@ enum BuildFiles {
     None,
 }
 
+impl ReplaceAnswer {
+    /// Returns whether the answer holds while the replaced files `unsaved` have unsaved edits: those that go have to be in the question.
+    fn covers(&self, unsaved: &[PathBuf]) -> bool {
+        match self {
+            Self::Replace(consent) => unsaved.iter().all(|path| consent.unsaved.contains(path)),
+            Self::KeepExisting => true,
+        }
+    }
+}
+
 impl TransferWork {
     /// Asks, if anything would be replaced, and brings the files.
     ///
@@ -101,7 +112,9 @@ impl TransferWork {
             let (looked, evaluated) = self.look(origin, app).await?;
             self.check_goes_on(app)?;
             app.update(|check_app| self.check_allowed(evaluated, origin, check_app)).map_err(ItemProblem::refused)?;
-            let known = agreed.as_ref().filter(|(seen, _)| seen.replaces_same(&looked)).map(|(_, answer)| answer.clone());
+            let unsaved = app.update(|find_app| unsaved_files(&looked, find_app));
+            let holds = |(seen, answer): &&(FilesToTransfer, ReplaceAnswer)| seen.replaces_same(&looked) && answer.covers(&unsaved);
+            let known = agreed.as_ref().filter(holds).map(|(_, answer)| answer.clone());
             let (files, consent) = match known {
                 _ if looked.replaced().next().is_none() => (looked, TransferConsent::default()),
                 Some(ReplaceAnswer::Replace(consent)) => (looked, consent),
@@ -165,7 +178,7 @@ impl TransferWork {
             (session, SystemEncoding::detection(read_app), FileAccess::of(read_app, origin), RecycleBinInUse::of(read_app))
         });
         let session = known.ok_or(ItemProblem::Stopped)?;
-        let gate = matches!(origin, CommandOrigin::Agent(_)).then(|| app.update(|gate_app| Evaluations::gate(gate_app)));
+        let gate = matches!(origin, CommandOrigin::Agent(_)).then(|| app.update(Evaluations::gate));
         let (wanted, stop) = (self.wanted.clone(), Arc::clone(&self.stop));
         let looking = async move {
             let project = wanted.project.clone();
@@ -214,19 +227,17 @@ impl TransferWork {
     ///
     /// Returns that somebody has cancelled it, or why nobody could be asked.
     async fn ask(&self, files: FilesToTransfer, origin: CommandOrigin, app: &mut AsyncApp) -> Result<(ReplaceAnswer, CommandOrigin), ItemProblem> {
-        let is_unsaved = |path: &Path, find_app: &App| open_document(find_app, path).is_some_and(|document| document.is_dirty(find_app));
-        let unsaved: Vec<PathBuf> =
-            app.update(|find_app| files.replaced().map(FoundItem::path).filter(|path| is_unsaved(path, find_app)).map(Path::to_path_buf).collect());
+        let unsaved = app.update(|find_app| unsaved_files(&files, find_app));
         let consent = TransferConsent { replaces: true, unsaved: unsaved.clone(), is_for_good: !files.replaced().all(FoundItem::has_bin) };
-        let solution_folder = self.solution_path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let solution_folder = self.solution_path.parent().map_or_default(Path::to_path_buf);
         let question = ReplaceQuestion { files, place: self.place.clone(), solution_folder, unsaved };
         let building = app.background_spawn(async move {
             let written = question.files.plan().project_files().iter().map(ProjectFileChange::path).map(Path::to_path_buf);
-            let paths: Vec<PathBuf> = question.files.paths().into_iter().chain(written).collect();
+            let places = FollowedPlace::follow_all(question.files.paths().into_iter().chain(written));
             let chosen: Vec<PathBuf> = question.files.items().iter().flat_map(|(from, to)| [from.clone(), to.clone()]).collect();
-            (question.build(origin), paths, chosen)
+            (question.build(origin), places, chosen)
         });
-        let (question, paths, chosen) = building.await;
+        let (built, places, chosen) = building.await;
         let (sender, reply) = oneshot::channel();
         let needs = self.words.needs;
         let ask = |ask_app: &mut App| {
@@ -237,8 +248,8 @@ impl TransferWork {
             };
             // To keep what is there is harmless. Whether the others come then is checked for whoever has answered, before the first one does (FILEOP-215).
             let needs_of = move |answer: &str| if answer == KEEP_EXISTING.id { &[] } else { needs };
-            let check = move |answer: &'static str, check_app: &mut App| check_may_go_on(&paths, needs_of(answer), check_app);
-            ask_about_files(PreparedQuestion::new(question, tell).with_check(check), chosen, ask_app)
+            let check = move |answer: &'static str, check_app: &mut App| check_may_go_on(&places, needs_of(answer), check_app);
+            ask_about_files(PreparedQuestion::new(built, tell).with_check(check), chosen, ask_app)
         };
         app.update(|ask_app| CommandDispatcher::run_for(ask_app, origin, ask)).map_err(ItemProblem::refused)?;
         let Ok((answer, answerer)) = reply.await else { return Err(ItemProblem::Stopped) };
@@ -274,6 +285,12 @@ impl TransferWork {
         let message = if let FileChangesError::Refused { refusal } = error { refusal.clone() } else { format!("Nothing was {}: {error}.", self.words.done) };
         ItemProblem::of(error, message)
     }
+}
+
+/// Returns the files that `files` replaces and that are open with unsaved edits.
+fn unsaved_files(files: &FilesToTransfer, app: &App) -> Vec<PathBuf> {
+    let is_unsaved = |path: &&Path| open_document(app, path).is_some_and(|document| document.is_dirty(app));
+    files.replaced().map(FoundItem::path).filter(is_unsaved).map(Path::to_path_buf).collect()
 }
 
 /// Notes that nobody shows how far a transfer is.

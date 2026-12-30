@@ -172,10 +172,10 @@ fn drag_when_it_is_cancelled_should_tell_no_drop() {
 fn change_drag_keys_when_a_row_is_dragged_should_tell_them() {
     // Arrange
     let mut tree = DraggedTree::new(dragging_tree(), 10, &[]);
-    let change = |tree: &mut DraggedTree| {
-        let tree_view = tree.tree_view.clone();
-        tree.window.update(|_, app| tree_view.update(app, |view, view_context| view.change_drag_keys(Modifiers::shift(), view_context)));
-        tree.take_told()
+    let change = |dragged: &mut DraggedTree| {
+        let tree_view = dragged.tree_view.clone();
+        dragged.window.update(|_, app| tree_view.update(app, |view, view_context| view.change_drag_keys(Modifiers::shift(), view_context)));
+        dragged.take_told()
     };
     let before = change(&mut tree);
     tree.press(1, Modifiers::none());
@@ -197,13 +197,13 @@ fn drag_when_the_pointer_is_near_an_edge_should_scroll() {
     // Arrange
     let mut tree = DraggedTree::new(dragging_tree(), 1_000, &[]);
     let height = tree.window.update(|window, _| window.viewport_size().height);
-    let offset = |tree: &mut DraggedTree| {
+    let offset = |scrolled: &mut DraggedTree| {
         for _ in 0..5 {
-            tree.window.executor().advance_clock(Duration::from_millis(100));
-            tree.window.run_until_parked();
+            scrolled.window.executor().advance_clock(Duration::from_millis(100));
+            scrolled.window.run_until_parked();
         }
-        let tree_view = tree.tree_view.clone();
-        tree.window.update(|_, app| tree_view.read(app).scroll_offset().y)
+        let tree_view = scrolled.tree_view.clone();
+        scrolled.window.update(|_, app| tree_view.read(app).scroll_offset().y)
     };
     tree.press(1, Modifiers::none());
 
@@ -235,16 +235,16 @@ fn set_drop_look_when_a_row_is_dragged_should_show_the_target_and_the_effect() {
     // Arrange
     let mut tree = DraggedTree::new(dragging_tree(), 10, &[]);
     let fill = to_color(Theme::dark().colors.drop_target_fill);
-    let look = |tree: &mut DraggedTree, row: Option<usize>, effect: Option<DropEffect>| {
-        let tree_view = tree.tree_view.clone();
-        tree.window.update(|_, app| tree_view.update(app, |view, view_context| view.set_drop_look(row, effect, view_context)));
-        tree.window.run_until_parked();
-        let marked = tree.window.update(|drawn, _| {
+    let look = |shown: &mut DraggedTree, row: Option<usize>, effect: Option<DropEffect>| {
+        let tree_view = shown.tree_view.clone();
+        shown.window.update(|_, app| tree_view.update(app, |view, view_context| view.set_drop_look(row, effect, view_context)));
+        shown.window.run_until_parked();
+        let marked = shown.window.update(|drawn, _| {
             let scale_factor = drawn.scale_factor();
             let filled = drawn.painted_quads().into_iter().filter(|quad| quad.background.as_solid() == Some(fill));
             filled.map(|quad| quad.bounds.contains(&middle_of(3).scale(scale_factor))).collect::<Vec<bool>>()
         });
-        let badges = ["tree-drag-copy-badge", "tree-drag-link-badge"].map(|selector| tree.window.debug_bounds(selector).is_some());
+        let badges = ["tree-drag-copy-badge", "tree-drag-link-badge"].map(|selector| shown.window.debug_bounds(selector).is_some());
         (marked, badges)
     };
     let before = look(&mut tree, Some(3), Some(DropEffect::Copy));

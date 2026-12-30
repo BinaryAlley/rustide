@@ -199,7 +199,7 @@ fn paste_when_a_file_has_the_name_already_should_ask() {
 
         // Assert
         assert_eq!((asked.get("title"), while_asking), (Some(&json!("Replace Files")), (Some("old".to_owned()), false)), "{given}");
-        let asked_text = asked.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let asked_text = asked.get("question").and_then(Value::as_str).unwrap_or_default().to_owned();
         assert!(asked_text.starts_with("This file already exists in Models. Replacing it deletes the one that is there."), "{asked_text}");
         assert_eq!(desk.files.text(CUSTOMER).as_deref(), Some(text), "{given}");
         assert_eq!(desk.files.path_exists("Sample.Library/Models/Other.cs"), given != "cancel", "{given}");
@@ -342,7 +342,7 @@ fn paste_when_an_agent_runs_it_should_need_both_permissions_and_its_folders() {
 
     // Assert
     for outcome in &refused {
-        assert!(failed_message(outcome).contains("is off"), "{outcome:?}");
+        assert!(failed_message(outcome).contains("off for AI agents"), "{outcome:?}");
     }
     assert_eq!(shell.files.everything_on_disk(), before);
     let told = shell.state_for_an_agent("solution-explorer.file-operations").to_string();

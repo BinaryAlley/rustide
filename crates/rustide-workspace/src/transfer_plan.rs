@@ -94,7 +94,8 @@ impl TransferPlan {
             if known.is_none() && !is_target {
                 continue;
             }
-            let part = ProjectPart::of((transfer, &staying), (project_path, project), is_target.then(|| ties_of(session, transfer)), session.shown_disk())?;
+            let ties = is_target.then(|| ties_of(session, transfer));
+            let part = ProjectPart::of((transfer, &staying), (project_path, project), ties.as_ref(), session.shown_disk())?;
             plan.take(&part, project_path, known, detection)?;
         }
         plan.project_files = staying.keep_out(session, plan.project_files, detection)?;
@@ -200,7 +201,7 @@ impl ProjectPart {
     fn of(
         (transfer, outside): (&Transfer, &StayingOut),
         (project_path, project): (&Path, Option<&LoadedProject>),
-        ties: Option<PathMap<String>>,
+        ties: Option<&PathMap<String>>,
         disk: &ShownDisk,
     ) -> Result<Self, ItemPlanError> {
         let folder = project_path.parent().unwrap_or(project_path);
@@ -216,7 +217,7 @@ impl ProjectPart {
         let is_link_here = |link: &&LinkTransfer| link.from_project.as_deref().is_some_and(|from| is_same_path(from, project_path));
         let leaving_links = transfer.links.iter().filter(|link| !is_target && is_link_here(link)).map(|link| link.path.clone());
         let gone: Vec<PathBuf> = leaving.into_iter().map(|(old, _)| old.clone()).chain(leaving_links).collect();
-        let mut entries = match &ties {
+        let mut entries = match ties {
             Some(known) if !goes_outside => new_entries((transfer, outside), (project_path, project), known, disk.is_shown_for(project_path))?,
             Some(_) | None => Vec::new(),
         };

@@ -97,6 +97,16 @@ impl PasteDesk {
         Ok(paste_desk)
     }
 
+    /// Opens the solution again, with [`LISTING`] as a project that takes in no file by a pattern, so that a new file there needs an entry (FILEOP-091).
+    /// [`Desk`] reports it as one of the .NET SDK style.
+    fn load_again(&self) {
+        let files = &self.desk.shell.files;
+        let load = files.files.load();
+        files.shell.context.update(|app| files.shell.solution.update(app, |service, context| service.open_load(load, context)));
+        files.files.finish_everything();
+        files.shell.context.run_until_parked();
+    }
+
     /// Returns the path of `place`, which lies outside of the solution's folder when it begins with [`SECRET`].
     fn path(&self, place: &str) -> PathBuf {
         if place.starts_with(SECRET) { self.desk.elsewhere.path().join(place) } else { self.desk.shell.files.files.path(place) }
@@ -625,6 +635,7 @@ fn paste_when_the_project_file_has_unsaved_edits_should_ask_before_anything_happ
     for is_cut in [false, true] {
         // Arrange
         let desk = PasteDesk::new().expect("the shell can be set up");
+        desk.load_again();
         desk.desk.edit("Sample.Listing/Sample.Listing.csproj");
         desk.put(&[NEW_FILE], is_cut);
         let before = desk.all_texts();

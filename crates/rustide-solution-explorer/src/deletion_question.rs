@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use rustide_commands::{CommandOrigin, ReadingNeeds};
 use rustide_platform::{PathSet, RecycleBin};
 use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, FoundEntry, FoundItem, ItemsToDelete, Question, QuestionAnswer, QuestionItem, QuestionKind};
+use rustide_workspace::DeletedItem;
 
 use crate::{file_operations::OUTSIDE_ITEM, reference_change::file_name};
 
@@ -86,7 +87,7 @@ impl DeletionQuestion {
                     format!("The folder {name} and everything in it will be deleted: {}.", counted(count))
                 }
             }
-            _ if chosen.iter().any(|item| item.is_folder()) => format!("These {} items will be deleted, with {}.", chosen.len(), counted(count)),
+            _ if chosen.iter().any(DeletedItem::is_folder) => format!("These {} items will be deleted, with {}.", chosen.len(), counted(count)),
             _ => format!("These {} files will be deleted.", chosen.len()),
         };
         let them = if chosen.len() == 1 { "it" } else { "them" };

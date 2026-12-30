@@ -194,6 +194,7 @@ enum WideRows {
 /// indices; the view draws the visible ones and reports clicks. With the second way nothing the view does grows with the
 /// number of rows.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each flag is an independent part of the look")]
 pub struct TreeView {
     /// The rows, in display order.
     rows: RowSource,

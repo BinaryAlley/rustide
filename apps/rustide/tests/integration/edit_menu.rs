@@ -410,16 +410,17 @@ fn simulate_keystrokes_when_the_shortcut_of_duplicate_is_pressed_should_duplicat
 #[test]
 fn is_enabled_when_the_focus_is_in_different_places_should_follow_what_the_rows_act_on() {
     let all = [true; 6];
-    let none = [false; 6];
+    // The tree of the Solution Explorer, which is in use when no document is, can select all of its rows (FILEOP-144).
+    let in_the_tree = [false, false, false, false, false, true];
     // Whether a document is open, where the focus is, the text typed there, whether it is then selected, whether the clipboard holds text, whether each of
     // the commands that act on what has the focus is enabled, and whether the commands of the text editor are.
     let cases = [
-        (false, Place::Nowhere, "", false, true, none, false),
-        (false, Place::Tree, "", false, true, none, false),
+        (false, Place::Nowhere, "", false, true, in_the_tree, false),
+        (false, Place::Tree, "", false, true, in_the_tree, false),
         (true, Place::Document, "", false, true, all, true),
         (true, Place::Document, "", false, false, [true, true, false, true, true, true], true),
         (true, Place::Nowhere, "", false, true, all, true),
-        (true, Place::Tree, "", false, true, none, true),
+        (true, Place::Tree, "", false, true, in_the_tree, true),
         (true, Place::SearchBox, "abc", false, true, [false, false, true, false, true, true], true),
         (true, Place::SearchBox, "abc", true, true, [true, true, true, false, true, true], true),
         (true, Place::SearchBox, "abc", true, false, [true, true, false, false, true, true], true),
@@ -581,14 +582,17 @@ fn run_when_the_tree_has_the_focus_should_change_the_document_only_when_it_is_na
         shell.focus(place);
 
         // Act
-        let unnamed = if place == Place::Tree { FOCUSED_COMMANDS.to_vec() } else { vec!["edit.duplicate"] };
+        let unnamed = if place == Place::Tree { FOCUSED_COMMANDS.into_iter().filter(|id| *id != "edit.select-all").collect() } else { vec!["edit.duplicate"] };
         let refused: Vec<CommandOutcome> = unnamed.into_iter().map(|id| shell.run(id, &[])).collect();
+        // The tree selects its own rows, and nothing in the document (FILEOP-144).
+        let selected = (place == Place::Tree).then(|| shell.run("edit.select-all", &[]));
         let untouched = shell.text();
         let pasted = shell.run("edit.paste", &[("path", &path)]);
         let duplicated = shell.run("edit.duplicate", &[("path", &path)]);
 
         // Assert
         assert!(refused.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "case: {place:?}: {refused:?}");
+        assert!(selected.is_none_or(|outcome| outcome == CommandOutcome::Completed), "case: {place:?}");
         assert_eq!(untouched, "one\n", "case: {place:?}");
         assert_eq!((pasted, duplicated), (CommandOutcome::Completed, CommandOutcome::Completed), "case: {place:?}");
         assert_eq!((shell.text().as_str(), shell.search_text().as_str()), ("new one\nnew one\n", ""), "case: {place:?}");

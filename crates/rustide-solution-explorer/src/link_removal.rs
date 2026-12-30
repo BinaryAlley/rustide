@@ -9,7 +9,7 @@ use rustide_workspace::NodeId;
 
 use crate::{
     SolutionExplorer,
-    file_operations::{FileOperationKind, OperationResult},
+    file_operations::{FileOperationKind, OperationResult, target_of_several},
     link_removal_work::LinkRemovalWork,
     project_file_question::ItemProblem,
     project_item::{ProjectItem, check_loaded},
@@ -68,11 +68,9 @@ impl SolutionExplorer {
     /// Starts to take `links` out of their projects, and returns the operation's number.
     fn start_removing_links(&mut self, links: Vec<ProjectItem>, context: &mut Context<'_, Self>) -> u64 {
         let stop = Arc::default();
-        let target = if let [one] = links.as_slice() { one.place.clone() } else { format!("{} items", links.len()) };
+        let target = if let [one] = links.as_slice() { one.place.clone() } else { target_of_several(links.iter().map(|link| link.name.clone())) };
         let number = self.begin_operation(FileOperationKind::RemoveLinks, target.clone(), links.len(), Arc::clone(&stop), context);
-        if let [one] = links.as_slice() {
-            self.operations.set_target_file(one.path.clone());
-        }
+        self.operations.set_target_items(links.iter().map(|link| &link.path));
         let origin = CommandDispatcher::origin(context);
         let count = links.len();
         let work = LinkRemovalWork::new(self.solution.clone(), links, stop, origin);

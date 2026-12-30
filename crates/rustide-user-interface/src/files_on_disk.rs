@@ -16,7 +16,7 @@ use gpui::BackgroundExecutor;
 use parking_lot::Mutex;
 use rustide_workspace::{FailureReason, FileChange, SolutionSaves, TextFileError};
 
-use crate::{ChangedFile, FileRenameError, LeftFile, UndoDirection, file_rename::PlacedRename};
+use crate::{ChangedFile, FileRenameError, LeftFile, UndoDirection, file_rename::PlacedRename, writing_start::WritingStart};
 
 /// How many files are written at the same time at most. Each waits for the disk most of the time.
 const MAXIMUM_WRITER_COUNT: usize = 8;
@@ -52,6 +52,8 @@ pub(crate) struct FilesOnDisk {
     pub(crate) saves: SolutionSaves,
     /// Whether nobody wants it any more.
     pub(crate) is_given_up: Arc<AtomicBool>,
+    /// Whether the first of them may still be changed. Whoever has to forbid that until a thread begins keeps a clone.
+    pub(crate) start: WritingStart,
     /// Whether a name that another program is in the way of is tried again for a second (FILEOP-181).
     pub(crate) is_patient: bool,
     /// Whether the texts say the names, as the entries of a project file do. Then they stay when a name does that cannot be taken back (FILEOP-002).
@@ -94,8 +96,9 @@ struct FileWork {
 
 impl FilesOnDisk {
     /// Goes through the changes of the files, several at the same time, and then gives those their names that get another one. When one cannot be written or
-    /// renamed, or nobody wants it any more, everything is put back. It begins at once, because the caller has just asked whether it may. Whether the names can
-    /// be given is best looked at before that ([`PlacedRename::check_all`]), so that nothing is written in vain.
+    /// renamed, or nobody wants it any more, everything is put back. The caller has just asked whether it may, but the threads that write can have to wait for
+    /// their turn: with [`Self::start`] it can still be forbidden until the first of them begins. Whether the names can be given is best looked at before
+    /// that ([`PlacedRename::check_all`]), so that nothing is written in vain.
     ///
     /// # Errors
     ///
@@ -136,25 +139,27 @@ impl FilesOnDisk {
             if self.is_given_up.load(Ordering::Relaxed) {
                 return Err((place, None));
             }
-            self.make_name(rename.clone(), executor).await.map_err(|error| (place, Some(DiskProblem::Rename(error))))?;
+            let made = self.make_name(rename.clone(), executor).await.ok_or((place, None))?;
+            made.map_err(|error| (place, Some(DiskProblem::Rename(error))))?;
         }
         Ok(())
     }
 
-    /// Makes `rename`, and tries it again for a second while another program is in the way, if that is wanted.
+    /// Makes `rename`, and tries it again for a second while another program is in the way, if that is wanted. Returns `None` when nothing was changed yet and
+    /// somebody has forbidden to begin.
     ///
     /// # Errors
     ///
     /// Returns why the file has its old name still.
-    async fn make_name(&self, rename: PlacedRename, executor: &BackgroundExecutor) -> Result<(), FileRenameError> {
+    async fn make_name(&self, rename: PlacedRename, executor: &BackgroundExecutor) -> Option<Result<(), FileRenameError>> {
         let further_try_count = if self.is_patient { FURTHER_TRY_COUNT } else { 0 };
         let make = || {
-            let wanted = rename.clone();
-            executor.spawn(async move { wanted.make() })
+            let (wanted, start) = (rename.clone(), self.start.clone());
+            executor.spawn(async move { start.try_begin().then(|| wanted.make()) })
         };
         let mut outcome = make().await;
         for _ in 0..further_try_count {
-            let can_pass = matches!(&outcome, Err(FileRenameError::Failed { reason: FailureReason::InUse | FailureReason::InUseOrNoPermission, .. }));
+            let can_pass = matches!(&outcome, Some(Err(FileRenameError::Failed { reason: FailureReason::InUse | FailureReason::InUseOrNoPermission, .. })));
             if !can_pass {
                 break;
             }
@@ -170,7 +175,7 @@ impl FilesOnDisk {
         let mut left = Vec::new();
         let mut kept_keys = Vec::new();
         for rename in self.renames.iter().take(renamed_count).rev() {
-            if let Err(error) = self.make_name(rename.reversed(), executor).await {
+            if let Some(Err(error)) = self.make_name(rename.reversed(), executor).await {
                 kept_keys.push(rename.old_key());
                 left.push(LeftFile { path: rename.names().new_path().to_path_buf(), reason: format!("did not get its old name back, because {error}") });
             }
@@ -227,7 +232,7 @@ impl FileWork {
     /// Returns the next file that nobody has taken yet, with its place, unless it is stopped.
     fn next_file(&self) -> Option<(usize, &FileOnDisk)> {
         let is_forward = self.now == self.on_disk.direction;
-        if is_forward && (self.on_disk.is_given_up.load(Ordering::Relaxed) || !self.failed.lock().is_empty()) {
+        if is_forward && (self.on_disk.is_given_up.load(Ordering::Relaxed) || !self.failed.lock().is_empty() || !self.on_disk.start.try_begin()) {
             return None;
         }
         let place = *self.places.get(self.taken_count.fetch_add(1, Ordering::Relaxed))?;

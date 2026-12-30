@@ -5,7 +5,7 @@ use std::fs;
 
 use rustide_commands::CommandOutcome;
 use rustide_user_interface::{FileClipboard, OPEN_SOLUTIONS, RENAME_AND_MOVE_FILES};
-use serde_json::{Value, json};
+use serde_json::json;
 use tempfile::TempDir;
 
 use crate::{
@@ -320,6 +320,6 @@ fn copy_to_when_an_agent_names_a_file_outside_should_refuse_it() {
     // Assert
     assert!(!failed_message(&outcome).is_empty(), "{outcome:?}");
     assert_eq!(shell.files.everything_on_disk(), before);
-    let told: Value = shell.state_for_an_agent("solution-explorer.file-operations");
+    let told = shell.state_for_an_agent("solution-explorer.file-operations");
     assert!(!told.to_string().contains("Zanzibar"), "{told}");
 }

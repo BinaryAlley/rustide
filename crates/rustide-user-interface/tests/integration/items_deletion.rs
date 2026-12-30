@@ -23,8 +23,8 @@ use rustide_platform::{
 use rustide_testkit::link_folder;
 use rustide_text::EncodingDetection;
 use rustide_user_interface::{
-    AgentFolders, CommandDispatcher, DELETE_FILES, DeletionConsent, DeletionError, DeletionOutcome, DeletionProgress, FileAccess, FileChangesError,
-    FolderPlace, ItemsToDelete, OUTSIDE_REFUSAL, RecycleBinInUse, delete_items,
+    AgentConnections, AgentFolders, CommandDispatcher, DELETE_FILES, DeletionConsent, DeletionError, DeletionOutcome, DeletionProgress, FileAccess,
+    FileChangesError, FolderPlace, FoundItem, ItemsToDelete, OUTSIDE_REFUSAL, RecycleBinInUse, delete_items,
     fixtures::{switch_agent_permissions_off, switch_agent_permissions_on, switch_mcp},
     permission_refusal,
 };
@@ -162,7 +162,7 @@ impl Desk {
     /// # Panics
     ///
     /// Panics when they cannot be looked at, which makes the test fail.
-    #[expect(clippy::expect_used, reason = "files that cannot be read must fail the test")]
+    #[expect(clippy::expect_used, clippy::unwrap_in_result, reason = "files that cannot be read must fail the test")]
     fn delete(&self, names: &[&str]) -> Outcome {
         self.delete_looked_at(CommandOrigin::User, self.look(CommandOrigin::User, names).expect("the files can be read"), DeletionConsent::default())
     }
@@ -297,7 +297,7 @@ fn delete_items_when_the_item_is_a_link_should_leave_what_it_leads_to() {
         link_folder(&desk.path("data"), &desk.path("link")).expect("a link can be made");
         let looked = desk.look(CommandOrigin::User, &["link"]).expect("the link can be read");
         let items = if is_for_good { looked.without_bin() } else { looked };
-        let file_count = items.found().flat_map(|found| found.files()).count();
+        let file_count = items.found().flat_map(FoundItem::files).count();
 
         // Act
         let outcome = desk.delete_looked_at(CommandOrigin::User, items, DeletionConsent { is_for_good, ..DeletionConsent::default() });
@@ -334,7 +334,8 @@ fn delete_items_when_documents_are_open_should_close_them_unless_edits_are_unkno
     }
     desk.shell.type_at_start("data/c.txt", "typed ");
     let look = || desk.look(CommandOrigin::User, &["data"]).expect("the files can be read");
-    let unsaved: Vec<PathBuf> = desk.shell.context.update(|app| look().documents(app).iter().map(|entry| entry.path().to_path_buf()).collect());
+    let looked = look();
+    let unsaved: Vec<PathBuf> = desk.shell.context.update(|app| looked.documents(app).iter().map(|entry| entry.path().to_path_buf()).collect());
 
     // Act
     let refused = desk.delete_looked_at(CommandOrigin::User, look(), DeletionConsent::default());
@@ -398,9 +399,10 @@ fn delete_items_when_it_was_stopped_should_leave_everything() {
 fn delete_items_when_an_agent_may_not_should_delete_nothing() {
     // Arrange
     let desk = Desk::new(None);
-    let connection = AgentConnectionId::new(7);
-    let agent = CommandOrigin::Agent(Some(connection));
-    let allow = |folder: &str, permissions: &[&str]| {
+    // A connection keeps the folders that it was given first, so the one that may use less is another one.
+    let [everywhere, narrow] = [7, 8].map(AgentConnectionId::new);
+    let agent = CommandOrigin::Agent(Some(everywhere));
+    let allow = |connection: AgentConnectionId, folder: &str, permissions: &[&str]| {
         desk.shell.context.update(|app| {
             AgentFolders::give(app, connection, vec![FolderPlace::new(desk.path(folder)).follow()]);
             switch_mcp(app, true);
@@ -410,13 +412,13 @@ fn delete_items_when_an_agent_may_not_should_delete_nothing() {
     let items = desk.look(CommandOrigin::User, &["b.txt"]).expect("the file can be read");
 
     // Act
-    allow("", &[]);
+    allow(everywhere, "", &[]);
     let without_permission = desk.delete_looked_at(agent, items, DeletionConsent::default());
     fs::create_dir_all(desk.path("data/deep/.git")).expect("a folder can be made");
-    allow("", &[DELETE_FILES.name]);
+    allow(everywhere, "", &[DELETE_FILES.name]);
     let with_git = desk.look(agent, &["data"]).map(drop);
-    allow("data", &[DELETE_FILES.name]);
-    let outside = desk.look(agent, &["b.txt"]).map(drop);
+    allow(narrow, "data", &[DELETE_FILES.name]);
+    let outside = desk.look(CommandOrigin::Agent(Some(narrow)), &["b.txt"]).map(drop);
 
     // Assert
     assert_eq!(without_permission, Err(FileChangesError::Refused { refusal: permission_refusal(&DELETE_FILES) }));
@@ -595,31 +597,40 @@ fn delete_items_when_links_are_in_the_folder_should_leave_what_they_lead_to() {
     }
 }
 
-/// Covers FILEOP-212 and MCPOPTIONS-059: the folders of an agent count when the deletion begins, not only when it looked at the files.
+/// Covers FILEOP-212 and MCPOPTIONS-059: the folders of an agent count when the deletion begins, not only when it looked at the files. The folder of the open
+/// solution is one of them only until the user opens another solution, and the folders that the agent was given end with its connection.
 #[test]
 fn delete_items_when_the_file_is_no_longer_in_the_folders_of_the_agent_should_delete_nothing() {
-    // Arrange
-    let desk = Desk::new(None);
-    let connection = AgentConnectionId::new(7);
-    let agent = CommandOrigin::Agent(Some(connection));
-    let allow = |folder: &str| {
-        let place = FolderPlace::new(desk.path(folder)).follow();
-        desk.shell.context.update(|app| AgentFolders::give(app, connection, vec![place]));
-    };
-    desk.shell.context.update(|app| {
-        switch_mcp(app, true);
-        switch_agent_permissions_on(app, &[DELETE_FILES.name]);
-    });
-    allow("");
-    let items = desk.look(agent, &["b.txt"]).expect("the file is in the folder of the agent");
-    allow("data");
+    for (case, given) in [("another solution was opened", "data"), ("the connection has ended", "")] {
+        // Arrange
+        let desk = Desk::new(None);
+        let elsewhere = TempDir::new().expect("a folder can be made");
+        let connection = AgentConnectionId::new(7);
+        let agent = CommandOrigin::Agent(Some(connection));
+        let is_in_solution = given == "data";
+        if is_in_solution {
+            desk.shell.open_solution_in(&desk.path(""));
+        }
+        desk.shell.context.update(|app| {
+            AgentFolders::give(app, connection, vec![FolderPlace::new(desk.path(given)).follow()]);
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, &[DELETE_FILES.name]);
+        });
+        let items = desk.look(agent, &["b.txt"]).expect("the file is in a folder of the agent");
+        if is_in_solution {
+            desk.shell.open_solution_in(elsewhere.path());
+        } else {
+            desk.shell.context.update(|app| AgentConnections::end(app, connection));
+        }
 
-    // Act
-    let outcome = desk.delete_looked_at(agent, items, DeletionConsent::default());
+        // Act
+        let outcome = desk.delete_looked_at(agent, items, DeletionConsent::default());
 
-    // Assert
-    assert_eq!(outcome, Err(FileChangesError::Refused { refusal: OUTSIDE_REFUSAL.to_owned() }));
-    assert_eq!((desk.are_there(["b.txt"]), desk.binned().len(), desk.shell.on_disk("Shop.csproj")), ([true], 0, PROJECT_TEXT.to_owned()));
+        // Assert
+        assert_eq!(outcome, Err(FileChangesError::Refused { refusal: OUTSIDE_REFUSAL.to_owned() }), "case: {case}");
+        let left = (desk.are_there(["b.txt"]), desk.binned().len(), desk.shell.on_disk("Shop.csproj"));
+        assert_eq!(left, ([true], 0, PROJECT_TEXT.to_owned()), "case: {case}");
+    }
 }
 
 /// Covers FILEOP-053 and FILEOP-057: a recycle bin that says that it has taken a file and leaves it has not taken it. The file, its entry in the project file

@@ -3,6 +3,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    slice,
 };
 
 use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectEvaluationOutcome, ProjectItem};
@@ -63,9 +64,9 @@ impl Desk {
         let path = self.path(name);
         fs::create_dir_all(path.parent().expect("it is in a folder")).expect("the folder can be made");
         fs::write(&path, text).expect("the file can be written");
-        let item = |(name, tie): &(&str, Option<&str>)| ProjectItem {
+        let item = |(item_name, tie): &(&str, Option<&str>)| ProjectItem {
             item_type: "Compile".to_owned(),
-            path: self.path(name).to_string_lossy().into_owned(),
+            path: self.path(item_name).to_string_lossy().into_owned(),
             link: None,
             dependent_upon: tie.map(str::to_owned),
         };
@@ -185,7 +186,7 @@ fn new_when_a_file_leaves_its_project_should_take_its_entry_out() {
 
 /// Returns `path` as a list of one.
 fn slice(path: &PathBuf) -> &[PathBuf] {
-    std::slice::from_ref(path)
+    slice::from_ref(path)
 }
 
 /// Covers FILEOP-036: a link that moves inside its project gets another place in the tree, and one that goes to another project leaves the first one.
@@ -226,14 +227,12 @@ fn new_when_something_cannot_follow_should_refuse_it() {
     let moving = Transfer { project: desk.path(PATTERN), moved: desk.paths(&[("Listing/Models/Order.cs", "Pattern/Order.cs")]), ..Transfer::default() };
 
     // Act
-    let refusals = [desk.plan(&left_out), desk.plan(&folder)].map(|plan| plan.err());
+    let refusals = [desk.plan(&left_out), desk.plan(&folder)].map(Result::err);
     desk.load(LISTING, "<Project><ItemGroup><Compile Include=\"$(Folder)\\Order.cs\" /></ItemGroup></Project>", &[("Listing/Models/Order.cs", None)], &[]);
     let unclear = desk.plan(&moving).err();
 
     // Assert
-    let [left_out, folder] = refusals;
-    assert!(matches!(left_out, Some(ItemPlanError::FolderLeftOut { .. })), "{left_out:?}");
-    assert!(matches!(folder, Some(ItemPlanError::WouldChange { .. })), "{folder:?}");
+    assert!(matches!(refusals, [Some(ItemPlanError::FolderLeftOut { .. }), Some(ItemPlanError::WouldChange { .. })]), "{refusals:?}");
     assert!(unclear.as_ref().is_some_and(|error| error.path() == Path::new(&desk.path(LISTING))), "{unclear:?}");
 }
 

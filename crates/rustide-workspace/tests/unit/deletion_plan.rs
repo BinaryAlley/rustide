@@ -9,7 +9,10 @@ use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectEvaluationOutc
 use rustide_text::EncodingDetection;
 use tempfile::TempDir;
 
-use crate::{ChangedFiles, DeletedItem, DeletionPlan, EntryRemoval, ItemPlanError, ProjectFileChange, SolutionFile, SolutionSession, fixtures::project_of};
+use crate::{
+    ChangedFiles, DeletedItem, DeletionPlan, EntryChangeError, EntryRemoval, ItemPlanError, ProjectFileChange, SolutionFile, SolutionSession,
+    fixtures::project_of,
+};
 
 /// The name of the project file.
 const PROJECT: &str = "Shop.csproj";
@@ -191,16 +194,17 @@ fn compare_when_an_entry_was_taken_out_should_lose_the_item() {
     let nothing = || ChangedFiles::on_disk([]);
 
     // Act
-    let revisions = session.compare(&nothing().with_removed_entries(project.clone(), removal.clone()));
+    let revisions = session.compare(&nothing().with_removed_entries(project, removal.clone()));
     let of_another = session.compare(&nothing().with_removed_entries(path_in(&folder, "Other.csproj"), removal));
 
     // Assert
     let mut followed = session.clone();
     assert!(revisions.iter().all(|revision| followed.revise(revision)));
-    let has_file = |session: &SolutionSession| session.evaluated_projects().any(|project| project.items.iter().any(|item| Path::new(&item.path) == file));
+    let has_file =
+        |looked_at: &SolutionSession| looked_at.evaluated_projects().any(|evaluated| evaluated.items.iter().any(|item| Path::new(&item.path) == file));
     assert_eq!((revisions.len(), of_another.len()), (1, 0));
     assert_eq!((has_file(&session), has_file(&followed)), (true, false));
-    assert_eq!(followed.evaluated_projects().map(|project| project.items.len()).sum::<usize>(), 2);
+    assert_eq!(followed.evaluated_projects().map(|evaluated| evaluated.items.len()).sum::<usize>(), 2);
 }
 
 /// Covers FILEOP-170: taking a link out changes the file of its own project alone.
@@ -209,7 +213,7 @@ fn of_removed_links_when_two_projects_have_the_file_should_change_one() {
     // Arrange
     let folder = TempDir::new().expect("a folder can be made");
     for name in ["A", "B"] {
-        fs::create_dir(path_in(&folder, name)).expect("the folder can be made");
+        fs::create_dir_all(path_in(&folder, name)).expect("the folder can be made");
         let text = r#"<Project><ItemGroup><None Include="..\Shared.txt" Link="Shared.txt" /></ItemGroup></Project>"#;
         fs::write(path_in(&folder, &format!("{name}/{name}.csproj")), text).expect("the file can be written");
     }
@@ -225,20 +229,33 @@ fn of_removed_links_when_two_projects_have_the_file_should_change_one() {
     assert_eq!((change.path(), change.after()), (path_in(&folder, "B/B.csproj").as_path(), "<Project></Project>"));
 }
 
-/// Covers FILEOP-170: a plan of links deletes nothing, and has the project file only when that names them.
+/// Covers FILEOP-170: a plan of links deletes nothing and only changes the project file.
 #[test]
 fn of_links_when_the_project_file_names_the_link_should_only_change_that() {
-    for (project_text, expected_count) in [(LISTING, 1), (PLAIN, 0)] {
-        // Arrange
-        let (folder, session) = desk(false, (project_text, PLAIN));
-        let links = vec![path_in(&folder, "Program.cs")];
+    // Arrange
+    let (folder, session) = desk(false, (LISTING, PLAIN));
+    let links = vec![path_in(&folder, "Program.cs")];
 
-        // Act
-        let plan = DeletionPlan::of_links(&session, &path_in(&folder, PROJECT), links.clone(), EncodingDetection::default());
+    // Act
+    let plan = DeletionPlan::of_links(&session, &path_in(&folder, PROJECT), links.clone(), EncodingDetection::default());
 
-        // Assert
-        let plan = plan.expect("nothing is in the way");
-        assert_eq!((plan.items().len(), plan.file_paths().len(), plan.project_files().len()), (0, 0, expected_count));
-        assert_eq!(plan.links(), links);
-    }
+    // Assert
+    let plan = plan.expect("nothing is in the way");
+    assert_eq!((plan.items().len(), plan.file_paths().len(), plan.project_files().len()), (0, 0, 1));
+    assert_eq!(plan.links(), links);
+}
+
+/// Covers FILEOP-170: a link that the project has, but that its file does not name, cannot be taken out, and the error says which one.
+#[test]
+fn of_links_when_the_project_file_does_not_name_the_link_should_fail() {
+    // Arrange
+    let (folder, session) = desk(false, (PLAIN, PLAIN));
+    let project_path = path_in(&folder, PROJECT);
+
+    // Act
+    let plan = DeletionPlan::of_links(&session, &project_path, vec![path_in(&folder, "Program.cs")], EncodingDetection::default());
+
+    // Assert
+    let expected = EntryChangeError::Unclear { path: project_path, item: "Program.cs".to_owned() };
+    assert!(matches!(&plan, Err(ItemPlanError::Entry(error)) if *error == expected), "{plan:?}");
 }

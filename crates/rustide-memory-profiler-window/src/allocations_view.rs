@@ -265,13 +265,17 @@ impl AllocationsView {
 
     /// Returns the list in view, or the one beside it when it `is_beside`, which fills its room.
     fn render_list(&self, is_beside: bool, context: &Context<'_, Self>) -> Div {
+        div().flex_1().min_h_0().child(self.render_framed_list(is_beside, context))
+    }
+
+    /// Returns the list as [`Self::render_list`] has it, as high as what it is put into.
+    fn render_framed_list(&self, is_beside: bool, context: &Context<'_, Self>) -> Div {
         let pane = self.pane(is_beside);
         let keys = context.listener(move |this, event: &KeyDownEvent, window, key_context| this.key_down(event, is_beside, window, key_context));
         let has_bars = !is_beside && self.analysis.read(context).allocations().is_some_and(|shown| shown.bars().is_some());
         let framed = div().track_focus(&pane.focus_handle).size_full();
         // The keys are those of the rows, and the bars have none.
-        let framed = if has_bars { framed.child(self.bars.clone()) } else { framed.on_key_down(keys).child(pane.list.clone()) };
-        div().flex_1().min_h_0().child(framed)
+        if has_bars { framed.child(self.bars.clone()) } else { framed.on_key_down(keys).child(pane.list.clone()) }
     }
 
     /// Returns what stands beside the list: what it is about, its rings and its list (MEMPROF-092).
@@ -284,14 +288,15 @@ impl AllocationsView {
         };
         let title = div().debug_selector(|| "memory-profiler-allocations-about".to_owned()).flex_none().p(gap).truncate();
         let page = page.child(title.child(heading(&beside_title(shown, beside))));
-        let list = self.render_list(true, context);
         if beside.rings.is_empty() {
-            return page.child(list).into_any_element();
+            return page.child(self.render_list(true, context)).into_any_element();
         }
         let rings = beside.rings.iter().map(|(view, answer)| render_ring(shown, *view, answer, theme));
         let rings = div().flex_none().flex().flex_wrap().gap(gap + gap).p(gap).children(rings);
         // Where both do not fit they scroll together, so that the list keeps the height of a few rows (MEMPROF-154).
-        let list = list.min_h(to_pixels(theme.metrics.memory_profiler_list_minimum_height));
+        // The height of that is only known once the rings have their place, so the list is laid over it.
+        let list = self.render_framed_list(true, context).absolute().top_0().left_0();
+        let list = div().relative().flex_1().min_h(to_pixels(theme.metrics.memory_profiler_list_minimum_height)).child(list);
         let body = div().min_h_full().flex().flex_col().child(rings).child(list);
         let scrolled = self.ring_page.render("memory-profiler-allocations-rings", body, |this: &mut Self| &mut this.ring_page, theme, context);
         page.child(div().flex_1().min_h_0().child(scrolled)).into_any_element()

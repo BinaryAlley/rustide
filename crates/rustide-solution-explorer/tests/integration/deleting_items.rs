@@ -77,7 +77,9 @@ fn names_in(folder: &Path) -> Vec<String> {
 
 /// Returns the open question, or `null` when there is none.
 pub(crate) fn question(files: &FileShell) -> Value {
-    files.shell.context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default()
+    // The state has all of its fields also while no question is open (QUESTION-060).
+    let state = files.shell.context.read(|app| StateRegistry::read(app, "shell.question"));
+    state.filter(|told| told.get("id").is_some_and(Value::is_number)).unwrap_or_default()
 }
 
 /// Returns the text `name` of the open question.
@@ -119,7 +121,7 @@ fn delete_when_a_file_is_selected_should_ask_and_then_move_it_to_the_bin() {
 
     // Act
     let outcome = shell.run(DELETE, &[]);
-    let while_asking = (text(&desk.files, "title"), text(&desk.files, "text"), listed(&desk.files), desk.files.path_exists(CUSTOMER));
+    let while_asking = (text(&desk.files, "title"), text(&desk.files, "question"), listed(&desk.files), desk.files.path_exists(CUSTOMER));
     answer(&desk.files, "delete");
 
     // Assert
@@ -159,7 +161,7 @@ fn delete_when_a_folder_goes_should_list_its_files() {
 
     // Act
     desk.delete(&["Sample.Library/Models"]);
-    let (title, question_text, items) = (text(&desk.files, "title"), text(&desk.files, "text"), listed(&desk.files));
+    let (title, question_text, items) = (text(&desk.files, "title"), text(&desk.files, "question"), listed(&desk.files));
     answer(&desk.files, "delete");
 
     // Assert
@@ -179,7 +181,7 @@ fn delete_when_no_bin_was_handed_in_should_delete_nothing() {
     let files = FileShell::new().expect("the shell can be set up");
     let before = files.everything_on_disk();
     files.shell.run(DELETE, &[("node", &files.key(CUSTOMER))]);
-    let question_text = text(&files, "text");
+    let question_text = text(&files, "question");
 
     // Act
     answer(&files, "delete");
@@ -242,7 +244,7 @@ fn delete_when_the_bin_does_not_take_the_file_should_ask_again_with_the_reason()
 
         // Act
         answer(&desk.files, "delete");
-        let (question_text, is_there) = (text(&desk.files, "text"), desk.files.path_exists(CUSTOMER));
+        let (question_text, is_there) = (text(&desk.files, "question"), desk.files.path_exists(CUSTOMER));
         answer(&desk.files, second_answer);
 
         // Assert
@@ -286,7 +288,7 @@ fn delete_when_several_items_are_named_should_ask_once_for_all() {
 
     // Act
     desk.delete(&[CUSTOMER, "Sample.Library/Models", "Sample.Standard/Shelf.cs"]);
-    let (title, question_text) = (text(&desk.files, "title"), text(&desk.files, "text"));
+    let (title, question_text) = (text(&desk.files, "title"), text(&desk.files, "question"));
     answer(&desk.files, "delete");
 
     // Assert
@@ -310,7 +312,7 @@ fn delete_when_the_folder_is_a_link_should_leave_what_it_leads_to() {
 
     // Act
     desk.delete(&["Sample.Library/Nothing"]);
-    let question_text = text(&desk.files, "text");
+    let question_text = text(&desk.files, "question");
     answer(&desk.files, "delete");
 
     // Assert

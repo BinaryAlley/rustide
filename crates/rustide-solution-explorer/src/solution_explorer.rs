@@ -1404,7 +1404,6 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         COLLAPSE_ALL_DESCENDANTS => {
             Rc::new(move |arguments, app| explorer.update(app, |this, context| this.collapse_descendants(arguments.get("node"), context)))
         }
-        COPY_FULL_PATH => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.copy_paths(arguments, context))),
         OPEN => Rc::new(move |arguments, app| open_files(&explorer, arguments, app)),
         COMPARE_SELECTED => Rc::new(move |arguments, app| compare_selected(&explorer, arguments, app)),
         OPEN_FOLDER => Rc::new(move |arguments, app| open_folders(&explorer, FolderProgram::FileManager, arguments, app)),
@@ -1449,7 +1448,6 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
             Rc::new(move |arguments, app| explorer.update(app, |this, context| this.set_new_item_name(arguments.get("name").unwrap_or_default(), context)))
         }
         CANCEL_NEW_ITEM => Rc::new(move |_, app| cancel_new_item(&explorer, app)),
-        CANCEL_CUT => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::cancel_cut)),
         STOP_FILE_OPERATION => Rc::new(move |arguments, app| explorer.read(app).stop_file_operation(arguments.get("number"))),
         TOOLBAR_OVERFLOW => Rc::new(move |_, app| overflow_of(&explorer, app).update(app, ToolbarOverflow::open)),
         CLOSE_TOOLBAR_OVERFLOW => close_overflow(explorer),
@@ -1481,6 +1479,8 @@ fn handler_for_selection(id: CommandId, explorer: Entity<SolutionExplorer>) -> O
             follow_selected_project(&explorer, app);
             Ok(())
         }),
+        COPY_FULL_PATH => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.copy_paths(arguments, context))),
+        CANCEL_CUT => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::cancel_cut)),
         PREVIEW_SELECTED_ITEMS => Rc::new(move |_, app| {
             let is_on = SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES);
             SettingsRegistry::set(app, &PREVIEWS_SELECTED_FILES, !is_on);

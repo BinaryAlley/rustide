@@ -304,7 +304,7 @@ fn drag_when_the_pointer_rests_on_a_collapsed_folder_should_leave_it_collapsed()
     // Arrange
     let mut drag = DragDesk::new().expect("the shell can be set up");
     drag.desk.files.shell.run("solution-explorer.collapse-node", &[("node", &drag.desk.files.key(SERVICES))]);
-    let is_expanded = |drag: &DragDesk| drag.row_of(SERVICE) != usize::MAX;
+    let is_expanded = |desk: &DragDesk| desk.row_of(SERVICE) != usize::MAX;
     drag.drag(CUSTOMER, SERVICES, Modifiers::none());
 
     // Act

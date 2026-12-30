@@ -178,9 +178,14 @@ impl FilesToTransfer {
         self.steps.iter().flat_map(TransferStep::paths)
     }
 
-    /// Returns whether `other` replaces the same files, with the same on the disk and the same recycle bins, so that an answer about these holds for it too.
+    /// Returns whether `other` replaces the same files by the same ones, with the same on the disk and the same recycle bins, so that an answer about these
+    /// holds for it too.
     pub fn replaces_same(&self, other: &Self) -> bool {
-        self.replaced().count() == other.replaced().count() && self.replaced().zip(other.replaced()).all(|(one, another)| one.is_same(another))
+        let mut others = other.steps.iter().filter_map(TransferStep::replacing);
+        let has_same = self.steps.iter().filter_map(TransferStep::replacing).all(|(original, replaced)| {
+            others.next().is_some_and(|(other_original, other_replaced)| original == other_original && replaced.is_same(other_replaced))
+        });
+        has_same && others.next().is_none()
     }
 
     /// Returns the same without the files that would replace others, so that these stay (FILEOP-122). They stay in the folders that they are in.
@@ -190,8 +195,8 @@ impl FilesToTransfer {
     /// Returns why the project files cannot follow.
     pub fn without_replacing(mut self, detection: EncodingDetection) -> Result<Self, ItemPlanError> {
         self.steps.retain(|step| step.replaced().is_none());
-        let coming: PathSet = self.steps.iter().filter_map(TransferStep::new_path).map(Path::to_path_buf).collect();
-        self.items.retain(|(_, to)| coming.contains(to) || self.steps.iter().filter_map(TransferStep::new_path).any(|path| path.starts_with(to)));
+        let coming: PathSet = self.steps.iter().map(TransferStep::new_path).map(Path::to_path_buf).collect();
+        self.items.retain(|(_, to)| coming.contains(to) || self.steps.iter().map(TransferStep::new_path).any(|path| path.starts_with(to)));
         self.plan = TransferPlan::new(&self.session, &transfer_of(&self.wanted, self.steps.iter()), detection)?;
         Ok(self)
     }
@@ -211,11 +216,16 @@ impl TransferStep {
         }
     }
 
+    /// Returns the file that comes and the one that it would replace.
+    fn replacing(&self) -> Option<(&FoundEntry, &FoundItem)> {
+        if let Self::File(file) = self { file.replaced.as_ref().map(|replaced| (&file.from, replaced)) } else { None }
+    }
+
     /// Returns the path that is new afterwards.
-    pub(crate) fn new_path(&self) -> Option<&Path> {
+    pub(crate) fn new_path(&self) -> &Path {
         match self {
-            Self::File(file) => Some(&file.to),
-            Self::MoveFolder { to: path, .. } | Self::MakeFolder(path) | Self::Include(path) => Some(path),
+            Self::File(file) => &file.to,
+            Self::MoveFolder { to: path, .. } | Self::MakeFolder(path) | Self::Include(path) => path,
         }
     }
 

@@ -162,7 +162,7 @@ impl AddedEntry {
     fn line(&self, folder: &Path, separator: &str) -> Option<String> {
         let kind = &self.kind;
         let include = in_attribute(&path_between(folder, &self.path, separator)?);
-        let link = self.link.as_ref().map(|place| format!(" {LINK}=\"{}\"", in_attribute(&place.replace('/', separator)))).unwrap_or_default();
+        let link = self.link.as_ref().map_or_default(|place| format!(" {LINK}=\"{}\"", in_attribute(&place.replace('/', separator))));
         Some(match &self.tied_to {
             Some(owner) => format!("<{kind} Include=\"{include}\"{link}><{TIE}>{}</{TIE}></{kind}>", in_attribute(owner)),
             None => format!("<{kind} Include=\"{include}\"{link} />"),
@@ -208,7 +208,7 @@ fn add_entries(elements: &XmlElements<'_>, lines: &[(&str, String)], edits: &mut
         elements.all().filter(|(index, element)| element.name == ITEM_GROUP && element.parent == Some(0) && is_free(*index)).map(|(index, _)| index).collect();
     let mut homeless = Vec::new();
     for (kind, line) in lines {
-        let mut entries = groups.iter().rev().flat_map(|group| elements.children(*group).filter(|(_, entry)| entry.name == *kind).last());
+        let mut entries = groups.iter().rev().filter_map(|group| elements.children(*group).filter(|(_, entry)| entry.name == *kind).last());
         match entries.next() {
             Some((neighbor, _)) => elements.insert_after(edits, neighbor, line),
             None => homeless.push(line.clone()),

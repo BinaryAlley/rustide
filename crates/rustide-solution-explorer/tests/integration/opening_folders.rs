@@ -51,7 +51,7 @@ fn shell_with_programs(refusal: Option<&str>) -> Result<(FileShell, Arc<Recorded
 
 /// Returns the last parts of the folders that `recorded` was told to open, with the program each time.
 fn names(recorded: &RecordedFolders) -> Vec<(FolderProgram, String)> {
-    let name_of = |folder: &Path| folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let name_of = |folder: &Path| folder.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
     recorded.opened.lock().iter().map(|(program, folder)| (*program, name_of(folder))).collect()
 }
 

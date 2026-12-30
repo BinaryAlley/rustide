@@ -5,7 +5,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{AppContext as _, Context, Modifiers, Task};
-use rustide_commands::{CommandArguments, CommandId, list_argument_item};
+use rustide_commands::{CommandArguments, list_argument_item};
 use rustide_user_interface::{CommandDispatcher, DropEffect, TreeDragEvent};
 use rustide_workspace::NodeKey;
 use serde_json::{Value, json};
@@ -30,8 +30,10 @@ pub(crate) struct ItemDragging {
 struct ItemDrag {
     /// What is dragged.
     source: DragSource,
-    /// What is known about it, once that was worked out, and `None` in it when it cannot go anywhere.
-    items: Option<Option<DraggedItems>>,
+    /// What is known about it. There is nothing while that is worked out, and afterwards when it cannot go anywhere.
+    items: Option<DraggedItems>,
+    /// Whether that was worked out.
+    is_looked_at: bool,
     /// Works that out.
     _looking: Task<()>,
     /// The node under the pointer.
@@ -128,7 +130,8 @@ impl SolutionExplorer {
             let items = looking.await;
             let known = explorer.update(app, |this, update_context| {
                 if let Some(drag) = &mut this.dragging.drag {
-                    drag.items = Some(items);
+                    drag.items = items;
+                    drag.is_looked_at = true;
                 }
                 this.look_at_target(update_context);
                 if this.dragging.drag.as_ref().is_some_and(|drag| drag.is_dropped) {
@@ -139,7 +142,8 @@ impl SolutionExplorer {
                 tracing::debug!("the Solution Explorer was gone while files were dragged");
             }
         });
-        self.dragging.drag = Some(ItemDrag { source, items: None, _looking: looking, over: None, keys: DropKeys::None, target: None, is_dropped: false });
+        self.dragging.drag =
+            Some(ItemDrag { source, items: None, is_looked_at: false, _looking: looking, over: None, keys: DropKeys::None, target: None, is_dropped: false });
     }
 
     /// Notes that the pointer is over the row `row` now, with the keys `modifiers` held.
@@ -171,7 +175,7 @@ impl SolutionExplorer {
     /// is none while an operation on files runs.
     fn target_of_drag(&self, context: &Context<'_, Self>) -> Option<(NodeKey, DropEffect)> {
         let drag = self.dragging.drag.as_ref()?;
-        let items = drag.items.as_ref()?.as_ref()?;
+        let items = drag.items.as_ref()?;
         self.check_can_operate(context).ok()?;
         let over = drag.over.as_ref()?;
         let (_, place) = self.place_for_files(Some(over.as_str()), context).ok()?;
@@ -180,7 +184,7 @@ impl SolutionExplorer {
 
     /// Does what the last look at the target said, by command, and ends the drag (FILEOP-154).
     fn drop_items(&mut self, context: &mut Context<'_, Self>) {
-        if let Some(drag) = self.dragging.drag.as_mut().filter(|drag| drag.items.is_none()) {
+        if let Some(drag) = self.dragging.drag.as_mut().filter(|drag| !drag.is_looked_at) {
             drag.is_dropped = true;
             return;
         }
@@ -191,7 +195,7 @@ impl SolutionExplorer {
             context.defer(move |app| CommandDispatcher::tell_reason(app, reason.to_owned()));
             return;
         };
-        let command: CommandId = command_for(effect);
+        let command = command_for(effect);
         context.defer(move |app| {
             let outcome = CommandDispatcher::run(command, &arguments, app);
             tracing::debug!(%command, ?outcome, "tree");

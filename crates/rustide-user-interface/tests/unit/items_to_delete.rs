@@ -56,7 +56,7 @@ fn all_at_when_a_file_changes_should_find_another_entry() {
     fs::set_permissions(&path, permissions).expect("the file can be written again");
 
     // Assert
-    assert!(gone.is_empty());
+    assert_eq!(gone, []);
     assert!(first != second && first == first.clone());
     assert_eq!([first, second, protected].map(|entries| entries.iter().any(FoundEntry::is_write_protected)), [false, false, true]);
 }

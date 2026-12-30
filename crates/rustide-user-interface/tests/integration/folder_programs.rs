@@ -27,7 +27,7 @@ fn open_when_folders_are_given_should_start_the_program_for_each_until_one_fails
     // Arrange
     let root = tempfile::tempdir().expect("a temporary folder can be created");
     for name in ["first", "second", "broken"] {
-        fs::create_dir(root.path().join(name)).expect("the folder can be created");
+        fs::create_dir_all(root.path().join(name)).expect("the folder can be created");
     }
     let cases: [(&[&str], usize, bool); 4] =
         [(&["first", "second"], 2, true), (&["first", "missing", "second"], 1, false), (&["broken", "first"], 1, false), (&[], 0, true)];

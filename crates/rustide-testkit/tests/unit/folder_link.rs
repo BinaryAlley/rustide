@@ -40,3 +40,18 @@ fn link_folder_when_something_is_there_already_should_fail_and_leave_it() {
     assert!(linked.is_err());
     assert_eq!(fs::read_to_string(&taken).ok().as_deref(), Some("text"));
 }
+
+#[test]
+fn link_folder_when_the_paths_are_written_with_slashes_should_lead_to_the_folder() {
+    // Arrange
+    let root = tempfile::tempdir().expect("a temporary folder can be created");
+    fs::create_dir_all(root.path().join("one/folder")).expect("a folder can be created");
+    fs::write(root.path().join("one/folder/notes.txt"), "text").expect("a file can be written");
+
+    // Act
+    let linked = link_folder(&root.path().join("one/folder"), &root.path().join("one/link"));
+
+    // Assert
+    assert!(linked.is_ok(), "{linked:?}");
+    assert_eq!(fs::read_to_string(root.path().join("one/link/notes.txt")).ok().as_deref(), Some("text"));
+}

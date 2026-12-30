@@ -18,6 +18,7 @@ pub struct HeldKeys {
 /// no event says so.
 ///
 /// Returns `None` on Linux, where neither Wayland nor X11 through the toolkit tells a program about keys that another one gets.
+#[cfg_attr(any(windows, target_os = "macos"), expect(clippy::unnecessary_wraps, reason = "Linux has no answer"))]
 pub fn held_keys() -> Option<HeldKeys> {
     #[cfg(windows)]
     return Some(HeldKeys { is_command_held: is_held(VK_CONTROL), is_shift_held: is_held(VK_SHIFT) });

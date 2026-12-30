@@ -132,7 +132,7 @@ impl EntryRemoval {
             let starts = starts_of_ties(&elements, index, folder);
             own.chain(ties.map(|place| (place, starts.clone()))).find_map(|(place, from)| {
                 let parts = list_parts(elements.source(place));
-                parts.into_iter().find_map(|part| self.item_named_by(part, &from).map_or_else(Some, |named| named))
+                parts.into_iter().find_map(|part| self.item_named_by(part, &from).unwrap_or_else(Some))
             })
         })
     }

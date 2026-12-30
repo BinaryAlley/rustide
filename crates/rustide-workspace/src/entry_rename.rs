@@ -89,7 +89,7 @@ impl EntryRename {
         }
         let elements = XmlElements::of(text);
         elements.check().map_err(|_| EntriesProblem::NotAProject)?;
-        Ok(has_name(&elements, |name| self.is_old_name(name)))
+        Ok(has_name(&elements, |found| self.is_old_name(found)))
     }
 
     /// Returns the changes of the entry at `index` of `elements` in a project whose folder is `folder`, or `None` when only MSBuild can tell them.

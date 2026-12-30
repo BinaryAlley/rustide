@@ -23,7 +23,8 @@ use rustide_workspace::{NodeId, NodeKey, NodeKind};
 
 use crate::{
     SolutionExplorer,
-    file_operations::{FileOperationKind, NOT_COPIED, OperationResult},
+    explorer_tree::ExplorerTree,
+    file_operations::{FileOperationKind, NOT_COPIED, OperationResult, target_of_several},
     item_creation::CreationFailure,
     project_file_question::ItemProblem,
     project_item::ProjectItem,
@@ -109,8 +110,8 @@ impl SolutionExplorer {
     pub(crate) fn copy_items(&mut self, arguments: &CommandArguments, is_cut: bool, context: &mut Context<'_, Self>) -> Result<u64, String> {
         self.begin_copying(arguments, is_cut, context).map_err(|reason| {
             let nodes = self.nodes_or_selected(arguments).unwrap_or_default();
-            let tree = self.shown_tree().map(|shown| shown.solution_tree());
-            let places = tree.map(|known| nodes.iter().filter_map(|node_id| path_at_or_above(known, *node_id)).collect()).unwrap_or_default();
+            let tree = self.shown_tree().map(ExplorerTree::solution_tree);
+            let places = tree.map_or_default(|known| nodes.iter().filter_map(|node_id| path_at_or_above(known, *node_id)).collect());
             CommandDispatcher::reason_naming_files(context, reason, places, NOT_COPIED)
         })
     }
@@ -166,11 +167,9 @@ impl SolutionExplorer {
         let done = if is_cut { "cut" } else { "copied" };
         let stop: Arc<AtomicBool> = Arc::default();
         let kind = if is_cut { FileOperationKind::Cut } else { FileOperationKind::Copy };
-        let target = if let [one] = files.paths.as_slice() { file_name(one) } else { format!("{} items", files.paths.len()) };
+        let target = target_of_several(files.paths.iter().map(|path| file_name(path)));
         let number = self.begin_operation(kind, target.clone(), files.paths.len(), Arc::clone(&stop), context);
-        if let [one] = files.paths.as_slice() {
-            self.operations.set_target_file(one.clone());
-        }
+        self.operations.set_target_items(files.paths.iter());
         let origin = CommandDispatcher::origin(context);
         let clipboard = FileClipboardInUse::of(context);
         let files = Arc::new(files);

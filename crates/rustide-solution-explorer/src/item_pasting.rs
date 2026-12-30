@@ -11,8 +11,8 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandOrigin, split_list_argument};
 use rustide_platform::{ClipboardMark, CopiedFiles, PathSet};
 use rustide_user_interface::{
-    CommandDispatcher, Evaluations, FileAccess, FileClipboardInUse, InOwnFolder, OPEN_SOLUTIONS, PathDialog, RENAME_AND_MOVE_FILES, SolutionService,
-    StatusMessage, TransferError, TransferKind, WantedTransfer,
+    AgentPermissions, CommandDispatcher, Evaluations, FileAccess, FileClipboardInUse, InOwnFolder, OPEN_SOLUTIONS, PathDialog, READ_THE_CLIPBOARD,
+    RENAME_AND_MOVE_FILES, SolutionService, StatusMessage, TransferError, TransferKind, WantedTransfer,
 };
 use rustide_workspace::{EvaluationWork, LinkTransfer, NodeId, NodeKey, SolutionTree};
 
@@ -190,7 +190,7 @@ impl SolutionExplorer {
         let number = self.begin_operation(kind, place.text(), 0, Arc::clone(&stop), context);
         self.operations.set_target_file(place.folder().to_path_buf());
         let solution = self.solution.clone();
-        let solution_path = solution.read(context).session().map(|session| session.solution().path().to_path_buf()).unwrap_or_default();
+        let solution_path = solution.read(context).session().map_or_default(|session| session.solution().path().to_path_buf());
         let origin = CommandDispatcher::origin(context);
         let running = RunningTransfer { explorer: context.weak_entity(), solution_path, place, words, stop, origin };
         context
@@ -304,6 +304,8 @@ impl RunningTransfer {
             }
             TransferSource::Clipboard(reading) => {
                 let (mark, files) = reading.await?;
+                // The user can have turned the permission off meanwhile. Then nothing is done with what was read (FILEOP-210).
+                app.update(|check_app| AgentPermissions::check_going_on_for(check_app, self.origin, &[&READ_THE_CLIPBOARD])).map_err(ItemProblem::refused)?;
                 let known = self.explorer.read_with(app, |explorer, _| {
                     let tree = explorer.shown_tree().map(|shown| Arc::clone(shown.solution_tree()));
                     (tree, explorer.links_cut_with(mark))
@@ -439,7 +441,7 @@ pub(crate) fn limit_bringing(explorer: &Entity<SolutionExplorer>, app: &mut App)
 /// Returns why it cannot start.
 fn add_existing(explorer: &Entity<SolutionExplorer>, how: ExistingItem, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
     let key = arguments.get("node");
-    let refused = |reason: String, app: &mut App| explorer.update(app, |this, context| this.refused_bringing(key, reason, context));
+    let refused = |reason: String, refuse_app: &mut App| explorer.update(refuse_app, |this, context| this.refused_bringing(key, reason, context));
     let place = match explorer.read(app).check_place(key, app) {
         Ok(place) => place,
         Err(reason) => return Err(refused(reason, app)),

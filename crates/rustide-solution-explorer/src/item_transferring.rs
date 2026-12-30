@@ -17,10 +17,12 @@ use rustide_workspace::{EvaluationWork, SolutionTree};
 use crate::{
     SolutionExplorer,
     explorer_commands::{COPY_TO, LINK_TO, MOVE_TO},
+    explorer_tree::ExplorerTree,
     file_operations::{FileOperationKind, NOT_ADDED},
     item_pasting::{ExistingItem, TransferSource, check_full_paths, pasted_transfer},
     new_item_place::NewItemPlace,
     project_file_question::ItemProblem,
+    solution_explorer::no_solution,
     transfer_work::TransferWords,
     tree_paths::path_at_or_above,
 };
@@ -87,10 +89,10 @@ impl SolutionExplorer {
     /// Returns why it cannot start.
     fn transfer_to(&mut self, effect: DropEffect, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<u64, String> {
         self.begin_transfer_to(effect, arguments, context).map_err(|reason| {
-            let tree = self.shown_tree().map(|shown| shown.solution_tree());
+            let tree = self.shown_tree().map(ExplorerTree::solution_tree);
             let target = arguments.get("target").and_then(|key| self.find_node(key).ok());
             let nodes = self.nodes_or_selected(arguments).unwrap_or_default().into_iter().chain(target);
-            let places = tree.map(|known| nodes.filter_map(|node_id| path_at_or_above(known, node_id)).collect::<Vec<PathBuf>>()).unwrap_or_default();
+            let places = tree.map_or_default(|known| nodes.filter_map(|node_id| path_at_or_above(known, node_id)).collect::<Vec<PathBuf>>());
             let named = arguments.get("paths").and_then(|list| split_list_argument(list).ok()).unwrap_or_default();
             CommandDispatcher::reason_naming_files(context, reason, places.into_iter().chain(named.into_iter().map(PathBuf::from)).collect(), NOT_ADDED)
         })
@@ -109,7 +111,7 @@ impl SolutionExplorer {
     ///
     /// Returns that something else than files and folders is named, or something that whoever runs the command may not use.
     fn source_of(&self, effect: DropEffect, arguments: &CommandArguments, app: &App) -> Result<TransferSource, String> {
-        let tree = Arc::clone(self.shown_tree().ok_or_else(crate::solution_explorer::no_solution)?.solution_tree());
+        let tree = Arc::clone(self.shown_tree().ok_or_else(no_solution)?.solution_tree());
         let kind = if effect == DropEffect::Move { TransferKind::Move } else { TransferKind::Copy };
         let items = if let Some(list) = arguments.get("paths") {
             if arguments.get("node").is_some() || arguments.get("nodes").is_some() {

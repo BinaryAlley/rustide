@@ -476,8 +476,15 @@ fn state_when_a_project_is_still_loading_should_have_the_menu_of_a_class_library
     shell.load.read_solution();
     shell.context.run_until_parked();
     // What can be added while a project loads belongs to FILEOP-020.
-    let dimmed = ["Left Arrow) [works]", "New Item... (Ctrl+Shift+A) [works]", "New Folder [works]", "  Project Reference... [works]"]
-        .map(|row| (row, format!("{row} [dimmed]")));
+    let dimmed = [
+        "Left Arrow) [works]",
+        "New Item... (Ctrl+Shift+A) [works]",
+        "  Existing Item... (Shift+Alt+A) [works]",
+        "Existing Item as Link... [works]",
+        "New Folder [works]",
+        "  Project Reference... [works]",
+    ]
+    .map(|row| (row, format!("{row} [dimmed]")));
     let mut changes = vec![(PROJECT_TESTS, "")];
     changes.extend(dimmed.iter().map(|(row, dimmed_row)| (*row, dimmed_row.as_str())));
 

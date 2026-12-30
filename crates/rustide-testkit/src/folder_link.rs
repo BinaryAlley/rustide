@@ -11,7 +11,9 @@ use std::{io, path::Path};
 pub fn link_folder(folder: &Path, link: &Path) -> io::Result<()> {
     use std::process::Command;
 
-    let output = Command::new("cmd").args(["/c", "mklink", "/J"]).args([link, folder]).output()?;
+    // The command takes what follows a slash for an option.
+    let places = [link, folder].map(|path| path.to_string_lossy().replace('/', "\\"));
+    let output = Command::new("cmd").args(["/c", "mklink", "/J"]).args(places).output()?;
     if output.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&output.stderr).into_owned())) }
 }
 
