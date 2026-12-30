@@ -499,6 +499,40 @@ text a semicolon stands for a separator.
   Project** needs no other feature: it selects the project in the tree, and clears a search that does not show it. A reference
   to a project that the solution does not have leads nowhere, and the command says so.
 
+### Unloading and reloading projects
+
+All of this was observed on 2026-12-30 with three projects of our own; the captures are named under open question 13.
+
+- **SECTX-046** — **Unload Project** takes the project out of the session without asking, unless files of it have unsaved
+  edits. Its row stays in its place in the order, stays selected, is collapsed, and looks as SETREE-042 says. The number of
+  loaded projects in the solution's row goes down (SETREE-012). The solution file and the project file do not change.
+- **SECTX-047** — **Its documents.** All open documents of the project's files are closed. If some have unsaved edits, a
+  question comes first, with a list of only these files below the names of the solution, the solution folder and the project,
+  and the buttons Save (the default), Don't Save and Cancel. Don't Save loses the edits. Cancel, or Esc, unloads nothing and
+  leaves the documents as they are. Documents of other projects stay open.
+- **SECTX-048** — **Building.** An unloaded project is not built and not counted in the summary, not as skipped either. A
+  project that references it is built against the files that the last build of the unloaded one left. Where there are none, the
+  build fails with the compiler's errors for the missing file and the names in it. Its reference stays under Dependencies >
+  Projects, without a mark. The editor and the Error List show the same: errors while there is no built file, none with one.
+- **SECTX-049** — **The startup project.** When it is unloaded, the first project that is still loaded, in the order of the
+  tree, becomes the startup project, a library too. Reloading the old one does not give it back its part while another project
+  has it. With no loaded project the lists of configuration and platform are disabled.
+- **SECTX-050** — **Reload Project** loads the project again, collapsed or expanded as it was when it was unloaded, and
+  selected. Its documents are not opened again. If its project file is open with unsaved edits, the question of SECTX-047 comes
+  first, for that file alone; the document of the project file is closed by reloading.
+- **SECTX-051** — **Reload Project with Dependencies** also loads the unloaded projects that the project references. **Load
+  Direct Dependencies**, on a project that is loaded, loads those that it references itself.
+- **SECTX-052** — **Edit Project File** on an unloaded project opens its file in the editor as text, as for a loaded one. The
+  project stays unloaded.
+- **SECTX-053** — **On a solution folder** the two items are Reload Project and Unload Project. Each is replaced by an enabled
+  "Reload Projects in Solution Folder" or "Unload Projects in Solution Folder" when the folder holds a project it applies to,
+  and is dimmed otherwise. They act on all these projects.
+- **SECTX-054** — **Several projects.** Unload Project in the menu of SECTX-042 unloads all selected ones. Several unloaded
+  projects have: Build Selection, Rebuild Selection, Clean Selection, all dimmed; Cut and Copy, dimmed, Remove; Configure Startup
+  Projects...; Reload Project, Reload Project with Dependencies.
+- **SECTX-055** — **It is remembered.** After closing the solution and opening it again, an unloaded project is still
+  unloaded. This is state of the user, kept apart from the solution file, which does not change.
+
 ## Icons
 
 Rustide draws its own icons (AGENTS.md rule 16). Metaphors and dominant colors seen:
@@ -700,3 +734,31 @@ Also out of scope: three menus seen on node kinds outside the milestone (see `tr
       not tried.
     - When a solution with such a project is opened, a dialog says that not all projects could be loaded and points to
       the Output window (2026-12-28-01-39-19.png).
+13. What happens when a project is unloaded and loaded again?
+    **Observed 2026-12-30** (dark theme, 100%; captures in `plan/inspiration/observer-2026-12-30/`; a program at the root that
+    references two libraries in a solution folder, one of which references the other): SECTX-046 to SECTX-055.
+    - The question about unsaved edits (2026-12-30-04-20-18.png). After Cancel the tree was collapsed to its first level with
+      the startup project selected, although nothing was unloaded (2026-12-30-04-20-19.png): not worth copying.
+    - The row, collapsed and expanded (2026-12-30-04-21-05.png, 2026-12-30-04-21-08.png). *Differs from SETREE-042:* the row
+      below the project does not repeat its name but says in one short sentence that the project file was unloaded.
+    - The menu (2026-12-30-04-21-16.png): that of SECTX-032.
+    - Building without a built file of the unloaded library: 8 errors, 2 projects failed, 0 skipped (2026-12-30-04-21-32.png,
+      2026-12-30-04-21-41.png). With one: 2 up to date, no error (2026-12-30-04-22-36.png).
+    - The reference without a mark (2026-12-30-04-23-08.png); the project file open (2026-12-30-04-22-51.png); the question when
+      reloading with unsaved edits in it (2026-12-30-04-23-23.png); reloaded and expanded as before (2026-12-30-04-23-33.png).
+    - The startup project unloaded: the first library has the bold name and is in the toolbar (2026-12-30-04-23-57.png). With
+      no project loaded the toolbar offers only to attach to a program, and after loading all three the program was the startup
+      project again (2026-12-30-04-24-10.png, 2026-12-30-04-24-32.png). With the library loaded all the time it stayed the
+      startup project (2026-12-30-04-25-17.png), until the solution was opened again: then it was the program.
+    - The solution folder's menu with loaded and with unloaded projects (2026-12-30-04-24-01.png, 2026-12-30-04-24-13.png). A
+      folder with one of each was not tried. *Differs from the edge case* that has both items always dimmed (SECTX-011).
+    - Two loaded and two unloaded projects selected (2026-12-30-04-24-43.png, 2026-12-30-04-25-06.png). Cut was dimmed for the
+      loaded ones, *which differs from SECTX-042*.
+    - After opening the solution again: the library that had been loaded only by Reload Project with Dependencies of the other
+      project was unloaded again, beside the one that had stayed unloaded (2026-12-30-04-26-34.png). After its own Reload
+      Project it stayed loaded (2026-12-30-04-28-06.png). It looks as if loading by dependency does not count for the memory;
+      SECTX-055 does not ask for that.
+    - Neither the solution file nor any other file beside it was written; the hidden folder `.vs` is the only thing that
+      came, so the memory is probably there (inferred; it was not opened).
+    - Load Direct Dependencies of the program loaded the library that was unloaded (2026-12-30-04-28-23.png). Load Entire
+      Dependency Tree was not tried.
