@@ -10,6 +10,7 @@ use gpui::{
 };
 use rustide_commands::MenuItem;
 use rustide_editor::EditorModel;
+use rustide_text::LineIndex;
 use rustide_theme::{LogicalPixels, Theme, ThemeMetrics};
 use rustide_user_interface::{
     ActiveTheme, ColoredMarks, MarkTrack, MenuPopup, MenuPopupEvent, ScrollArrow, SettingsRegistry, TooltipView, character_width, editor_font, icon,
@@ -30,6 +31,7 @@ use crate::{
     editor_context_menu::editor_context_menu,
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, horizontal_thumb, marked_part},
+    editor_marks::EditorMarks,
     editor_painter::{ChangeMarkMetrics, EditorPaint, PaintedPlace, ScrollBarPresence, paint_editor, text_area},
     embedded_editor::EMBEDDED_KEY_CONTEXT,
     followed_settings::EditorSwitch,
@@ -72,7 +74,11 @@ impl EditorView {
             diagnostic_lines: self.diagnostic_lines(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
             diagnostic_line_thickness: metrics.editor_diagnostic_line_thickness.get() * geometry.scale,
             diagnostic_marks: self.diagnostic_marks(model, scroll_bar_layout(model, scroll_bar_rows, metrics.editor_scroll_mark_height)),
-            scroll_bar_marks: self.scroll_bar_marks(theme, context),
+            scroll_bar_marks: self.scroll_bar_marks(context, |marks| marks.in_scroll_bar(&theme.colors)),
+            line_bars: self.marks.line_bars(model, &frame, &theme.colors),
+            line_bar_width: metrics.editor_line_bar_width.get() * geometry.scale,
+            line_bars_in_scroll_bar: self.scroll_bar_marks(context, |marks| marks.line_bars_in_scroll_bar(&theme.colors)),
+            line_bar_column: (metrics.editor_change_mark_scroll_width.get(), metrics.editor_line_bar_scroll_mark_width.get()),
             scroll_bar_mark_place: (metrics.editor_scroll_mark_left.get(), metrics.editor_scroll_mark_width.get()),
             change_marks,
             scroll_bar_change_marks,
@@ -260,6 +266,7 @@ impl EditorView {
         elements.extend(self.render_margin_notes(paint, window, context));
         elements.extend(self.render_inheritance_icons(paint, theme, window, context));
         elements.extend(self.render_quick_action_glyph(paint, theme, window, context));
+        elements.extend(render_bar_tooltips(model, paint));
         elements.extend(self.render_mark_icons(model, paint, theme, window));
         elements.extend(Self::render_hint_parts(paint, window));
         elements.extend(self.render_line_notes(model, paint, theme));
@@ -457,9 +464,10 @@ impl EditorView {
         let height = f32::from(self.text_area_size(theme, window).height);
         let length = self.vertical_arrows(&theme.metrics, context).track(height).length;
         let mark_height = theme.metrics.editor_scroll_mark_height.get();
+        let line_mark_height = theme.metrics.editor_line_bar_scroll_mark_height.get();
         let visible = self.geometry.map_or(1, |geometry| geometry.rows_in(height));
         let (top, marked_height) = marked_part(self.scrolled_height(), visible, length, mark_height);
-        let place = |hint_height| MarkTrack { top, height: marked_height, mark_height, hint_height };
+        let place = |hint_height| MarkTrack { top, height: marked_height, mark_height, line_mark_height, hint_height };
         self.place_scroll_bar_marks(place(self.hint_height));
         if let Some(removed) = self.removed_lines_editor() {
             removed.update(context, |view, _| view.place_scroll_bar_marks(place(view.hint_height)));
@@ -475,10 +483,11 @@ impl EditorView {
         self.marks = marks;
     }
 
-    /// Returns the marks in the vertical scroll bar: those of this text and those in the removed lines that are drawn over it (COMPARE-053).
-    fn scroll_bar_marks(&self, theme: &Theme, app: &App) -> Vec<ColoredMarks<Range<f32>>> {
-        let in_removed_lines = self.removed_lines_editor().map_or_default(|removed| removed.read(app).marks.in_scroll_bar(&theme.colors));
-        self.marks.in_scroll_bar(&theme.colors).into_iter().chain(in_removed_lines).collect()
+    /// Returns what `read` returns of the marks in the vertical scroll bar: those of this text and those in the removed lines that are drawn over it
+    /// (COMPARE-053).
+    fn scroll_bar_marks(&self, app: &App, read: impl Fn(&EditorMarks) -> Vec<ColoredMarks<Range<f32>>>) -> Vec<ColoredMarks<Range<f32>>> {
+        let in_removed_lines = self.removed_lines_editor().map_or_default(|removed| read(&removed.read(app).marks));
+        read(&self.marks).into_iter().chain(in_removed_lines).collect()
     }
 
     /// Returns the horizontal scroll bar with its arrows, which fills the width and height it is given (EDITOR-039) and takes the mouse (EDITOR-137,
@@ -841,4 +850,23 @@ fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>
     .top_0()
     .left_0()
     .size_full()
+}
+
+/// Returns an invisible element with a tooltip over each bar in the margin that has one (COVERAGE-022). It takes no press, so the margin below it works as
+/// without the bar.
+fn render_bar_tooltips(model: &EditorModel, paint: &EditorPaint) -> Vec<AnyElement> {
+    let geometry = &paint.geometry;
+    if !geometry.has_indicator_margin() || paint.place != PaintedPlace::Own {
+        return Vec::new();
+    }
+    let version = model.snapshot().version();
+    let with_words = paint.line_bars.iter().filter_map(|bar| Some((bar, bar.tooltip.as_ref()?.text(LineIndex::new(bar.number.saturating_sub(1)), version)?)));
+    with_words
+        .map(|(bar, told)| {
+            let selector = format!("editor-line-bar-{}", bar.number);
+            let place = div().id(gpui::ElementId::Name(selector.clone().into())).debug_selector(move || selector).absolute();
+            let sized = place.left(px(paint.line_bar_left())).top(px(bar.top)).w(px(paint.line_bar_width)).h(px(geometry.line_height));
+            sized.tooltip(TooltipView::builder(told)).into_any_element()
+        })
+        .collect()
 }

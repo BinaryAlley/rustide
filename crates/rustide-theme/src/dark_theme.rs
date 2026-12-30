@@ -222,6 +222,12 @@ const fn dark_colors() -> ThemeColors {
         scroll_bar_caret_mark: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
         find_match: ThemeColor::rgba(0x77, 0x38, 0x00, 0xCC),              // THEMEDARK-324, 80% of 255
         find_match_scroll_bar: ThemeColor::rgb(0x77, 0x38, 0x00),          // THEMEDARK-325
+        coverage_covered: ThemeColor::rgb(0x10, 0x87, 0x18),               // THEMEDARK-260
+        coverage_partially_covered: ThemeColor::rgb(0xFF, 0xA5, 0x00),     // THEMEDARK-260
+        coverage_uncovered: ThemeColor::rgb(0xF4, 0x4B, 0x56),             // THEMEDARK-260
+        coverage_changed: ThemeColor::rgb(0xB5, 0x83, 0x5A),               // THEMEDARK-260
+        coverage_new: ThemeColor::rgb(0xC7, 0x7D, 0xDB),                   // THEMEDARK-260
+        coverage_not_included: ThemeColor::rgb(0x99, 0x99, 0x99),          // THEMEDARK-260
         find_match_selected: ThemeColor::rgb(0x26, 0x4F, 0x78),            // THEMEDARK-326
         symbol_definition: ThemeColor::rgb(0x40, 0x6F, 0x11),              // THEMEDARK-329
         symbol_definition_border: ThemeColor::rgb(0x7C, 0x97, 0x61),       // THEMEDARK-329
@@ -780,6 +786,9 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_scroll_mark_left: LogicalPixels::new(12.0),
         editor_scroll_mark_width: LogicalPixels::new(5.0),
         editor_scroll_mark_height: LogicalPixels::new(6.0),
+        editor_line_bar_width: LogicalPixels::new(4.0),
+        editor_line_bar_scroll_mark_width: LogicalPixels::new(5.0),
+        editor_line_bar_scroll_mark_height: LogicalPixels::new(3.0),
         inheritance_menu_max_height: LogicalPixels::new(400.0),
         inheritance_menu_padding: LogicalPixels::new(2.0),
         inheritance_menu_heading_icon_left: LogicalPixels::new(7.0),

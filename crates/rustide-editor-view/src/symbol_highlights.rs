@@ -34,6 +34,7 @@ static DEFINITION: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// The mark of every other place.
@@ -45,6 +46,7 @@ static REFERENCE: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// The marked symbol of an editor and the request for it.

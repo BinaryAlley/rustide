@@ -92,3 +92,24 @@ RUN test -n "$NETCOREDBG_VERSION" && test -n "$NETCOREDBG_SHA256" \
     && tar -xzf /tmp/netcoredbg.tar.gz -C /opt \
     && rm /tmp/netcoredbg.tar.gz \
     && test -x /opt/netcoredbg/netcoredbg
+
+# The pinned collector of code coverage, a package of nuget.org, checked like the debugger. The same files are kept as by
+# Install-Coverlet in install-tools.ps1.
+ARG COVERLET_VERSION
+ARG COVERLET_SHA256
+RUN test -n "$COVERLET_VERSION" && test -n "$COVERLET_SHA256" \
+    && dnf install --assumeyes --setopt=install_weak_deps=False unzip && dnf clean all \
+    && curl --proto '=https' --tlsv1.2 -sSfL \
+        "https://api.nuget.org/v3-flatcontainer/coverlet.collector/$COVERLET_VERSION/coverlet.collector.$COVERLET_VERSION.nupkg" -o /tmp/coverlet.zip \
+    && echo "$COVERLET_SHA256  /tmp/coverlet.zip" | sha256sum -c - \
+    && unzip -q /tmp/coverlet.zip 'build/net8.0/*' 'build/netstandard2.0/*' -d /tmp/coverlet \
+    && mkdir -p /opt/coverlet \
+    && for framework in net8.0 netstandard2.0; do \
+        mkdir -p "/opt/coverlet/$framework" \
+        && cp /tmp/coverlet/build/$framework/*.dll /tmp/coverlet/build/$framework/*.deps.json "/opt/coverlet/$framework/" \
+        && { [ ! -d "/tmp/coverlet/build/$framework/runtimes" ] || cp -r "/tmp/coverlet/build/$framework/runtimes" "/opt/coverlet/$framework/"; } \
+        || exit 1; \
+    done \
+    && chmod -R a+rX /opt/coverlet \
+    && rm -rf /tmp/coverlet.zip /tmp/coverlet \
+    && test -f /opt/coverlet/net8.0/coverlet.collector.dll

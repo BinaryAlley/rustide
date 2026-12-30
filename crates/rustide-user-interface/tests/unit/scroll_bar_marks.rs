@@ -17,6 +17,7 @@ static KIND: TextMarkKind = TextMarkKind {
     scroll_bar: Some(|colors| colors.find_match_scroll_bar),
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// The height of the scroll bar.
@@ -26,7 +27,7 @@ const BAR: f32 = 300.0;
 const MARK: f32 = 6.0;
 
 /// The whole bar, beside a text without hints.
-const TRACK: MarkTrack = MarkTrack { top: 0.0, height: BAR, mark_height: MARK, hint_height: 0.0 };
+const TRACK: MarkTrack = MarkTrack { top: 0.0, height: BAR, mark_height: MARK, line_mark_height: MARK / 2.0, hint_height: 0.0 };
 
 /// Returns the only list of places of `marks`.
 fn places(marks: &ScrollBarMarks) -> Vec<Range<f32>> {

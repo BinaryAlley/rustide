@@ -94,6 +94,11 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   (AGENTS.md rules 24 and 26; decision).
 - **COVERAGE-014** (stage 1) — **Nothing leaves the computer**, and nothing is loaded from the internet during a run
   (decision).
+- **COVERAGE-015** (stage 1) — **What a collector writes is not trusted** (decision, 2026-12-30). A results file that is
+  damaged, or larger than 512 MB, gives nothing, and the output says so; the results of the other test projects count
+  all the same. Files outside the folder of the solution are left out, except those of its projects that lie elsewhere.
+  A line number that a file cannot have is left out. A list of what to put back into the build output only ever changes
+  assemblies and their symbol files at the places that it names, and only when they were changed by a collector.
 
 ### Marks in the editor
 
@@ -135,7 +140,9 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
 - **COVERAGE-041** (stage 1) — **A file that was changed outside an editor** since the run has no marks, and neither has
   one that was edited while the run was going on (public documentation). The class in the window then says that its file
   has changed (decision). A document that is closed and opened again with the same text has the marks it had (public
-  documentation).
+  documentation). "Changed since the run" goes by the time of the file: one that was written after the build of the run
+  went on with the files it had saved, or, without a build, after the run began, is another one than was tested
+  (decision, 2026-12-30).
 - **COVERAGE-042** (stage 4) — **Changed code.** In languages with language services, C# first, changing anything inside
   a method or another member takes the marks from all its lines, since the run no longer says anything about it, and
   gives the line where the member starts a mark "Changed" (public documentation: readme file and pictures). Until stage
@@ -212,9 +219,11 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   count, and the test projects with them (public documentation for the test projects; capture: on). Packages, the .NET
   libraries and test frameworks never count unless they are included by name (decision; the extension may count them).
   Code marked with the .NET attribute `ExcludeFromCodeCoverage` never counts (public documentation).
+  Test projects that Test Explorer cannot run yet, because they only run the newer way (TESTEXP-011), have no coverage;
+  the output of a run names them (decision, 2026-12-30; AGENTS.md rule 30).
 - **COVERAGE-061** (stage 1) — **Excluded at first**: code with the attribute `GeneratedCode`, and files in a folder
   `Migrations` (public documentation; the captured lists were not opened). They are the first entries of
-  `code-coverage.exclude`.
+  `code-coverage.exclude`. Until stage 3 brings that setting, they always hold (decision, 2026-12-30).
 - **COVERAGE-062** (stage 3) — **Two lists, "Include" and "Exclude"** (decision; the
   extension has separate lists for its collectors). An entry has a kind and a pattern, in which `*` stands for any
   characters and `?` for one; for files, `**` stands for any folders:
@@ -357,11 +366,14 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   with the numbers of COVERAGE-053, their assembly, namespace and files, and whether a file changed since. Other fields:
   whether coverage is on, whether a run is going on, when the last one was, how many tests it had, why it gave no
   coverage, the summary, and what the window shows: view, grouping, filter, order and how many classes are hidden.
-- **COVERAGE-121** (stage 1) — **State `code-coverage.file`**, a long state with a file's `path`: its coverable lines as
+- **COVERAGE-121** (stage 1) — **State `code-coverage.file`**, a long state with a file's `path`, that of the active
+  document or the one chosen with `code-coverage.choose-file` (decision, 2026-12-30: a state is read without
+  arguments): its coverable lines as
   the document has them now, each with its number, kind, how often it ran, and its branches taken and in total. It works
   for files that are not open (AGENTS.md rule 61). From stage 5, `code-coverage.risk-hotspots`, a long state too, lists
   the methods of COVERAGE-070.
-- **COVERAGE-122** (stage 1) — **Commands**: besides those of COVERAGE-052, `code-coverage.set-view`,
+- **COVERAGE-122** (stage 1) — **Commands**: besides those of COVERAGE-052, `code-coverage.choose-file` with
+  an optional `path` for the state of COVERAGE-121 (stage 1), and `code-coverage.set-view`,
   `code-coverage.group-by`, `code-coverage.filter`, `code-coverage.sort`, `code-coverage.collapse-all`,
   `code-coverage.expand-all`, `code-coverage.open-class` and `code-coverage.open-method`, each with the stage of its
   part, and `view.code-coverage` (AGENTS.md rule 22).
@@ -396,7 +408,7 @@ It does not need to know anything about coverage (AGENTS.md rule 60).
 ## Collectors
 
 How coverage is collected is the implementer's choice, recorded in an architecture decision record if it is hard to
-reverse. What the public documentation offers for .NET, as of 2026-12-18; a tool that Rustide brings along must have a
+reverse: it is Coverlet, as ADR 0010 says (2026-12-30). What the public documentation offers for .NET, as of 2026-12-18; a tool that Rustide brings along must have a
 license of AGENTS.md rule 31:
 
 | Tool | License | Windows | Linux | macOS | Notes |

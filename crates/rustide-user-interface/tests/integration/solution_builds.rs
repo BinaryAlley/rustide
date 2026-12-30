@@ -213,6 +213,24 @@ fn is_running_when_builds_start_and_end_or_the_solution_closes_should_say_whethe
     assert_eq!((after_older_end, after_closing), (true, false));
 }
 
+/// Covers COVERAGE-041: a feature learns from when the sources of a build are, for that build only and until a later one goes on.
+#[test]
+fn went_on_at_when_a_build_goes_on_should_be_known_for_that_build_only() {
+    // Arrange
+    let context = TestAppContext::single();
+    let known = |reading: &TestAppContext| reading.read(|app| [1, 2].map(|number| SolutionBuilds::went_on_at(app, number).is_some()));
+
+    // Act
+    let at_first = known(&context);
+    context.update(|app| SolutionBuilds::go_on_for(app, 1, CommandOrigin::User));
+    let after_first = known(&context);
+    context.update(|app| SolutionBuilds::go_on_for(app, 2, CommandOrigin::User));
+    let after_second = known(&context);
+
+    // Assert
+    assert_eq!((at_first, after_first, after_second), ([false, false], [true, false], [false, true]));
+}
+
 /// Covers BUILD-074: a feature that goes on after a build hears on whose behalf that went on, for that build only and until a later one goes on.
 #[test]
 fn origin_of_when_a_build_goes_on_should_name_the_one_for_whom_it_does() {

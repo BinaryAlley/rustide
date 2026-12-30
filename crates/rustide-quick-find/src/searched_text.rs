@@ -19,6 +19,7 @@ static MATCHES: TextMarkKind = TextMarkKind {
     scroll_bar: Some(|colors| colors.find_match_scroll_bar),
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// The mark of the match that is selected. In the scroll bar it looks as the others do, which have a mark there already.
@@ -30,6 +31,7 @@ static SELECTED_MATCH: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// The marks of all matches in a tool window, which have a fill of their own there (QUICKFIND-036).
@@ -41,6 +43,7 @@ static MATCHES_IN_TOOL_WINDOW: TextMarkKind = TextMarkKind {
     scroll_bar: Some(|colors| colors.find_match_scroll_bar),
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// The mark of the match there that is selected.
@@ -52,6 +55,7 @@ static SELECTED_MATCH_IN_TOOL_WINDOW: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// A text that has a box of Quick Find of its own.

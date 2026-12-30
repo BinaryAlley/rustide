@@ -50,6 +50,7 @@ fn load_project_of(agent: &Agent, path: &str) -> Result<(), String> {
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     };
     let solution = agent.context.read(SolutionService::main).ok_or("the workbench has no solution")?;
     let (sender, events) = async_channel::unbounded();

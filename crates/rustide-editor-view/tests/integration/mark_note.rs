@@ -91,7 +91,7 @@ fn set_mark_note_when_a_mark_is_in_view_should_draw_the_icon_behind_its_line_and
     // Arrange
     let mut noted = NoteShell::new().expect("the document opens");
     noted.note(3, None);
-    let words = MarkWords { after_line: Some("late".into()), icon_tooltip: None };
+    let words = MarkWords { after_line: Some("late".into()), icon_tooltip: None, bar_tooltip: None };
     noted.shell.update(|surface, app| surface.set_mark_words(&WITH_ICON, Some(words), app));
     let place = line_range(&noted.text, 3);
     noted.shell.mark(&LOWER, slice::from_ref(&place));

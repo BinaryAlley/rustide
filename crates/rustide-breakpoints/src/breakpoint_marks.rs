@@ -30,6 +30,7 @@ const ENABLED: TextMarkKind = TextMarkKind {
     scroll_bar: Some(|colors| colors.breakpoint_scroll_bar),
     text: Some(|colors| colors.breakpoint_text),
     margin_icon: None,
+    line_bar: None,
 };
 
 /// A breakpoint that is on, while statements are not highlighted.

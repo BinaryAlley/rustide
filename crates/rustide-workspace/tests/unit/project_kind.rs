@@ -25,6 +25,7 @@ fn evaluated(is_web_project: bool, is_test_project: bool) -> EvaluatedProject {
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     }
 }
 

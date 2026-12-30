@@ -19,6 +19,7 @@ namespace Rustide.Host.Protocol;
 /// <param name="StartTarget">How the program that the project builds is started; <see langword="null"/> for a project that builds no program.</param>
 /// <param name="Restore">The files that say whether the project's packages have to be restored, or <see langword="null"/> when nothing is ever restored for it.</param>
 /// <param name="InputFiles">The absolute paths of the files outside the .NET SDK that the evaluation read, or would have read if they had been there; <see langword="null"/> when they are not known, and then not written.</param>
+/// <param name="AssemblyName">The name of the assembly that the project builds, without an extension; <see langword="null"/> when nothing names one, and then not written.</param>
 internal sealed record EvaluatedProject(
     bool IsWebProject,
     bool IsTestProject,
@@ -35,4 +36,5 @@ internal sealed record EvaluatedProject(
     IReadOnlyList<string> Analyzers,
     StartTarget? StartTarget,
     RestoreFiles? Restore,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? InputFiles = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? InputFiles = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AssemblyName = null);

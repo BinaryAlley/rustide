@@ -8,11 +8,11 @@ use rustide_editor::{EditorModel, EditorSettings, Selection, TextMarks};
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 use rustide_theme::Theme;
 
-use crate::{MarkNote, MarkTrack, MarkWords, ShownLine, SurfaceMarks, TextMarkKind};
+use crate::{ColoredMarks, LineBar, LineTooltip, MarkNote, MarkTrack, MarkWords, ShownLine, SurfaceMarks, TextMarkKind};
 
 /// The kind of the marks in these tests.
 static KIND: TextMarkKind =
-    TextMarkKind { id: "test.mark", order: 5, fill: |colors| colors.find_match, border: None, scroll_bar: None, text: None, margin_icon: None };
+    TextMarkKind { id: "test.mark", order: 5, fill: |colors| colors.find_match, border: None, scroll_bar: None, text: None, margin_icon: None, line_bar: None };
 
 /// A kind whose marks color their text and have an icon in the margin.
 static STATEMENT: TextMarkKind = TextMarkKind {
@@ -23,6 +23,7 @@ static STATEMENT: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: Some(|colors| colors.next_statement_text),
     margin_icon: Some("show-next-statement"),
+    line_bar: None,
 };
 
 /// A kind whose marks show in the scroll bar.
@@ -34,6 +35,7 @@ static IN_SCROLL_BAR: TextMarkKind = TextMarkKind {
     scroll_bar: Some(|colors| colors.find_match),
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// Returns `range` as offsets.
@@ -124,9 +126,86 @@ fn margin_icons_of_runs_when_marks_begin_in_a_run_should_tell_the_icon_once() {
     assert_eq!(icons, [("both", "show-next-statement")]);
 }
 
+/// A kind with a bar beside its lines, in the margin and in the scroll bar.
+static BAR: TextMarkKind = TextMarkKind {
+    id: "test.bar",
+    order: 20,
+    fill: |colors| colors.find_match,
+    border: None,
+    scroll_bar: None,
+    text: None,
+    margin_icon: None,
+    line_bar: Some(LineBar { margin: Some(|colors| colors.coverage_covered), scroll_bar: Some(|colors| colors.coverage_covered) }),
+};
+
+/// Another one, which is drawn over it.
+static UPPER_BAR: TextMarkKind =
+    TextMarkKind { id: "test.upper-bar", order: 21, line_bar: Some(LineBar { margin: Some(|colors| colors.coverage_uncovered), scroll_bar: None }), ..BAR };
+
+/// Covers COVERAGE-020: a line has one bar, of the kind drawn last, and a run of lines that one row stands for has one too. The tooltip comes along.
+#[test]
+fn line_bars_when_kinds_have_one_should_tell_the_uppermost_of_each_line() {
+    // Arrange
+    let model = EditorModel::new("one\ntwo\nthree\nfour\n", LineEnding::LineFeed, EditorSettings::default());
+    let mut marks = SurfaceMarks::default();
+    marks.set(&BAR, Some(TextMarks::new(Arc::from([offsets(0..3), offsets(4..7)]), model.version()).expect("the ranges are in order")));
+    marks.set(&UPPER_BAR, Some(mark_at(&model, 4..7)));
+    marks.set(&IN_SCROLL_BAR, Some(mark_at(&model, 8..13)));
+    let tooltip = LineTooltip::new(|line, _| Some(format!("line {}", line.get()).into()));
+    marks.set_words(&UPPER_BAR, Some(MarkWords { bar_tooltip: Some(tooltip.clone()), ..MarkWords::default() }));
+    let colors = Theme::dark().colors;
+    let run = |lines: Range<usize>| LineIndex::new(lines.start)..LineIndex::new(lines.end);
+
+    // Act
+    let bars = marks.line_bars(&model, [("first", run(0..1)), ("second", run(1..2)), ("third", run(2..3)), ("all", run(0..4))], &colors);
+
+    // Assert
+    let (covered, uncovered) = (colors.coverage_covered, colors.coverage_uncovered);
+    assert_eq!(bars, [("first", covered, None), ("second", uncovered, Some(tooltip.clone())), ("all", uncovered, Some(tooltip.clone()))]);
+    assert_eq!(tooltip.text(LineIndex::new(1), model.version()), Some("line 1".into()));
+}
+
+/// Covers COVERAGE-020: marks of kinds with a bar are not drawn behind the text, and do not stand in the way of marks that are.
+#[test]
+fn behind_text_when_a_kind_has_a_bar_should_leave_it_out() {
+    // Arrange
+    let model = EditorModel::new("one\ntwo\n", LineEnding::LineFeed, EditorSettings::default());
+    let mut marks = SurfaceMarks::default();
+    marks.set(&BAR, Some(mark_at(&model, 0..3)));
+    let lines = [(0, ShownLine::new(&model, LineIndex::new(0), 0..200).expect("the line is there"))];
+
+    // Act
+    let drawn = marks.behind_text(&model, lines, &Theme::dark().colors);
+
+    // Assert
+    assert!(drawn.is_empty(), "{drawn:?}");
+    assert!(!marks.has_mark_over(&model, &offsets(0..3), 0));
+}
+
+/// Covers COVERAGE-021: the marks of lines with a bar are apart from the others in the scroll bar and have a height of their own.
+#[test]
+fn line_bars_in_scroll_bar_when_the_bar_is_followed_should_be_apart_from_the_other_marks() {
+    // Arrange
+    let model = EditorModel::new(&"one\n".repeat(100), LineEnding::LineFeed, EditorSettings::default());
+    let mut marks = SurfaceMarks::default();
+    marks.set(&BAR, Some(mark_at(&model, 200..203)));
+    marks.set(&IN_SCROLL_BAR, Some(mark_at(&model, 200..203)));
+    let track = MarkTrack { top: 0.0, height: 400.0, mark_height: 4.0, line_mark_height: 2.0, hint_height: 0.0 };
+    let colors = Theme::dark().colors;
+
+    // Act
+    marks.follow_scroll_bar(&model, track);
+    let (bars, others) = (marks.line_bars_in_scroll_bar(&colors), marks.in_scroll_bar(&colors));
+
+    // Assert
+    let heights = |colored: &[ColoredMarks<Range<f32>>]| colored.iter().flat_map(|kind| &kind.places).map(|place| place.end - place.start).collect::<Vec<_>>();
+    assert_eq!((heights(&bars), heights(&others)), (vec![2.0], vec![4.0]));
+    assert_eq!(bars.first().map(|kind| kind.color), Some(colors.coverage_covered));
+}
+
 /// Returns the words `after_line` for behind a line and `tooltip` for the icon.
 fn words(after_line: &'static str, tooltip: &'static str) -> MarkWords {
-    MarkWords { after_line: Some(after_line.into()), icon_tooltip: Some(tooltip.into()) }
+    MarkWords { after_line: Some(after_line.into()), icon_tooltip: Some(tooltip.into()), bar_tooltip: None }
 }
 
 /// Covers DEBUGRUN-042: the words of a kind stand behind the line in which its mark ends, and behind none of the lines before, also when the mark ends right
@@ -266,7 +345,7 @@ fn exchange_scroll_bars_when_two_views_take_turns_should_keep_the_places_of_each
     let model = EditorModel::new("one\ntwo\nthree\nfour\n", LineEnding::LineFeed, EditorSettings::default());
     let mut marks = SurfaceMarks::default();
     marks.set(&IN_SCROLL_BAR, Some(mark_at(&model, 14..18)));
-    let track_of = |height: f32| MarkTrack { top: 0.0, height, mark_height: 4.0, hint_height: 0.0 };
+    let track_of = |height: f32| MarkTrack { top: 0.0, height, mark_height: 4.0, line_mark_height: 2.0, hint_height: 0.0 };
     marks.follow_scroll_bar(&model, track_of(400.0));
     let high = tops_in_scroll_bar(&marks);
     marks.exchange_scroll_bars();
@@ -291,7 +370,7 @@ fn exchange_scroll_bars_when_the_marks_changed_meanwhile_should_forget_the_place
     let model = EditorModel::new("one\ntwo\nthree\nfour\n", LineEnding::LineFeed, EditorSettings::default());
     let mut marks = SurfaceMarks::default();
     marks.set(&IN_SCROLL_BAR, Some(mark_at(&model, 14..18)));
-    let track = MarkTrack { top: 0.0, height: 400.0, mark_height: 4.0, hint_height: 0.0 };
+    let track = MarkTrack { top: 0.0, height: 400.0, mark_height: 4.0, line_mark_height: 2.0, hint_height: 0.0 };
     marks.follow_scroll_bar(&model, track);
     marks.exchange_scroll_bars();
     marks.set(&IN_SCROLL_BAR, Some(mark_at(&model, 0..3)));

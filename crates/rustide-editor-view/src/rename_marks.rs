@@ -27,6 +27,7 @@ const PLACE: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: Some(|colors| colors.renamed_text),
     margin_icon: None,
+    line_bar: None,
 };
 
 /// The place where the rename was started, before the first key (RENAME-012).

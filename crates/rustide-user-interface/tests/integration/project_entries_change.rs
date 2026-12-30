@@ -80,6 +80,7 @@ impl Desk {
             start_target: None,
             restore: None,
             input_files: None,
+            assembly_name: None,
         });
         session.apply_project_outcome(&self.shell.path("Shop.csproj"), ProjectEvaluationOutcome::Evaluated { project });
         let items = [(self.shell.path("a.txt"), false)];

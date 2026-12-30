@@ -1,4 +1,4 @@
-//! The [`EditorMarks`] type.
+//! The [`EditorMarks`] and [`FrameLineBar`] types.
 
 use std::ops::Range;
 
@@ -6,7 +6,7 @@ use gpui::SharedString;
 use rustide_editor::{EditorModel, TextMarks};
 use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors};
-use rustide_user_interface::{AreaColumns, ColoredMarks, MarkNote, MarkTrack, MarkWords, ShownLine, SurfaceMarks, TextMarkKind};
+use rustide_user_interface::{AreaColumns, ColoredMarks, LineTooltip, MarkNote, MarkTrack, MarkWords, ShownLine, SurfaceMarks, TextMarkKind};
 
 use crate::{
     bracket_marks::BracketMarks,
@@ -27,6 +27,19 @@ pub(crate) struct EditorMarks {
     pub(crate) selected_text: SelectedText,
     /// The marked brackets at the carets.
     pub(crate) brackets: BracketMarks,
+}
+
+/// The bar of a row in the margin left of the line numbers (COVERAGE-020).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FrameLineBar {
+    /// The number of the row's line.
+    pub(crate) number: usize,
+    /// The row's top.
+    pub(crate) top: f32,
+    /// The color.
+    pub(crate) color: ThemeColor,
+    /// Says what the bar means.
+    pub(crate) tooltip: Option<LineTooltip>,
 }
 
 impl EditorMarks {
@@ -111,6 +124,21 @@ impl EditorMarks {
             .into_iter()
             .map(|(row, icon)| (row.number, row.top, icon))
             .collect()
+    }
+
+    /// Returns the bars beside the rows of `frame`, which shows `model` (COVERAGE-020). A row that stands for folded lines has one for all of them.
+    pub(crate) fn line_bars(&self, model: &EditorModel, frame: &EditorFrame, colors: &ThemeColors) -> Vec<FrameLineBar> {
+        let runs = frame.rows.iter().map(|row| {
+            let first = row.number.saturating_sub(1);
+            (row, LineIndex::new(first)..LineIndex::new(first.saturating_add(row.line_count)))
+        });
+        let bars = self.marks.line_bars(model, runs, colors);
+        bars.into_iter().map(|(row, color, tooltip)| FrameLineBar { number: row.number, top: row.top, color, tooltip }).collect()
+    }
+
+    /// Returns the marks of the lines with a bar in their column of the scroll bar, as [`Self::in_scroll_bar`] returns the others (COVERAGE-021).
+    pub(crate) fn line_bars_in_scroll_bar(&self, colors: &ThemeColors) -> Vec<ColoredMarks<Range<f32>>> {
+        self.marks.line_bars_in_scroll_bar(colors)
     }
 
     /// Returns the tooltip of the margin icon `icon`, if a feature gave one (DEBUGRUN-047).

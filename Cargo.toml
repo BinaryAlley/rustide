@@ -7,6 +7,7 @@ members = [
     "crates/rustide-automation",
     "build/xtask",
     "crates/rustide-bookmarks",
+    "crates/rustide-code-coverage",
     "crates/rustide-breakpoints",
     "crates/rustide-build",
     "crates/rustide-call-stack-window",
@@ -99,6 +100,7 @@ ropey = { version = "1.6", default-features = false, features = ["cr_lines", "si
 rustide = { path = "apps/rustide" }
 rustide-automation = { path = "crates/rustide-automation" }
 rustide-bookmarks = { path = "crates/rustide-bookmarks" }
+rustide-code-coverage = { path = "crates/rustide-code-coverage" }
 rustide-breakpoints = { path = "crates/rustide-breakpoints" }
 rustide-build = { path = "crates/rustide-build" }
 rustide-call-stack-window = { path = "crates/rustide-call-stack-window" }

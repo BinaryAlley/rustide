@@ -5,10 +5,10 @@ use std::{cell::Cell, ops::Range, rc::Rc, slice, time::Duration};
 
 use gpui::{Bounds, Modifiers, Quad, ScaledPixels};
 use rustide_commands::{Command, CommandId};
-use rustide_user_interface::{CommandDispatcher, MarkWords, TextSurfaceFocus, install_key_bindings};
+use rustide_user_interface::{CommandDispatcher, LineTooltip, MarkWords, TextSurfaceFocus, install_key_bindings};
 
 use crate::text_surface_shell::{
-    BOX, ColorOf, LOWER, SurfaceShell, TEXT_ONLY, UPPER, WITH_ICON, line_range, lower_fill, lower_scroll_bar, numbered_lines, offsets, upper_fill,
+    BOX, ColorOf, LOWER, SurfaceShell, TEXT_ONLY, UPPER, WITH_BAR, WITH_ICON, line_range, lower_fill, lower_scroll_bar, numbered_lines, offsets, upper_fill,
     upper_scroll_bar,
 };
 
@@ -339,7 +339,9 @@ fn set_mark_words_when_a_mark_ends_in_view_should_draw_them_behind_the_text_of_i
 
     // Act
     shell.mark(&WITH_ICON, slice::from_ref(&(4..18)));
-    shell.update(|surface, app| surface.set_mark_words(&WITH_ICON, Some(MarkWords { after_line: Some("late".into()), icon_tooltip: None }), app));
+    shell.update(|surface, app| {
+        surface.set_mark_words(&WITH_ICON, Some(MarkWords { after_line: Some("late".into()), icon_tooltip: None, bar_tooltip: None }), app)
+    });
     let after = look(&shell);
     let selectors = ["editor-line-note-1", "editor-line-note-2", "editor-line-note-3", "editor-line-note-4"];
     let [first, second, third, fourth] = selectors.map(|selector| shell.window.debug_bounds(selector).map(|bounds| bounds.scale(scale)));
@@ -367,7 +369,7 @@ fn set_mark_words_when_the_pointer_rests_on_the_icon_should_show_the_tooltip() {
         // Arrange
         let mut shell = SurfaceShell::new("Statement.txt", "one\ntwo\n").expect("the document opens");
         shell.mark(&WITH_ICON, slice::from_ref(&(4..7)));
-        shell.update(|surface, app| surface.set_mark_words(&WITH_ICON, Some(MarkWords { after_line: None, icon_tooltip }), app));
+        shell.update(|surface, app| surface.set_mark_words(&WITH_ICON, Some(MarkWords { after_line: None, icon_tooltip, bar_tooltip: None }), app));
         let icon = shell.window.debug_bounds("editor-mark-icon-2").expect("the icon is drawn");
 
         // Act
@@ -405,4 +407,46 @@ fn set_marks_when_the_kind_has_a_margin_icon_should_draw_it_beside_the_line_in_w
     assert!(icon.right() < fill.left(), "the icon is left of the text: {icon:?}, {fill:?}");
     assert!(icon.top() >= fill.top() && icon.bottom() <= fill.bottom(), "the icon is in the row of its line: {icon:?}, {fill:?}");
     assert!(!is_left_behind);
+}
+
+/// Covers COVERAGE-020 and COVERAGE-021: a kind with a bar has one in the margin beside each line in which a mark begins, as high as the line, so that those of
+/// lines that follow each other touch, and a small mark in the scroll bar. Behind the text it has nothing.
+#[test]
+fn set_marks_when_the_kind_has_a_bar_should_draw_it_beside_each_line_and_in_the_scroll_bar() {
+    // Arrange
+    let mut shell = SurfaceShell::new("Covered.txt", "one\ntwo\n\nfour\n").expect("the document opens");
+
+    // Act
+    shell.mark(&WITH_BAR, &[0..3, 4..7, 9..13]);
+
+    // Assert
+    let bars = bounds_of(&shell.painted(lower_fill));
+    let [first, second, fourth] = bars[..] else { panic!("three lines have a bar: {bars:?}") };
+    assert_eq!(first.bottom(), second.top(), "{bars:?}");
+    assert!(fourth.top() > second.bottom() && first.size.width < first.size.height, "{bars:?}");
+    assert!(!shell.painted(lower_scroll_bar).is_empty());
+    assert!(shell.painted(upper_fill).is_empty(), "nothing is behind the text");
+    shell.update(|surface, app| surface.set_marks(&WITH_BAR, None, app));
+    assert!(shell.painted(lower_fill).is_empty() && shell.painted(lower_scroll_bar).is_empty());
+}
+
+/// Covers COVERAGE-022: the pointer over a bar shows the words that the feature has for that line, and there is nothing to show for a line without any.
+#[test]
+fn set_mark_words_when_the_pointer_rests_on_a_bar_should_show_the_tooltip_of_its_line() {
+    // Arrange
+    let mut shell = SurfaceShell::new("Covered.txt", "one\ntwo\n").expect("the document opens");
+    shell.mark(&WITH_BAR, &[0..3, 4..7]);
+    let tooltip = LineTooltip::new(|index, _| (index.get() == 1).then(|| "ran twice".into()));
+    shell.update(|surface, app| surface.set_mark_words(&WITH_BAR, Some(MarkWords { bar_tooltip: Some(tooltip), ..MarkWords::default() }), app));
+    let first = shell.window.debug_bounds("editor-line-bar-1");
+    let second = shell.window.debug_bounds("editor-line-bar-2").expect("the second line has words");
+
+    // Act
+    shell.window.simulate_mouse_move(second.center(), None, Modifiers::default());
+    shell.window.executor().advance_clock(Duration::from_secs(2));
+    shell.window.run_until_parked();
+
+    // Assert
+    assert!(first.is_none(), "{first:?}");
+    assert!(shell.window.debug_bounds("tooltip").is_some());
 }

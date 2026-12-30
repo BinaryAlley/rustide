@@ -57,6 +57,7 @@ pub(crate) static NEXT_STATEMENT: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: Some(|colors| colors.next_statement_text),
     margin_icon: Some("next-statement"),
+    line_bar: None,
 };
 
 /// The mark of the same statement while statements are not highlighted: the arrow alone (OPTDEBUG-026). It has the identifier of [`NEXT_STATEMENT`], so that
@@ -69,6 +70,7 @@ static NEXT_STATEMENT_WITHOUT_FILL: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: None,
     margin_icon: NEXT_STATEMENT.margin_icon,
+    line_bar: None,
 };
 
 /// The mark of the same statement when it is of another program or thread than the one shown before: a light brown fill, and a blue mark at the arrow
@@ -81,6 +83,7 @@ pub(crate) static NEXT_STATEMENT_ELSEWHERE: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: NEXT_STATEMENT.text,
     margin_icon: Some("next-statement-elsewhere"),
+    line_bar: None,
 };
 
 /// The mark of a statement elsewhere while statements are not highlighted: its arrow alone (OPTDEBUG-026, DEBUGRUN-167).
@@ -92,6 +95,7 @@ static NEXT_STATEMENT_ELSEWHERE_WITHOUT_FILL: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: None,
     margin_icon: NEXT_STATEMENT_ELSEWHERE.margin_icon,
+    line_bar: None,
 };
 
 /// Shows the statement that a paused program runs next: it brings the statement's document to the front with the caret at the statement, marks the
@@ -385,7 +389,7 @@ impl NextStatementService {
         let told_time = shown.elapsed_milliseconds.filter(|_| SettingsRegistry::get(context, &SHOW_ELAPSED_TIME));
         let after_line = told_time.map(|milliseconds| format!("\u{2264} {milliseconds}ms elapsed").into());
         let tooltip = if self.is_elsewhere() { ELSEWHERE_TOOLTIP } else { ARROW_TOOLTIP };
-        marked.surface.set_mark_words(&NEXT_STATEMENT, Some(MarkWords { after_line, icon_tooltip: Some(tooltip.into()) }), context);
+        marked.surface.set_mark_words(&NEXT_STATEMENT, Some(MarkWords { after_line, icon_tooltip: Some(tooltip.into()), bar_tooltip: None }), context);
     }
 
     /// Returns the state `debug.next-statement` for whoever reads it now (DEBUGRUN-045). An agent that is not told of the newest frame gets at most the time of

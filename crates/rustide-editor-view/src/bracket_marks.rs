@@ -19,6 +19,7 @@ static MATCHING_BRACKET: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// The brackets that are marked in an editor.

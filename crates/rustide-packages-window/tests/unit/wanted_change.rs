@@ -52,6 +52,7 @@ fn referencing(package_references: Vec<PackageReference>) -> EvaluatedProject {
         start_target: None,
         restore: Some(RestoreFiles { folder: "notes".to_owned(), inputs: Vec::new(), central_versions_file }),
         input_files: None,
+        assembly_name: None,
     }
 }
 

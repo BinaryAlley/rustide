@@ -1,6 +1,6 @@
 //! The [`SolutionBuilds`] type.
 
-use std::{mem, path::PathBuf, sync::Arc};
+use std::{mem, path::PathBuf, sync::Arc, time::SystemTime};
 
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global};
 use rustide_commands::CommandOrigin;
@@ -64,6 +64,8 @@ pub struct SolutionBuilds {
     running: Option<u64>,
     /// The build that was the last one to go on after its files were saved, and on whose behalf it did.
     origin: Option<(u64, CommandOrigin)>,
+    /// When that build went on.
+    went_on_at: Option<SystemTime>,
     /// The last build that did not start, and why.
     not_started: Option<(u64, FileSentences)>,
     /// Who holds builds off, each with the reason, in the order in which they began to.
@@ -99,7 +101,17 @@ impl SolutionBuilds {
     /// Notes that the build `number` goes on for `origin` once its files are saved: for whoever started it, or for the agent that answered a question about
     /// them. Only the feature that builds calls this.
     pub fn go_on_for(app: &mut App, number: u64, origin: CommandOrigin) {
-        Self::global(app).update(app, |builds, _| builds.origin = Some((number, origin)));
+        Self::global(app).update(app, |builds, _| {
+            builds.origin = Some((number, origin));
+            builds.went_on_at = Some(SystemTime::now());
+        });
+    }
+
+    /// Returns when the build `number` went on once its files were saved, or `None` when nobody has said so, or when a later build has gone on since. A source
+    /// file that was written later is perhaps not the one that was built.
+    pub fn went_on_at(app: &App, number: u64) -> Option<SystemTime> {
+        let builds = app.try_global::<MainSolutionBuilds>()?.0.read(app);
+        builds.went_on_at.filter(|_| builds.origin.is_some_and(|(known, _)| known == number))
     }
 
     /// Returns on whose behalf the build `number` goes on, or `None` when nobody has said so, or when a later build has gone on since.

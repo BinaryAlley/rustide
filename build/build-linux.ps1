@@ -1,5 +1,6 @@
 # Builds and tests Rustide for Linux inside a container, and puts the Linux binaries in bin/linux-x64/<configuration>/:
-# rustide, rustide-cli, the language host (host/), the exported icons (assets/icons/) and the debugger (netcoredbg/).
+# rustide, rustide-cli, the language host (host/), the exported icons (assets/icons/), the debugger (netcoredbg/) and the
+# collector of code coverage (coverlet/).
 # The same files are packed in bin/linux-x64/rustide-linux-x64-<configuration>.tar.gz, which keeps the executables'
 # permissions: copy it to a Linux machine, unpack it with `tar -xzf`, and run rustide/rustide there. It adds itself, with its
 # icon from assets/icons/application/, to the application menu of the user (MAINWIN-050). The language host
@@ -76,6 +77,8 @@ $buildArguments = [ordered]@{
     DOTNET_SDK_VERSION     = Read-PinnedValue 'build/install-tools.ps1' "^\`$dotnetSdkVersion\s*=\s*'([^']+)'"
     NETCOREDBG_VERSION     = Read-PinnedValue 'build/install-tools.ps1' "^\`$netcoredbgVersion\s*=\s*'([^']+)'"
     NETCOREDBG_SHA256      = Read-PinnedValue 'build/install-tools.ps1' "^\`$netcoredbgLinuxX64Hash\s*=\s*'([^']+)'"
+    COVERLET_VERSION       = Read-PinnedValue 'build/install-tools.ps1' "^\`$coverletVersion\s*=\s*'([^']+)'"
+    COVERLET_SHA256        = Read-PinnedValue 'build/install-tools.ps1' "^\`$coverletHash\s*=\s*'([^']+)'"
 }
 
 # The build context is build/linux/ alone, so the daemon is sent the Containerfile and nothing of the repository.

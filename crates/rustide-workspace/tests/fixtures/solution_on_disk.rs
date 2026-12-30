@@ -7,7 +7,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use rustide_host_protocol::ProjectEvaluationOutcome;
+use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome};
 use tempfile::TempDir;
 
 use crate::{SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionStateFolder, StateFileName, fixtures::fake_host_program::project_of};
@@ -205,7 +205,9 @@ impl SolutionOnDisk {
         let (sender, events) = async_channel::unbounded();
         let evaluated = self.projects.iter().map(|(project_path, files)| {
             let file_references: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-            let outcome = ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&file_references)) };
+            let assembly_name = project_path.file_stem().map(|name| name.to_string_lossy().into_owned());
+            let project = EvaluatedProject { assembly_name, ..project_of(&file_references) };
+            let outcome = ProjectEvaluationOutcome::Evaluated { project: Box::new(project) };
             SolutionLoadEvent::ProjectEvaluated { project_path: project_path.clone(), outcome }
         });
         for event in [SolutionLoadEvent::SolutionRead(solution)].into_iter().chain(evaluated).chain([SolutionLoadEvent::Finished]) {

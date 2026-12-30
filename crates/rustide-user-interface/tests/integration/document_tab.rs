@@ -536,6 +536,7 @@ impl ManyProjects {
             start_target: None,
             restore: None,
             input_files: None,
+            assembly_name: None,
         };
         let project_path = self.project_folder(index).join(format!("Project{index:02}.csproj"));
         self.send(SolutionLoadEvent::ProjectEvaluated { project_path, outcome: ProjectEvaluationOutcome::Evaluated { project: Box::new(project) } });

@@ -79,6 +79,7 @@ fn plan(shell: &GlobalShell, old: &str, new_name: &str) -> RenamePlan {
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     });
     session.apply_project_outcome(&shell.path("Shop.csproj"), ProjectEvaluationOutcome::Evaluated { project });
     let renamed = shell.path(old);

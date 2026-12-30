@@ -632,6 +632,7 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         | MessageFromHost::TestRunStartedNotification(_)
         | MessageFromHost::TestResultsNotification(_)
         | MessageFromHost::TestOutputNotification(_)
+        | MessageFromHost::TestsCollectedNotification(_)
         | MessageFromHost::ProjectCreationPlannedNotification(_)
         | MessageFromHost::DumpReadProgressNotification(_)
         | MessageFromHost::ReferencesFoundNotification(_)
@@ -730,6 +731,7 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
         | MessageToHost::PreparePackageChangeRequest(_)
         | MessageToHost::ReadDumpRequest(_)
         | MessageToHost::CancelRequestNotification(_)
+        | MessageToHost::UseTestCollectorsNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)
         | MessageToHost::DocumentChangedNotification(_)
         | MessageToHost::DocumentClosedNotification(_)
@@ -785,6 +787,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::PreparePackageChangeRequest(request) => request.request_id,
         MessageToHost::ReadDumpRequest(request) => request.request_id,
         MessageToHost::CancelRequestNotification(_)
+        | MessageToHost::UseTestCollectorsNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)
         | MessageToHost::DocumentChangedNotification(_)
         | MessageToHost::DocumentClosedNotification(_)

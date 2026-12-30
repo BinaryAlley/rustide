@@ -145,8 +145,16 @@ impl OutputWindow {
         let metrics = &theme.metrics;
         // The marks are between the arrows (SCROLLBAR-002).
         let track = ScrollBarSizes::of_texts(metrics).track(f32::from(geometry.area.size.height));
-        let mark_height = metrics.editor_scroll_mark_height.get();
-        self.marks.follow_scroll_bar(text, MarkTrack { top: track.start, height: track.length, mark_height, hint_height: 0.0 });
+        self.marks.follow_scroll_bar(
+            text,
+            MarkTrack {
+                top: track.start,
+                height: track.length,
+                mark_height: metrics.editor_scroll_mark_height.get(),
+                line_mark_height: metrics.editor_line_bar_scroll_mark_height.get(),
+                hint_height: 0.0,
+            },
+        );
         let mark_at = |color: ThemeColor, place: Range<f32>| {
             let left = geometry.area.size.width + px(metrics.editor_scroll_mark_left.get());
             div().absolute().left(left).w(px(metrics.editor_scroll_mark_width.get())).top(px(place.start)).h(px(place.end - place.start)).bg(to_color(color))

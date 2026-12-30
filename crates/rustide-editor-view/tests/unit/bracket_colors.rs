@@ -152,6 +152,7 @@ static MARK_WITH_TEXT_COLOR: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: Some(|colors| colors.not_implemented_text),
     margin_icon: None,
+    line_bar: None,
 };
 
 /// Returns the columns of the first line in `editor` that have another color than their own, in the order in which the colors are given to them.

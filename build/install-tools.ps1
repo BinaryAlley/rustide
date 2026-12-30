@@ -20,6 +20,10 @@ $netcoredbgVersion = '3.2.0-1092'
 # build/build-linux.ps1 reads the version and the Linux hash from here.
 $netcoredbgWindowsX64Hash = '3c410a45fa502415203a94fcb88654af65bf8e3dac158a5527a722e7a6b9274a'
 $netcoredbgLinuxX64Hash = '080eb3b2d2152465f599d3b33d1ee6e747794e11cc0a3773ec689f5e5f2c5afa'
+# Coverlet's collector, a package of nuget.org. The hash is of the package as nuget.org gives it; ADR 0010 says what is to be
+# tried out again when the version changes. build/build-linux.ps1 reads both from here.
+$coverletVersion = '10.1.1'
+$coverletHash = '1743b4cc31e70339ba7a0102a4cfcf1b630fb9521a55da60393519572461d5c2'
 
 . (Join-Path $PSScriptRoot 'environment.ps1')
 
@@ -178,10 +182,55 @@ function Install-Netcoredbg {
     Set-Content -Path $versionMarkerPath -Value $netcoredbgVersion -Encoding ascii
 }
 
+# Installs Coverlet's collector, which takes the code coverage of a test run in the processes of that run, into
+# tools/coverlet/, replacing any other version there: its build for .NET 8, which also serves every later version, and the
+# one for .NET Standard 2.0, for tests of the .NET Framework. The package is checked against the SHA-256 hash pinned above.
+# build/environment.ps1 tells a Rustide that is started from the repository where it is, and build/build-rustide.ps1 copies it
+# beside the executables.
+function Install-Coverlet {
+    $coverletFolder = Join-Path $toolsFolder 'coverlet'
+    $versionMarkerPath = Join-Path $coverletFolder 'rustide-installed-version.txt'
+    if ((Test-Path $versionMarkerPath) -and ((Get-Content $versionMarkerPath -Raw).Trim() -eq $coverletVersion)) {
+        Write-Host "Coverlet $coverletVersion is already installed."
+        return
+    }
+    $archivePath = Join-Path $temporaryFolder "coverlet.collector-$coverletVersion.zip"
+    $extractFolder = Join-Path $temporaryFolder 'coverlet'
+    Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/coverlet.collector/$coverletVersion/coverlet.collector.$coverletVersion.nupkg" -OutFile $archivePath -UseBasicParsing
+    $actualHash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash
+    if ($actualHash -ne $coverletHash) {
+        Remove-Item -Force $archivePath
+        throw "coverlet.collector $coverletVersion does not match the SHA-256 hash pinned in install-tools.ps1."
+    }
+    if (Test-Path $extractFolder) {
+        Remove-Item -Recurse -Force $extractFolder
+    }
+    Expand-Archive -Path $archivePath -DestinationPath $extractFolder
+    if (Test-Path $coverletFolder) {
+        Remove-Item -Recurse -Force $coverletFolder
+    }
+    foreach ($framework in 'net8.0', 'netstandard2.0') {
+        $source = Join-Path (Join-Path $extractFolder 'build') $framework
+        if (-not (Test-Path (Join-Path $source 'coverlet.collector.dll'))) {
+            throw "coverlet.collector $coverletVersion holds no build for $framework."
+        }
+        $destination = Join-Path $coverletFolder $framework
+        New-Item -ItemType Directory -Force -Path $destination | Out-Null
+        # Without the texts in other languages, the symbols and what only a project needs that refers to the package.
+        Get-ChildItem $source -File | Where-Object { $_.Name -like '*.dll' -or $_.Name -like '*.deps.json' } | Copy-Item -Destination $destination
+        $runtimes = Join-Path $source 'runtimes'
+        if (Test-Path $runtimes) {
+            Copy-Item -Recurse $runtimes $destination
+        }
+    }
+    Set-Content -Path $versionMarkerPath -Value $coverletVersion -Encoding ascii
+}
+
 Install-Rustup
 Install-RustToolchains
 Install-CargoTools
 Install-DotnetSdk
 Install-Photocraft
 Install-Netcoredbg
+Install-Coverlet
 Write-Host 'Every tool is installed in tools/.'

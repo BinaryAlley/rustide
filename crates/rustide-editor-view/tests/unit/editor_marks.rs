@@ -15,7 +15,7 @@ use crate::{
 
 /// The kind of the marks in these tests.
 static KIND: TextMarkKind =
-    TextMarkKind { id: "test.mark", order: 1, fill: caret_color, border: None, scroll_bar: Some(caret_color), text: None, margin_icon: None };
+    TextMarkKind { id: "test.mark", order: 1, fill: caret_color, border: None, scroll_bar: Some(caret_color), text: None, margin_icon: None, line_bar: None };
 
 /// A kind whose marks color their text and have an icon in the margin.
 static STATEMENT: TextMarkKind = TextMarkKind {
@@ -26,6 +26,7 @@ static STATEMENT: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: Some(caret_color),
     margin_icon: Some("show-next-statement"),
+    line_bar: None,
 };
 
 /// The width of a character.
@@ -38,7 +39,7 @@ const BAR: f32 = 600.0;
 const MARK: f32 = 6.0;
 
 /// The whole bar, beside a text without hints.
-const TRACK: MarkTrack = MarkTrack { top: 0.0, height: BAR, mark_height: MARK, hint_height: 0.0 };
+const TRACK: MarkTrack = MarkTrack { top: 0.0, height: BAR, mark_height: MARK, line_mark_height: MARK / 2.0, hint_height: 0.0 };
 
 /// Returns a color of the theme.
 fn caret_color(colors: &ThemeColors) -> ThemeColor {

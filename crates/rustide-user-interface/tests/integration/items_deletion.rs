@@ -119,6 +119,7 @@ impl Desk {
             start_target: None,
             restore: None,
             input_files: None,
+            assembly_name: None,
         });
         session.apply_project_outcome(&self.shell.path("Shop.csproj"), ProjectEvaluationOutcome::Evaluated { project });
         let chosen: Vec<_> = names.iter().map(|name| (self.shell.path(name), self.shell.path(name).is_dir())).collect();

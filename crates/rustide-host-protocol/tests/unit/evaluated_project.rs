@@ -28,6 +28,7 @@ fn serialize_when_called_should_produce_the_wire_format() {
         }),
         restore: Some(RestoreFiles { folder: "C:/Sample/obj".to_owned(), inputs: vec!["C:/Sample/Sample.csproj".to_owned()], central_versions_file: None }),
         input_files: None,
+        assembly_name: None,
     };
 
     // Act
@@ -48,6 +49,23 @@ fn serialize_when_called_should_produce_the_wire_format() {
             r#""restore":{"folder":"C:/Sample/obj","inputs":["C:/Sample/Sample.csproj"]}}"#,
         )
     );
+}
+
+/// Covers COVERAGE-060: a host that names no assembly leaves the name unknown, and the name that it gives is read and written as `assemblyName`.
+#[test]
+fn deserialize_when_the_assembly_name_is_given_or_left_out_should_tell_known_from_unknown() {
+    // Arrange
+    let without = r#"{"isWebProject":false,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":null,"targetFrameworks":[],"rootNamespace":null,"languageVersion":null,"items":[],"itemPatterns":[],"packageReferences":[],"projectReferences":[],"frameworkReferences":[],"analyzers":[],"startTarget":null,"restore":null}"#;
+    let with = without.replace(r#""restore":null}"#, r#""restore":null,"assemblyName":"Sample.Library"}"#);
+
+    // Act
+    let unknown: EvaluatedProject = serde_json::from_str(without).expect("the project is valid");
+    let known: EvaluatedProject = serde_json::from_str(&with).expect("the project is valid");
+
+    // Assert
+    assert_eq!(unknown.assembly_name, None);
+    assert_eq!(known.assembly_name.as_deref(), Some("Sample.Library"));
+    assert_eq!(serde_json::to_string(&known).expect("the project is written"), with);
 }
 
 /// Covers MCPOPTIONS-061: a host that does not say what the evaluation read leaves it unknown, and what it says is read and written as `inputFiles`.
@@ -92,6 +110,7 @@ fn serialize_when_project_builds_no_program_should_produce_a_null_start_target()
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     };
 
     // Act
@@ -149,6 +168,7 @@ fn deserialize_when_given_serialized_project_should_return_the_same_project() {
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     };
     let project_with_start_target = EvaluatedProject {
         start_target: Some(StartTarget {

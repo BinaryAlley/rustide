@@ -19,8 +19,16 @@ use crate::next_statement::NextStatement;
 
 /// The marks of the calls of the frames below the newest one: a gray fill, without an arrow (DEBUGRUN-041). They lie over what the editor marks by itself, and
 /// under the matches of a search and the next statement, which stay readable on them.
-static OTHER_CALL: TextMarkKind =
-    TextMarkKind { id: "debug.other-call", order: 10, fill: |colors| colors.other_call_fill, border: None, scroll_bar: None, text: None, margin_icon: None };
+static OTHER_CALL: TextMarkKind = TextMarkKind {
+    id: "debug.other-call",
+    order: 10,
+    fill: |colors| colors.other_call_fill,
+    border: None,
+    scroll_bar: None,
+    text: None,
+    margin_icon: None,
+    line_bar: None,
+};
 
 /// The calls of the frames below the newest one in one pause of the program, and the open documents that show marks for them. It opens no document.
 ///

@@ -71,6 +71,7 @@ internal static class MessageCodec
             TestResultsNotification => ("testResultsNotification", ProtocolJsonContext.Default.TestResultsNotification),
             TestOutputNotification => ("testOutputNotification", ProtocolJsonContext.Default.TestOutputNotification),
             DiscoverTestsResponse => ("discoverTestsResponse", ProtocolJsonContext.Default.DiscoverTestsResponse),
+            TestsCollectedNotification => ("testsCollectedNotification", ProtocolJsonContext.Default.TestsCollectedNotification),
             RunTestsResponse => ("runTestsResponse", ProtocolJsonContext.Default.RunTestsResponse),
             ListProjectKindsResponse => ("listProjectKindsResponse", ProtocolJsonContext.Default.ListProjectKindsResponse),
             ProjectCreationPlannedNotification => ("projectCreationPlannedNotification", ProtocolJsonContext.Default.ProjectCreationPlannedNotification),
@@ -152,6 +153,7 @@ internal static class MessageCodec
                 "buildOutputTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.BuildOutputTakenNotification),
                 "discoverTestsRequest" => body.Deserialize(ProtocolJsonContext.Default.DiscoverTestsRequest),
                 "runTestsRequest" => body.Deserialize(ProtocolJsonContext.Default.RunTestsRequest),
+                "useTestCollectorsNotification" => body.Deserialize(ProtocolJsonContext.Default.UseTestCollectorsNotification),
                 "listProjectKindsRequest" => body.Deserialize(ProtocolJsonContext.Default.ListProjectKindsRequest),
                 "createProjectRequest" => body.Deserialize(ProtocolJsonContext.Default.CreateProjectRequest),
                 "listPackageSourcesRequest" => body.Deserialize(ProtocolJsonContext.Default.ListPackageSourcesRequest),
@@ -252,6 +254,7 @@ internal static class MessageCodec
             }
             (message as ProjectPropertiesRequest)?.Check();
             (message as ReadDumpRequest)?.Check();
+            (message as UseTestCollectorsNotification)?.Check();
             ProjectRequestCheck.Check(message);
             PackageRequestCheck.Check(message);
             return message ?? throw new InvalidMessageException("the field `body` is null");

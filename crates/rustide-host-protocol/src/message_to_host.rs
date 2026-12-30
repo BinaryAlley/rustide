@@ -9,7 +9,7 @@ use crate::{
     ListProjectKindsRequest, OpenWorkspaceRequest, OrganizeUsingsRequest, ParameterInfoRequest, PreparePackageChangeRequest, ProjectPropertiesRequest,
     QuickActionChangesRequest, QuickActionsRequest, ReadDumpRequest, ReadExpressionRequest, ReadPackageIconRequest, ReadPackageTextRequest,
     ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SearchPackagesRequest, SourceFilesAddedNotification,
-    SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
+    SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, UseTestCollectorsNotification, WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.
@@ -92,6 +92,8 @@ pub enum MessageToHost {
     DiscoverTestsRequest(DiscoverTestsRequest),
     /// See [`RunTestsRequest`].
     RunTestsRequest(RunTestsRequest),
+    /// See [`UseTestCollectorsNotification`].
+    UseTestCollectorsNotification(UseTestCollectorsNotification),
     /// See [`ListProjectKindsRequest`].
     ListProjectKindsRequest(ListProjectKindsRequest),
     /// See [`CreateProjectRequest`].

@@ -13,6 +13,7 @@ mod left_out_tests;
 mod method_tests;
 mod open_menu;
 mod result_text;
+mod run_participants;
 mod run_selection;
 mod run_tally;
 mod searched_projects;

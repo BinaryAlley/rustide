@@ -39,6 +39,7 @@ static OTHER_PLACE: TextMarkKind = TextMarkKind {
     scroll_bar: Some(|colors| colors.selected_text_match_scroll_bar),
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// The marks of the selected text of an editor and the search for them.

@@ -52,12 +52,13 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
 
     /// <summary>Finds the tests of the chosen projects again, runs the chosen ones and sends the response. No program that was started for it runs after that.</summary>
     /// <param name="projects">What to run, or <see langword="null"/> for all tests of every test project of the solution.</param>
+    /// <param name="collectors">The collectors that take part in the run.</param>
     /// <param name="cancellationToken">Ends the run.</param>
     /// <returns>A task that ends once the response was sent.</returns>
-    public async Task RunAsync(IReadOnlyList<TestProjectSelection>? projects, CancellationToken cancellationToken)
+    public async Task RunAsync(IReadOnlyList<TestProjectSelection>? projects, IReadOnlyList<TestCollector> collectors, CancellationToken cancellationToken)
     {
         Stopwatch watch = Stopwatch.StartNew();
-        string outcome = await AnswerAsync(() => Run(projects, cancellationToken), cancellationToken).ConfigureAwait(false);
+        string outcome = await AnswerAsync(() => Run(projects, collectors, cancellationToken), cancellationToken).ConfigureAwait(false);
         lock (_stateLock)
         {
             reporter.Respond(new RunTestsResponse(reporter.RequestId, outcome, _missingTestCount, [.. _notBuiltProjectPaths], (ulong)watch.ElapsedMilliseconds));
@@ -167,7 +168,7 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
         return true;
     }
 
-    private bool Run(IReadOnlyList<TestProjectSelection>? selections, CancellationToken cancellationToken)
+    private bool Run(IReadOnlyList<TestProjectSelection>? selections, IReadOnlyList<TestCollector> collectors, CancellationToken cancellationToken)
     {
         if (FindTargets(cancellationToken) is not { } targets)
         {
@@ -204,9 +205,11 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
         if (!cancellationToken.IsCancellationRequested)
         {
             reporter.StartRun((uint)runs.Sum(run => run.Cases.Count));
+            int number = 0;
             foreach ((TestTarget target, Dictionary<string, TestCase> cases) in runs.TakeWhile(_ => !cancellationToken.IsCancellationRequested))
             {
-                RunTestsOf(testPlatform, target, cases, cancellationToken);
+                RunTestsOf(testPlatform, target, cases, new TestCollection(collectors, target, number), cancellationToken);
+                number++;
             }
         }
         testPlatform?.End();
@@ -386,18 +389,23 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
         $"{target.ProjectPath} ({target.TargetFramework}) runs its tests with Microsoft.Testing.Platform only, which is not supported yet, so its tests are not shown.";
 
     // Runs tests of one target. Unless the run is cancelled, each of them has exactly one result afterwards.
-    private void RunTestsOf(TestPlatform? testPlatform, TestTarget target, Dictionary<string, TestCase> cases, CancellationToken cancellationToken)
+    private void RunTestsOf(TestPlatform? testPlatform, TestTarget target, Dictionary<string, TestCase> cases, TestCollection collection, CancellationToken cancellationToken)
     {
         if (testPlatform is null)
         {
             return;
         }
         TestTargetRun run = new(reporter, target, cases);
-        testPlatform.Run(cases.Values, run.Progress, reporter.AddOutput);
+        testPlatform.Run(cases.Values, run.Progress, reporter.AddOutput, collection);
+        IReadOnlyList<TestsCollectedNotification> collected = collection.End(reporter.RequestId);
         // A cancelled run sends no further result, not even for a test whose cases were reported so far: more of them might have followed.
         if (!cancellationToken.IsCancellationRequested)
         {
             run.End();
+            foreach (TestsCollectedNotification left in collected)
+            {
+                reporter.AddCollected(left);
+            }
         }
     }
 }

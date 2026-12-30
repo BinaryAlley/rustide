@@ -55,6 +55,7 @@ fn scripted_shell() -> Result<(CSharpShell, ScriptedHost), String> {
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     };
     let (sender, events) = async_channel::unbounded();
     let load = SolutionLoad::with_events(events);

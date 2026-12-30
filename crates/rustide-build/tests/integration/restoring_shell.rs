@@ -298,6 +298,7 @@ fn evaluated(restore: Option<RestoreFiles>) -> ProjectEvaluationOutcome {
         start_target: None,
         restore,
         input_files: None,
+        assembly_name: None,
     };
     ProjectEvaluationOutcome::Evaluated { project: Box::new(project) }
 }

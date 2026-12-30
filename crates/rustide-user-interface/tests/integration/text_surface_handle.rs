@@ -12,7 +12,7 @@ use crate::fake_document_view::FakeDocumentView;
 
 /// A kind of marks.
 static KIND: TextMarkKind =
-    TextMarkKind { id: "test.mark", order: 1, fill: |colors| colors.find_match, border: None, scroll_bar: None, text: None, margin_icon: None };
+    TextMarkKind { id: "test.mark", order: 1, fill: |colors| colors.find_match, border: None, scroll_bar: None, text: None, margin_icon: None, line_bar: None };
 
 /// A surface that writes down what it is asked to do.
 struct FakeSurface {
@@ -115,7 +115,7 @@ fn do_everything(surface: &TextSurfaceHandle, app: &mut App) {
     surface.show_range(range(2, 4), app);
     surface.scroll_to_place(ScrollPlace::new(1.0, 2.0), app);
     surface.set_marks(&KIND, Some(marks), app);
-    surface.set_mark_words(&KIND, Some(MarkWords { after_line: Some("late".into()), icon_tooltip: None }), app);
+    surface.set_mark_words(&KIND, Some(MarkWords { after_line: Some("late".into()), icon_tooltip: None, bar_tooltip: None }), app);
     surface.set_mark_note(&KIND, Some(MarkNote { icon: "error", tooltip: "here".into(), command: CommandId::new("test.note"), popup: None }), app);
     surface.set_marks(&KIND, None, app);
     surface.set_corner_box(Some(CornerBox { view: AnyView::from(view), focus_handle, key_context: "FakeBox" }), app);

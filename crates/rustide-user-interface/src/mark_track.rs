@@ -9,6 +9,8 @@ pub struct MarkTrack {
     pub height: f32,
     /// The height of a mark.
     pub mark_height: f32,
+    /// The height of the mark of a line in the column for [`crate::LineBar::scroll_bar`].
+    pub line_mark_height: f32,
     /// How high a hint between the rows is, in heights of a row.
     pub hint_height: f32,
 }

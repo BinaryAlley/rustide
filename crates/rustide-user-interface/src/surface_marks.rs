@@ -7,7 +7,7 @@ use rustide_editor::TextMarks;
 use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors};
 
-use crate::{MarkBorder, MarkNote, MarkTrack, MarkWords, MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
+use crate::{LineTooltip, MarkBorder, MarkNote, MarkTrack, MarkWords, MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
 
 /// What features have put on the text of a [`crate::TextSurface`]: the marks (QUICKFIND-014), where those of the scroll bar are, and the area that a search is
 /// limited to (QUICKFIND-038). The surface keeps one of these, hands on what features set, and asks for the columns to draw in the lines in view.
@@ -85,9 +85,9 @@ impl SurfaceMarks {
         self.area = area;
     }
 
-    /// Returns whether a kind that is drawn over those with `order` has a mark exactly at `range` of `text`.
+    /// Returns whether a kind that is drawn over those with `order` has a mark exactly at `range` of `text`. Kinds with a bar are not drawn there.
     pub fn has_mark_over(&self, text: &impl MarkedText, range: &Range<ByteOffset>, order: u32) -> bool {
-        let over = self.kinds.iter().filter(|(kind, marks)| kind.order > order && text.knows(marks));
+        let over = self.kinds.iter().filter(|(kind, marks)| kind.order > order && kind.line_bar.is_none() && text.knows(marks));
         over.into_iter().any(|(_, marks)| marks.touching(range.clone(), text.map_from(marks)).contains(range))
     }
 
@@ -113,7 +113,8 @@ impl SurfaceMarks {
         lines: impl IntoIterator<Item = (Row, ShownLine)>,
         colors: &ThemeColors,
     ) -> Vec<ColoredMarks<(Row, Range<usize>)>> {
-        let known: Vec<_> = self.kinds.iter().filter(|(_, marks)| text.knows(marks)).map(|(kind, marks)| (kind, marks, text.map_from(marks))).collect();
+        let is_drawn = |(kind, marks): &&(&'static TextMarkKind, TextMarks)| kind.line_bar.is_none() && text.knows(marks);
+        let known: Vec<_> = self.kinds.iter().filter(is_drawn).map(|(kind, marks)| (kind, marks, text.map_from(marks))).collect();
         let mut drawn: Vec<ColoredMarks<(Row, Range<usize>)>> = known
             .iter()
             .map(|(kind, ..)| ColoredMarks {
@@ -180,6 +181,38 @@ impl SurfaceMarks {
         icons
     }
 
+    /// Returns the color of the bar in the margin ([`TextMarkKind::line_bar`]) for each of `runs` of lines of `text`, with what tells the run, for those in
+    /// which a mark of a kind with one begins. Where several kinds have one, it is that of the kind drawn last. The work for a run does not grow with its
+    /// lines.
+    pub fn line_bars<Row: Copy>(
+        &self,
+        text: &impl MarkedText,
+        runs: impl IntoIterator<Item = (Row, Range<LineIndex>)>,
+        colors: &ThemeColors,
+    ) -> Vec<(Row, ThemeColor, Option<LineTooltip>)> {
+        let with_bar: Vec<_> = self
+            .known_kinds(text)
+            .rev()
+            .filter_map(|(kind, marks)| {
+                let color = kind.line_bar?.margin?(colors);
+                let tooltip = self.words.iter().find(|(id, _)| *id == kind.id).and_then(|(_, words)| words.bar_tooltip.clone());
+                Some((color, tooltip, marks, text.map_from(marks)))
+            })
+            .collect();
+        if with_bar.is_empty() {
+            return Vec::new();
+        }
+        let snapshot = text.snapshot();
+        let mut bars = Vec::new();
+        for (row, lines) in runs {
+            let last = LineIndex::new(lines.end.get().saturating_sub(1));
+            let (Some(start), Some(end)) = (snapshot.line_start(lines.start), snapshot.line_end(last)) else { continue };
+            let uppermost = with_bar.iter().find(|(.., marks, map)| marks.touching(start..end, map).iter().any(|mark| mark.start >= start));
+            bars.extend(uppermost.map(|(color, tooltip, ..)| (row, *color, tooltip.clone())));
+        }
+        bars
+    }
+
     /// Returns the words ([`MarkWords::after_line`]) for behind each of `lines` of `text` in which a mark of a kind with some ends, with what tells the
     /// line. While no kind with marks has any, `lines` are not looked at.
     pub fn words_after_lines<Row: Copy>(&self, text: &impl MarkedText, lines: impl IntoIterator<Item = (Row, LineIndex)>) -> Vec<(Row, SharedString)> {
@@ -228,6 +261,13 @@ impl SurfaceMarks {
     pub fn in_scroll_bar(&self, colors: &ThemeColors) -> Vec<ColoredMarks<Range<f32>>> {
         let kinds = self.scroll_bar.iter().flat_map(ScrollBarMarks::places);
         kinds.filter_map(|(kind, places)| Some(ColoredMarks { color: kind.scroll_bar?(colors), border: None, places })).collect()
+    }
+
+    /// Returns the marks of the lines with a bar in their column of the scroll bar ([`crate::LineBar::scroll_bar`]), as [`Self::in_scroll_bar`] returns the
+    /// others.
+    pub fn line_bars_in_scroll_bar(&self, colors: &ThemeColors) -> Vec<ColoredMarks<Range<f32>>> {
+        let kinds = self.scroll_bar.iter().flat_map(ScrollBarMarks::places);
+        kinds.filter_map(|(kind, places)| Some(ColoredMarks { color: kind.line_bar?.scroll_bar?(colors), border: None, places })).collect()
     }
 
     /// Returns what `of_kind` has for each of `lines` of `text` in which a mark of a kind with some ends, with what tells the line. While it has nothing for

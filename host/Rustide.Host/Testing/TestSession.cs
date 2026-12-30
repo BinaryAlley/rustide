@@ -14,6 +14,7 @@ internal sealed class TestSession(TextReader input, MessageWriter output, TextWr
 {
     private readonly CancellationTokenSource _cancellation = new();
     private TestReporter? _reporter;
+    private UseTestCollectorsNotification? _collectors;
     private Task _work = Task.CompletedTask;
 
     /// <summary>Sends the ready notification, handles every line of the input, and returns once the input and the work have ended.</summary>
@@ -31,11 +32,14 @@ internal sealed class TestSession(TextReader input, MessageWriter output, TextWr
     {
         switch (message)
         {
+            case UseTestCollectorsNotification collectors when _reporter is null:
+                _collectors = collectors;
+                break;
             case DiscoverTestsRequest request when _reporter is null:
                 _work = Start(request.RequestId, request.SolutionPath, request.Configuration, request.Platform, tests => tests.DiscoverAsync(request.ProjectPaths, _cancellation.Token));
                 break;
             case RunTestsRequest request when _reporter is null:
-                _work = Start(request.RequestId, request.SolutionPath, request.Configuration, request.Platform, tests => tests.RunAsync(request.Projects, _cancellation.Token));
+                _work = Start(request.RequestId, request.SolutionPath, request.Configuration, request.Platform, tests => tests.RunAsync(request.Projects, CollectorsOf(request.RequestId), _cancellation.Token));
                 break;
             case DiscoverTestsRequest or RunTestsRequest:
                 diagnostics.WriteLine($"Ignored a second request: this process finds or runs tests once, for request {_reporter?.RequestId}.");
@@ -51,6 +55,8 @@ internal sealed class TestSession(TextReader input, MessageWriter output, TextWr
                 break;
         }
     }
+
+    private IReadOnlyList<TestCollector> CollectorsOf(ulong requestId) => _collectors is { } announced && announced.RequestId == requestId ? announced.Collectors : [];
 
     private Task Start(ulong requestId, string solutionPath, string? configuration, string? platform, Func<SolutionTests, Task> answer)
     {

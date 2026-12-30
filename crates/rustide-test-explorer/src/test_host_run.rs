@@ -11,7 +11,8 @@ use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{
     CancelRequestNotification, DiscoverTestsRequest, DiscoverTestsResponse, MessageFromHost, MessageToHost, RequestId, RunTestsRequest, RunTestsResponse,
-    TestOutput, TestOutputSeverity, TestResultsNotification, TestsDiscoveredNotification,
+    TestCollector, TestOutput, TestOutputSeverity, TestResultsNotification, TestsCollectedNotification, TestsDiscoveredNotification,
+    UseTestCollectorsNotification,
 };
 use rustide_platform::ProcessTree;
 use rustide_user_interface::Evaluations;
@@ -35,8 +36,8 @@ const MAXIMUM_BATCH_LENGTH: usize = MAXIMUM_PENDING_EVENT_COUNT;
 pub(crate) enum TestHostRequest {
     /// To find tests.
     Discover(DiscoverTestsRequest),
-    /// To find tests again and run some.
-    Run(RunTestsRequest),
+    /// To find tests again and run some, with these collectors.
+    Run(RunTestsRequest, Vec<TestCollector>),
 }
 
 impl TestHostRequest {
@@ -44,7 +45,7 @@ impl TestHostRequest {
     const fn request_id(&self) -> RequestId {
         match self {
             Self::Discover(request) => request.request_id,
-            Self::Run(request) => request.request_id,
+            Self::Run(request, _) => request.request_id,
         }
     }
 }
@@ -70,6 +71,8 @@ pub(crate) enum TestHostEvent {
     RunStarted(u32),
     /// Tests began or ended.
     Results(TestResultsNotification),
+    /// It said what a collector left.
+    Collected(TestsCollectedNotification),
     /// It said things that are in the output by now, among them so many warnings and errors.
     Outputs {
         /// How many of the texts were warnings.
@@ -298,10 +301,16 @@ impl TestHostRun {
         if link.request == RequestProgress::Cancelled {
             return false;
         }
-        link.send(match &self.request {
-            TestHostRequest::Discover(request) => MessageToHost::DiscoverTestsRequest(request.clone()),
-            TestHostRequest::Run(request) => MessageToHost::RunTestsRequest(request.clone()),
-        });
+        match &self.request {
+            TestHostRequest::Discover(request) => link.send(MessageToHost::DiscoverTestsRequest(request.clone())),
+            TestHostRequest::Run(request, collectors) => {
+                if !collectors.is_empty() {
+                    let joining = UseTestCollectorsNotification { request_id: request.request_id, collectors: collectors.clone() };
+                    link.send(MessageToHost::UseTestCollectorsNotification(joining));
+                }
+                link.send(MessageToHost::RunTestsRequest(request.clone()));
+            }
+        }
         link.request = RequestProgress::Asked;
         true
     }
@@ -309,7 +318,7 @@ impl TestHostRun {
     /// Takes over `message` of the process, and returns how the work ended when it is the last one. A message for another request, or one that does not
     /// belong to what was asked for, is left out (TESTEXP-130).
     fn take(&self, message: MessageFromHost) -> Option<TestHostEnding> {
-        let is_run = matches!(self.request, TestHostRequest::Run(_));
+        let is_run = matches!(self.request, TestHostRequest::Run(..));
         let event = if message.request_id() != Some(self.request.request_id()) {
             None
         } else if let MessageFromHost::TestsDiscoveredNotification(discovered) = message {
@@ -326,7 +335,13 @@ impl TestHostRun {
             if let MessageFromHost::RunTestsResponse(response) = message {
                 return Some(TestHostEnding::Ran(response));
             }
-            if let MessageFromHost::TestResultsNotification(results) = message { Some(TestHostEvent::Results(results)) } else { None }
+            if let MessageFromHost::TestResultsNotification(results) = message {
+                Some(TestHostEvent::Results(results))
+            } else if let MessageFromHost::TestsCollectedNotification(collected) = message {
+                Some(TestHostEvent::Collected(collected))
+            } else {
+                None
+            }
         } else if let MessageFromHost::DiscoverTestsResponse(response) = message {
             return Some(TestHostEnding::Discovered(response));
         } else {
@@ -365,8 +380,8 @@ impl TestHostRun {
         }
     }
 
-    /// Ends the process, if it still runs, and waits until it is gone.
-    fn end_and_wait(&self) {
+    /// Ends the process, if it still runs, and waits until it is gone. That belongs on a background thread.
+    pub(crate) fn end_and_wait(&self) {
         let Some(process) = self.end_process() else { return };
         match process.wait() {
             // Whoever asks again finds no process to end.
