@@ -469,6 +469,24 @@ operations must look and work the same.
   selects from the last clicked row to this one, Shift+Up and Shift+Down grow or shrink that range, a click or an arrow
   key alone goes back to one (inferred). All selected rows look like the selected row (THEMEDARK-016, THEMEDARK-122;
   inferred, open question 4 of [tree.md](tree.md)). A right-click on a selected row keeps the selection (inferred).
+- **FILEOP-144** — **Selecting, in detail** (decision, 2026-12-30, as in the Error List and lists of the operating systems):
+  - Ctrl is Cmd on macOS. Ctrl+Space is Ctrl there too, because Cmd+Space belongs to the system.
+  - **One of the selected rows is the one selected last.** It is the row clicked, or the one that a key went to. When Ctrl+click or Ctrl+Space
+    takes a row away, it is the nearest selected row below that one, or else above it. Taking away the only selected row leaves nothing selected.
+  - **Shift** with Up, Down, Home, End, Page Up and Page Down selects from the row that the range began at to the one that the key alone would go
+    to. The range begins at the row that was last selected without Shift.
+  - **The place of the keys** is the row that the next key goes on from. It is the row selected last, except after a row was taken away, which it
+    stays at, and after **Ctrl** with one of these keys, which moves it and changes nothing else. A place that is not selected has the frame of a
+    selected row without its fill while the tree has the focus. **Ctrl+Space** adds the row there or takes it away.
+  - **Ctrl+A**, and Edit > Select All, select every row that is there, also those outside of the view, and none inside of a collapsed node. It
+    does not scroll.
+  - **Expanding** a node leaves its children unselected. **Collapsing** one takes the rows that go out of the selection. If none is left, the one
+    selected last stays selected inside the collapsed node, as a single one does.
+  - **When the solution changes,** what is left stays selected. While something is left, nothing is selected in the place of what is gone.
+  - Leaving a search keeps the row selected last only (SESEARCH-061), and so does switching the pending changes filter.
+  - Enter opens the selected files when all are files, and otherwise does nothing. Right and Left Arrow go by the place of the keys alone.
+  - **A command for one item** is refused while several are selected, unless it is told which one. So F2 renames none of them.
+  - However many rows there are, a click or key takes no longer; only what acts on every selected row looks at each of them, once.
 - **FILEOP-141** (stage 6) — **Which commands work**: Delete, Remove, Cut, Copy, and Open for files, if every selected
   item has the command (FILEOP-007). With items that have Delete and others that have Remove, both are disabled. Rename,
   Add and Paste need exactly one item. The menu shows only what all of them have (inferred).
@@ -603,7 +621,7 @@ operations must look and work the same.
 
 - **FILEOP-210** (stage 1) — **All commands** also work headless and through MCP (AGENTS.md rules 22, 61 and 62). `node`
   is the key of a node as `solution-explorer.tree` lists it; without it they act on the selected node. `nodes` (stage 6)
-  is a list of keys. Ids that exist already are kept.
+  is a list of keys, with semicolons between them; a key with a semicolon in it stands in double quotes. Ids that exist already are kept.
 
   | Command | Parameters | Enabled when | For an agent | Stage |
   |---|---|---|---|---|
@@ -619,7 +637,11 @@ operations must look and work the same.
   | `solution-explorer.copy-to`: copies without the clipboard | `node`, `nodes`, `target` | the target takes files | harmless | 5 |
   | `solution-explorer.add-existing-item` | `node`, `paths`; with `paths` no picker opens | the node takes files | harmless | 5 |
   | `solution-explorer.add-existing-item-as-link` | `node`, `paths` | a project or folder | harmless | 5 |
-  | `solution-explorer.select-nodes` | `nodes` | always | harmless | 6 |
+  | `solution-explorer.select-nodes` | `nodes`; an empty list selects nothing | always | harmless | 6 |
+  | `solution-explorer.select-node` | `node`, `selection`: `only`, which is meant when it is left out, `toggle` as with Ctrl, `range` as with Shift, or `place`, which only moves the place of the keys (FILEOP-144) | always | harmless | 6 |
+  | `solution-explorer.select-all` | | a solution is open | harmless | 6 |
+  | `solution-explorer.open`, `solution-explorer.copy-full-path` | `node`, `nodes` | SECTX-046 | harmless | 6 |
+  | `solution-explorer.compare-selected` | `node`, `nodes` | something is installed that compares files | harmless | 6 |
   | `solution-explorer.move-to`, `solution-explorer.link-to`: what a drop does, with `copy-to` | `node`, `nodes`, `target` | FILEOP-152 | the first Rename and Move Files, the second harmless | 7 |
   | `solution-explorer.add-solution-folder` | `node`, `name` | the solution or a solution folder | harmless | 8 |
   | `solution-explorer.remove` | `node`, `nodes` | FILEOP-007 | Delete Files | 8 |

@@ -31,8 +31,9 @@ text a semicolon stands for a separator.
   selected node, directly below its row (observed; CTXMENU-010).
 - **SECTX-028** — **One node, one menu.** A right click on a row that is not selected selects that row alone, also when
   several others were selected (observed 2026-12-23), so what is chosen from the menu acts on the node it was opened on. On
-  one of several selected rows, all stay selected and the menu is for all of them (observed 2026-12-23). *Waits:* the tree
-  selects one row at a time until FILEOP-140; the menus for several (SECTX-023, SECTX-024, SECTX-042, SECTX-043) come with it.
+  one of several selected rows, all stay selected and the menu is for all of them (observed 2026-12-23): SECTX-023, SECTX-024,
+  SECTX-042, SECTX-043 and SECTX-046. Its items act on what is selected, so it closes when something else is selected while it is
+  open, such as by an agent (decision, 2026-12-30).
 - **SECTX-002** — The menu's items depend on the kind of node, as listed below. Short labels are as shown.
 - **SECTX-025** — **Items that are left out.** Some items are there only in some situations; the requirements say which. All
   others stay, and are disabled when they cannot be used. The rules are those of the menu bar's menus (MENUBAR-052; decision):
@@ -271,8 +272,8 @@ text a semicolon stands for a separator.
   (SETREE-042).
 - **SECTX-042** — **Several projects selected** (observed 2026-12-23): Build Selection "Shift+F6", Rebuild Selection, Clean
   Selection; Project Dependencies..., Project Build Order...; Git ▸; Cut, Copy (disabled), Remove; Configure Startup
-  Projects...; Unload Project, Load Direct Dependencies, Load Entire Dependency Tree; Properties. *Waits* for the selection of
-  several rows (SECTX-028).
+  Projects...; Unload Project, Load Direct Dependencies, Load Entire Dependency Tree; Properties. The menu does not show
+  Shift+F6 as long as that key builds one project only (BUILD-003; decision, 2026-12-30).
 
 ### Dependencies
 
@@ -393,7 +394,7 @@ text a semicolon stands for a separator.
   **Open** (observed 2026-12-23).
 - **SECTX-043** — **Several folders selected** (observed 2026-12-23): Add ▸; Collapse All Descendants, New Solution Explorer
   View, both disabled; Git ▸; Exclude From Project; Cut, Copy, Delete, and Rename, disabled; Copy Full Path, Open Folder in File
-  Explorer; Properties. *Waits* for the selection of several rows (SECTX-028).
+  Explorer; Properties. The rows of Add ▸ are disabled, since something is added to one folder (FILEOP-141).
 
 ### Files
 
@@ -452,8 +453,25 @@ text a semicolon stands for a separator.
   for a separator. **Compare With...**, for one file, asks for the other file with a file picker (public documentation).
 - **SECTX-024** — **Different kinds selected** (observed): a file and a folder have Run Tests, Debug Tests; Compare
   With...; Git ▸; Exclude From Project; Cut, Copy, Delete; Copy Full Path, Open Containing Folder; Properties. A file
-  and a project have only Git ▸; Properties. So the menu holds what all selected items have in common. SECTX-023 and SECTX-024
-  *wait* for the selection of several rows (SECTX-028).
+  and a project have only Git ▸; Properties. So the menu holds what all selected items have in common. Compare With... is
+  disabled there, since it is for one file (decision, 2026-12-30).
+- **SECTX-046** — **The menus of several rows in general** (decision, 2026-12-30):
+  - More than two rows of a kind have the menu of two. **Compare Selected** is enabled with exactly two files; the upper one is
+    the left one.
+  - **Exclude From Project** is there while every row can be excluded (SECTX-039, SECTX-040). Where every row would have Remove
+    in the place of Delete, the menu has Remove. Where some have the one and some the other, Delete is there and disabled
+    (FILEOP-141).
+  - **Run Tests and Debug Tests** are there while every file among the rows has them (SECTX-026), and disabled: Run Tests runs
+    the tests of one file or project (SECTX-045). *Waits* for the tests of several.
+  - **Copy Full Path** copies every path on a line of its own, from the top down.
+  - **Open** opens the files from the top down, so that the last one is active. A file that cannot be opened does not keep the
+    others from it; the message says how many failed and why the first did. More than 100 files are not opened at once, and the
+    message says so.
+  - **Build, Rebuild and Clean Selection** are one build of all selected projects.
+  - Projects that failed to load have Reload Project, Reload Project with Dependencies; Cut, Paste (disabled), Remove. Solution
+    folders have Cut, Paste (disabled), Remove; Properties. References and packages have Remove; Properties. Any other mix has Git ▸ and
+    Properties, each while all have it, and without either there is no menu.
+  - **Git ▸** has no items for several rows yet and is red (AGENTS.md rule 30).
 
 ### Commands
 

@@ -157,6 +157,9 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   node's text in its usual near-white (see Measurements). Seen in one capture, on an expanded node at depth one with
   its children shown below it. That capture does not show whether the tree had keyboard focus; how a selected row looks
   without keyboard focus is an open question.
+- **SETREE-045** — **Several selected rows** (FILEOP-140, FILEOP-144) each have the look of SETREE-031 with a border of their own, also next to
+  another selected row (observed 2026-12-23), and without the focus that of THEMEDARK-122 (decision). While their context menu is open, all of them
+  keep it (observed 2026-12-23).
 - **SETREE-041** — A row under the pointer does not change, neither at once nor later (observed 2026-12-23).
 - **SETREE-033** — **Keys and double click.** While the tree has the keyboard focus, Up Arrow and Down Arrow select the
   row above or below and scroll it into view, stopping at the first and the last row (Down Arrow observed in the
@@ -340,9 +343,7 @@ appearance is recorded here.
 - **The References node** of a project of the older format (open question 18): the language host does not report such a
   project's references to assemblies.
 - Keeping expanded nodes between sessions (open question 8).
-- Selecting several rows (open question 4): one row is selected at a time, because every command on the selection acts on
-  one node. When it comes, every selected row has the look of SETREE-031 with a border of its own, also next to another
-  selected row (observed 2026-12-23).
+
 - The bold name of the startup project (open question 1): the tree gets no word of which project that is.
 
 ## Open questions
