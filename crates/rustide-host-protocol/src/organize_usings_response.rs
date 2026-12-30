@@ -38,6 +38,7 @@ pub enum OrganizeUsingsOutcome {
 /// The fields of an outcome that has none.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(clippy::empty_structs_with_brackets, reason = "a unit struct has no fields for serde to refuse others beside")]
 struct NoFields {}
 
 /// Reads the fields of an outcome that has none, since serde lets such a variant come with any.

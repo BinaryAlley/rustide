@@ -83,11 +83,14 @@ pub(crate) fn active_file(fixture: &EditorFixture) -> PathBuf {
 pub(crate) fn open_document(fixture: &EditorFixture, name: &str) -> Option<(String, bool)> {
     let state = fixture.context.read(|app| StateRegistry::read(app, "shell.documents"))?;
     let has_name = |document: &&Value| document.get("path").and_then(Value::as_str).is_some_and(|path| Path::new(path).ends_with(name));
+    // The path of a comparison's tab ends with the name of its file too.
+    let is_document = |document: &&Value| has_name(document) && document.get("isFile") != Some(&Value::Bool(false));
     // One that only comparisons show has no tab, and is listed apart (COMPARE-109).
-    let find_in = |list: &str| state.get(list)?.as_array()?.iter().find(has_name);
+    let find_in = |list: &str| state.get(list)?.as_array()?.iter().find(is_document);
     let document = find_in("documents").or_else(|| find_in("withoutTab"))?;
     Some((document.pointer("/state/text")?.as_str()?.to_owned(), document.get("isDirty")?.as_bool()?))
 }
+
 /// Covers QUICKACT-004, QUICKACT-006 and QUICKACT-007: the keys, the glyph and the context menu open the menu below the glyph.
 #[test]
 fn quick_actions_when_asked_for_should_open_the_menu_below_the_glyph() {
