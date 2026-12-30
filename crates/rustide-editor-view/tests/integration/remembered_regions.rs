@@ -3,6 +3,7 @@
 
 use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
+use gpui::App;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor::{BraceStructureProvider, EditorModel};
 use rustide_editor_view::EditorView;
@@ -62,11 +63,33 @@ fn reopen(fixture: &EditorFixture, path: &Path) {
 }
 
 /// Opens the solution `files` in `fixture`, which remembers things with the key of `files` from then on.
+#[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
 fn open_solution(fixture: &EditorFixture, files: &SolutionOnDisk) {
     fixture.context.update(|app| {
         SolutionState::start(app, Some(files.key_folder()));
         let service = SolutionService::main(app).expect("the shell has a solution");
         service.update(app, |solution, context| solution.open_load(files.load(), context));
+    });
+    fixture.settle();
+}
+
+/// Opens the solution `files` in `fixture` as [`open_solution`] does, and calls `then` in the moment in which it is open: what it remembers is asked for by
+/// then, and not taken over yet.
+#[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
+fn open_solution_and(fixture: &EditorFixture, files: &SolutionOnDisk, then: impl FnOnce(&mut App) + 'static) {
+    let _waiting = fixture.context.update(|app| {
+        SolutionState::start(app, Some(files.key_folder()));
+        let mut waiting = Some(then);
+        let subscription = app.observe_global::<SolutionState>(move |open_app| {
+            if SolutionState::folder(open_app).is_some()
+                && let Some(work) = waiting.take()
+            {
+                work(open_app);
+            }
+        });
+        let service = SolutionService::main(app).expect("the shell has a solution");
+        service.update(app, |solution, context| solution.open_load(files.load(), context));
+        subscription
     });
     fixture.settle();
 }
@@ -333,11 +356,7 @@ fn toggle_when_the_regions_are_still_being_read_should_go_before_what_was_rememb
     open_again(&second, &path);
 
     // Act
-    second.context.update(|app| {
-        SolutionState::start(app, Some(files.key_folder()));
-        let service = SolutionService::main(app).expect("the shell has a solution");
-        service.update(app, |solution, context| solution.open_load(files.load(), context));
-        // Nothing that was read is taken over before this update ends.
+    open_solution_and(&second, &files, |app| {
         for line in ["9", "9", "5"] {
             let named = CommandArguments::default().with("line", line.to_owned());
             assert_eq!(CommandDispatcher::run(CommandId::new("editor.toggle-outlining-at-line"), &named, app), CommandOutcome::Completed, "line {line}");
@@ -367,13 +386,8 @@ fn rename_when_the_regions_are_still_being_read_should_take_them_along() {
     let renamed = files.write("B.cs", TEXT);
 
     // Act
-    second.context.update(|app| {
-        SolutionState::start(app, Some(files.key_folder()));
-        let service = SolutionService::main(app).expect("the shell has a solution");
-        service.update(app, |solution, context| solution.open_load(files.load(), context));
-        RenamedFiles::report(app, &path, &renamed);
-    });
-    second.settle();
+    let (old, new) = (path, renamed.clone());
+    open_solution_and(&second, &files, move |app| RenamedFiles::report(app, &old, &new));
     open_again(&second, &renamed);
 
     // Assert
@@ -400,12 +414,11 @@ fn reopen_when_rustide_was_started_again_should_know_it_from_the_solution() {
     open_again(&second, &path);
     let without_solution = collapsed(&second);
     second.run("file.close", &[]);
-    second.context.update(|app| {
-        SolutionState::start(app, Some(files.key_folder()));
-        let service = SolutionService::main(app).expect("the shell has a solution");
-        service.update(app, |solution, context| solution.open_load(files.load(), context));
+    let opened = CommandArguments::default().with("path", path.to_string_lossy());
+    open_solution_and(&second, &files, move |app| {
+        assert_eq!(CommandDispatcher::run(CommandId::new("file.open-file"), &opened, app), CommandOutcome::Completed);
     });
-    open_again(&second, &path);
+    second.wait_for_structure();
 
     // Assert
     assert_eq!((without_solution, collapsed(&second)), (ALL.to_vec(), vec![5, 9]));

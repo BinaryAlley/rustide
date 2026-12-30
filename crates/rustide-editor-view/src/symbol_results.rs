@@ -336,22 +336,26 @@ impl SymbolResults {
         let chosen = self.selection.current_selected(&self.rows).and_then(|key| match key {
             SymbolResultKey::Location(index) => {
                 let entry = self.places.get(index)?;
-                Some(ChosenRow::Place { path: Arc::clone(&entry.file.path), line: self.places.span(entry).start.line, code: entry.code.clone() })
+                let start = self.places.span(entry).start;
+                Some(ChosenRow::Place { path: Arc::clone(&entry.file.path), line: start.line, column: start.column, code: entry.code.clone() })
             }
             SymbolResultKey::Group(number) => self.rows.group(number).map(|group| ChosenRow::File(group.id())),
         });
         LeftReferenceList { folded: self.collapsed_ids(), chosen: chosen.or_else(|| self.to_choose.clone()) }
     }
 
-    /// Returns the row that shows `chosen`: the file, or the place with the same code in the same file that is nearest to the line where it was.
+    /// Returns the row that shows `chosen`: the file, or the place with the same code in the same file that is nearest to where it was.
     fn key_of_chosen(&self, chosen: &ChosenRow) -> Option<SymbolResultKey> {
         match chosen {
             ChosenRow::File(id) => self.shown_group(id).ok().map(SymbolResultKey::Group),
-            ChosenRow::Place { path, line, code } => {
+            ChosenRow::Place { path, line, column, code } => {
                 let same = self.places.iter_from(0).filter(|(index, entry)| {
                     entry.code == *code && is_same_path(&entry.file.path, path) && self.rows.position(SymbolResultKey::Location(*index)).is_some()
                 });
-                let nearest = same.min_by_key(|(_, entry)| self.places.span(entry).start.line.abs_diff(*line));
+                let nearest = same.min_by_key(|(_, entry)| {
+                    let start = self.places.span(entry).start;
+                    (start.line.abs_diff(*line), start.column.unwrap_or_default().abs_diff(column.unwrap_or_default()))
+                });
                 nearest.map(|(index, _)| SymbolResultKey::Location(index))
             }
         }

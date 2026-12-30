@@ -229,9 +229,9 @@ fn list_state(app: &App, part: StatePart) -> Value {
 impl EditorView {
     /// Returns how the list of the uses of `listed` was left when it was open here last (REFHINT-064).
     fn left_list_of(&self, listed: &ListedDeclaration) -> LeftReferenceList {
-        let model = self.model();
-        let name = model.and_then(|model| Some((offset_of_place(&model.snapshot(), listed.place)?, model)));
-        name.and_then(|(start, model)| self.left_reference_lists.find(start, model)).cloned().unwrap_or_default()
+        let Some(model) = self.model() else { return LeftReferenceList::default() };
+        let start = offset_of_place(&model.snapshot(), listed.place);
+        start.and_then(|start| self.left_reference_lists.find(start, model)).cloned().unwrap_or_default()
     }
 
     /// Lets the hint of the declaration whose name begins at `place` say that there are `count` references, when it only knew that there are more than it said

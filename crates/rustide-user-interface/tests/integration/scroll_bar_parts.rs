@@ -54,6 +54,8 @@ impl Render for BarsWindow {
         let picture = div().w(px(2_000.0)).h(px(3_000.0)).flex_none();
         let scrolled = div().id("picture").size_full().overflow_scroll().track_scroll(&self.scroll).child(picture);
         let rows = self.scroll.with_rows_of(px(ROW));
+        // It ends where the vertical one begins, as wherever there are both.
+        let lying = self.horizontal.render(&rows, "picture-horizontal-scroll-bar", |shown: &mut Self| &mut shown.horizontal, &theme, context);
         let place = div()
             .relative()
             .flex_none()
@@ -61,14 +63,14 @@ impl Render for BarsWindow {
             .h(self.height)
             .child(scrolled)
             .child(self.vertical.render(&rows, "picture-scroll-bar", |shown: &mut Self| &mut shown.vertical, &theme, context))
-            .child(self.horizontal.render(&rows, "picture-horizontal-scroll-bar", |shown: &mut Self| &mut shown.horizontal, &theme, context));
+            .child(div().absolute().left_0().bottom_0().h(px(ListScrollBar::WIDTH)).w(px(400.0 - ListScrollBar::WIDTH)).child(lying));
         let contents = div().flex_none().w_full().h(self.area_contents);
         let area = ScrollArea::new("notes", div().w(px(100.0)).max_h(px(200.0)), contents).track_scroll(&self.area_scroll);
         let view = context.weak_entity();
         let scroll_rows = move |count: isize, app: &mut gpui::App| {
             let scrolled_view = view.clone();
             app.defer(move |later_app| {
-                let shown_view = scrolled_view.upgrade().expect("the view is open");
+                let Some(shown_view) = scrolled_view.upgrade() else { return };
                 shown_view.update(later_app, |shown, view_context| {
                     shown.first_row = shown.first_row.saturating_add_signed(count);
                     view_context.notify();
@@ -102,6 +104,7 @@ fn redraw(view: &Entity<BarsWindow>, window: &mut VisualTestContext) {
 }
 
 /// Returns the center of the part called `selector`.
+#[expect(clippy::panic, reason = "a part that is not drawn must fail the test that works with it")]
 fn center(window: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
     window.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center()
 }
@@ -153,14 +156,19 @@ fn render_when_the_contents_do_not_fit_should_draw_the_thumb_between_the_arrows(
         let names = ["picture-scroll-bar", "picture-scroll-arrow-up", "picture-scroll-thumb", "picture-scroll-arrow-down"];
         let [bar, up, thumb, down] = names.map(|name| window.debug_bounds(name).expect("the part is drawn"));
         assert!(bar.top() == up.top() && up.bottom() <= thumb.top() && thumb.bottom() <= down.top() + px(0.01) && down.bottom() == bar.bottom());
-        let names = [
+        let horizontal_names = [
             "picture-horizontal-scroll-bar",
             "picture-horizontal-scroll-arrow-left",
             "picture-horizontal-scroll-thumb",
             "picture-horizontal-scroll-arrow-right",
         ];
-        let [bar, left, thumb, right] = names.map(|name| window.debug_bounds(name).expect("the part is drawn"));
-        assert!(bar.left() == left.left() && left.right() <= thumb.left() && thumb.right() <= right.left() + px(0.01) && right.right() == bar.right());
+        let [lying_bar, left, lying_thumb, right] = horizontal_names.map(|name| window.debug_bounds(name).expect("the part is drawn"));
+        assert!(
+            lying_bar.left() == left.left()
+                && left.right() <= lying_thumb.left()
+                && lying_thumb.right() <= right.left() + px(0.01)
+                && right.right() == lying_bar.right()
+        );
     }
 }
 
@@ -241,6 +249,7 @@ fn simulate_mouse_down_when_an_arrow_is_held_should_repeat_until_it_is_released(
 }
 
 /// Returns whether the part called `selector` is filled with `color`.
+#[expect(clippy::panic, reason = "a part that is not drawn must fail the test that looks at it")]
 fn is_filled(window: &mut VisualTestContext, selector: &'static str, color: ThemeColor) -> bool {
     let part = window.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn"));
     let (quads, scale) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));

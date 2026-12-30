@@ -10,7 +10,7 @@ use std::{
 use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
 use rustide_commands::CommandOrigin;
 use rustide_text::{TextEncoding, TextSnapshot, TextVersion};
-use rustide_user_interface::{ComparedContent, ComparedVersion, PreparedQuestion, Question, QuestionService, VersionComparison};
+use rustide_user_interface::{ComparedContent, ComparedVersion, ListScrollBar, PreparedQuestion, Question, QuestionService, VersionComparison};
 
 use crate::{
     asked_questions::{DELETE, is_question_open, question_of, question_state},
@@ -156,7 +156,8 @@ fn simulate_mouse_move_when_the_thumb_below_a_side_is_dragged_should_scroll_both
         let start = dialog.debug_bounds("comparison-right-text-0").expect("the line is drawn");
 
         // Act
-        let from = point(bar.left() + px(5.0), bar.center().y);
+        // The thumb begins behind the arrow at the end of the bar.
+        let from = point(bar.left() + px(ListScrollBar::WIDTH + 5.0), bar.center().y);
         dialog.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
         dialog.simulate_mouse_move(point(from.x + px(40.0), from.y), Some(MouseButton::Left), Modifiers::none());
         dialog.simulate_mouse_up(point(from.x + px(40.0), from.y), MouseButton::Left, Modifiers::none());

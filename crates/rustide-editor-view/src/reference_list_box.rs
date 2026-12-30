@@ -1,5 +1,7 @@
 //! The [`ReferenceListBox`] view: the box over the text with the references of a declaration (REFHINT-050, REFHINT-053 to REFHINT-057).
 
+use std::mem;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
@@ -119,7 +121,7 @@ impl ReferenceListBox {
         let results = self.results.read(context);
         let (rows, message) = (results.rows(), results.message(results.places().count()));
         let current = results.selection().current(&rows);
-        let is_moved = std::mem::replace(&mut self.current, current) != current;
+        let is_moved = mem::replace(&mut self.current, current) != current;
         self.list.update(context, |list, list_context| {
             list.set_rows(rows, message.map(Into::into), list_context);
             if let Some(key) = current.filter(|_| is_moved) {
@@ -279,8 +281,8 @@ impl Render for ReferenceListBox {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
         let height = list_height(self.results.read(context).rows().row_count(), &theme);
-        let content = self.render_content(&theme, window, context);
-        let drawn = self.frame.render(height, content, context.listener(Self::key_down), window, &theme);
+        let body = self.render_content(&theme, window, context);
+        let drawn = self.frame.render(height, body, context.listener(Self::key_down), window, &theme);
         let code_box = self.code_box.as_mut().and_then(|shown| shown.render(window, context));
         drawn.children(code_box)
     }

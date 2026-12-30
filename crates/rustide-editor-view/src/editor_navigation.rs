@@ -82,8 +82,13 @@ impl EditorView {
 /// Shows `offset` of `model`: expands the collapsed regions that hide it, or opens the lines that the summary of a comparison folds around it (COMPARE-055).
 /// Whatever goes to a place calls this, also a search and an undone step.
 pub(crate) fn expand_regions_hiding(model: &mut EditorModel, offset: ByteOffset) {
+    model.show_folded_lines(model.snapshot().line_of(offset));
+    expand_collapsed_regions(model, offset);
+}
+
+/// Expands the collapsed regions of `model` that hide `offset`, and leaves the lines that the summary of a comparison folds.
+pub(crate) fn expand_collapsed_regions(model: &mut EditorModel, offset: ByteOffset) {
     let snapshot = model.snapshot();
-    model.show_folded_lines(snapshot.line_of(offset));
     for _ in 0..=model.outlining().regions().len() {
         let Some(hidden) = model.outlining().collapsed_range_containing(offset, &snapshot) else { break };
         if !model.toggle_outlining_at_line(snapshot.line_of(hidden.start)) {

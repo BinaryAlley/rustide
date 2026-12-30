@@ -265,14 +265,14 @@ impl EditorView {
         }
         let press_beside = Self::press_beside_menus(context);
         let frame = HintBoxFrame::new(NAMES, place, (wanted.keyboard, press_beside), window, context);
-        let Some(content) = HintParts::of(context).and_then(|parts| (parts.box_view)(frame.focus().handle(), window, context)) else {
+        let Some(drawn) = HintParts::of(context).and_then(|parts| (parts.box_view)(frame.focus().handle(), window, context)) else {
             if wanted.keyboard == PopupKeyboard::Taken {
                 frame.focus().give_back(window, context);
             }
             self.close_own_hint_box(context);
             return;
         };
-        self.hint_box_view = Some(context.new(|_| PartBox { wanted, content, frame }));
+        self.hint_box_view = Some(context.new(|_| PartBox { wanted, content: drawn, frame }));
         context.notify();
     }
 }

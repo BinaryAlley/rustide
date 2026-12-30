@@ -48,7 +48,7 @@ impl StructureProvider for ShelfProvider {
                 name_range: range_of(name)?,
             })
         };
-        let shelf = NavigationType {
+        let class = NavigationType {
             full_name: "Shelf".to_owned(),
             kind: CompletionItemKind::Class,
             accessibility: Accessibility::Internal,
@@ -56,7 +56,7 @@ impl StructureProvider for ShelfProvider {
             name: range_of("Shelf")?,
             members: ["Fill", "Clear"].into_iter().filter_map(member).collect(),
         };
-        Some(NavigationOutline::new(vec![shelf], snapshot))
+        Some(NavigationOutline::new(vec![class], snapshot))
     }
 }
 

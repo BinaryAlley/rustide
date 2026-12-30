@@ -374,7 +374,8 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
     tells that there are some: the row is clicked to show the lines.
   - The caret can stand in that row. Enter there shows the lines and changes nothing. Typing there shows them and types
     at the caret.
-  - F8, Go To, an undone step and whatever else puts the caret in a hidden line shows the lines around it. Moving the
+  - F8, Go To, an undone step and whatever else goes to a hidden line shows the lines around it. The commands that only place
+    the caret, such as `editor.set-selection`, put it in the row (decision, 2026-12-30). Moving the
     caret by a row does not.
   - What was opened stays open while texts are edited and compared again, until Summary is switched off or the left text
     becomes another version. A line that holds the caret and is seen is not hidden by a new comparison.

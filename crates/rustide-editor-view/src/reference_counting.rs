@@ -102,10 +102,10 @@ impl ReferenceCounting {
         }
         counting.editors.retain(|editor| editor.upgrade().is_some());
         Self::follow_projects(app);
-        let counting = app.default_global::<Self>();
-        let (code_state, caller_state, has_projects) = (counting.code_state, counting.caller_state, !counting.projects.is_empty());
-        let editors: Vec<Entity<EditorView>> = counting.editors.iter().filter_map(WeakEntity::upgrade).collect();
-        let running = counting.running.as_ref().map(|running| (running.editor.clone(), running.name));
+        let followed = app.default_global::<Self>();
+        let (code_state, caller_state, has_projects) = (followed.code_state, followed.caller_state, !followed.projects.is_empty());
+        let editors: Vec<Entity<EditorView>> = followed.editors.iter().filter_map(WeakEntity::upgrade).collect();
+        let running = followed.running.as_ref().map(|running| (running.editor.clone(), running.name));
         if let Some((editor, name)) = running {
             if editor.upgrade().is_some_and(|counted| counted.read(app).wants_count_of(name)) {
                 return;

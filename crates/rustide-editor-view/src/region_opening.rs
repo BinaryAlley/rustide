@@ -11,7 +11,7 @@ use rustide_user_interface::{Setting, SettingsRegistry};
 use rustide_workspace::RegionChoice;
 
 use crate::{
-    EditorView, editor_commands::OutliningAction, editor_navigation::expand_regions_hiding, editor_view::apply_outlining, region_memory::RegionMemory,
+    EditorView, editor_commands::OutliningAction, editor_navigation::expand_collapsed_regions, editor_view::apply_outlining, region_memory::RegionMemory,
 };
 
 /// Whether `#region` blocks start collapsed (EDITOR-150).
@@ -88,6 +88,7 @@ impl EditorView {
 
     /// Expands the collapsed regions that hide an end of the selection that `arguments` give, because a command puts the caret there (EDITOR-153). What is no
     /// place in the text is left to the command to refuse. The mouse does not come here: a press beside a collapsed region leaves it as it is.
+    /// The row of the folded lines of a comparison can have the caret, so it stays (COMPARE-055).
     pub(crate) fn open_regions_around(&mut self, arguments: &CommandArguments) {
         let Ok(model) = self.model_mut() else { return };
         let ends = ["anchor", "head"].map(|name| arguments.get(name).map(str::parse::<usize>));
@@ -96,7 +97,7 @@ impl EditorView {
         }
         let snapshot = model.snapshot();
         for end in ends.into_iter().flatten().flatten() {
-            expand_regions_hiding(model, snapshot.floor_to_character(ByteOffset::new(end)));
+            expand_collapsed_regions(model, snapshot.floor_to_character(ByteOffset::new(end)));
         }
     }
 
@@ -118,8 +119,8 @@ impl EditorView {
         if !self.remembers_regions() {
             return Ok(());
         }
-        let model = self.model_mut()?;
-        let (regions, snapshot) = (model.outlining().regions(), model.snapshot());
+        let changed_model = self.model_mut()?;
+        let (regions, snapshot) = (changed_model.outlining().regions(), changed_model.snapshot());
         let named = if is_about_all {
             NamedRegion::all_in(regions, &snapshot)
         } else {

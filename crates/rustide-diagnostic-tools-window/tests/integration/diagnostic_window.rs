@@ -307,10 +307,13 @@ fn scroll_bar_when_an_arrow_is_clicked_should_scroll_the_view_by_a_little() {
     shell.run_session(200_000);
     let mut window = shell.open_window();
     let start = |read: &DiagnosticShell| read.collected("/view/startMilliseconds").as_f64().expect("the view begins somewhere");
+    // A view that goes along with the session can begin behind the last place that the scroll bar goes to.
+    shell.run("diagnostic-tools.scroll-to", &[("start", "100000")]);
+    window.run_until_parked();
     let beside = drawn(&mut window, "diagnostic-tools-scroll-arrow-left").center() + point(px(20.0), px(0.0));
 
     // Act
-    let at_the_end = start(&shell);
+    let at_first = start(&shell);
     click(&mut window, "diagnostic-tools-scroll-arrow-left");
     let after_an_arrow = start(&shell);
     click(&mut window, "diagnostic-tools-scroll-arrow-right");
@@ -319,8 +322,8 @@ fn scroll_bar_when_an_arrow_is_clicked_should_scroll_the_view_by_a_little() {
     let after_a_page = start(&shell);
 
     // Assert
-    assert!(after_an_arrow < at_the_end && (back - at_the_end).abs() < 1.0, "{at_the_end}, {after_an_arrow}, {back}");
-    assert!((at_the_end - after_an_arrow) * 5.0 < at_the_end - after_a_page, "{at_the_end}, {after_an_arrow}, {after_a_page}");
+    assert!(after_an_arrow < at_first && (back - at_first).abs() <= 1.0, "{at_first}, {after_an_arrow}, {back}");
+    assert!((at_first - after_an_arrow) * 5.0 < at_first - after_a_page, "{at_first}, {after_an_arrow}, {after_a_page}");
 }
 
 /// Covers DIAGTOOLS-013, DIAGTOOLS-028, DIAGTOOLS-074: the gear, a right-click on a graph and Filter open their menus.

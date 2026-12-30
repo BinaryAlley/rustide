@@ -48,6 +48,8 @@ pub(crate) enum ChosenRow {
         path: Arc<Path>,
         /// The line it was on, counted from 1. Edits can have moved it since.
         line: u32,
+        /// The column it began in, counted from 1, if that is known. It tells several in one line apart.
+        column: Option<u32>,
         /// The text of that line.
         code: String,
     },

@@ -367,11 +367,11 @@ fn click_and_wheel_when_the_list_is_open_should_leave_everything_as_it_is() {
     let hint = list.hint_above("void Fill");
     list.click(hint);
     let is_open = list.is_open();
-    let hint = list.hint_above("void Fill");
+    let hint_again = list.hint_above("void Fill");
     let first_line = list.shell.lines_in_view().0;
 
     // Act
-    list.click(hint);
+    list.click(hint_again);
     let delta = ScrollDelta::Lines(point(0.0, -3.0));
     let below = hint + point(px(0.0), px(300.0));
     list.shell.window.simulate_event(ScrollEvent { position: below, delta, ..ScrollEvent::default() });
@@ -576,7 +576,7 @@ fn keys_when_the_list_is_open_should_fold_move_and_go_to_a_place() {
     list.press("right");
     let unfolded = is_folded(&list);
     list.press("end");
-    let last = list.field("selectedRow");
+    let lowest = list.field("selectedRow");
     list.press("left");
     let of_heading = list.state("reference-list").pointer("/groups/0/isSelected").cloned();
     let is_open_still = list.is_open();
@@ -585,7 +585,7 @@ fn keys_when_the_list_is_open_should_fold_move_and_go_to_a_place() {
 
     // Assert
     assert_eq!((folded, unfolded), (Some(true), Some(false)));
-    assert_ne!(last, Value::Null, "the last row is a place");
+    assert_ne!(lowest, Value::Null, "the last row is a place");
     assert_eq!((of_heading, is_open_still), (Some(json!(true)), true));
     assert!(!list.is_open(), "going to a place closes the box");
     assert_eq!(list.shell.fixture.active_path(), Some(list.uses_id()));
@@ -697,9 +697,9 @@ fn move_to_window_when_five_windows_are_kept_should_leave_the_list_open() {
     }
 
     // Assert
-    let last = outcomes.pop();
+    let refused = outcomes.pop();
     assert_eq!(outcomes, vec![CommandOutcome::Completed; 5]);
-    assert!(matches!(last, Some(CommandOutcome::Failed { .. })), "{last:?}");
+    assert!(matches!(refused, Some(CommandOutcome::Failed { .. })), "{refused:?}");
     assert_eq!((list.is_open(), list.groups("reference-list")), (true, vec![(list.uses_id(), 3, false)]));
 }
 

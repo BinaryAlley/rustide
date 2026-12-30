@@ -50,6 +50,7 @@ const WIDEST_CARET_POSITION: &str = "Ln: 9999999   Ch: 9999999";
 
 impl EditorView {
     /// Returns the text area and its margins, painted from the model.
+    #[expect(clippy::too_many_lines, reason = "everything that the text area paints is gathered in one place, field by field")]
     fn render_text_area(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> AnyElement {
         self.follow_scroll_bar_marks(theme, window, context);
         self.uncover_caret();
@@ -730,6 +731,7 @@ impl EditorView {
 }
 
 impl Render for EditorView {
+    #[expect(clippy::too_many_lines, reason = "what an editor follows and draws has an order, which reads best in one place")]
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         if let Some(position) = self.pending_context_menu.take() {
             Self::defer_open_context_menu(editor_context_menu, position, window, context);

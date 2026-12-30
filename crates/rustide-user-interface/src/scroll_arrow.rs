@@ -41,7 +41,7 @@ impl ScrollArrow {
     ) -> Stateful<Div> {
         let drawn_place = Rc::new(Cell::new(Bounds::default()));
         let pressed_place = Rc::clone(&drawn_place);
-        let place = canvas(move |bounds, _, _| drawn_place.set(bounds), |_, (), _, _| {}).absolute().size_full();
+        let place = canvas(move |bounds, _, _| drawn_place.set(bounds), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
         self.lit_element(id, is_held, (theme.metrics.scroll_arrow_length.get(), theme.metrics.scroll_arrow_breadth.get()), theme)
             .child(place)
             .on_mouse_down(MouseButton::Left, move |_, window, app| on_press(&pressed_place.get(), window, app))

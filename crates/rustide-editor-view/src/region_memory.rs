@@ -192,7 +192,10 @@ impl RegionMemory {
         let memory = app.global_mut::<Self>();
         let Some(solution) = memory.solution.as_mut().filter(|solution| solution.reading.is_some() && solution.folder.path() == path) else { return };
         solution.reading = None;
-        let has_changed = mem::take(&mut solution.meanwhile).iter().fold(false, |has_changed, change| change.apply(&mut kept) || has_changed);
+        let mut has_changed = false;
+        for change in mem::take(&mut solution.meanwhile) {
+            has_changed |= change.apply(&mut kept);
+        }
         solution.regions = kept;
         if has_changed {
             memory.keeper.write(solution.folder.clone(), solution.regions.clone());

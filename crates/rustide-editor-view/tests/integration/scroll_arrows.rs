@@ -102,7 +102,9 @@ fn scroll_bar_part_when_under_the_pointer_or_held_should_be_lit() {
     let mut shell = wide_shell("in-bottom-bar").expect("the window can be opened");
     let text = bounds(&mut shell, "editor-text-area");
     let up = bounds(&mut shell, UP).center();
-    let vertical_thumb = point(up.x, px(marks_beside(&mut shell, text).1[0].0 + 4.0));
+    // The middle stays on the thumb when the arrows scroll by a step.
+    let (thumb_top, thumb_bottom) = marks_beside(&mut shell, text).1[0];
+    let vertical_thumb = point(up.x, px(f32::midpoint(thumb_top, thumb_bottom)));
     let arrows = [UP, DOWN, LEFT, RIGHT].map(|arrow| bounds(&mut shell, arrow).center());
     let horizontal_thumb = bounds(&mut shell, THUMB).center();
     let lit: fn(&ThemeColors) -> ThemeColor = |colors| colors.scroll_bar_arrow_lit_fill;
