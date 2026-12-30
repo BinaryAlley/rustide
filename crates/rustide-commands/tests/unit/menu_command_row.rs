@@ -45,6 +45,20 @@ fn command_ids_when_rows_have_arguments_should_list_their_commands() {
     assert_eq!((is_implemented(true), is_implemented(false)), (true, false));
 }
 
+/// Covers SPLIT-034: a row has the icon of its command unless it was given its own, which changes nothing else.
+#[test]
+fn with_icon_when_called_should_give_the_row_an_icon_of_its_own() {
+    // Arrange
+    let row = MenuCommandRow::new(CommandId::new("window.split-editor"));
+
+    // Act
+    let changed = row.clone().with_icon("split-editor-side-by-side");
+
+    // Assert
+    assert_eq!((row.icon, changed.icon), (None, Some("split-editor-side-by-side")));
+    assert_eq!(MenuCommandRow { icon: None, ..changed }, row);
+}
+
 /// Covers VARIABLES-082: a row shows the shortcut of its command unless it was made without.
 #[test]
 fn without_shortcut_when_called_should_hide_the_shortcut() {

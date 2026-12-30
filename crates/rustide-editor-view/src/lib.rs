@@ -5,6 +5,7 @@
 
 mod agent_operations;
 mod awaited_commits;
+mod bottom_bar_items;
 mod bracket_colors;
 mod bracket_marks;
 mod call_overloads;
@@ -150,6 +151,7 @@ mod selected_text;
 mod selection_count;
 mod shared_language_document;
 mod shown_completion_list;
+mod split_direction;
 mod split_drag;
 mod split_editor;
 mod split_render;

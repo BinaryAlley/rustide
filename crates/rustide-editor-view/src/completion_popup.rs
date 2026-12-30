@@ -22,6 +22,7 @@ use crate::{
     completion_settings::SHOW_ITEM_FILTERS,
     editor_geometry::{row_thumb, to_float},
     shown_completion_list::ShownCompletionList,
+    split_direction::SplitDirection,
 };
 
 /// The rows one notch of the wheel scrolls the list (COMPLETION-064).
@@ -41,6 +42,8 @@ pub struct CompletedWordPlace {
     pub line_bottom: Pixels,
     /// The bottom edge of the text area that the word is in.
     pub area_bottom: Pixels,
+    /// The left and the right edge of the text area when the list is kept between them as far as it can be, because another pane is beside it (SPLIT-038).
+    pub area_sides: Option<(Pixels, Pixels)>,
     /// How many times as large as at 100% zoom the text is drawn.
     pub scale: f32,
 }
@@ -57,11 +60,13 @@ impl CompletedWordPlace {
     }
 
     /// Returns where the top left corner of a list as large as `list` goes in a window as large as `window`: at the word's left edge, `gap` below its line, or
-    /// directly above the line when there is no room below it in the text area. Only as far as the window needs, the list is moved to the left and up.
+    /// directly above the line when there is no room below it in the text area. Only as far as the sides of the text area, if they count, and the window need,
+    /// the list is moved to the left and up.
     fn list_origin(&self, list: Size<Pixels>, gap: Pixels, window: Size<Pixels>) -> Point<Pixels> {
         let (below, above) = (self.line_bottom + gap, self.line_top - list.height);
         let top = if below + list.height > self.area_bottom && above >= px(0.0) { above } else { below.min(window.height - list.height).max(px(0.0)) };
-        point(self.left.min(window.width - list.width).max(px(0.0)), top)
+        let left = self.area_sides.map_or(self.left, |(area_left, area_right)| self.left.min((area_right - list.width).max(area_left)));
+        point(left.min(window.width - list.width).max(px(0.0)), top)
     }
 }
 
@@ -84,6 +89,7 @@ impl EditorView {
             line_top,
             line_bottom: line_top + px(geometry.line_height),
             area_bottom: bounds.bottom(),
+            area_sides: self.held_pane().filter(|pane| pane.direction() == SplitDirection::SideBySide).map(|_| (bounds.left(), bounds.right())),
             scale: geometry.scale,
         })
     }

@@ -4,8 +4,8 @@ use crate::{CommandArguments, CommandId, MenuItem};
 
 /// A row of a menu that runs a command with arguments, such as one of several groupings, or that has a check mark.
 ///
-/// Its shortcut, its icon and whether it is implemented and enabled come from the command, as for [`crate::MenuItem::Command`]. The check mark stands in the
-/// place of the icon.
+/// Its shortcut, its icon, unless it has one of its own, and whether it is implemented and enabled come from the command, as for [`crate::MenuItem::Command`].
+/// The check mark stands in the place of the icon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuCommandRow {
     /// The command.
@@ -16,6 +16,8 @@ pub struct MenuCommandRow {
     pub label: Option<&'static str>,
     /// A label that was only made while Rustide runs, such as one with the name of a file. It counts more than `label`.
     pub own_label: Option<String>,
+    /// The name of the row's icon, or `None` for that of the command.
+    pub icon: Option<&'static str>,
     /// The key that chooses the row while its menu is open.
     pub access_key: Option<char>,
     /// Whether it has its check mark, or `None` when it never has one.
@@ -40,6 +42,7 @@ impl MenuCommandRow {
             arguments: CommandArguments::default(),
             label: None,
             own_label: None,
+            icon: None,
             access_key: None,
             is_checked: None,
             is_available: true,
@@ -89,6 +92,14 @@ impl MenuCommandRow {
     #[must_use]
     pub fn with_own_label(mut self, label: String) -> Self {
         self.own_label = Some(label);
+        self
+    }
+
+    /// Returns the row with the icon `icon` instead of that of its command, for one whose arguments make the command do something that looks different
+    /// (SPLIT-034).
+    #[must_use]
+    pub const fn with_icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
         self
     }
 

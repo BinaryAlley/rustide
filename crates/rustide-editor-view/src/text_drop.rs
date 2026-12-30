@@ -46,7 +46,7 @@ const MOVE_PARAMETERS: &[CommandParameter] = &[
     },
     CommandParameter {
         name: "pane",
-        description: "The pane of a split editor that gets the text and the focus: upper or lower. The pane with the focus when left out.",
+        description: "The pane of a split editor that gets the text and the focus: upper or lower, or left or right in one that is split side by side. The pane with the focus when left out.",
         kind: ParameterKind::Text,
         is_required: false,
     },
@@ -140,11 +140,8 @@ impl EditorView {
     /// Returns the pane that the argument `pane` names, if it is there.
     fn pane_argument(&self, arguments: &CommandArguments) -> Result<Option<SplitPane>, String> {
         let Some(name) = arguments.get("pane") else { return Ok(None) };
-        let pane = SplitPane::named(name).ok_or_else(|| format!("The pane is upper or lower, not {name}."))?;
-        if self.split().is_none() {
-            return Err(format!("{} is not split.", self.file_path().display()));
-        }
-        Ok(Some(pane))
+        let split = self.split().ok_or_else(|| format!("{} is not split.", self.file_path().display()))?;
+        split.pane_named(name).map(Some)
     }
 
     /// Moves or copies the selected text to another place of this text, in one step to undo.

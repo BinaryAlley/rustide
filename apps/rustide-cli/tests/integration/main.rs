@@ -71,6 +71,7 @@ mod rustide_cli_program;
 mod session_end;
 mod split_editor_over_mcp;
 mod split_editor_zoom_over_mcp;
+mod split_side_by_side_over_mcp;
 mod startup_item_over_mcp;
 mod startup_page_over_mcp;
 mod symbol_navigation_limits_over_mcp;

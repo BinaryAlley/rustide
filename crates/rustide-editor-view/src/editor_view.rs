@@ -41,6 +41,7 @@ use serde_json::{Value, json};
 
 use crate::{
     ReadyText, TextInTabLook,
+    bottom_bar_items::BottomBarItems,
     change_tracking::ChangeTracking,
     classified_ranges::ClassifiedRanges,
     clipboard_history_list::{ClipboardList, copied_entry},
@@ -152,6 +153,8 @@ pub struct EditorView {
     pub(crate) counted_selections: CountedSelections,
     /// How much of the bottom bar is left beside the items that are always in it, in logical pixels; less than 0 when they are too much.
     pub(crate) bottom_bar_room: f32,
+    /// The items that the bottom bar has room for (SPLIT-037).
+    pub(crate) bottom_bar_items: BottomBarItems,
     /// The settings that the editor follows by itself, as they are now.
     pub(crate) followed_settings: FollowedSettings,
     /// What the pointer is dragging.
@@ -529,6 +532,7 @@ impl EditorView {
                 caret_position_room: TextRoom::default(),
                 counted_selections: CountedSelections::default(),
                 bottom_bar_room: 0.0,
+                bottom_bar_items: BottomBarItems::default(),
                 followed_settings: FollowedSettings::read(context),
                 drag: None,
                 arrow_repeat: HeldRepeat::default(),

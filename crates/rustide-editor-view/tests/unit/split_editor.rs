@@ -13,6 +13,17 @@ fn named_when_given_the_name_of_a_pane_should_return_that_pane_and_nothing_for_o
     assert_eq!([SplitPane::Upper.name(), SplitPane::Lower.name()], ["upper", "lower"]);
 }
 
+/// Covers SPLIT-035 and SPLIT-036: the panes of a split side by side are called left and right.
+#[test]
+fn named_when_given_left_or_right_should_return_the_pane_of_that_side() {
+    // Act
+    let named = ["left", "right"].map(SplitPane::named);
+
+    // Assert
+    assert_eq!(named, [Some(SplitPane::Left), Some(SplitPane::Right)]);
+    assert_eq!([SplitPane::Left.name(), SplitPane::Right.name()], ["left", "right"]);
+}
+
 /// Covers SPLIT-014: with two panes, the other pane of each is the one that is left.
 #[test]
 fn other_when_called_should_return_the_pane_on_the_other_side_of_the_divider() {

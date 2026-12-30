@@ -645,8 +645,8 @@ fn split_editor_when_another_document_is_shown_or_the_document_is_closed_should_
     assert_eq!(split_at(&fixture, ""), Value::Null, "a document opens as one pane");
 }
 
-/// Covers SPLIT-004, SPLIT-018 and DOCK-037: the Window menu begins with New Window and lists Split below it while the editor is one pane, and Remove Split
-/// while it is split.
+/// Covers SPLIT-004, SPLIT-018, SPLIT-034 and DOCK-037: the Window menu begins with New Window and lists Split and Split Side by Side, which run one command,
+/// below it while the editor is one pane, and Remove Split while it is split.
 #[test]
 fn window_menu_when_the_editor_is_split_or_not_should_list_split_or_remove_split() {
     // Arrange
@@ -661,10 +661,11 @@ fn window_menu_when_the_editor_is_split_or_not_should_list_split_or_remove_split
     fixture.run(REMOVE_SPLIT, &[]);
 
     // Assert
-    assert_eq!(without_document, (vec![NEW_WINDOW.to_owned(), SPLIT.to_owned()], false), "without a document the row is there and cannot be chosen");
-    assert_eq!(in_one_pane, (vec![NEW_WINDOW.to_owned(), SPLIT.to_owned()], true, false));
+    let one_pane_rows = [NEW_WINDOW, SPLIT, SPLIT].map(str::to_owned).to_vec();
+    assert_eq!(without_document, (one_pane_rows.clone(), false), "without a document the rows are there and cannot be chosen");
+    assert_eq!(in_one_pane, (one_pane_rows.clone(), true, false));
     assert_eq!(while_split, (vec![NEW_WINDOW.to_owned(), REMOVE_SPLIT.to_owned()], false, true));
-    assert_eq!(window_menu(&fixture), [NEW_WINDOW, SPLIT]);
+    assert_eq!(window_menu(&fixture), one_pane_rows);
 }
 
 /// Covers SPLIT-006, SPLIT-007, SPLIT-008 and THEMEDARK-380: the panes are one above the other, each with its bottom bar, and the divider is between them.

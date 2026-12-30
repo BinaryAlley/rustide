@@ -212,6 +212,7 @@ impl ImmediateWindow {
             line_top,
             line_bottom: line_top + px(geometry.row_height),
             area_bottom: geometry.area.bottom(),
+            area_sides: None,
             scale: 1.0,
         };
         Some(list.render(place, &ActiveTheme::of(app), window, app))

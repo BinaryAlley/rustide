@@ -136,7 +136,7 @@ impl ExpressionBox {
         let (list, word) = self.open_completion_list(app)?;
         let place = self.field.read(app).place_of(word.start, window)?;
         let area_bottom = window.viewport_size().height;
-        let place = CompletedWordPlace { left: place.left(), line_top: place.top(), line_bottom: place.bottom(), area_bottom, scale: 1.0 };
+        let place = CompletedWordPlace { left: place.left(), line_top: place.top(), line_bottom: place.bottom(), area_bottom, area_sides: None, scale: 1.0 };
         Some(list.render(place, &ActiveTheme::of(app), window, app))
     }
 }

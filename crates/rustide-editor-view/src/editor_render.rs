@@ -18,6 +18,7 @@ use rustide_user_interface::{
 
 use crate::{
     EditorView,
+    bottom_bar_items::{BottomBarItem, BottomBarItems, BottomBarWidths},
     caret_position::{caret_position_text, longest_caret_position},
     change_mark_press::change_mark_elements,
     change_tracking::{FrameChangeMark, ScrollBarChangeMark, ScrollBarLayout},
@@ -524,37 +525,44 @@ impl EditorView {
             .into_any_element()
     }
 
-    /// Returns the room the bottom bar has for the horizontal scroll bar. It depends on the width of the editor only, never on the text, so that the scroll bar
-    /// does not jump while the user types or selects: the caret position counts as wide as [`WIDEST_CARET_POSITION`] (EDITOR-039), and what is there only for a
-    /// while, how much is selected and that typing overwrites, does not count (SELCOUNT-003).
-    fn room_in_bottom_bar(&self, model: &EditorModel, theme: &Theme, window: &Window) -> f32 {
+    /// Returns the width of the bottom bar.
+    fn bottom_bar_width(&self, theme: &Theme, window: &Window) -> f32 {
+        let of_text = |bounds: Bounds<Pixels>| f32::from(bounds.size.width) + theme.metrics.editor_scroll_bar_width.get();
+        self.text_bounds.get().map_or_else(|| f32::from(window.viewport_size().width), of_text)
+    }
+
+    /// Returns how wide the items of the bottom bar are. What is left beside them for the horizontal scroll bar depends on the width of the editor only, never
+    /// on the text, so that the scroll bar does not jump while the user types or selects: the caret position counts as wide as [`WIDEST_CARET_POSITION`]
+    /// (EDITOR-039), and what is there only for a while, how much is selected and that typing overwrites, does not count (SELCOUNT-003).
+    fn bottom_bar_widths(&self, model: &EditorModel, theme: &Theme, window: &Window) -> BottomBarWidths {
         let metrics = &theme.metrics;
-        let width = self
-            .text_bounds
-            .get()
-            .map_or_else(|| f32::from(window.viewport_size().width), |bounds| f32::from(bounds.size.width) + metrics.editor_scroll_bar_width.get());
         let text = |text: &str| f32::from(text_width(window, theme, text));
         let boxed = |item: &str| text(item) + 2.0 * (metrics.editor_bottom_bar_item_padding.get() + 1.0);
         let gap = metrics.editor_bottom_bar_gap.get();
-        let items = [
-            (EditorSwitch::ShowCaretPosition, text(WIDEST_CARET_POSITION)),
-            (EditorSwitch::ShowIndentation, boxed(model.settings().indentation.short_name())),
-            (EditorSwitch::ShowLineEndings, boxed(model.line_ending().name())),
-        ];
-        let context: f32 =
-            items.into_iter().filter(|(item, _)| self.followed_settings.shows_in_bottom_bar(*item)).map(|(_, item_width)| item_width + gap).sum();
-        width - metrics.zoom_box_width.get() - gap - self.file_health_room(theme, window) - context
+        let in_context = |item, width: f32| if self.followed_settings.shows_in_bottom_bar(item) { width + gap } else { 0.0 };
+        BottomBarWidths {
+            zoom_box: metrics.zoom_box_width.get() + gap,
+            file_health: self.file_health_room(theme, window),
+            widest_caret_position: in_context(EditorSwitch::ShowCaretPosition, text(WIDEST_CARET_POSITION)),
+            caret_position: in_context(EditorSwitch::ShowCaretPosition, f32::from(self.caret_position_room.width())),
+            indentation: in_context(EditorSwitch::ShowIndentation, boxed(model.settings().indentation.short_name())),
+            line_ending: in_context(EditorSwitch::ShowLineEndings, boxed(model.line_ending().name())),
+            split_button: if self.has_side_split_button() { metrics.editor_scroll_bar_width.get() + gap } else { 0.0 },
+        }
     }
 
-    /// Decides whether the horizontal scroll bar is in this frame, where, and how much room the caret position beside it takes (EDITOR-039, EDITOR-136).
+    /// Decides whether the horizontal scroll bar is in this frame, where, how much room the caret position beside it takes, and which items the bottom bar has
+    /// room for (EDITOR-039, EDITOR-136, SPLIT-037).
     fn place_horizontal_scroll_bar(&mut self, theme: &Theme, window: &Window) {
         let Some(model) = self.model() else { return };
-        let room = self.room_in_bottom_bar(model, theme, window);
         let is_shown = self.needs_horizontal_scroll_bar(model, self.scroll_left);
-        let (line_count, widest_columns) = (model.snapshot().line_count(), model.widest_columns());
-        self.bottom_bar_room = room;
-        self.horizontal_scroll_bar.draw(is_shown, room, &theme.metrics);
-        self.caret_position_room.fit(longest_caret_position(line_count, widest_columns), theme, window);
+        let longest = longest_caret_position(model.snapshot().line_count(), model.widest_columns());
+        self.caret_position_room.fit(longest, theme, window);
+        let Some(model) = self.model() else { return };
+        let (width, widths) = (self.bottom_bar_width(theme, window), self.bottom_bar_widths(model, theme, window));
+        self.bottom_bar_room = widths.room_in(width);
+        self.bottom_bar_items = BottomBarItems::fitting(width, &widths);
+        self.horizontal_scroll_bar.draw(is_shown, self.bottom_bar_room, &theme.metrics);
     }
 
     /// Returns what is under the text: the horizontal scroll bar, while it is shown, in a row of its own when the setting or the room says so, and the bottom
@@ -584,7 +592,8 @@ impl EditorView {
         let metrics = &theme.metrics;
         // An editor between the lines of another one zooms with the wheel and the commands, and has no zoom box (PEEK-005, COMPARE-087).
         // Of the texts of a merge only the result has one (MERGEEDITOR-011).
-        let has_zoom_box = !self.embedding.is_between_lines() && self.look_in_tab.as_ref().is_none_or(|look| look.has_zoom_box);
+        let may_have_zoom_box = !self.embedding.is_between_lines() && self.look_in_tab.as_ref().is_none_or(|look| look.has_zoom_box);
+        let has_zoom_box = may_have_zoom_box && self.bottom_bar_items.contains(BottomBarItem::ZoomBox);
         let zoom_box = has_zoom_box.then(|| {
             div()
                 .id("editor-zoom-box")
@@ -612,6 +621,7 @@ impl EditorView {
             .flex_none()
             .flex()
             .items_center()
+            .overflow_hidden()
             .gap(to_pixels(metrics.editor_bottom_bar_gap))
             .bg(to_color(colors.editor_bottom_bar))
             .text_size(to_pixels(theme.fonts.user_interface_size))
@@ -621,6 +631,7 @@ impl EditorView {
             .children(self.render_file_health(theme, window))
             .child(middle)
             .children(self.render_editing_context(model, theme, window))
+            .children(self.render_side_split_button(theme, window, context))
             .into_any_element()
     }
 
@@ -640,20 +651,20 @@ impl EditorView {
         };
         let position = shows(EditorSwitch::ShowCaretPosition).then(|| {
             let text = caret_position_text(model.caret_line().get().saturating_add(1), model.caret_character_column().saturating_add(1));
-            div()
-                .debug_selector(|| "editor-caret-position".to_owned())
-                .min_w(self.caret_position_room.width())
-                .flex()
-                .justify_end()
-                .child(text)
-                .into_any_element()
+            let place = div().debug_selector(|| "editor-caret-position".to_owned()).whitespace_nowrap().child(text);
+            if self.bottom_bar_items.contains(BottomBarItem::WholeCaretPosition) {
+                place.min_w(self.caret_position_room.width()).flex().justify_end().into_any_element()
+            } else {
+                place.min_w_0().overflow_hidden().into_any_element()
+            }
         });
         let selection_count = self.render_selection_count(model, theme, window);
         let typing_mode = self.render_typing_mode(theme, window);
         let tells_format = !self.embedding.is_after_change();
-        let indentation =
-            (tells_format && shows(EditorSwitch::ShowIndentation)).then(|| boxed("editor-indentation", model.settings().indentation.short_name()));
-        let line_ending = (tells_format && shows(EditorSwitch::ShowLineEndings)).then(|| boxed("editor-line-ending", model.line_ending().name()));
+        let has_format = |switch, item| tells_format && shows(switch) && self.bottom_bar_items.contains(item);
+        let indentation = has_format(EditorSwitch::ShowIndentation, BottomBarItem::Indentation)
+            .then(|| boxed("editor-indentation", model.settings().indentation.short_name()));
+        let line_ending = has_format(EditorSwitch::ShowLineEndings, BottomBarItem::LineEnding).then(|| boxed("editor-line-ending", model.line_ending().name()));
         selection_count.into_iter().chain(position).chain(typing_mode).chain(indentation).chain(line_ending).collect()
     }
 
