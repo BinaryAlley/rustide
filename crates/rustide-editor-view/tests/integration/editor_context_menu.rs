@@ -5,7 +5,7 @@ use std::{cell::Cell, ops::Range, rc::Rc, slice};
 
 use gpui::{App, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, point, px};
 use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandId, CommandOutcome, MenuItem};
-use rustide_editor_view::{EDITOR_GIT_ROWS, EDITOR_WATCH_ROWS};
+use rustide_editor_view::{EDITOR_BREAKPOINT_ROWS, EDITOR_GIT_ROWS, EDITOR_WATCH_ROWS};
 use rustide_user_interface::{CommandDispatcher, CommandHandler, register_menu_group_rows};
 use serde_json::{Value, json};
 
@@ -335,6 +335,27 @@ fn context_menu_when_a_feature_gives_the_git_rows_should_show_them_in_the_submen
     assert_eq!(registered, Ok(()));
     assert_eq!(row.pointer("/rows/0/command"), Some(&json!("edit.copy")), "{row}");
     assert_eq!(row.get("isImplemented"), Some(&json!(true)));
+}
+
+/// Covers NOTDONE-007, EDCTX-010 and GITLINK-025: the submenus Breakpoint and Git are dimmed while their feature has no rows, and marked as not implemented
+/// only without the feature.
+#[test]
+fn context_menu_when_a_feature_has_no_rows_for_the_text_should_dim_its_submenu() {
+    for (label, group) in [("Breakpoint", EDITOR_BREAKPOINT_ROWS), ("Git", EDITOR_GIT_ROWS)] {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        fixture.open("Use.cs", "class Use { }\n").expect("the file opens");
+        let look = |row: &Value| (row.get("isImplemented").cloned(), row.get("isEnabled").cloned());
+        let without_feature = look(&row_with_label(&fixture, label));
+
+        // Act
+        fixture.context.update(|app| register_menu_group_rows(app, group, Rc::new(|_| Vec::new()))).expect("the group is new");
+        let without_rows = look(&row_with_label(&fixture, label));
+
+        // Assert
+        assert_eq!(without_feature, (Some(json!(false)), None), "{label}");
+        assert_eq!(without_rows, (Some(json!(true)), Some(json!(false))), "{label}");
+    }
 }
 
 /// Covers VARIABLES-134: the rows about watches stand between Breakpoint and Run To Cursor with a separator below them, and leave nothing behind when they go.

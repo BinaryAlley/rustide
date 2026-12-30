@@ -1,14 +1,22 @@
-//! What the pointer does with breakpoints in the margin (BREAKPOINT-001, BREAKPOINT-015, BREAKPOINT-020, BREAKPOINT-068, BREAKPOINT-100).
+//! What the pointer does with breakpoints in the margin (BREAKPOINT-001, BREAKPOINT-015, BREAKPOINT-020, BREAKPOINT-068, BREAKPOINT-100), and the same rows in
+//! the context menu of the editor (BREAKPOINT-106).
 
-use std::{path::Path, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{AnyView, App, AppContext as _, Entity};
 use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
-use rustide_user_interface::{BreakpointId, CommandDispatcher, DocumentWell, IndicatorMargin, ListedBreakpoint, RegistrationError, register_indicator_margin};
+use rustide_editor_view::{EDITOR_BREAKPOINT_ROWS, StructureProviders, TextInUse};
+use rustide_user_interface::{
+    BreakpointId, CommandDispatcher, DocumentWell, FileAccess, IndicatorMargin, ListedBreakpoint, RegistrationError, register_indicator_margin,
+    register_menu_group_rows,
+};
 
 use crate::{
     breakpoint_bar::BreakpointBar,
-    breakpoint_commands::{ACTIONS, ADD_TO_GROUP, CONDITIONS, EXPORT, LABELS, NEW_GROUP, REMOVE, SWITCH, TOGGLE},
+    breakpoint_commands::{ACTIONS, ADD_TO_GROUP, CONDITIONS, EXPORT, LABELS, NEW_GROUP, REMOVE, SET, SWITCH, TOGGLE},
     breakpoint_target::{FILE, LINE, breakpoints_on},
     breakpoints_view::BreakpointsView,
     inserting_breakpoints::inserting_menu,
@@ -47,6 +55,40 @@ fn menu_rows(view: &BreakpointsView, path: &Path, line: u32, app: &App) -> Vec<M
         MenuItem::Separator,
         command(EXPORT),
     ]
+}
+
+/// Returns the file and the line of the caret in the text that has the keyboard, counted from one, when that is the document of a file in which breakpoints can
+/// be and which whoever asks right now may use (BREAKPOINT-106).
+fn line_in_use(app: &App) -> Option<(PathBuf, u32)> {
+    let text = TextInUse::find(app).filter(|text| text.is_document(app))?;
+    let path = text.file(app);
+    let can_have_breakpoints = path.is_absolute() && StructureProviders::now(app).of(&path).is_some_and(|provider| provider.knows_pause_places());
+    if !can_have_breakpoints || FileAccess::now(app).check(&path, None).is_err() {
+        return None;
+    }
+    let line = u32::try_from(text.caret_line(app)?.get().saturating_add(1)).ok()?;
+    Some((path, line))
+}
+
+/// Makes the submenu Breakpoint of the editor's context menu that of the breakpoints of `view`: the rows of the margin for the line of the caret, and above
+/// those that insert one the plain breakpoint, for which the margin has its click.
+///
+/// # Errors
+///
+/// Returns [`RegistrationError::DuplicateGroup`] when another feature gives these rows.
+pub(crate) fn register_editor_rows(app: &mut App, view: &Entity<BreakpointsView>) -> Result<(), RegistrationError> {
+    let view = view.clone();
+    let rows = move |menu_app: &App| {
+        let Some((path, line)) = line_in_use(menu_app) else { return Vec::new() };
+        let listed = view.read(menu_app);
+        let mut rows = menu_rows(listed, &path, line, menu_app);
+        if breakpoints_on(listed.service().read(menu_app), &path, line).is_empty() {
+            let set = MenuCommandRow::new(SET).with_argument(FILE, &path.to_string_lossy()).with_argument(LINE, &line.to_string());
+            rows.insert(0, MenuItem::CommandRow(set.with_label("Insert Breakpoint").with_icon("breakpoint")));
+        }
+        rows
+    };
+    register_menu_group_rows(app, EDITOR_BREAKPOINT_ROWS, Rc::new(rows))
 }
 
 /// Makes the margin of the editors that of the breakpoints of `view`.

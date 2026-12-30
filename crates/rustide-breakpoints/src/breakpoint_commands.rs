@@ -14,7 +14,7 @@ use crate::{
 /// Sets a breakpoint on a line, or removes the ones there.
 pub(crate) const TOGGLE: CommandId = CommandId::new("debug.toggle-breakpoint");
 /// Sets a breakpoint on a line.
-const SET: CommandId = CommandId::new("debug.set-breakpoint");
+pub(crate) const SET: CommandId = CommandId::new("debug.set-breakpoint");
 /// Removes the breakpoints of a line.
 pub(crate) const REMOVE: CommandId = CommandId::new("debug.remove-breakpoint");
 /// Switches the breakpoints of a line on.

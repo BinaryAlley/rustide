@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, Entity};
 use rustide_commands::{CommandArguments, CommandParameter, ParameterKind};
+use rustide_editor_view::TextInUse;
 use rustide_platform::plain_path;
 use rustide_user_interface::{BreakpointId, BreakpointService, DocumentWell, FileAccess, ListedBreakpoint};
 use rustide_workspace::SourcePosition;
@@ -77,12 +78,18 @@ impl BreakpointTarget {
         Ok(Self { path: plain_path(&path).unwrap_or(path), line, character, caret: None, access })
     }
 
-    /// Returns the line of the caret in the active document, or in the view of a file inside it, or `None` when none shows a text.
+    /// Returns the line of the caret in the active document, or in the view of a file inside it, or `None` when none shows a text. In a comparison it is that
+    /// of the side with the open document, also between the lines of a document, and `None` on another side (COMPARE-036).
     ///
     /// # Errors
     ///
     /// Returns why not, when the document is closed to whoever runs the command.
     pub(crate) fn at_caret(documents: &Entity<DocumentWell>, app: &App) -> Result<Option<Self>, String> {
+        if let Some(text) = TextInUse::find(app).filter(|text| text.comparison().is_some()) {
+            let place = text.caret(app).zip(text.snapshot(app)).filter(|_| text.is_document(app));
+            let caret = place.map(|(offset, snapshot)| SourcePosition::of(offset, &snapshot));
+            return Ok(caret.map(|caret| Self { path: text.file(app), line: caret.line, character: None, caret: Some(caret), access: FileAccess::now(app) }));
+        }
         let Some(entry) = documents.read(app).active_view(app) else { return Ok(None) };
         let Some(surface) = entry.text_surface(app)? else { return Ok(None) };
         let place = surface.caret(app).zip(surface.text_snapshot(app)).map(|(offset, text)| SourcePosition::of(offset, &text));

@@ -404,8 +404,18 @@ impl ChangeTracking {
 
     /// Returns whether something changed at `line` since the last commit: the line itself, or lines that were removed right above or below it.
     pub(crate) fn has_change_since_commit(&self, line: LineIndex) -> bool {
-        let (start, end) = (line.get(), line.get().saturating_add(1));
-        self.marks_since_commit().iter().any(|mark| mark.lines.contains(&start) || (mark.lines.is_empty() && (start..=end).contains(&mark.lines.start)))
+        self.has_change_since_commit_in(&(line..LineIndex::new(line.get().saturating_add(1))))
+    }
+
+    /// Returns whether something changed in `lines` since the last commit: one of the lines, or lines that were removed among them or right above or below
+    /// them.
+    pub(crate) fn has_change_since_commit_in(&self, lines: &Range<LineIndex>) -> bool {
+        let (start, end) = (lines.start.get(), lines.end.get());
+        let is_in_lines = |mark: &ResolvedChange| {
+            let changed = &mark.lines;
+            if changed.is_empty() { (start..=end).contains(&changed.start) } else { changed.start < end && start < changed.end }
+        };
+        self.marks_since_commit().iter().any(is_in_lines)
     }
 
     /// Returns the marks while they are those of the changes since the last commit, or none.

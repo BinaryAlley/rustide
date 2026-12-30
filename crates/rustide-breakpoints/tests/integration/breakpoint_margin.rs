@@ -4,8 +4,10 @@
 use std::time::Duration;
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext};
-use rustide_editor_view::ComparisonWithFile;
-use rustide_text::TextEncoding;
+use rustide_commands::MenuItem;
+use rustide_editor_view::{ComparisonWithFile, EDITOR_BREAKPOINT_ROWS, active_comparison};
+use rustide_text::{ComparedSide, TextEncoding};
+use rustide_user_interface::{CommandDispatcher, menu_group_rows, menu_rows_state};
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
@@ -121,6 +123,98 @@ fn compare_cart(shell: &BreakpointsShell, window: &mut VisualTestContext, earlie
     shell.context.update(|app| comparison.open(app))?;
     draw(window);
     Ok(())
+}
+
+/// Returns the rows of the submenu Breakpoint of the editor's context menu: the label, the shortcut and the icon of each command, and "-" for a line.
+fn editor_rows(shell: &BreakpointsShell) -> Vec<String> {
+    shell.context.read(|app| {
+        let rows = menu_group_rows(EDITOR_BREAKPOINT_ROWS, app).unwrap_or_default();
+        let states = menu_rows_state(&rows, app);
+        let text = |row: &Value, name: &str| row.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let line = |row: &Value| if text(row, "kind") == "separator" { "-".to_owned() } else { format!("{}|{}", text(row, "label"), text(row, "shortcut")) };
+        states.as_array().into_iter().flatten().map(line).collect()
+    })
+}
+
+/// The rows of the submenu on a line without a breakpoint.
+const INSERTING_ROWS: [&str; 5] = [
+    "Insert Breakpoint|",
+    "Insert Conditional Breakpoint|",
+    "Insert Tracepoint|",
+    "Insert Temporary Breakpoint|Shift+Alt+F9, T",
+    "Insert Dependent Breakpoint|Shift+Alt+F9, D",
+];
+
+/// Covers BREAKPOINT-106 and EDCTX-010: the submenu of the editor inserts a breakpoint on the line of the caret, and has the rows of the margin where one
+/// begins. In a file without statements it has none.
+#[test]
+fn editor_rows_when_the_caret_is_on_a_line_should_insert_there_or_act_on_the_breakpoint() {
+    // Arrange
+    let mut shell = BreakpointsShell::new().expect("the shell can be set up");
+    let _window = shell.open_window();
+    shell.put_caret("count");
+    let before = editor_rows(&shell);
+    let first = shell.context.read(|app| menu_group_rows(EDITOR_BREAKPOINT_ROWS, app)).unwrap_or_default().into_iter().next();
+
+    // Act
+    if let Some(MenuItem::CommandRow(row)) = first {
+        shell.context.update(|app| CommandDispatcher::run(row.command, &row.arguments, app));
+        shell.context.run_until_parked();
+    }
+    let after = editor_rows(&shell);
+    let path = shell.files.write("Shop/Notes.txt", "one\n");
+    shell.run("file.open-file", &[("path", &path.to_string_lossy())]);
+
+    // Assert
+    assert_eq!(before, INSERTING_ROWS);
+    assert_eq!(shell.lines(), [(5, true)]);
+    assert!(after.iter().any(|row| row.starts_with("Disable Breakpoint|")) && !after.iter().any(|row| row.starts_with("Insert")), "{after:?}");
+    assert_eq!(editor_rows(&shell), Vec::<String>::new(), "a program cannot pause in a text file");
+}
+
+/// Covers BREAKPOINT-106: the shortcuts of the submenu work at the caret of the editor.
+#[test]
+fn shortcuts_when_they_are_pressed_in_the_editor_should_insert_a_breakpoint_at_the_caret() {
+    for key in ["t", "d"] {
+        // Arrange
+        let mut shell = BreakpointsShell::new().expect("the shell can be set up");
+        let mut window = shell.open_window();
+        shell.put_caret("total");
+        draw(&mut window);
+
+        // Act
+        window.simulate_keystrokes("shift-alt-f9");
+        window.simulate_keystrokes(key);
+        draw(&mut window);
+
+        // Assert
+        assert_eq!(shell.lines(), [(7, true)], "{key}");
+    }
+}
+
+/// Covers BREAKPOINT-106, COMPARE-036, COMPARE-107 and EDCTX-011: in a comparison the submenu is that of the editor on the side of the file, and has no rows
+/// beside the earlier text.
+#[test]
+fn editor_rows_when_the_file_is_in_a_comparison_should_be_there_on_the_side_of_the_file() {
+    // Arrange
+    let mut shell = BreakpointsShell::new().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    compare_cart(&shell, &mut window, "class Cart\n{\n}\n").expect("the comparison opens");
+    let comparison = shell.context.read(active_comparison).expect("the comparison is active");
+    let press_side = |window: &mut VisualTestContext, name: &'static str| {
+        let position = window.debug_bounds(name).map_or_default(|bounds| bounds.center());
+        press(window, position, MouseButton::Left);
+    };
+
+    // Act
+    press_side(&mut window, "comparison-text-right");
+    let right = (shell.context.read(|app| comparison.read(app).keyboard_side()), editor_rows(&shell));
+    press_side(&mut window, "comparison-text-left");
+    let left = (shell.context.read(|app| comparison.read(app).keyboard_side()), editor_rows(&shell));
+
+    // Assert
+    assert_eq!(right, (ComparedSide::Right, INSERTING_ROWS.map(str::to_owned).to_vec()));
+    assert_eq!(left, (ComparedSide::Left, Vec::new()));
 }
 
 /// Covers COMPARE-049: a document that is only at the right of a comparison has its breakpoints there, once, and a click in the margin beside it sets one. The
