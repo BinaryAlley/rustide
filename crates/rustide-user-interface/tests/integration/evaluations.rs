@@ -36,13 +36,13 @@ const LIBRARY: &str = "Sample.Library";
 const STANDARD: &str = "Sample.Standard";
 
 /// A shell in which `files` are open and loaded, with a language host that the test plays.
-struct EvaluatedSolution {
+pub(crate) struct EvaluatedSolution {
     /// The shell.
-    shell: FileCommandShell,
+    pub(crate) shell: FileCommandShell,
     /// The files of the solution.
-    files: SampleSolutionFolder,
+    pub(crate) files: SampleSolutionFolder,
     /// Starts the language host.
-    host: FakeLanguageHost,
+    pub(crate) host: FakeLanguageHost,
 }
 
 impl EvaluatedSolution {
@@ -51,7 +51,7 @@ impl EvaluatedSolution {
     /// # Errors
     ///
     /// Returns why the shell could not be set up or the files could not be written.
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let shell = FileCommandShell::new()?;
         let files = SampleSolutionFolder::new(0).map_err(|error| error.to_string())?;
         let host = FakeLanguageHost::default();
@@ -73,7 +73,7 @@ impl EvaluatedSolution {
     }
 
     /// Does `work` on behalf of `origin`, and lets what it started settle.
-    fn run_for<T>(&self, origin: CommandOrigin, work: impl FnOnce(&mut App) -> T) -> T {
+    pub(crate) fn run_for<T>(&self, origin: CommandOrigin, work: impl FnOnce(&mut App) -> T) -> T {
         let result = self.shell.context.update(|app| CommandDispatcher::run_for(app, origin, work));
         self.shell.context.run_until_parked();
         result
@@ -92,14 +92,14 @@ impl EvaluatedSolution {
     }
 
     /// Returns the host that was started, ready to answer.
-    fn ready_host(&self) -> Option<FakeHostProcess> {
+    pub(crate) fn ready_host(&self) -> Option<FakeHostProcess> {
         let mut host = self.host.next_start()?;
         host.send_ready().ok()?;
         Some(host)
     }
 
     /// Returns what the status bar says.
-    fn status(&self) -> String {
+    pub(crate) fn status(&self) -> String {
         self.shell.context.read(|app| StatusMessage::text(app).to_string())
     }
 
@@ -109,7 +109,7 @@ impl EvaluatedSolution {
     }
 
     /// Waits until no project is being read any more.
-    fn wait_for_the_end_of_reading(&self) {
+    pub(crate) fn wait_for_the_end_of_reading(&self) {
         let (signal, done) = async_channel::bounded::<()>(1);
         let is_done = |service: &SolutionService| !service.is_reading_projects();
         let context = &self.shell.context;
@@ -125,7 +125,7 @@ impl EvaluatedSolution {
     }
 
     /// Returns the path of the file of `project` as the protocol carries it.
-    fn project_text(&self, project: &str) -> String {
+    pub(crate) fn project_text(&self, project: &str) -> String {
         self.files.project_path(project).to_string_lossy().into_owned()
     }
 }
