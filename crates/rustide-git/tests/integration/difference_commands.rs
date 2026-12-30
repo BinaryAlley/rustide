@@ -336,7 +336,8 @@ fn file_buttons_when_another_repository_is_shown_should_be_disabled() {
     }
 }
 
-/// Covers COMPARE-082: undoing puts the left lines into the document as one step of its history, asks nothing and saves nothing.
+/// Covers COMPARE-082 and COMPARE-108: once the question is answered, undoing puts the left lines into the document as one step of its history and saves
+/// nothing, and taking that back asks nothing.
 #[test]
 fn undo_difference_when_run_should_edit_the_document_in_one_step_and_not_save() {
     // Arrange
@@ -345,19 +346,141 @@ fn undo_difference_when_run_should_edit_the_document_in_one_step_and_not_save() 
     // Act
     let arguments = with_versions(&mut window, &[("index", "0")]);
     let outcome = window.run(UNDO, &borrowed(&arguments));
+    window.answer("undo");
     let undone = state(&mut window);
-    let asked = window.question()["question"].clone();
     window.run("edit.undo", &[]);
+    let asked = window.question()["kind"].clone();
     let back = state(&mut window);
 
     // Assert
-    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(matches!(outcome, CommandOutcome::Asked { .. }), "{outcome:?}");
     assert_eq!(asked, Value::Null);
     assert_eq!(undone["differenceCount"], json!(1), "{undone}");
     assert_eq!(undone["differences"][0]["right"]["firstLine"], json!(5), "the other difference stays: {undone}");
     assert_eq!(back["differenceCount"], json!(2), "one step brings it back: {back}");
     assert_eq!(on_disk(&window), CHANGED);
     assert!(is_staged(&window, COMMITTED));
+}
+
+/// Covers COMPARE-108: the question names what is undone and the file, Cancel is its default button and its way out, and nothing changes before the answer or
+/// after Cancel.
+#[test]
+fn undo_difference_when_a_person_runs_it_should_ask_and_change_nothing_before_the_answer() {
+    let cases: [(&[(&str, &str)], &str, &str); 3] = [
+        (&[("index", "0")], "This change to Cart.cs will be undone.", "Undo Change"),
+        (&[("index", "0"), ("firstLine", "3"), ("lastLine", "3")], "The change to line 3 of Cart.cs will be undone.", "Undo Line 3"),
+        (&[("index", "0"), ("firstRemovedLine", "2"), ("lastRemovedLine", "2")], "The change to line 2 of Cart.cs will be undone.", "Undo Line 2"),
+    ];
+    for (given, text, label) in cases {
+        // Arrange
+        let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+        let arguments = with_versions(&mut window, given);
+
+        // Act
+        let outcome = window.run(UNDO, &borrowed(&arguments));
+        let question = window.question();
+        let while_asked = state(&mut window)["differenceCount"].clone();
+        window.answer("cancel");
+        let after = state(&mut window)["differenceCount"].clone();
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Asked { .. }), "{given:?}: {outcome:?}");
+        assert_eq!((&question["kind"], &question["title"], &question["question"]), (&json!(UNDO), &json!("Undo Change"), &json!(text)), "{given:?}");
+        assert!(question["items"].to_string().contains(FILE), "{given:?}: {question}");
+        let answers = question["answers"].as_array().cloned().unwrap_or_default();
+        let labels: Vec<&Value> = answers.iter().map(|answer| &answer["label"]).collect();
+        assert_eq!(labels, [&json!(label), &json!("Cancel")], "{given:?}");
+        let cancel = answers.last().cloned().unwrap_or_default();
+        assert_eq!((&cancel["isDefault"], &cancel["isWayOut"]), (&json!(true), &json!(true)), "{given:?}: {question}");
+        assert_eq!((while_asked, after), (json!(2), json!(2)), "{given:?}");
+        assert_eq!(on_disk(&window), CHANGED, "{given:?}");
+    }
+}
+
+/// Covers COMPARE-086 and COMPARE-108: when the text has changed or the comparison was closed while the question was open, nothing is undone, that is said, and
+/// nobody is asked again.
+#[test]
+fn undo_difference_when_something_changes_while_it_is_asked_should_undo_nothing_and_say_why() {
+    for (case, said) in [("text", "has changed since then. Nothing was undone."), ("tab", "The comparison was closed meanwhile. Nothing was undone.")] {
+        // Arrange
+        let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+        let arguments = with_versions(&mut window, &[("index", "0")]);
+        window.run(UNDO, &borrowed(&arguments));
+        let is_changed = |shown: &RepositoryWindow| shown.git.state("shell.documents").to_string().contains("\"isDirty\":true");
+        if case == "text" {
+            window.run("editor.insert-text", &[("text", "x")]);
+        } else {
+            let tab = window.git.state("shell.documents")["active"].as_str().unwrap_or_default().to_owned();
+            window.run("window.close-document", &[("path", &tab)]);
+        }
+        let was_changed = is_changed(&window);
+
+        // Act
+        window.answer("undo");
+
+        // Assert
+        let message = window.changes()["message"].to_string();
+        assert!(message.contains(said), "{case}: {message}");
+        assert_eq!(window.question()["kind"], Value::Null, "{case}");
+        assert_eq!((was_changed, is_changed(&window)), (case == "text", case == "text"), "{case}");
+        assert_eq!(on_disk(&window), CHANGED, "{case}");
+    }
+}
+
+/// Covers COMPARE-104 and COMPARE-108: the command of an agent has finished once the question is open, and the answer that undoes needs the permission again.
+#[test]
+fn undo_difference_when_an_agent_runs_it_should_ask_and_check_the_permission_again_at_the_answer() {
+    // Arrange
+    let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+    let first = with_versions(&mut window, &[("index", "0")]);
+    let allowed: &[&'static str] = &["Discard Unsaved Work"];
+
+    // Act
+    let outcome = run_as_agent(&window.git.shell, None, allowed, UNDO, &borrowed(&first));
+    let (end, question) = (end_of_command(&window.git.shell, &outcome), window.question());
+    let count_while_asked = state(&mut window)["differenceCount"].clone();
+    let number = question["id"].to_string();
+    let answer = [("question", number.as_str()), ("answer", "undo")];
+    let refused = run_as_agent(&window.git.shell, None, &[], "window.answer-question", &answer);
+    let count_after_refusal = state(&mut window)["differenceCount"].clone();
+    let answered = run_as_agent(&window.git.shell, None, allowed, "window.answer-question", &answer);
+
+    // Assert
+    assert_eq!((end, &question["kind"]), (("finished".to_owned(), None), &json!(UNDO)), "{outcome:?}");
+    assert!(matches!(&refused, CommandOutcome::Failed { message } if message.contains("Discard Unsaved Work")), "{refused:?}");
+    assert_eq!((count_while_asked, count_after_refusal), (json!(2), json!(2)));
+    assert!(!matches!(answered, CommandOutcome::Failed { .. }), "{answered:?}");
+    assert_eq!(state(&mut window)["differenceCount"], json!(1));
+}
+
+/// Covers COMPARE-107: a document that was changed in a comparison without having a tab counts as unsaved before every operation of Git that needs the files.
+#[test]
+fn git_commands_when_only_a_comparison_shows_the_unsaved_document_should_ask_to_save_it() {
+    for (command, kind) in
+        [("git.checkout-branch", "git.save-before-checkout"), ("git.stash-all", "git.save-before-stash"), ("git.commit-all", "git.save-before-commit")]
+    {
+        // Arrange
+        let mut window = comparing(COMMITTED, None).expect("the comparison opens");
+        window.repo.git(["branch", "feature"]).expect("git works");
+        window.run("git.refresh", &[]);
+        window.wait_state("git.branches", |branches| branches.to_string().contains("feature"));
+        window.run("git.set-commit-message", &[("text", "a message")]);
+        run(&mut window, UNDO, &[("index", "0")]);
+        let documents = window.git.state("shell.documents");
+        let arguments: &[(&str, &str)] = if command == "git.checkout-branch" { &[("branch", "feature")] } else { &[] };
+
+        // Act
+        window.run(command, arguments);
+        let question = window.question();
+        window.answer("cancel");
+
+        // Assert
+        assert_eq!((documents["documents"].as_array().map(Vec::len), documents["withoutTab"].as_array().map(Vec::len)), (Some(1), Some(1)), "{documents}");
+        assert_eq!(question["kind"], json!(kind), "{command}: {question}");
+        assert!(question["items"].to_string().contains(FILE), "{command}: {question}");
+        assert_eq!(state(&mut window)["differenceCount"], json!(1), "{command}: the unsaved text stays");
+        assert_eq!(on_disk(&window), CHANGED, "{command}");
+    }
 }
 
 /// Covers COMPARE-086: a document with unsaved changes is saved before a difference of it is staged, and what is staged is what the comparison shows.
@@ -383,6 +506,7 @@ fn difference_commands_when_the_arguments_do_not_fit_should_do_nothing_and_say_w
     let mut window = comparing(COMMITTED, None).expect("the comparison opens");
     let earlier = with_versions(&mut window, &[("index", "0")]);
     window.run(UNDO, &borrowed(&earlier));
+    window.answer("undo");
     let after = state(&mut window);
     let other = window.repo.path("Other.cs").to_string_lossy().into_owned();
     let cases = [
@@ -423,6 +547,7 @@ fn difference_commands_when_an_agent_runs_them_should_need_a_permission_only_to_
     let refused = run_as_agent(&window.git.shell, None, &[], UNDO, &borrowed(&first));
     let count_after_refusal = state(&mut window)["differenceCount"].clone();
     let undone = run_as_agent(&window.git.shell, None, &["Discard Unsaved Work"], UNDO, &borrowed(&first));
+    window.answer("undo");
 
     // Assert
     assert!(matches!(staged, CommandOutcome::Started { .. }), "{staged:?}");
@@ -490,6 +615,8 @@ fn undo_difference_when_something_changes_during_the_look_at_the_disk_should_do_
         let outcome = start_undo_as_agent(&window, &borrowed(&first));
         if case == "text" {
             start_as_person(&window, UNDO, &borrowed(&second));
+            let number = window.question()["id"].to_string();
+            start_as_person(&window, "window.answer-question", &[("question", &number), ("answer", "undo")]);
         } else if case == "permission" {
             window.git.shell.context.update(|app| switch_agent_permissions_off(app, &["Discard Unsaved Work"]));
         } else {
@@ -521,6 +648,8 @@ fn undo_difference_when_the_caret_moves_during_the_look_at_the_disk_should_undo_
     // Act
     let outcome = start_undo_as_agent(&window, &[]);
     let moved = start_as_person(&window, "comparison.go-to-difference", &[("index", "1")]);
+    status_at_the_end(&window);
+    window.answer("undo");
     let after = state(&mut window);
 
     // Assert
@@ -530,7 +659,8 @@ fn undo_difference_when_the_caret_moves_during_the_look_at_the_disk_should_undo_
     assert_eq!(after["differences"][0]["right"]["firstLine"], json!(5), "the second difference stays: {after}");
 }
 
-/// Covers COMPARE-082: a person's undo waits for nothing: the document has changed as soon as the command has run.
+/// Covers COMPARE-082 and COMPARE-108: a person's undo waits for nothing but the answer: the question is there as soon as the command has run, and the document
+/// has changed as soon as it is answered.
 #[test]
 fn undo_difference_when_a_person_runs_it_should_change_the_document_at_once() {
     // Arrange
@@ -541,9 +671,13 @@ fn undo_difference_when_a_person_runs_it_should_change_the_document_at_once() {
 
     // Act
     let outcome = start_as_person(&window, UNDO, &borrowed(&first));
+    let was_dirty_while_asked = is_dirty(&window);
+    let number = window.question()["id"].to_string();
+    start_as_person(&window, "window.answer-question", &[("question", &number), ("answer", "undo")]);
 
     // Assert
-    assert_eq!((outcome, was_dirty, is_dirty(&window)), (CommandOutcome::Completed, false, true));
+    assert!(matches!(outcome, CommandOutcome::Asked { .. }), "{outcome:?}");
+    assert_eq!((was_dirty, was_dirty_while_asked, is_dirty(&window)), (false, false, true));
 }
 
 /// Covers COMPARE-105 and GITBASE-085: when a link leads the folder outside in which a renamed file was before, an agent stages and undoes nothing of it, also
