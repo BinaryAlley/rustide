@@ -13,7 +13,7 @@ public sealed class UnloadedProjectBuildTests : IDisposable
 
     private const string WebCode = "public class Page : Customer;";
 
-    private const string ChangedWebCode = "public class Page : Customer { public int Number; }";
+    private const string ChangedWebCode = "public class Page : Customer { public int Position; }";
 
     private readonly BuildSolution _solution = new("Shop.Web/Shop.Web.csproj", "Shop.Core/Shop.Core.csproj", "Shop.Base/Shop.Base.csproj");
 

@@ -25,6 +25,9 @@ const ANSWER: &str = "window.answer-question";
 /// The kind of the question before projects are unloaded or loaded again.
 const KIND: &str = "documents.save-changes-before-unloading";
 
+/// The fields that the state of the question always has (QUESTION-060).
+const QUESTION_FIELDS: [&str; 11] = ["id", "kind", "title", "question", "note", "answers", "items", "itemCount", "firstItem", "isUserOnly", "causedBy"];
+
 /// The project that is unloaded, which references [`STANDARD`].
 const LIBRARY: &str = "Sample.Library";
 
@@ -77,9 +80,9 @@ fn documents(shell: &ReferenceShell) -> Vec<(String, bool)> {
     open.unwrap_or_default()
 }
 
-/// Returns what [`documents`] returns while every file of [`FILES`] is open and has unsaved edits.
+/// Returns what [`documents`] returns while every file of [`FILES`] is open and has unsaved edits: the one opened last comes first (DOCWELL-004).
 fn all_edited() -> Vec<(String, bool)> {
-    NAMES.map(|name| (name.to_owned(), true)).to_vec()
+    NAMES.into_iter().rev().map(|name| (name.to_owned(), true)).collect()
 }
 
 /// Returns the texts that [`FILES`] have on the disk.
@@ -93,9 +96,25 @@ fn is_unloaded(shell: &ReferenceShell, project: &str) -> Option<bool> {
     if has_row(&format!("{project} (unloaded)")) { Some(true) } else { has_row(project).then_some(false) }
 }
 
-/// Returns the state of the question, `null` while none is open.
+/// Returns the state of the question, which has all of its fields also while none is open (QUESTION-060).
 fn question(shell: &ReferenceShell) -> Value {
     shell.files.shell.context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default()
+}
+
+/// Returns the fields of the question's state that are missing or tell of a question. There are none while no question is open: every field is there then, and
+/// null or empty (QUESTION-060).
+fn told_of_a_question(shell: &ReferenceShell) -> Vec<String> {
+    let state = question(shell);
+    let missing = QUESTION_FIELDS.into_iter().filter(|name| state.get(name).is_none()).map(|name| format!("{name} is missing"));
+    let is_empty = |name: &str, value: &Value| match value {
+        Value::Null => true,
+        Value::String(text) => text.is_empty(),
+        Value::Array(entries) => entries.is_empty(),
+        Value::Number(number) => ["itemCount", "firstItem"].contains(&name) && number.as_u64() == Some(0),
+        Value::Bool(_) | Value::Object(_) => false,
+    };
+    let filled = state.as_object().into_iter().flatten().filter(|(name, value)| !is_empty(name, value)).map(|(name, value)| format!("{name} is {value}"));
+    missing.chain(filled).collect()
 }
 
 /// Returns the number of the open question, or an empty text when none is open.
@@ -231,7 +250,7 @@ fn unload_project_when_an_agent_lacks_open_solutions_should_be_refused_like_ever
 
         // Assert
         assert!(is_refused_for(&outcome, OPEN_SOLUTIONS.name), "case: {command}: {outcome:?}");
-        assert_eq!((question(&shell), documents(&shell)), (Value::Null, all_edited()), "case: {command}");
+        assert_eq!((told_of_a_question(&shell), documents(&shell)), (Vec::new(), all_edited()), "case: {command}");
         assert_eq!(shell.files.shell.rows(), rows, "case: {command}");
     }
 }
@@ -249,7 +268,7 @@ fn unload_project_when_an_agent_would_close_several_edited_documents_should_name
     // Assert
     let missing: Vec<&str> = NAMES.into_iter().filter(|name| !is_refused_for(&outcome, name)).collect();
     assert!(missing.is_empty(), "{missing:?} not in {outcome:?}");
-    assert_eq!((question(&shell), documents(&shell), on_disk(&shell)), (Value::Null, all_edited(), texts));
+    assert_eq!((told_of_a_question(&shell), documents(&shell), on_disk(&shell)), (Vec::new(), all_edited(), texts));
     assert_eq!(is_unloaded(&shell, LIBRARY), Some(false));
 }
 
@@ -353,7 +372,7 @@ fn answer_question_when_an_agent_may_give_the_answer_should_do_what_it_says() {
         // Assert
         let expected = if given == "save" { FILES.map(|_| Some(EDITED.to_owned())) } else { before };
         assert_eq!(outcome, CommandOutcome::Completed, "case: {given}");
-        assert_eq!((question(&shell), is_unloaded(&shell, LIBRARY)), (Value::Null, Some(unloads)), "case: {given}");
+        assert_eq!((told_of_a_question(&shell), is_unloaded(&shell, LIBRARY)), (Vec::new(), Some(unloads)), "case: {given}");
         assert_eq!((documents(&shell).len(), on_disk(&shell)), (document_count, expected), "case: {given}");
     }
 }
@@ -404,7 +423,7 @@ fn state_when_a_project_outside_is_unloaded_should_say_so_to_an_agent_too() {
 
     // Act
     shell.run(UNLOAD, &[("node", &node)]);
-    let solution = shell.state_for_an_agent("shell.solution");
+    let solution = shell.state_for_an_agent("workspace.solution");
     let tree = shell.state_for_an_agent("solution-explorer.tree");
 
     // Assert
