@@ -73,6 +73,8 @@ use crate::{
     peek_definition::PeekSession,
     quick_action_menu::QuickActionPopup,
     quick_actions::QuickActions,
+    region_memory::RegionMemory,
+    region_opening::OpeningRegions,
     rename::RunningRename,
     rename_box::RenameBox,
     rename_marks::RenameMarks,
@@ -385,6 +387,15 @@ impl DocumentClassification {
         let document = Arc::new(Mutex::new(classifier_for(app, path)?.start_document()));
         Some(Self { document, classified_version: None, task: None, is_stale: false })
     }
+}
+
+/// What was read and found together with the text of a file.
+#[derive(Debug, Default)]
+struct ReadBeside {
+    /// The coding conventions of the file, when they were read.
+    conventions: Option<CodingConventions>,
+    /// The regions of the text, when some of them can start collapsed (EDITOR-150).
+    regions: Option<OpeningRegions>,
 }
 
 /// What the app's language registrations give a new editor for its file.
@@ -725,6 +736,7 @@ impl EditorView {
         let pending = ReadingTurns::take(context, &path);
         self.coming_back.waits_to_be_shown = pending.is_in_line();
         let has_conventions = self.has_conventions();
+        let region_finder = self.structure_provider.clone().filter(|_| self.remembers_regions());
         let read = context.background_spawn(async move {
             let turn = pending.begin().await;
             let destination = match access.follow(&path) {
@@ -736,16 +748,19 @@ impl EditorView {
             let saves = RecoveredSave::of_file(&path);
             let file = TextFile::read_marked(&path, detection).map(|(file, fingerprint)| (ReadyText::from(file), fingerprint));
             let conventions = has_conventions.then(|| ConventionFiles::conventions_of(&path));
-            (Ok((destination, file, saves, conventions)), turn)
+            let regions = region_finder.zip(file.as_ref().ok()).and_then(|(finder, (text, _))| OpeningRegions::find(finder.as_ref(), &text.snapshot));
+            (Ok((destination, file, saves, ReadBeside { conventions, regions })), turn)
         });
         let settings_loaded = if self.embedding.is_inside() { Task::ready(()) } else { SettingsRegistry::loaded(context) };
+        let regions_known = if self.remembers_regions() { RegionMemory::loaded(context) } else { Task::ready(()) };
         self.load_task = Some(context.spawn(async move |view, task_context| {
             // The next document is read once this one is shown.
             let (result, _turn) = read.await;
             settings_loaded.await;
+            regions_known.await;
             let finished = view.update(task_context, |this, update_context| {
                 this.is_refused = result.is_err();
-                let file = result.and_then(|(destination, file, saves, conventions)| {
+                let file = result.and_then(|(destination, file, saves, beside)| {
                     this.destination = Some(destination);
                     for save in saves {
                         UnfinishedSaves::report(update_context, save);
@@ -753,7 +768,7 @@ impl EditorView {
                     this.not_text = file.as_ref().err().filter(|error| matches!(error, TextFileError::NotText { .. })).map(TextFileError::reason);
                     let (text, fingerprint) = file.map_err(|error| error.to_string())?;
                     *this.disk_content.lock() = Some(fingerprint);
-                    Ok((text, conventions))
+                    Ok((text, beside))
                 });
                 this.show_read_text(file, update_context);
             });
@@ -775,11 +790,11 @@ impl EditorView {
 
     /// Shows a text, or why there is none. Its coding conventions are those known last, until they are read again.
     pub(crate) fn finish_load(&mut self, result: Result<ReadyText, String>, context: &mut Context<'_, Self>) {
-        self.show_read_text(result.map(|text| (text, None)), context);
+        self.show_read_text(result.map(|text| (text, ReadBeside::default())), context);
     }
 
-    /// Shows the file read, with its coding conventions when they were read, or why it could not be.
-    fn show_read_text(&mut self, result: Result<(ReadyText, Option<CodingConventions>), String>, context: &mut Context<'_, Self>) {
+    /// Shows the file read, with what was read and found beside its text, or why it could not be.
+    fn show_read_text(&mut self, result: Result<(ReadyText, ReadBeside), String>, context: &mut Context<'_, Self>) {
         self.load_task = None;
         // The language service sees one document per file (PEEK-006): an embedded editor shows the text of whoever has the file open, and gives way to a
         // document that opens it.
@@ -797,7 +812,7 @@ impl EditorView {
         let version = if self.shows_version() { next_version_text() } else { self.version_after_all().unwrap_or_default() };
         self.own_indentation = result.as_ref().ok().and_then(|(file, _)| file.indentation);
         let mut has_read_conventions = false;
-        let opened = result.map(|(file, conventions)| {
+        let opened = result.map(|(file, ReadBeside { conventions, regions })| {
             has_read_conventions = conventions.is_some();
             self.conventions = self.conventions.of_text(&file, conventions.filter(|_| self.has_conventions()));
             let mut model = EditorModel::of_snapshot(file.snapshot.at_version(version), self.conventions.own().1, EditorSettings::default());
@@ -805,6 +820,9 @@ impl EditorView {
             model.set_bracket_pairs(self.bracket_pairs);
             model.set_opening_brace_style(self.opening_brace_style);
             model.set_zoom(zoom);
+            if let Some(regions) = regions {
+                regions.put_into(&mut model, self, context);
+            }
             marked_block = kept.as_ref().and_then(|place| place.put(&mut model));
             if let Some(place) = &self.coming_back.place {
                 put_selections(&mut model, place);
@@ -1516,7 +1534,7 @@ impl EditorView {
                 Some(result) => result?,
                 None => apply_edit(model, edit, arguments, context)?,
             },
-            EditorAction::Outlining(outlining) => apply_outlining(model, outlining, arguments)?,
+            EditorAction::Outlining(outlining) => self.run_outlining(outlining, arguments, context)?,
             EditorAction::View(view) => {
                 self.apply_view(view, arguments, context)?;
                 if self.embedded_part().is_some() {
@@ -2351,7 +2369,7 @@ fn apply_edit(model: &mut EditorModel, action: EditAction, arguments: &CommandAr
 }
 
 /// Collapses or expands regions of `model`.
-fn apply_outlining(model: &mut EditorModel, action: OutliningAction, arguments: &CommandArguments) -> Result<(), String> {
+pub(crate) fn apply_outlining(model: &mut EditorModel, action: OutliningAction, arguments: &CommandArguments) -> Result<(), String> {
     match action {
         OutliningAction::ToggleExpansion => {
             if !model.toggle_outlining_expansion() {

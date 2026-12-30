@@ -10,6 +10,7 @@ use rustide_user_interface::{
 
 use crate::{
     inheritance_margin::{COMBINE_INHERITANCE_MARGIN_WITH_INDICATOR_MARGIN, INCLUDE_GLOBAL_IMPORTS_IN_INHERITANCE_MARGIN, SHOW_INHERITANCE_MARGIN},
+    region_opening::COLLAPSE_REGIONS_ON_FILE_OPEN,
     symbol_highlights::HIGHLIGHT_SYMBOL,
     symbol_information::SHOW_REMARKS,
     unnecessary_code::{FADE_OUT_UNREACHABLE_CODE, FADE_OUT_UNUSED_USINGS},
@@ -34,6 +35,9 @@ const ADVANCED_PAGE: OptionsEntry = OptionsEntry {
         "regular expressions",
         "JSON",
         "completion",
+        "outlining",
+        "collapse",
+        "regions",
     ],
 };
 
@@ -56,7 +60,7 @@ struct OptionGroup {
 }
 
 /// The groups of the page in its order. The features register the settings themselves.
-const GROUPS: [OptionGroup; 7] = [
+const GROUPS: [OptionGroup; 8] = [
     OptionGroup {
         heading: "Using Directives",
         items: &[
@@ -65,6 +69,14 @@ const GROUPS: [OptionGroup; 7] = [
         ],
     },
     OptionGroup { heading: "Highlighting", items: &[(PageSetting::Own(&HIGHLIGHT_SYMBOL), "Highlight references to symbol under cursor")] },
+    OptionGroup {
+        heading: "Outlining",
+        items: &[
+            (PageSetting::Own(&COLLAPSE_REGIONS_ON_FILE_OPEN), "Collapse #regions on file open"),
+            // Collapse to Definitions does not exist yet, so nothing could follow it (EDITOR-075).
+            (PageSetting::Planned, "Collapse #regions when collapsing to definitions"),
+        ],
+    },
     OptionGroup {
         heading: "Fading",
         items: &[

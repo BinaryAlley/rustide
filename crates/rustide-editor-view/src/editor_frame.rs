@@ -4,7 +4,7 @@ use std::{iter, ops::Range};
 
 use rustide_editor::{
     ColumnLayout, DisplayRow, EditorModel, LineLayout, Outlining, Selection, ShownCharacter, StructureKind, StructureRegion, VirtualSpace, next_column,
-    shown_characters, text_columns, visual_column,
+    region_directive_name, shown_characters, text_columns, visual_column,
 };
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, FoldedLines, LineIndex, TextSnapshot};
@@ -431,10 +431,10 @@ fn collapsed_region_at(outlining: &Outlining, snapshot: &TextSnapshot, line: Lin
     let header = outlining.region_at_header(line, snapshot).filter(|region| outlining.is_collapsed(region))?;
     let text = snapshot.line_text(line).unwrap_or_default();
     let trimmed = text.trim_start();
-    let region_name = trimmed.strip_prefix(REGION_DIRECTIVE).filter(|_| header.kind == StructureKind::Directive);
+    let region_name = region_directive_name(&text).filter(|_| header.kind == StructureKind::Directive);
     let replacement = match region_name {
         Some(name) => Replacement {
-            text: if name.trim().is_empty() { REGION_DIRECTIVE.to_owned() } else { with_codes(name.trim(), layout.characters()) },
+            text: if name.is_empty() { REGION_DIRECTIVE.to_owned() } else { with_codes(name, layout.characters()) },
             column: text_columns(text.get(..text.len().saturating_sub(trimmed.len())).unwrap_or_default(), layout),
             keeps_line_text: false,
         },

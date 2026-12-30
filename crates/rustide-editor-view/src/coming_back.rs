@@ -8,6 +8,7 @@ use rustide_workspace::{DocumentPlace, PlacedSelection};
 use crate::{
     EditorView,
     editor_geometry::{to_count, to_float},
+    editor_navigation::expand_regions_hiding,
 };
 
 /// What is still to happen in an editor because its document came back with its solution.
@@ -65,9 +66,15 @@ impl EditorView {
     }
 }
 
-/// Puts the carets and selections of `place` into `model`, each end as near as the text allows.
+/// Puts the carets and selections of `place` into `model`, each end as near as the text allows, and expands the collapsed regions that hide them.
 pub(crate) fn put_selections(model: &mut EditorModel, place: &DocumentPlace) {
     let snapshot = model.snapshot();
+    // Nobody lands inside of a collapsed region (EDITOR-153).
+    for placed in &place.selections {
+        for end in [placed.anchor, placed.head] {
+            expand_regions_hiding(model, snapshot.offset_of(end));
+        }
+    }
     let selections = place.selections.iter().map(|placed| Selection::new(snapshot.offset_of(placed.anchor), snapshot.offset_of(placed.head)));
     model.set_selections(&Selections::from_selections(selections, place.main));
 }
