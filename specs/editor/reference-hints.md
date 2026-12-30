@@ -154,3 +154,55 @@ Each requirement names its source: **observed**, **operator**, **documentation**
 ## Open questions
 
 - Whether events, operators and fields should have hints too.
+
+1. How does the list behave that a click on the line opens (REFHINT-050)?
+   **Observed 2026-12-30** (Visual Studio 2022, main window of 1920 × 1040 px at 100% display scale, dark theme, editor
+   zoom 99%; a sample of our own; captures in `plan/inspiration/observer-2026-12-30-afternoon/`):
+   - **Under the pointer** the hint turns into a link, blue and underlined, with the hand as the pointer. A tooltip says
+     how many references the member has and names the keys Alt+3 (2026-12-30-14-23-24.png). A hint of 0 references does
+     not change: the pointer stays an arrow, and a click puts the caret into the line of the declaration, with no list.
+   - **A click** opens the list; the hint is drawn in white while it is open. Another click on the hint leaves it open.
+     Esc closes it with the caret where it was, and so does a click on the bottom strip of the main window. While it is
+     open the wheel over the text does nothing: neither the text nor the list moves. A letter typed then goes neither
+     into the text nor into anything visible, and the list stays open.
+   - **Look** (2026-12-30-14-23-27.png): a box 700 px wide with a border of 1 px (#92CAF4) and a fill of #424245, its
+     left edge 19 px left of the hint's first letter, joined to the hint by a small triangle 11 px high that points at
+     it. Rows are 19 px high. At most seven rows show, then the box has a scroll bar of its own, with arrows; the box
+     was 168 px high then. With fewer rows it is lower, and its lower edge stays where it is.
+   - **Side:** always above the hint. Where the screen ends sooner it covers the tabs, the toolbar and the menu bar and
+     is cut to what is left, 141 px for a hint 45 px below the upper edge of the text (2026-12-30-14-27-35.png). It
+     never opened below.
+   - **Rows:** the file with its project and folders in front, the name bold, the number behind it; below it the places,
+     each with a symbol icon, the line number, a colon and the line's text without its indentation, the name marked with
+     a blue ground. All files are unfolded the first time. What was folded, and the chosen row, come back when the list
+     of the same member is opened again.
+   - **Resting on a row** gives it a gray ground (#717171). On a place a light box opens at the right of the list after
+     a moment, with the file, line and column in bold, the member that contains the place with its type, and five
+     numbered lines of the text with the name marked (2026-12-30-14-23-49.png). On a file it is a tooltip with the full
+     path.
+   - **One click** on a file or a place only chooses the row (ground #007ACC). The text does not move and the list
+     stays. **A double click on a place** opens the file with the caret in front of the name, gives it the focus and
+     closes the list. A double click on a file row was not tried.
+   - **Keys:** Alt+3 opens the list of the member that contains the caret, with the first row chosen. Up and Down move,
+     Right unfolds a file, Enter folds or unfolds a file, and on a place it does what the double click does.
+   - **Collapse All** folds all files; its text does not change afterwards (2026-12-30-14-23-58.png).
+   - **More than 99:** the hint says "99+ references" until its list is opened. From then on it shows the full number,
+     "120 references" and "150 references" here, also after the list is closed (2026-12-30-14-25-46.png,
+     2026-12-30-14-25-59.png).
+   - Hints that come into view for the first time fade in (2026-12-30-14-25-26.png).
+2. How does the window behave that the button of the list leads to (REFHINT-052)?
+   **Observed 2026-12-30** (as in 1; 2026-12-30-14-26-40.png, 2026-12-30-14-26-43.png): the button has a short tooltip
+   that names docking. A click closes the list and shows the window as one of the group at the bottom. In this layout
+   that group is hidden, so the window slid out and hides again when the text is clicked. The title is a fixed name and,
+   behind " - ", type and member; its tab on the strip has the fixed name only. All files are unfolded there, whatever
+   was folded before. Below stand "Collapse All" and "Refresh" as links with a line between them.
+   **An edit** that adds a call changes neither the rows nor their numbers in the window, while the hint counts the new
+   call (seen as 8 instead of 7 some time later). Refresh empties the window, shows a bar of progress with a short text,
+   and then the new list with the added place (2026-12-30-14-27-04.png, 2026-12-30-14-27-08.png). The box over the hint
+   cannot be open during an edit, see 1.
+3. Does the declaration in an interface count as a reference of the member that implements it?
+   **Observed 2026-12-30** (as in 1): yes. `Basket.Total` with six calls had "7 references", and the seventh row was the
+   line in `ICounter.cs` that declares `Total` in the interface (2026-12-30-14-23-27.png). A call through the interface
+   counts too.
+   Differs from REFHINT-020 only if "the declaration itself not counted" is meant to leave out the declaration in the
+   interface as well.
