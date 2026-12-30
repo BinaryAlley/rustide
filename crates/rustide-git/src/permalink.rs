@@ -105,19 +105,25 @@ fn web_host(host: &str) -> &str {
 /// the hosting service is not known.
 fn permalink(page: &str, commit: &str, path: &RepositoryPath, lines: Option<&Range<LineIndex>>) -> Option<String> {
     // What is left of an address with a user name or a password in an unusual place must not get into the link.
-    if page.contains(['@', '?', '#']) {
+    if page.contains(['@', '?', '#']) || page.contains(cannot_stand_in_address) {
         return None;
     }
     let (host, repository) = page.strip_prefix("https://")?.split_once('/')?;
     let host = host.to_ascii_lowercase();
     let (name, port) = host.split_once(':').unwrap_or((&host, ""));
-    if !port.bytes().all(|byte| byte.is_ascii_digit()) {
+    // A host with something escaped is another one than it seems to be.
+    if name.contains('%') || !port.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     let service = HostingService::of(name)?;
     let shown_page = service.page(&host, repository.trim_matches('/'))?;
     let shown = lines.filter(|range| range.start < range.end).map(|range| (range.start.get().saturating_add(1), range.end.get()));
     Some(service.address(&shown_page, commit, &escaped(path.as_bytes()), shown))
+}
+
+/// Returns whether `character` can only stand in an address when it is escaped, so that it could end a link or begin something else where one is pasted.
+fn cannot_stand_in_address(character: char) -> bool {
+    !character.is_ascii_graphic() || "\"<>\\^`{|}".contains(character)
 }
 
 /// Returns `path` with everything escaped that has a meaning in an address or cannot stand in one, but for the slashes between the folders.
