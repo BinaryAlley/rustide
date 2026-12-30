@@ -105,6 +105,7 @@ fn run_when_a_feature_takes_part_should_run_with_its_collector_and_tell_it_the_e
 
     // Act
     participant.answer_at_once();
+    shell.context.run_until_parked();
     let (mut process, joined) = shell.next_host();
     let request = process.receive();
     for message in [

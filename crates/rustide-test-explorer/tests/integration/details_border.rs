@@ -165,7 +165,7 @@ fn window_when_its_width_changes_should_keep_the_share() {
 fn details_when_they_are_too_long_should_have_a_scroll_bar_with_arrows() {
     // Arrange
     let (shell, mut window) = open_with_width(1600.0);
-    let message = "one line of the message\n".repeat(60);
+    let message = "one line of the message\n".repeat(20);
     shell.report(vec![report_of(&sample_tests(), "Starts_at_zero", TestState::Failed, 300_000, Some(&message))]);
     shell.select("Starts_at_zero", "only");
     let parts = ["test-explorer-details-text-scroll-arrow-up", "test-explorer-details-text-scroll-thumb", "test-explorer-details-text-scroll-arrow-down"];
@@ -176,7 +176,7 @@ fn details_when_they_are_too_long_should_have_a_scroll_bar_with_arrows() {
     };
 
     // Act
-    let (high, low) = (drawn_at(3_000.0), drawn_at(500.0));
+    let (high, low) = (drawn_at(3_000.0), drawn_at(1_000.0));
 
     // Assert
     assert_eq!((high, low), ([false; 3], [true; 3]));

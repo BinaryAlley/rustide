@@ -48,6 +48,9 @@ fn test_method(method: &str) -> HintedDeclaration {
     }
 }
 
+/// The file with the member.
+const SCORE_FILE: &str = if cfg!(windows) { "C:/shop/Shop/Score.cs" } else { "/shop/Shop/Score.cs" };
+
 /// Returns a member that the methods `callers`, each a class and a method, use themselves.
 fn member_used_by(callers: &[(&str, &str)]) -> HintedDeclaration {
     let caller = |(class, method): &(&str, &str)| CallingMethod {
@@ -56,7 +59,7 @@ fn member_used_by(callers: &[(&str, &str)]) -> HintedDeclaration {
         method_name: (*method).to_owned(),
     };
     HintedDeclaration {
-        path: Arc::from(PathBuf::from("/shop/Shop/Score.cs")),
+        path: Arc::from(PathBuf::from(SCORE_FILE)),
         line: LineIndex::new(4),
         type_name: "Shop.Score".to_owned(),
         member_name: "Add".to_owned(),
@@ -81,7 +84,7 @@ fn parts(shell: &TestExplorerShell, declaration: &HintedDeclaration) -> Vec<Hint
 /// Panics when the command is registered already, which makes the test fail.
 #[expect(clippy::expect_used, reason = "an editor that cannot be played must fail the test that needs it")]
 fn play_editor(shell: &mut TestExplorerShell, declaration: HintedDeclaration) {
-    let document = shell.open_document("/shop/Shop/Score.cs");
+    let document = shell.open_document(SCORE_FILE);
     document.update(&mut shell.context, |shown, _| shown.hinted = Some(declaration));
     let close: CommandHandler = Rc::new(|_, app: &mut App| {
         let registered = HintParts::of(app).ok_or_else(|| "no parts".to_owned())?;
@@ -351,7 +354,7 @@ fn box_view_when_drawn_should_show_one_test_or_a_table() {
     let mut one = draw(&mut shell);
     let of_one = ["test-box-message", "test-box-show", "test-box-run-all"].map(|part| one.debug_bounds(part).is_some());
     shell.run(CLOSE_HINT_BOX.as_str(), &[]);
-    let document = shell.open_document("/shop/Shop/Score.cs");
+    let document = shell.open_document(SCORE_FILE);
     document.update(&mut shell.context, |shown, _| shown.hinted = Some(member_of_all()));
     shell.run(SHOW_TESTS, &[]);
     let mut several = draw(&mut shell);

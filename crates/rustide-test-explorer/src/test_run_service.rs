@@ -20,7 +20,9 @@ use rustide_user_interface::{
     CommandDispatcher, CommandHandler, Evaluations, ExitWork, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService,
     StateRegistry, StatusMessage, TestRunEnd, TestRunEnding, TestRunPlan, TestedProject, drop_in_background, register_exit_work,
 };
-use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputEntry, OutputLimits, OutputLineKind, OutputText, ProjectState, SolutionSession};
+use rustide_workspace::{
+    EvaluationClearance, EvaluationWork, OutputEntry, OutputLimits, OutputLineKind, OutputText, ProjectKind, ProjectState, SolutionSession,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -75,12 +77,12 @@ type SolutionTarget = (String, Option<String>, Option<String>);
 type TestSelector = Box<dyn FnOnce(&mut TestModel) -> RunSelection + Send>;
 
 /// Returns the files of the projects of `session` that are not unloaded, as a request about tests names them, or `None` when none is unloaded, so that all of
-/// them are meant (SECTX-058).
+/// them are meant (SECTX-058). A container project is never named, because it has no tests (SETREE-047).
 fn loaded_beside_unloaded(session: &SolutionSession) -> Option<Vec<String>> {
     let mut projects = session.solution().project_paths();
-    let count = projects.len();
-    projects.retain(|project| !session.is_unloaded(project));
-    (projects.len() < count).then(|| projects.iter().map(|project| project.to_string_lossy().into_owned()).collect())
+    let has_unloaded = projects.iter().any(|project| session.is_unloaded(project));
+    projects.retain(|project| !session.is_unloaded(project) && !ProjectKind::is_container_project(project));
+    has_unloaded.then(|| projects.iter().map(|project| project.to_string_lossy().into_owned()).collect())
 }
 
 /// Returns what names all tests of the project whose file is at `project_path`.

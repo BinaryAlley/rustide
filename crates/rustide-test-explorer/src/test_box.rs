@@ -193,8 +193,9 @@ impl TestBoxService {
         let (selecting, going, open, showing) = (service.clone(), service.clone(), solution.clone(), service.clone());
         let select: CommandHandler = Rc::new(move |arguments, app| selecting.update(app, |this, context| this.select(arguments, context)));
         let go_to_test: CommandHandler = Rc::new(move |_, app| {
-            let (path, line) = going.read(app).place_of_selected(solution_folder(&open, app))?;
-            FileAccess::now(app).check(&path, None)?;
+            let access = FileAccess::now(app);
+            let (path, line) = going.read(app).place_of_selected(solution_folder(&open, app), &access)?;
+            access.check(&path, None)?;
             close_box(app);
             let position = SourcePosition { line, column: None };
             open_main_at_place(&path, Some(position..position), app)
@@ -202,7 +203,7 @@ impl TestBoxService {
         let show_in_explorer: CommandHandler = Rc::new(move |_, app| {
             let (key, tests) = {
                 let this = showing.read(app);
-                (this.selected_test().ok_or_else(|| NO_BOX.to_owned())?.key, this.tests.clone())
+                (this.selected_test(&FileAccess::now(app)).ok_or_else(|| NO_BOX.to_owned())?.key, this.tests.clone())
             };
             close_box(app);
             tests.update(app, |shown, _| shown.reveal(key));
@@ -272,8 +273,9 @@ impl TestBoxService {
     fn select(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let open = self.open.as_mut().ok_or_else(|| NO_BOX.to_owned())?;
         let text = arguments.get("row").unwrap_or_default();
-        let known = text.parse::<u64>().ok().filter(|key| open.tests.get(*key).is_some());
-        let key = known.ok_or_else(|| format!("row must be the key of a test in the box, as the state test-box lists it, not \"{text}\"."))?;
+        let access = FileAccess::now(context);
+        let known = text.parse::<u64>().ok().filter(|key| open.tests.get(*key).is_some_and(|test| test.is_told_to(&access)));
+        let key = known.ok_or_else(|| "row must be the key of a test in the box, as the state test-box lists it.".to_owned())?;
         drop(open.selection.select(&open.tests, key, SelectionChange::Only));
         context.notify();
         Ok(())
@@ -329,15 +331,15 @@ impl TestBoxService {
         }
     }
 
-    /// Returns the selected test.
-    fn selected_test(&self) -> Option<&MethodTest> {
+    /// Returns the selected test, or `None` when `access` does not allow to tell of it (TESTEXP-084).
+    fn selected_test(&self, access: &FileAccess) -> Option<&MethodTest> {
         let open = self.open.as_ref()?;
-        open.tests.get(open.selection.current(&open.tests)?)
+        open.tests.get(open.selection.current(&open.tests)?).filter(|test| test.is_told_to(access))
     }
 
-    /// Returns the file and the line of the selected test, while the solution in `folder` is open.
-    fn place_of_selected(&self, folder: Option<&Path>) -> Result<(PathBuf, u32), String> {
-        let test = self.selected_test().ok_or_else(|| NO_BOX.to_owned())?;
+    /// Returns the file and the line of the selected test, of which `access` has to allow to tell, while the solution in `folder` is open.
+    fn place_of_selected(&self, folder: Option<&Path>, access: &FileAccess) -> Result<(PathBuf, u32), String> {
+        let test = self.selected_test(access).ok_or_else(|| NO_BOX.to_owned())?;
         let (path, line) = test.item.openable_source(folder).ok_or_else(|| "The source of the selected test is not known.".to_owned())?;
         Ok((path.to_path_buf(), line))
     }
