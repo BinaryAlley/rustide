@@ -1,5 +1,5 @@
 //! Integration tests for Show All Files: the rows of what a project does not include, and the button (specs/solution-explorer/toolbar.md, SETOOL-023 to
-//! SETOOL-026).
+//! SETOOL-027).
 
 use std::fs;
 
@@ -227,4 +227,41 @@ fn show_all_files_when_things_are_remembered_should_remember_the_project() {
 
     // Assert
     assert_eq!((while_on, remembered(&files)), (Some(vec![files.files.project_path(LIBRARY)]), Some(Vec::new())));
+}
+
+/// Covers SETOOL-027: an unloaded project has no such button and no such rows, and shows all its files again, as they are then, once it is loaded.
+#[test]
+fn unload_project_when_it_shows_all_files_should_show_them_again_after_it_is_loaded() {
+    // Arrange
+    let files = FileShell::loading(0).expect("the shell can be set up");
+    expect_other_threads(&files.shell.context);
+    files.files.read_solution();
+    for project in [LIBRARY, "Sample.Listing", "Sample.Standard"] {
+        files.files.evaluate_project(project);
+    }
+    files.shell.context.run_until_parked();
+    files.shell.run_on(EXPAND_NODE, LIBRARY);
+    files.shell.run_on(SELECT_NODE, LIBRARY);
+    files.shell.run(SHOW_ALL_FILES, &[]);
+    let node = files.key(LIBRARY);
+    let before = field(&files, "bin", "isExcluded");
+
+    // Act
+    files.shell.run("solution-explorer.unload-project", &[("node", &node)]);
+    let refused = files.shell.run(SHOW_ALL_FILES, &[("node", &node)]);
+    let (unloaded_button, unloaded_row) = (button(&files), files.shell.row("bin"));
+    fs::write(files.files.path("Sample.Library/later.log"), "").expect("the file can be written");
+    // Without a language host it fails at once, and then the test plays what the host says.
+    files.shell.run("solution-explorer.reload-project", &[("node", &node)]);
+    files.files.evaluate_project(LIBRARY);
+    files.shell.context.run_until_parked();
+    files.shell.run(EXPAND_NODE, &[("node", &node)]);
+    files.shell.run(SELECT_NODE, &[("node", &node)]);
+
+    // Assert
+    assert_eq!(before, json!(true));
+    assert!(matches!(refused, CommandOutcome::Failed { .. }), "outcome: {refused:?}");
+    assert_eq!((unloaded_button, unloaded_row), ((json!(false), json!(false)), None));
+    assert_eq!(button(&files), (json!(true), json!(true)));
+    assert_eq!(["bin", "later.log"].map(|text| field(&files, text, "isExcluded")), [json!(true), json!(true)]);
 }

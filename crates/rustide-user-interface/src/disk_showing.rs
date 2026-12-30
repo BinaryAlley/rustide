@@ -148,10 +148,15 @@ impl SolutionService {
         }
     }
 
-    /// Follows the folders of the projects that show all files, and no others, for what other programs change in them.
-    fn follow_shown_folders(&mut self, context: &mut Context<'_, Self>) {
-        let folders: BTreeSet<PathBuf> =
-            self.session().into_iter().flat_map(|session| session.shown_disk().projects()).filter_map(Path::parent).map(Path::to_path_buf).collect();
+    /// Returns the folders of the projects that show all files and are not unloaded.
+    fn shown_project_folders(&self) -> impl Iterator<Item = PathBuf> {
+        let shown = self.session().into_iter().flat_map(|session| session.shown_disk().projects().filter(|project| !session.is_unloaded(project)));
+        shown.filter_map(Path::parent).map(Path::to_path_buf)
+    }
+
+    /// Follows the folders of the projects that show all files and are not unloaded, and no others, for what other programs change in them (SETOOL-027).
+    pub(crate) fn follow_shown_folders(&mut self, context: &mut Context<'_, Self>) {
+        let folders: BTreeSet<PathBuf> = self.shown_project_folders().collect();
         if folders == self.disk_showing.followed {
             return;
         }
@@ -185,9 +190,7 @@ impl SolutionService {
         let paths = match event {
             FolderWatchEvent::Changed { paths } => paths,
             // Everything at and below a changed path is read again.
-            FolderWatchEvent::ChangesLost => {
-                self.session().into_iter().flat_map(|session| session.shown_disk().projects()).filter_map(Path::parent).map(Path::to_path_buf).collect()
-            }
+            FolderWatchEvent::ChangesLost => self.shown_project_folders().collect(),
         };
         self.follow_seen_files(paths, context);
     }

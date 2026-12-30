@@ -116,6 +116,9 @@ does not include.
   (observed 2026-12-30).
 - **SETOOL-026** — **It is remembered** for each project: after opening the solution again the same projects show all their
   files (observed 2026-12-30). SOLSTATE-015 says where.
+- **SETOOL-027** — **An unloaded project has no Show All Files** (decision, 2026-12-30). The button is disabled while the selection is in
+  one, nothing of its folder is shown, read or followed, and the choice is neither lost nor forgotten on the disk: once the project is loaded
+  again, all its files are shown again, as they are then.
 - **SETOOL-009** — **File Nesting** is a toggle with a dropdown. While file nesting is on, the button is drawn in its
   checked state: a lighter fill and a one-pixel accent-colored border around the icon, but not its dropdown arrow. Its
   dropdown chooses the nesting settings (see `file-nesting.md`). *Revised (observed 2026-12-23):* the arrow is outside the

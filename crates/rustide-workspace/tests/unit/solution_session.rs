@@ -11,8 +11,8 @@ use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectI
 use tempfile::TempDir;
 
 use crate::{
-    ChangedFiles, FileNestingChoice, FileNestingSet, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectState, SolutionFile, SolutionNode,
-    SolutionSession, SolutionTree, fixtures::project_of, solution_file::resolve_path,
+    ChangedFiles, FileNestingChoice, FileNestingSet, FolderListing, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectState, SolutionFile,
+    SolutionNode, SolutionSession, SolutionTree, fixtures::project_of, solution_file::resolve_path,
 };
 
 /// Returns the texts of `node_id`'s children.
@@ -311,6 +311,30 @@ fn begin_loading_when_the_project_is_not_loaded_should_make_it_load() {
         let after = session.project_state(&library_path()).cloned();
         assert_eq!(after, if expected { Some(ProjectState::Loading) } else { before }, "case: {case}");
     }
+}
+
+/// Covers SETOOL-027: the choice to show all files outlasts unloading, and what was read of the folder does not, also when it arrives while nobody follows it.
+#[test]
+fn unload_when_the_project_shows_all_files_should_keep_the_choice_and_forget_the_folder() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let folder = library_path().parent().expect("the project is in a folder").to_path_buf();
+    let other = folder.with_file_name("src").join("Sample.App");
+    session.show_all_files(&library_path());
+    session.show_all_files(&other.join("Sample.App.csproj"));
+    let listed = |folder: &Path| (folder.to_path_buf(), FolderListing::read(folder));
+    session.set_folder_listings(vec![listed(&folder), listed(&folder.join("bin")), listed(&other)]);
+
+    // Act
+    session.unload(&library_path());
+    let known_while_unloaded: Vec<PathBuf> = session.shown_disk().listed_folders().map(Path::to_path_buf).collect();
+    session.set_folder_listings(vec![listed(&folder)]);
+    session.begin_loading(&library_path());
+
+    // Assert
+    assert_eq!(known_while_unloaded, slice::from_ref(&other));
+    assert_eq!(session.shown_disk().listed_folders().collect::<Vec<_>>(), [other]);
+    assert!(session.shown_disk().is_shown_for(&library_path()));
 }
 
 /// Covers SECTX-058: a change of an unloaded project's file, or of one that any project could read, does not have that project evaluated.

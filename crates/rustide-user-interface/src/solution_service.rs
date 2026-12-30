@@ -356,6 +356,7 @@ impl SolutionService {
     /// Takes in that other projects are unloaded than before: that is remembered, the tree follows, and the language services load the solution again.
     fn follow_unloaded(&mut self, context: &mut Context<'_, Self>) {
         self.remember_unloaded(context);
+        self.follow_shown_folders(context);
         let Some(session) = &self.session else { return };
         let path = session.solution().path().to_path_buf();
         if let Some(client) = LanguageHost::client(context) {

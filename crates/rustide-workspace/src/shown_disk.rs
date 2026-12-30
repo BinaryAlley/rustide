@@ -61,9 +61,15 @@ impl ShownDisk {
         if !self.projects.remove(project_path) {
             return false;
         }
-        let shown: Vec<PathBuf> = self.projects.iter().filter_map(|path| path.parent()).map(Path::to_path_buf).collect();
-        self.listings.retain(|folder, _| shown.iter().any(|shown_folder| folder.ancestors().any(|above| is_same_path(above, shown_folder))));
+        self.forget_folders_of(project_path);
         true
+    }
+
+    /// Forgets what the folders hold that no project but the one at `project_path` shows, so that they are read again once somebody opens them.
+    pub(crate) fn forget_folders_of(&mut self, project_path: &Path) {
+        let others = self.projects.iter().filter(|path| path.as_path() != project_path);
+        let shown: Vec<PathBuf> = others.filter_map(|path| path.parent()).map(Path::to_path_buf).collect();
+        self.listings.retain(|folder, _| shown.iter().any(|shown_folder| folder.ancestors().any(|above| is_same_path(above, shown_folder))));
     }
 
     /// Takes in that each folder of `listed` holds what is given with it. Returns whether that is new for one of them.

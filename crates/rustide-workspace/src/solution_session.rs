@@ -214,11 +214,20 @@ impl SolutionSession {
         matches!(self.project_state(project_path), Some(ProjectState::Unloaded))
     }
 
+    /// Forgets what was read of the folders of the project at `project_path`, which nobody follows while it is unloaded. That it shows all files stays
+    /// (SETOOL-027).
+    fn forget_folders_of(&mut self, project_path: &Path) {
+        if self.shown_disk.is_shown_for(project_path) {
+            Arc::make_mut(&mut self.shown_disk).forget_folders_of(project_path);
+        }
+    }
+
     /// Unloads the project at `project_path` (SECTX-056). Returns what was known of it, or `None` when it is unloaded already or the solution has no such
     /// project, which changes nothing.
     pub fn unload(&mut self, project_path: &Path) -> Option<ProjectState> {
         let state = self.project_states.get_mut(project_path).filter(|state| **state != ProjectState::Unloaded)?;
         let known = mem::replace(state, ProjectState::Unloaded);
+        self.forget_folders_of(project_path);
         self.version = self.version.saturating_add(1);
         Some(known)
     }
@@ -227,6 +236,7 @@ impl SolutionSession {
     pub fn begin_loading(&mut self, project_path: &Path) -> bool {
         let Some(state) = self.project_states.get_mut(project_path).filter(|state| state.is_not_loaded()) else { return false };
         *state = ProjectState::Loading;
+        self.forget_folders_of(project_path);
         self.version = self.version.saturating_add(1);
         true
     }
