@@ -27,6 +27,7 @@ fn referencing(package_references: Vec<PackageReference>) -> EvaluatedProject {
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     }
 }
 

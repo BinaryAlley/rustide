@@ -651,6 +651,7 @@ fn navigation_bar_when_the_project_list_is_open_should_list_the_projects_the_fil
             start_target: None,
             restore: None,
             input_files: None,
+            assembly_name: None,
         };
         let event = SolutionLoadEvent::ProjectEvaluated {
             project_path: project.clone(),

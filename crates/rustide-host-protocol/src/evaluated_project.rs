@@ -41,6 +41,10 @@ pub struct EvaluatedProject {
     /// its imports import, and what their conditions look for. `None`, which is not written, when they are not known (MCPOPTIONS-061).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_files: Option<Vec<String>>,
+    /// The name of the assembly that the project builds, without an extension, such as `Sample.Library`. `None`, which is not written, when nothing names one
+    /// (COVERAGE-060).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assembly_name: Option<String>,
 }
 
 #[cfg(test)]

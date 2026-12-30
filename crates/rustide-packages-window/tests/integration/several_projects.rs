@@ -250,6 +250,7 @@ fn evaluated(files: &SolutionOnDisk, project: &ProjectOnDisk) -> SolutionLoadEve
         start_target: None,
         restore: Some(RestoreFiles { folder: "C:/notes".to_owned(), inputs: Vec::new(), central_versions_file }),
         input_files: None,
+        assembly_name: None,
     };
     SolutionLoadEvent::ProjectEvaluated {
         project_path: files.path(project.path),

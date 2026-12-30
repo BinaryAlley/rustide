@@ -65,6 +65,7 @@ fn add_project_contents_when_project_is_a_web_project_should_order_special_nodes
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     };
     let (mut tree, project_node) = tree_with_project();
 
@@ -115,6 +116,7 @@ fn add_project_contents_when_items_are_linked_or_outside_should_place_them_by_li
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     };
     let (mut tree, project_node) = tree_with_project();
 
@@ -240,6 +242,7 @@ fn add_project_contents_when_names_have_digits_signs_and_hyphens_should_order_th
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     };
     let (mut tree, project_node) = tree_with_project();
 
@@ -274,6 +277,7 @@ fn add_project_contents_when_dependencies_are_all_empty_should_show_an_empty_dep
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     };
     let (mut tree, project_node) = tree_with_project();
 

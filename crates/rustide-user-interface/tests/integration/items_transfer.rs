@@ -101,6 +101,7 @@ impl Desk {
             start_target: None,
             restore: None,
             input_files: None,
+            assembly_name: None,
         });
         session.apply_project_outcome(&self.path("Shop.csproj"), ProjectEvaluationOutcome::Evaluated { project });
         session

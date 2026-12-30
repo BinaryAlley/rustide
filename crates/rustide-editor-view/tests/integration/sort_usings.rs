@@ -97,6 +97,7 @@ impl UsingsFixture {
             start_target: None,
             restore: None,
             input_files: None,
+            assembly_name: None,
         };
         self.load(project, ProjectEvaluationOutcome::Evaluated { project: Box::new(evaluated) })
     }

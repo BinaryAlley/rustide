@@ -122,6 +122,7 @@ fn apply_project_outcome_when_project_is_known_should_update_the_tree_and_versio
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     };
 
     // Act
@@ -410,6 +411,7 @@ fn project_with_a_linked_file(project_path: &Path) -> ProjectEvaluationOutcome {
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     };
     ProjectEvaluationOutcome::Evaluated { project: Box::new(project) }
 }
@@ -551,6 +553,7 @@ fn project_with_files(paths: &[&str]) -> EvaluatedProject {
         start_target: None,
         restore: None,
         input_files: None,
+        assembly_name: None,
     }
 }
 
