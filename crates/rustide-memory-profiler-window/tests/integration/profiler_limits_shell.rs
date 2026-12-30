@@ -44,7 +44,7 @@ const SECRETS: [&str; 9] = ["wombat", "numbat", "quoll", "echidna", "dunnart", S
 pub(crate) type Arguments<'text> = &'text [(&'text str, &'text str)];
 
 /// The commands that need Read Program Output (MEMPROF-147), each with arguments that name something which there can be.
-pub(crate) const READING: [(&str, Arguments<'static>); 60] = [
+pub(crate) const READING: [(&str, Arguments<'static>); 63] = [
     ("memory-profiler.begin-rename", &[("snapshot", "1")]),
     ("memory-profiler.cancel-rename", &[]),
     ("memory-profiler.choose-snapshot", &[("snapshot", "1")]),
@@ -98,6 +98,9 @@ pub(crate) const READING: [(&str, Arguments<'static>); 60] = [
     ("memory-profiler.show-allocations", &[("start", "0"), ("end", "10")]),
     ("memory-profiler.show-allocations-by", &[("view", "types")]),
     ("memory-profiler.toggle-allocation-part", &[("row", "part-type-0")]),
+    ("memory-profiler.select-stretch", &[("start", "0"), ("end", "10")]),
+    ("memory-profiler.select-allocation-row", &[("number", "0")]),
+    ("memory-profiler.toggle-allocation-row", &[("number", "0"), ("list", "beside")]),
     ("memory-profiler.close-allocations", &[]),
     // The same commands with arguments that name nothing which there is.
     ("memory-profiler.open-block", &[("block", "424242")]),

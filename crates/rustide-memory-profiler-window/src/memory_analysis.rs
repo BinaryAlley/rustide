@@ -17,6 +17,7 @@ use rustide_workspace::{
 };
 
 use crate::{
+    allocation_table::AllocationTable,
     analysis_views::comparison_block,
     background_work::BackgroundWork,
     condition_form::ConditionForm,
@@ -94,6 +95,8 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) menu: Option<TableMenu>,
     /// The selection while no table is in view.
     pub(crate) no_selection: ListSelection<TableRows>,
+    /// The selection while no allocations are in view.
+    pub(crate) no_allocation_choice: ListSelection<AllocationTable>,
     /// The number of the rows that were worked out last.
     pub(crate) last_revision: u64,
     /// The trail's part of the width that it shares with the view beside it (MEMPROF-003).
@@ -104,6 +107,8 @@ pub(crate) struct MemoryAnalysis {
     pub(crate) chart_share: f32,
     /// The part of the width of Similar Retention that the groups have (MEMPROF-075).
     pub(crate) groups_share: f32,
+    /// The part of the room that the list of the allocations has (MEMPROF-092).
+    pub(crate) allocations_share: f32,
 }
 
 /// The document and its session.
@@ -137,11 +142,13 @@ impl MemoryAnalysis {
             notice: None,
             menu: None,
             no_selection: ListSelection::default(),
+            no_allocation_choice: ListSelection::default(),
             last_revision: 0,
             snapshots_share: metrics.memory_profiler_snapshots_fraction,
             chart_form: ChartForm::default(),
             chart_share: metrics.memory_profiler_chart_fraction,
             groups_share: metrics.memory_profiler_groups_fraction,
+            allocations_share: metrics.memory_profiler_chart_fraction,
         };
         analysis.list_kept(context);
         analysis

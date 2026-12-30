@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
 use rustide_commands::CommandOutcome;
 use rustide_process_diagnostics::{
     AllocatedType, AllocationEvent, AllocationSample, HeapPart, ObjectAddress, RuntimeMethodId, RuntimeModuleId, RuntimeTypeId, SurvivalEvent,
@@ -15,6 +16,8 @@ use serde_json::{Value, json};
 use crate::{
     profiler_limits_shell::{ALLOCATIONS, is_withheld},
     profiler_shell::{ProfilerShell, profiling},
+    profiler_window::{click, draw, open_window},
+    session_page::measured,
 };
 
 /// The first address of the method with which the thread starts.
@@ -375,4 +378,202 @@ fn run_when_an_agent_has_no_permission_should_tell_and_do_nothing() {
     assert_eq!(told.pointer("/rows/0/name"), Some(&json!("Shop.Order[]")));
     assert!(refused.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{refused:?}");
     assert_eq!((state(&shell, "/question/view"), state(&shell, "/recording/isRecording")), (json!("types"), json!(true)));
+}
+
+/// Returns the names of the rows in view that stand at `pointer`, with their levels.
+fn in_view(shell: &ProfilerShell, pointer: &str) -> Vec<(String, u64)> {
+    let listed = state(shell, pointer).as_array().cloned().unwrap_or_default();
+    let name = |row: &Value| row.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+    listed.iter().map(|row| (name(row), row.get("level").and_then(Value::as_u64).unwrap_or_default())).collect()
+}
+
+/// Covers MEMPROF-090 and MEMPROF-140: a selected stretch is counted without being opened, opening it takes the same answer, and Back leads to the page.
+#[test]
+fn run_when_a_stretch_is_selected_should_have_its_answer_before_it_is_opened() {
+    // Arrange
+    let shell = profiling(&FakeHeapStep::small_heap());
+    let times: &[(&str, &str)] = &[("start", "0"), ("end", "0.5")];
+    let too_early = shell.run("memory-profiler.select-stretch", times);
+    shell.run("memory-profiler.record-allocations", &[]);
+    shell.computer.tell_allocations(vec![allocated(&[(0, 0x12, &[INNER], 1_000)]), methods()]);
+    shell.context.run_until_parked();
+
+    // Act
+    ask(&shell, "memory-profiler.select-stretch", times);
+    let selected = (state(&shell, "/question/isOpen"), state(&shell, "/question/total/bytes"), shell.state("/isPageShown"));
+    let opened = shell.run("memory-profiler.show-allocations", times);
+    let shown = (state(&shell, "/question/isOpen"), state(&shell, "/question/state"), shell.state("/isPageShown"));
+    let while_open = shell.run("memory-profiler.select-stretch", &[]);
+    shell.run("memory-profiler.show-session", &[]);
+
+    // Assert
+    assert!([too_early, while_open].iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })));
+    assert_eq!(selected, (json!(false), json!(1_000), json!(true)));
+    assert_eq!(opened, CommandOutcome::Completed);
+    assert_eq!(shown, (json!(true), json!("finished"), json!(false)), "nothing is worked out again");
+    assert_eq!((state(&shell, "/question"), shell.state("/isPageShown")), (Value::Null, json!(true)));
+}
+
+/// Covers MEMPROF-090: without times the selection is taken back.
+#[test]
+fn run_when_nothing_is_to_be_selected_should_take_the_selection_back() {
+    // Arrange
+    let shell = recorded();
+    ask(&shell, "memory-profiler.select-stretch", &[("start", "0"), ("end", "0.5")]);
+
+    // Act
+    let outcome = shell.run("memory-profiler.select-stretch", &[]);
+
+    // Assert
+    assert_eq!((outcome, state(&shell, "/question")), (CommandOutcome::Completed, Value::Null));
+    assert!(matches!(shell.run("memory-profiler.select-stretch", &[]), CommandOutcome::Failed { .. }));
+}
+
+/// Covers MEMPROF-092 and MEMPROF-141: beside the types stand the callers of the selected one, and beside the methods their types and callers.
+#[test]
+fn run_when_a_row_is_selected_should_tell_what_is_about_it() {
+    // Arrange
+    let shell = recorded();
+    let is_beside_there = |waiting: &ProfilerShell| state(waiting, "/question/beside/state") == "finished";
+    ask_for_everything(&shell);
+    shell.wait_until(is_beside_there);
+
+    // Act
+    let of_arrays = (state(&shell, "/question/beside/name"), in_view(&shell, "/question/beside/list/rows"));
+    shell.run("memory-profiler.select-allocation-row", &[("number", "1")]);
+    shell.wait_until(is_beside_there);
+    let of_delegates = (state(&shell, "/question/beside/name"), in_view(&shell, "/question/beside/list/rows"));
+    ask(&shell, "memory-profiler.show-allocations-by", &[("view", "methods")]);
+    shell.wait_until(is_beside_there);
+    let largest_types = in_view(&shell, "/question/beside/rings/0/largest");
+    let unknown = shell.run("memory-profiler.select-allocation-row", &[("number", "424242")]);
+
+    // Assert
+    let (of_arrays, callers) = of_arrays;
+    assert_eq!((of_arrays, callers.first()), (json!("Shop.Order[]"), Some(&("Store.Reader.Read".to_owned(), 0))));
+    let way = [("Store.Reader.Read", 0), ("Shop.Program.Main", 1)];
+    assert_eq!(of_delegates, (json!("Shop.OrderAction"), owned(way)), "the only way is open");
+    assert_eq!(largest_types, owned([("Shop.Order[]", 0), ("Shop.OrderAction", 0)]));
+    assert!(matches!(unknown, CommandOutcome::Failed { .. }));
+}
+
+/// Covers MEMPROF-092: a row of the call tree closes and opens, the selected row stays in view, and below the tree stand the types of the selected call.
+#[test]
+fn run_when_a_row_of_the_call_tree_is_toggled_should_hide_and_show_the_calls_below_it() {
+    // Arrange
+    let shell = recorded();
+    ask_for_everything(&shell);
+    ask(&shell, "memory-profiler.show-allocations-by", &[("view", "calls")]);
+    shell.wait_until(|waiting| state(waiting, "/question/beside/state") == "finished");
+    let open = in_view(&shell, "/question/shown/rows");
+    let types = in_view(&shell, "/question/beside/list/rows");
+
+    // Act
+    shell.run("memory-profiler.toggle-allocation-row", &[("number", "1")]);
+    let closed = (in_view(&shell, "/question/shown/rows"), state(&shell, "/question/shown/selected"));
+    let below_nothing = shell.run("memory-profiler.toggle-allocation-row", &[("number", "3")]);
+
+    // Assert
+    assert_eq!(open, owned([("Thread 7", 0), ("Shop.Program.Main", 1), ("Shop.Orders.Cart.Fill", 2), ("Store.Reader.Read", 2)]));
+    assert_eq!(types, owned([("Shop.Order[]", 0)]), "the first call that has allocated something itself is selected");
+    assert_eq!(closed, (owned([("Thread 7", 0), ("Shop.Program.Main", 1)]), json!(1)));
+    assert!(matches!(below_nothing, CommandOutcome::Failed { .. }));
+}
+
+/// Covers MEMPROF-092: beside the parts stand the largest types and methods and the merged calls of everything, and then of the selected part.
+#[test]
+fn run_when_parts_are_shown_should_tell_what_they_have_allocated() {
+    // Arrange
+    let shell = recorded();
+    let is_beside_there = |waiting: &ProfilerShell| state(waiting, "/question/beside/state") == "finished";
+    ask_for_everything(&shell);
+
+    // Act
+    ask(&shell, "memory-profiler.show-allocations-by", &[("view", "parts"), ("kind", "assembly")]);
+    shell.wait_until(is_beside_there);
+    let of_all = (state(&shell, "/question/beside/row"), in_view(&shell, "/question/beside/rings/1/largest"));
+    shell.run("memory-profiler.select-allocation-row", &[("number", "1")]);
+    shell.wait_until(is_beside_there);
+    let of_shop = (state(&shell, "/question/beside/name"), in_view(&shell, "/question/beside/rings/1/largest"));
+
+    // Assert
+    assert_eq!(of_all, (Value::Null, owned([("Store.Reader.Read", 0), ("Shop.Orders.Cart.Fill", 0)])));
+    assert_eq!(of_shop, (json!("Shop"), owned([("Shop.Orders.Cart.Fill", 0)])));
+}
+
+/// Covers MEMPROF-090: dragging over the graph selects a stretch, the link over it opens the views, and Back to the Session closes them.
+#[test]
+fn simulate_mouse_move_when_a_stretch_is_dragged_should_lead_to_its_allocations() {
+    // Arrange
+    let shell = measured();
+    shell.run("memory-profiler.record-allocations", &[]);
+    shell.computer.tell_allocations(vec![allocated(&[(0, 0x12, &[INNER], 1_000)]), methods()]);
+    shell.context.run_until_parked();
+    shell.run("memory-profiler.show-stretch", &[("start", "0"), ("end", "100")]);
+    let mut window = open_window(&shell);
+    let graph = window.debug_bounds("memory-profiler-graph").unwrap_or_default();
+    let (from, to) = (point(graph.left(), graph.center().y), point(graph.left() + graph.size.width / 2.0, graph.center().y));
+    let line = window.debug_bounds("memory-profiler-recording");
+
+    // Act
+    window.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    draw(&mut window);
+    window.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    draw(&mut window);
+    window.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    draw(&mut window);
+    shell.wait_until(|waiting| state(waiting, "/question/state") == "finished");
+    draw(&mut window);
+    let (link, cover) = (window.debug_bounds("memory-profiler.show-allocations-stretch"), window.debug_bounds("memory-profiler-stretch-after"));
+    click(&mut window, "memory-profiler.show-allocations-stretch", MouseButton::Left, 1);
+    let page = window.debug_bounds("memory-profiler-allocations-page");
+    click(&mut window, "memory-profiler.close-allocations-link", MouseButton::Left, 1);
+
+    // Assert
+    assert!(line.is_some() && page.is_some());
+    assert!(link.is_some_and(|place| place.bottom() <= graph.top() + px(40.0)), "it stands above the graph: {link:?}");
+    assert!(cover.is_some_and(|place| place.right() == graph.right() && place.left() > graph.left()), "{cover:?}");
+    assert_eq!(state(&shell, "/question"), Value::Null);
+    assert!(window.debug_bounds("memory-profiler-graph").is_some(), "the page of the session is back");
+}
+
+/// Covers MEMPROF-092: the buttons lead to the views, a click selects a row, and Del takes a part out and puts it back.
+#[test]
+fn simulate_keystrokes_when_delete_is_pressed_on_a_part_should_take_it_out() {
+    // Arrange
+    let shell = recorded();
+    ask_for_everything(&shell);
+    let mut window = open_window(&shell);
+    let wait = |window: &mut VisualTestContext| {
+        shell.wait_until(|waiting| state(waiting, "/question/state") == "finished");
+        draw(window);
+    };
+
+    // Act
+    click(&mut window, "memory-profiler-allocations-by-parts", MouseButton::Left, 1);
+    click(&mut window, "memory-profiler-allocations-by-assembly", MouseButton::Left, 1);
+    wait(&mut window);
+    click(&mut window, "memory-profiler-allocations-row-0-name-text", MouseButton::Left, 1);
+    window.simulate_keystrokes("delete");
+    wait(&mut window);
+    let taken_out = state(&shell, "/question/takenOut/0/name");
+    let kind = state(&shell, "/question/kind");
+
+    // Assert
+    assert_eq!((kind, taken_out), (json!("assembly"), json!("Store")));
+}
+
+/// Covers MEMPROF-090: where nothing was recorded the views say so, with the way back.
+#[test]
+fn render_when_nothing_was_recorded_should_say_so() {
+    // Arrange
+    let shell = profiling(&FakeHeapStep::small_heap());
+    ask_for_everything(&shell);
+
+    // Act
+    let mut window = open_window(&shell);
+
+    // Assert
+    let drawn = ["memory-profiler-allocations-message", "memory-profiler.close-allocations-link"].map(|name| window.debug_bounds(name).is_some());
+    assert_eq!(drawn, [true, true]);
 }

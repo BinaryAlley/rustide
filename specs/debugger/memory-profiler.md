@@ -585,7 +585,21 @@ Each stage is useful by itself.
 
 - **MEMPROF-090** (stage 5) — **Opening it** (documented P18): dragging over the graph selects a stretch, over which a link says
   how much was allocated in it; or for all that was allocated up to a snapshot, or between two that are compared. It needs
-  no snapshot and works while the program runs.
+  no snapshot and works while the program runs. Details (decisions, 2026-12-30):
+  - Below the graph stands a line with Record Allocations, which ends the recording while it goes on, and what there is: how
+    many samples, that a limit was reached, why the recording has ended, how many events are missing, or, before the first
+    recording, what it is good for and that it costs time.
+  - Once something was recorded, dragging over the graph selects a stretch, and what is beside it is covered. With Shift, and
+    before anything was recorded, it moves the time as MEMPROF-018 says; the strip always does that. A click takes the
+    selection back. The command is `memory-profiler.select-stretch` with `start` and `end`, or without them to take it back.
+  - Above the graph, over the stretch, stands "About 1.24 MB allocated" as a link, which shows the views of MEMPROF-092 at once,
+    because the answer is there already. While it is worked out, when nothing was recorded in the stretch, or when it fails, a
+    text without a link says so.
+  - The menu of a tile has Allocations Until This, and Snapshot Comparison has Allocations Between.
+  - The views take the place of the page of the session. Back to the Session, and the block of the session in the trail, lead
+    back and end the question. Going to another block keeps it, and the way back leads to it again.
+  - Above the views stand the time they are about, the sum with "about", and, where it is so, that nothing or only a part of
+    the time was recorded, and that events are missing.
 - **MEMPROF-091** (stage 5) — **The numbers are estimates from samples**, and the view says so with "about" (decision). The
   runtime tells about one allocation in each 100 KB (N2). The runtime of .NET 10 can choose them at random (N3 in its
   version for .NET 10), so that sums can be worked out with a known error (N11). A number from fewer than 10 samples gets
@@ -605,6 +619,15 @@ Each stage is useful by itself.
     also as a chart of bars (documented P10), in which a double-click makes a call the whole width.
   - Parts: the same by type, namespace or assembly of the methods, with rings of the five largest types and methods and a
     merged tree. Del takes a part out of the numbers and puts it back.
+
+  Details (decisions, 2026-12-30): a click on a row says at once what is about it, and the first row that has allocated something
+  is selected from the beginning. For the parts, what stands beside them is about everything until one is selected. In the call
+  tree the types that the selected call has allocated itself stand below the tree, because its rows need the width; the border can
+  be dragged with `memory-profiler.move-view-splitter` as in the other views. The tree can begin with each thread, with all threads
+  together, or with the methods that allocated. Opening a row opens those below it too as long as there is only one, because
+  there is nothing to choose. Left and Right close and open rows. A size from fewer than 10 samples has the sign "~", and
+  the tooltip of a size says the exact number, from how many samples it comes, and that it is rough. The menu of a row has
+  the same type, method or part in the other views; what they then show is named above them, with a link to everything.
 - **MEMPROF-093** (stage 5) — **A method** goes to its source with a double-click in a list, when it is of the solution
   (decision), and by its context menu to the same method in the other views (documented P18).
 - **MEMPROF-094** (stage 5) — **Which code created an object**: Call Tree and Callers of a set and Created At of an object
@@ -904,6 +927,9 @@ Each stage is useful by itself.
   are milliseconds since the session began.
   From stage 5 on (decision, 2026-12-30): `memory-profiler.record-allocations`, `memory-profiler.stop-recording-allocations`,
   `memory-profiler.show-allocations` with `start` and `end`, with `snapshot`, or with `before` and `after`;
+  `memory-profiler.select-stretch` with `start` and `end` or nothing (MEMPROF-090);
+  `memory-profiler.select-allocation-row` and `memory-profiler.toggle-allocation-row` with `number`, the place of a row in the
+  answer, and `list`, which is `main` or `beside`;
   `memory-profiler.show-allocations-by` with `view` (`types`, `methods`, `calls`, `merged-calls`, `callers`, `parts` or
   `collected`), for all but the last two with `of`, and for `parts` with `kind` (`type`, `namespace` or `assembly`);
   `memory-profiler.toggle-allocation-part` with `row`; and `memory-profiler.close-allocations`, which also cancels. `of` and
@@ -921,6 +947,7 @@ Each stage is useful by itself.
   The allocations have one too, `memory-profiler.allocations` (decision, 2026-12-30): whether they are recorded and why not, in
   which stretches they were, how many samples there are and how many events are missing, the question with its answer or how
   far that is, and the rows in parts. In a tree each row says which rows are directly below it. Each number is told exactly as it was worked out, with its samples and whether it is rough.
+  The question also has the first hundred rows in view with the selected one, and the same for what stands beside them.
 - **MEMPROF-142** (stage 1) — **What an agent does with a program** (DIAGTOOLS-147, DEBUGRUN-073; decision, 2026-12-25) needs
   **Run Programs**: to attach, start, detach, collect, take or cancel a snapshot, set a condition and end a program.
   Deleting a snapshot, closing a document whose snapshots go with it, and replacing a file need **Delete Files**. The

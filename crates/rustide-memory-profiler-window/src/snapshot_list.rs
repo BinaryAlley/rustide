@@ -16,6 +16,7 @@ use rustide_user_interface::{
 use rustide_workspace::{MemorySnapshot, MemorySnapshotId, MemorySnapshotState};
 
 use crate::{
+    allocation_commands::SHOW_ALLOCATIONS,
     command_link::command_link,
     memory_analysis::MemoryAnalysis,
     numbers::share_of,
@@ -322,6 +323,7 @@ fn tile_menu(snapshot: &MemorySnapshot, is_chosen: bool) -> Vec<MenuItem> {
     let rows = [
         Some(row(OPEN_SNAPSHOT, "Open").available_when(can_open)),
         Some(row(CHOOSE_SNAPSHOT, "Compare").with_check_mark(is_chosen).available_when(can_open)),
+        Some(row(SHOW_ALLOCATIONS, "Allocations Until This").available_when(snapshot.session_time().is_some())),
         Some(row(BEGIN_RENAME, "Rename")),
         work_out,
         Some(row(SAVE_SNAPSHOT, "Save As...").available_when(snapshot.heap().is_some_and(|heap| heap.unknown_address_count().is_some()))),

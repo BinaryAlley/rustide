@@ -4,13 +4,18 @@
 //! and knows on which of them the commands act. The behavior is specified in `specs/debugger/memory-profiler.md`.
 
 mod allocation_answer;
+mod allocation_cells;
 mod allocation_commands;
 mod allocation_question;
+mod allocation_table;
+mod allocations_view;
 mod analysis_state;
 mod analysis_table;
 mod analysis_values;
 mod analysis_views;
 mod background_work;
+mod beside_allocations;
+mod call_order;
 mod command_link;
 mod comparison_side;
 mod condition_commands;

@@ -105,9 +105,9 @@ impl MemoryAnalysis {
         self.session.as_ref()?.memory.request_problem().map(|text| sentence(&text))
     }
 
-    /// Returns whether the page of the session is shown (MEMPROF-017).
+    /// Returns whether the page of the session is shown (MEMPROF-017), and not the views of the allocations in its place.
     pub(crate) fn is_page_shown(&self) -> bool {
-        self.session.is_some() && self.trail.present_id().is_none()
+        self.session.is_some() && self.trail.present_id().is_none() && !self.are_allocations_shown()
     }
 
     /// Checks that there is a session whose page can be shown.
@@ -119,13 +119,16 @@ impl MemoryAnalysis {
         self.session.as_ref().map(drop).ok_or_else(|| NO_SESSION.to_owned())
     }
 
-    /// Shows the page of the session (MEMPROF-017).
+    /// Shows the page of the session (MEMPROF-017). The question about its allocations ends when the views show it (MEMPROF-090).
     ///
     /// # Errors
     ///
     /// Returns that there is no session.
     pub(crate) fn show_session(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_session()?;
+        if self.allocations().is_some_and(|shown| shown.is_open) {
+            self.release_allocations(context);
+        }
         self.trail.show_page();
         self.follow_trail(context);
         Ok(())

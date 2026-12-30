@@ -1,13 +1,14 @@
 //! "Snapshot Comparison" on the page of a session (MEMPROF-046).
 
 use gpui::{AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div, relative};
-use rustide_commands::CommandId;
+use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
 use rustide_user_interface::{ToolbarButton, ToolbarItem, command_tooltip, to_color, to_pixels, tool_window_toolbar};
 use rustide_workspace::{MemorySnapshot, ObjectSums};
 use serde_json::{Value, json};
 
 use crate::{
+    allocation_commands::SHOW_ALLOCATIONS,
     memory_analysis::MemoryAnalysis,
     numbers::share_of,
     size_label::sizes_label,
@@ -122,7 +123,15 @@ pub(crate) fn render_comparison(analysis: &MemoryAnalysis, theme: &Theme, app: &
     let button = |command: CommandId, icon_name: &'static str, text: &'static str| {
         ToolbarItem::Button(ToolbarButton::new(command, icon_name, command_tooltip(command, app)).with_text(text))
     };
-    let buttons = tool_window_toolbar(vec![button(COMPARE, "compare", "Compare"), button(CLEAR_COMPARISON, "close", "Clear")], app);
+    let [older, newer] = bars.rows.each_ref().map(|(snapshot, _)| snapshot.id().get().to_string());
+    let times = CommandArguments::default().with("before", older).with("after", newer);
+    let between = ToolbarButton::without_icon(SHOW_ALLOCATIONS, "Allocations Between", "Show what was allocated from the one snapshot to the other.");
+    let mut buttons = vec![button(COMPARE, "compare", "Compare"), button(CLEAR_COMPARISON, "close", "Clear")];
+    // Nobody knows when a snapshot of a file was taken in this session (MEMPROF-090).
+    if bars.rows.iter().all(|(snapshot, _)| snapshot.session_time().is_some()) {
+        buttons.push(ToolbarItem::Button(between.with_arguments(times)));
+    }
+    let buttons = tool_window_toolbar(buttons, app);
     let chosen = div().debug_selector(|| "memory-profiler-choice".to_owned()).flex().flex_col().gap(gap).children(rows);
     part.child(chosen).children(bars.line.map(line)).child(buttons).into_any_element()
 }

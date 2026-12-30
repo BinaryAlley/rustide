@@ -283,6 +283,7 @@ impl MemoryAnalysis {
     /// Returns that the view is not divided.
     pub(crate) fn set_view_share(&mut self, share: f32, context: &mut Context<'_, Self>) -> Result<(), String> {
         match self.view() {
+            None if self.are_allocations_shown() => self.allocations_share = share,
             Some(ProfilerView::Table(TableKind::Dominators)) => self.chart_share = share,
             Some(ProfilerView::Table(TableKind::Similar)) => self.groups_share = share,
             _ => return Err("The view that is shown has no border to move.".to_owned()),

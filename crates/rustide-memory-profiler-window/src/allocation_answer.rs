@@ -63,26 +63,42 @@ impl AllocationRequest {
             Some(selection) => selection,
             None => Arc::new(self.recorded.select(self.times.0, self.times.1, progress)?),
         };
-        let filter = AllocationFilter { of: self.question.of, without: self.without };
-        let everything = AllocationFilter::default();
-        let rows = match self.question.view {
-            AllocationView::Types => AllocationRows::List(selection.rows(AllocationGrouping::Type, &filter, progress)?),
-            AllocationView::Methods => AllocationRows::List(selection.rows(AllocationGrouping::Method, &filter, progress)?),
-            // The parts that were taken out stay in the list, so that they can be put back.
-            AllocationView::Parts => AllocationRows::List(selection.rows(AllocationGrouping::Part(self.question.kind), &everything, progress)?),
-            AllocationView::Calls => AllocationRows::Tree(selection.calls(&filter, progress)?),
-            AllocationView::MergedCalls => AllocationRows::Tree(selection.merged_calls(&filter, progress)?),
-            AllocationView::Callers => AllocationRows::Tree(selection.callers(&filter, progress)?),
-            AllocationView::Collected => {
-                let new_bytes = self.new_bytes.map(|new_bytes| new_bytes.by_type()).unwrap_or_default();
-                AllocationRows::Collected(selection.collected(|key| new_bytes.get(&key).copied().unwrap_or_default(), progress)?)
-            }
-        };
-        // What was collected is about all allocations, because nobody knows which code has made the objects that are there.
-        let counted = if self.question.view == AllocationView::Collected { &everything } else { &filter };
-        let total = selection.total(counted, progress)?;
-        Ok((selection, AllocationAnswer { total, rows }))
+        let answer = answer_question(&selection, self.question, self.without, self.new_bytes, progress)?;
+        Ok((selection, answer))
     }
+}
+
+/// Returns the answer to `question` about `selection` without the parts `without`. What was collected needs `new_bytes`.
+///
+/// # Errors
+///
+/// Returns a [`HeapSnapshotError`] when there is too little memory or `progress` is canceled.
+pub(crate) fn answer_question(
+    selection: &AllocationSelection,
+    question: AllocationQuestion,
+    without: Vec<AllocationSubject>,
+    new_bytes: Option<NewObjectBytes>,
+    progress: &AnalysisProgress,
+) -> Result<AllocationAnswer, HeapSnapshotError> {
+    let filter = AllocationFilter { of: question.of, without };
+    let everything = AllocationFilter::default();
+    let rows = match question.view {
+        AllocationView::Types => AllocationRows::List(selection.rows(AllocationGrouping::Type, &filter, progress)?),
+        AllocationView::Methods => AllocationRows::List(selection.rows(AllocationGrouping::Method, &filter, progress)?),
+        // The parts that were taken out stay in the list, so that they can be put back.
+        AllocationView::Parts => AllocationRows::List(selection.rows(AllocationGrouping::Part(question.kind), &everything, progress)?),
+        AllocationView::Calls => AllocationRows::Tree(selection.calls(&filter, progress)?),
+        AllocationView::MergedCalls => AllocationRows::Tree(selection.merged_calls(&filter, progress)?),
+        AllocationView::Callers => AllocationRows::Tree(selection.callers(&filter, progress)?),
+        AllocationView::Collected => {
+            let new_bytes = new_bytes.map(|new_bytes| new_bytes.by_type()).unwrap_or_default();
+            AllocationRows::Collected(selection.collected(|key| new_bytes.get(&key).copied().unwrap_or_default(), progress)?)
+        }
+    };
+    // What was collected is about all allocations, because nobody knows which code has made the objects that are there.
+    let counted = if question.view == AllocationView::Collected { &everything } else { &filter };
+    let total = selection.total(counted, progress)?;
+    Ok(AllocationAnswer { total, rows })
 }
 
 impl AllocationAnswer {
@@ -128,6 +144,11 @@ impl AllocationAnswer {
 /// Returns `estimate` as state, exactly as it was worked out (MEMPROF-091).
 pub(crate) fn estimate_state(estimate: AllocationEstimate) -> Value {
     json!({ "bytes": estimate.bytes, "samples": estimate.sample_count, "isRough": estimate.is_rough() })
+}
+
+/// Returns `rows` of `selection` as state.
+pub(crate) fn rows_state(selection: &AllocationSelection, rows: &[AllocationRow]) -> impl Iterator<Item = Value> {
+    rows.iter().map(|row| named_state(selection, row.subject, row.estimate))
 }
 
 /// Returns the row about `subject` of `selection` as state.

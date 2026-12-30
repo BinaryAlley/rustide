@@ -10,18 +10,25 @@ use serde_json::{Map, Value, json};
 use crate::{
     allocation_answer::{AllocationAnswer, estimate_state},
     allocation_question::{AllocationQuestion, AllocationView, part_name, subject_row},
+    allocation_table::{AllocationList, AllocationTable},
     background_work::BackgroundWork,
+    beside_allocations::{BesideAllocations, BesideAnswer},
 };
 
 /// What is said of a time in which nothing was recorded (MEMPROF-097).
-const NOTHING_RECORDED: &str = "The allocations were not recorded in this time.";
+pub(crate) const NOTHING_RECORDED: &str = "The allocations were not recorded in this time.";
 
 /// What is said of a time of which only a part was recorded.
 const PARTLY_RECORDED: &str = "The allocations were recorded only in a part of this time, so the numbers are too low.";
 
+/// Among how many rows the first one is looked for that is about something. In a tree the threads come first.
+const FIRST_ROWS: usize = 100;
+
 /// A question about the allocations of a session with its answer, as far as there is one (MEMPROF-090 to MEMPROF-095).
 #[derive(Debug)]
 pub(crate) struct ShownAllocations {
+    /// Whether the views show it, and not only a link over the stretch in the graph (MEMPROF-090).
+    pub(crate) is_open: bool,
     /// The stretch as it was asked for.
     pub(crate) stretch: AllocationStretch,
     /// The session times at which it begins and ends.
@@ -34,8 +41,10 @@ pub(crate) struct ShownAllocations {
     pub(crate) without: Vec<AllocationSubject>,
     /// The allocations of the stretch, once they are put together. The numbers of everything they are about count only in them.
     pub(crate) selection: Option<Arc<AllocationSelection>>,
-    /// The answer, or why there is none, once that is known.
-    pub(crate) answer: Option<Result<AllocationAnswer, String>>,
+    /// The list with the answer, or why there is none, once that is known.
+    pub(crate) list: Option<Result<AllocationList, String>>,
+    /// The part beside it, about its selected row.
+    pub(crate) beside: Option<BesideAllocations>,
     /// How far the work on the answer is.
     pub(crate) progress: Arc<AnalysisProgress>,
     /// That work, while it goes on.
@@ -43,16 +52,19 @@ pub(crate) struct ShownAllocations {
 }
 
 impl ShownAllocations {
-    /// Creates the first question about `stretch` with the times `times`, of which `share` was recorded: which types were allocated.
+    /// Creates the first question about `stretch` with the times `times`, of which `share` was recorded: which types were allocated. The views do not show it
+    /// yet.
     pub(crate) fn new(stretch: AllocationStretch, times: (Duration, Duration), share: RecordedShare) -> Self {
         Self {
+            is_open: false,
             stretch,
             times,
             share,
             question: AllocationQuestion::default(),
             without: Vec::new(),
             selection: None,
-            answer: None,
+            list: None,
+            beside: None,
             progress: Arc::default(),
             work: None,
         }
@@ -77,28 +89,103 @@ impl ShownAllocations {
         }
     }
 
+    /// Takes the answer, which is about `selection`. The first row that has allocated something is selected, so that what is beside it is there at once, but
+    /// for the parts, beside which stands everything (MEMPROF-092).
+    pub(crate) fn take(&mut self, selection: Arc<AllocationSelection>, answer: AllocationAnswer) {
+        self.selection = Some(Arc::clone(&selection));
+        let mut list = AllocationList::new(AllocationTable::new(Arc::new(answer), selection, Arc::from(self.without.as_slice())));
+        let numbers = list.table.numbers_in_view(FIRST_ROWS);
+        let is_wanted = |number: &&u32, allocates: bool| {
+            let row = list.table.values(**number).filter(|row| row.subject.is_some());
+            row.is_some_and(|known| !allocates || known.own.is_none_or(|own| own.sample_count > 0))
+        };
+        // In a tree a call that only calls others has nothing beside it.
+        let first = numbers.iter().find(|number| is_wanted(number, true)).or_else(|| numbers.iter().find(|number| is_wanted(number, false))).copied();
+        if let Some(number) = first.filter(|_| self.question.view != AllocationView::Parts)
+            && let Err(reason) = list.select(number)
+        {
+            tracing::debug!(%reason, "the largest row is not in view");
+        }
+        self.list = Some(Ok(list));
+    }
+
+    /// Takes the answer for the part beside the list.
+    pub(crate) fn take_beside(&mut self, answer: BesideAnswer) {
+        if let Some((beside, selection)) = self.beside.as_mut().zip(self.selection.clone()) {
+            beside.take(answer, selection, Arc::from(self.without.as_slice()));
+            // This ends the task, which has nothing left to do.
+            beside.work = None;
+        }
+    }
+
+    /// Returns the answer, once it is there.
+    pub(crate) fn answered(&self) -> Option<&AllocationAnswer> {
+        self.listed().map(|list| list.table.answer())
+    }
+
+    /// Returns the list with the answer, once it is there.
+    pub(crate) fn listed(&self) -> Option<&AllocationList> {
+        self.list.as_ref()?.as_ref().ok()
+    }
+
+    /// Returns the list in view, or the one beside it when `is_beside` is wanted.
+    pub(crate) fn list_at(&self, is_beside: bool) -> Option<&AllocationList> {
+        if is_beside { self.beside.as_ref()?.listed() } else { self.listed() }
+    }
+
+    /// Returns the list in view, or the one beside it when `is_beside` is wanted, to change it.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it is not there.
+    pub(crate) fn list_at_mut(&mut self, is_beside: bool) -> Result<&mut AllocationList, String> {
+        let list = if is_beside { self.beside.as_mut().and_then(|beside| beside.list.as_mut()) } else { self.list.as_mut() };
+        list.and_then(|known| known.as_mut().ok()).ok_or_else(|| "The list is not there yet.".to_owned())
+    }
+
+    /// Returns what the selected row is about.
+    pub(crate) fn selected_subject(&self) -> Option<AllocationSubject> {
+        let list = self.listed()?;
+        list.table.values(list.selected()?)?.subject
+    }
+
+    /// Returns why there is no answer, when it failed.
+    pub(crate) fn problem(&self) -> Option<&str> {
+        self.list.as_ref()?.as_ref().err().map(String::as_str)
+    }
+
+    /// Returns what has to be said of how much of the time was recorded, if anything.
+    pub(crate) const fn share_message(&self) -> Option<&'static str> {
+        match self.share {
+            RecordedShare::All => None,
+            RecordedShare::Part => Some(PARTLY_RECORDED),
+            RecordedShare::Nothing => Some(NOTHING_RECORDED),
+        }
+    }
+
     /// Returns the question with its answer as state.
     pub(crate) fn state(&self) -> Value {
-        let (state, problem) = match &self.answer {
+        let (state, problem) = match &self.list {
             None => ("working", None),
             Some(Ok(_)) => ("finished", None),
             Some(Err(problem)) => ("failed", Some(problem)),
         };
-        let answer = self.answer.as_ref().and_then(|answer| answer.as_ref().ok());
-        let (recorded, message) = match self.share {
-            RecordedShare::All => ("all", None),
-            RecordedShare::Part => ("part", Some(PARTLY_RECORDED)),
-            RecordedShare::Nothing => ("nothing", Some(NOTHING_RECORDED)),
+        let answer = self.answered();
+        let recorded = match self.share {
+            RecordedShare::All => "all",
+            RecordedShare::Part => "part",
+            RecordedShare::Nothing => "nothing",
         };
         let named = |subject: &AllocationSubject| {
             let name = self.selection.as_ref().map(|selection| selection.name(*subject));
             json!({ "row": subject_row(*subject), "name": name })
         };
         let mut fields = Map::from_iter([
+            ("isOpen".to_owned(), self.is_open.into()),
             ("start".to_owned(), SessionTime::from(self.times.0).whole_milliseconds().into()),
             ("end".to_owned(), SessionTime::from(self.times.1).whole_milliseconds().into()),
             ("recorded".to_owned(), recorded.into()),
-            ("message".to_owned(), message.into()),
+            ("message".to_owned(), self.share_message().into()),
             ("view".to_owned(), self.question.view.name().into()),
             ("of".to_owned(), self.question.of.as_ref().map_or(Value::Null, named)),
             ("kind".to_owned(), (self.question.view == AllocationView::Parts).then(|| part_name(self.question.kind)).into()),
@@ -108,6 +195,8 @@ impl ShownAllocations {
             ("problem".to_owned(), json!(problem)),
             ("total".to_owned(), answer.map_or(Value::Null, |answer| estimate_state(answer.total))),
             ("isCut".to_owned(), answer.map(AllocationAnswer::is_cut).into()),
+            ("shown".to_owned(), self.listed().map_or(Value::Null, AllocationList::state)),
+            ("beside".to_owned(), self.beside.as_ref().zip(self.selection.as_ref()).map_or(Value::Null, |(beside, selection)| beside.state(selection))),
         ]);
         match self.stretch {
             AllocationStretch::Between(..) => {}
@@ -123,7 +212,7 @@ impl ShownAllocations {
 
     /// Returns `part` of the rows of the answer as state, and how many there are.
     pub(crate) fn rows_state(&self, part: StatePart) -> (Vec<Value>, usize) {
-        let answer = self.answer.as_ref().and_then(|answer| answer.as_ref().ok());
+        let answer = self.answered();
         let rows = answer.zip(self.selection.as_ref()).map(|(answer, selection)| answer.rows_state(selection, &self.without, part));
         (rows.unwrap_or_default(), answer.map_or(0, AllocationAnswer::row_count))
     }

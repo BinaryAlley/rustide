@@ -22,10 +22,16 @@ pub(crate) const RECORD_ALLOCATIONS: CommandId = CommandId::new("memory-profiler
 pub(crate) const STOP_RECORDING_ALLOCATIONS: CommandId = CommandId::new("memory-profiler.stop-recording-allocations");
 /// Shows what was allocated in a stretch of time.
 pub(crate) const SHOW_ALLOCATIONS: CommandId = CommandId::new("memory-profiler.show-allocations");
+/// Selects a stretch of time in the graph and asks what was allocated in it, or takes that back.
+pub(crate) const SELECT_STRETCH: CommandId = CommandId::new("memory-profiler.select-stretch");
 /// Asks something else about the same time.
 pub(crate) const SHOW_ALLOCATIONS_BY: CommandId = CommandId::new("memory-profiler.show-allocations-by");
 /// Takes a part out of the numbers, or puts it back.
 pub(crate) const TOGGLE_ALLOCATION_PART: CommandId = CommandId::new("memory-profiler.toggle-allocation-part");
+/// Selects a row of the list in view or of the one beside it.
+pub(crate) const SELECT_ALLOCATION_ROW: CommandId = CommandId::new("memory-profiler.select-allocation-row");
+/// Opens or closes a row of a tree of calls.
+pub(crate) const TOGGLE_ALLOCATION_ROW: CommandId = CommandId::new("memory-profiler.toggle-allocation-row");
 /// Shows no allocations any more, and cancels the work on them.
 pub(crate) const CLOSE_ALLOCATIONS: CommandId = CommandId::new("memory-profiler.close-allocations");
 
@@ -36,6 +42,12 @@ const STRETCH_PARAMETERS: &[CommandParameter] = &[
     parameter("snapshot", "In place of start and end, the number of a snapshot: the stretch is all of the session until that was taken."),
     parameter("before", "In place of these, the number of the snapshot at which the stretch begins. It goes with after."),
     parameter("after", "The number of the snapshot at which it ends."),
+];
+
+/// The arguments that name the stretch to select.
+const SELECTED_PARAMETERS: &[CommandParameter] = &[
+    parameter("start", "Where the stretch begins, in milliseconds since the session began. It goes with end; without both nothing is selected any more."),
+    parameter("end", "Where it ends, in milliseconds since the session began."),
 ];
 
 /// The arguments of a question.
@@ -55,6 +67,12 @@ const QUESTION_PARAMETERS: &[CommandParameter] = &[
 const PART_PARAMETERS: &[CommandParameter] =
     &[parameter("row", "The row of the part, as the state memory-profiler.allocations has it in the view parts. It has to be given.")];
 
+/// The arguments that name a row in view.
+const NUMBER_PARAMETERS: &[CommandParameter] = &[
+    parameter("number", "The place of the row in the rows of the state memory-profiler.allocations, counted from 0. It has to be given."),
+    parameter("list", "main for the list in view, or beside for the one about its selected row, whose numbers the state has too. Without it, it is main."),
+];
+
 /// Registers the commands, which act on the document of `service` that was in front last.
 ///
 /// # Errors
@@ -71,16 +89,59 @@ pub(crate) fn register_allocation_commands(app: &mut App, service: &Entity<Memor
     let show = acting(service, |this, arguments, context| this.show_allocations(stretch_argument(arguments)?, context));
     register_reading(app, Command::new(SHOW_ALLOCATIONS, "Show Allocations").with_parameters(STRETCH_PARAMETERS), show)?;
     enable(app, SHOW_ALLOCATIONS, service, MemoryAnalysis::check_session);
+    let select = acting(service, |this, arguments, context| {
+        let has_times = ["start", "end"].iter().any(|name| arguments.get(name).is_some());
+        this.select_stretch(has_times.then(|| times_argument(arguments)).transpose()?, context)
+    });
+    register_reading(app, Command::new(SELECT_STRETCH, "Select Stretch of Time").with_parameters(SELECTED_PARAMETERS), select)?;
+    enable(app, SELECT_STRETCH, service, MemoryAnalysis::check_session);
     let ask = acting(service, |this, arguments, context| this.show_allocations_by(question_argument(arguments)?, context));
     register_reading(app, Command::new(SHOW_ALLOCATIONS_BY, "Show Allocations By").with_parameters(QUESTION_PARAMETERS), ask)?;
     let toggle = acting(service, |this, arguments, context| this.toggle_allocation_part(row_argument(arguments, "row")?, context));
     register_reading(app, Command::new(TOGGLE_ALLOCATION_PART, "Take Part Out of Allocations").with_parameters(PART_PARAMETERS), toggle)?;
+    register_row_commands(app, service)?;
     let close = acting(service, |this, _, context| this.close_allocations(context));
     register_reading(app, Command::new(CLOSE_ALLOCATIONS, "Close Allocations"), close)?;
     for id in [SHOW_ALLOCATIONS_BY, TOGGLE_ALLOCATION_PART, CLOSE_ALLOCATIONS] {
         enable(app, id, service, MemoryAnalysis::check_shows_allocations);
     }
     Ok(())
+}
+
+/// Registers the commands for the rows in view.
+///
+/// # Errors
+///
+/// Returns a [`CommandError`] when one of them is registered already.
+fn register_row_commands(app: &mut App, service: &Entity<MemoryProfilerService>) -> Result<(), CommandError> {
+    let select = acting(service, |this, arguments, context| {
+        let (number, is_beside) = number_argument(arguments)?;
+        this.select_allocation_row(number, is_beside, context)
+    });
+    register_reading(app, Command::new(SELECT_ALLOCATION_ROW, "Select Row of Allocations").with_parameters(NUMBER_PARAMETERS), select)?;
+    let toggle = acting(service, |this, arguments, context| {
+        let (number, is_beside) = number_argument(arguments)?;
+        this.toggle_allocation_row(number, is_beside, context)
+    });
+    register_reading(app, Command::new(TOGGLE_ALLOCATION_ROW, "Open or Close Row of Allocations").with_parameters(NUMBER_PARAMETERS), toggle)?;
+    for id in [SELECT_ALLOCATION_ROW, TOGGLE_ALLOCATION_ROW] {
+        enable(app, id, service, MemoryAnalysis::check_shows_allocations);
+    }
+    Ok(())
+}
+
+/// Returns the number of the row that `arguments` name, and whether it is in the list beside.
+///
+/// # Errors
+///
+/// Returns that they name none.
+fn number_argument(arguments: &CommandArguments) -> Result<(u32, bool), String> {
+    let number = argument(arguments, "number")?.parse().map_err(|_| "number must be the place of a row, in digits.".to_owned())?;
+    match arguments.get("list") {
+        None | Some("main") => Ok((number, false)),
+        Some("beside") => Ok((number, true)),
+        Some(_) => Err("list must be main or beside.".to_owned()),
+    }
 }
 
 /// Returns the stretch that `arguments` name.
@@ -91,17 +152,24 @@ pub(crate) fn register_allocation_commands(app: &mut App, service: &Entity<Memor
 fn stretch_argument(arguments: &CommandArguments) -> Result<AllocationStretch, String> {
     let has = |names: &[&str]| names.iter().any(|name| arguments.get(name).is_some());
     match (has(&["start", "end"]), has(&["snapshot"]), has(&["before", "after"])) {
-        (true, false, false) => {
-            let time = |name| time_argument(arguments, name).map(|time| Duration::try_from_secs_f64(time.milliseconds() / 1_000.0).unwrap_or(Duration::MAX));
-            let (start, end) = (time("start")?, time("end")?);
-            if start < end { Ok(AllocationStretch::Between(start, end)) } else { Err("start has to be before end.".to_owned()) }
-        }
+        (true, false, false) => times_argument(arguments).map(|(start, end)| AllocationStretch::Between(start, end)),
         (false, true, false) => Ok(AllocationStretch::UntilSnapshot(snapshot(arguments, "snapshot")?)),
         (false, false, true) => Ok(AllocationStretch::BetweenSnapshots(snapshot(arguments, "before")?, snapshot(arguments, "after")?)),
         (false, false, false) | (true, true, _) | (true, _, true) | (_, true, true) => {
             Err("Give either start and end, or snapshot, or before and after.".to_owned())
         }
     }
+}
+
+/// Returns the session times that the arguments `start` and `end` name.
+///
+/// # Errors
+///
+/// Returns that one of them is missing or no time, or that they are in the wrong order.
+fn times_argument(arguments: &CommandArguments) -> Result<(Duration, Duration), String> {
+    let time = |name| time_argument(arguments, name).map(|time| Duration::try_from_secs_f64(time.milliseconds() / 1_000.0).unwrap_or(Duration::MAX));
+    let (start, end) = (time("start")?, time("end")?);
+    if start < end { Ok((start, end)) } else { Err("start has to be before end.".to_owned()) }
 }
 
 /// Returns the snapshot that the argument `name` names.
