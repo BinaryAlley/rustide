@@ -135,7 +135,39 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   Unstage before Undo Changes for a file (decision). A folder has only the first two and View History (observed). For
   the solution, a project and a folder: Stage, Undo Changes and View History for everything under them, and for the
   solution also Commit or Stash... (inferred). The rows are the commands of GITCHANGES-090 with the node's path, and
-  follow their stages.
+  follow their stages. In the editor's menu (operator's capture 2026-12-30-11-23-30) Stage Selected Range and Revert
+  Selected Range stand above Ignore and Untrack item, and a line and Copy Permalink below it. Where Git has no rows, as
+  outside the repository, the submenu is dimmed and never red (NOTDONE-007). While the repository is read for the first
+  time, the rows of what lies in it are there as soon as its folder is known; their commands say themselves that they
+  cannot run yet (decision).
+- **GITLINK-046** (L2) — **Stage Selected Range and Revert Selected Range** (labels, order and icons from the operator's
+  capture 2026-12-30-11-23-30; the rest is decision). `git.stage-selected-range` and `git.revert-selected-range` act on
+  what changed since the last commit in the lines of the selection, or in the line of the caret: added and changed lines
+  as COMPARE-083 divides a difference, and lines that were removed directly above or below. Several differences are taken
+  at once. They are disabled where nothing in these lines has changed, where the marks are not those of the last commit
+  (EDITOR-135), and with several carets.
+  - Staging does what COMPARE-080 and COMPARE-086 say, for all lines together or for none; lines that are staged already
+    are passed over, and when all of them are, that is said. An unsaved document is asked about first as for every
+    staging (GITBASE-050).
+  - Reverting puts the lines of the last commit back into the document, as one step that can be undone, and writes
+    nothing to the disk.
+  - The version of the last commit is read in the background. When the text has changed by then, nothing happens, and it is
+    said.
+  - An agent needs for reverting the permission Discard Unsaved Work, as for `git.undo-difference`, and none for staging.
+    Both files, by their names and by where they lead, must be open to it (COMPARE-105). It gets the number of an
+    operation, under which `editor.agent-commands` says how it ended; staging then goes on as an operation of Git
+    (`git.operations`).
+- **GITLINK-047** (L2) — **Copy Permalink** (place from the operator's capture 2026-12-30-11-23-30; the rest is
+  decision). `git.copy-permalink` puts on the clipboard the address of the lines of the selection, or of the caret's line,
+  at the hosting service, for the commit that is checked out, so that the link shows the same lines for good. The service
+  is that of the remote that the branch follows, or else of the only one, or of `origin`. The form is that of the service,
+  which the host of the address tells: `github`, `gitlab` or `bitbucket` in one of the names of the host, and Azure DevOps
+  at `dev.azure.com`, `ssh.dev.azure.com` and below `visualstudio.com`. The path is that in the commit, with everything
+  escaped that has a meaning in an address. Lines are counted as the commit has them: the ones that were added since are
+  left out, and when all of them were, the link is that of the file. It is disabled without such a remote, without a
+  commit, for a file that the commit does not have, and where the changes since the commit are not known yet. No user name, password, query or
+  fragment of the remote's address comes into the link, and nothing is sent to any server. An agent needs no permission, as
+  for every other command that copies, and the file must be open to it.
 - **GITLINK-026** (L2) — A file renamed, moved or deleted in Solution Explorer is renamed, moved or deleted on disk as
   ever. It is not staged by itself (GITCHANGES-066) (inferred).
 

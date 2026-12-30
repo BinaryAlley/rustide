@@ -229,6 +229,16 @@ those of [running-and-stepping.md](running-and-stepping.md).
   also take `character`, the place in the line at which the breakpoint begins, as BREAKPOINT-074 has it. With it they act on
   that breakpoint alone. Without it those of BREAKPOINT-087 act on all that begin on the line, as before, and those that open the box on
   the one at the caret, or else the first. `debug.set-breakpoint-dependency` takes `awaitedCharacter` in the same way.
+- **BREAKPOINT-106** (stage 2) — **The submenu Breakpoint of the editor's context menu** (operator's capture
+  2026-12-30-11-24-30, except where marked; EDCTX-010). For the line of the main caret it has five rows, each with its
+  glyph: Insert Breakpoint (`debug.set-breakpoint`), and the four rows of BREAKPOINT-100. Insert Temporary Breakpoint has
+  the shortcut Shift+Alt+F9, T and Insert Dependent Breakpoint Shift+Alt+F9, D, which work in the text editor at the caret
+  as well; the menu of the margin shows them too, as they are those of the commands (decision). On a line where a
+  breakpoint begins the submenu has the rows of BREAKPOINT-020 in their place (decision). It is dimmed (NOTDONE-007) where
+  no breakpoint can be: in a file whose language does not say where a program can pause, in a document without a file, on a
+  side of a comparison whose lines are not those of the file (COMPARE-036), and for an agent in a file that is closed to
+  it (BREAKPOINT-055; decision). On the side of a comparison that is the open document it has the same rows as in the
+  editor of the file (observed 2026-12-30).
 
 ### What the settings do
 
