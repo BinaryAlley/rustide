@@ -9,14 +9,17 @@ use gpui::{
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::{Theme, ThemeColor};
-use rustide_user_interface::{ActiveTheme, FileAccess, ListScrollBar, TimeView, icon, paint_labels, pointer_capture, to_color, to_pixels, triangle};
+use rustide_user_interface::{
+    ActiveTheme, FileAccess, ListScrollBar, ScrollBarSizes, TimeView, icon, paint_labels, pointer_capture, to_color, to_pixels, triangle,
+};
 
 use crate::{
     diagnostic_tools::DiagnosticTools,
     graph_kind::GraphKind,
     graph_pointer::GraphPointer,
     time_painter::TimePainter,
-    time_press::{TimePress, handle_times, page_towards, scroll_thumb, track_width},
+    time_press::{TimePress, handle_times},
+    time_scroll::ScrolledTime,
     time_text::grouped,
     window_commands::{TOGGLE_GRAPH, run},
 };
@@ -50,6 +53,8 @@ pub(crate) struct TimeArea {
     scroll: ScrollHandle,
     /// The scroll bar for that.
     scroll_bar: ListScrollBar,
+    /// The scroll bar of the time.
+    time_bar: ListScrollBar,
     /// The subscription to what is collected.
     _subscription: Subscription,
 }
@@ -66,6 +71,7 @@ impl TimeArea {
             pointer: None,
             scroll: ScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
+            time_bar: ListScrollBar::horizontal(),
             _subscription: context.observe(tools, |_, _, observer_context| observer_context.notify()),
         }
     }
@@ -87,31 +93,12 @@ impl TimeArea {
         self.ruler.get().map_or(0.0, |ruler| f64::from(position.x - ruler.left()))
     }
 
-    /// Returns how many pixels `position` is right of the left edge of the scroll bar.
-    fn bar_x_of(&self, position: Point<Pixels>, app: &App) -> f64 {
-        self.x_of(position) + f64::from(ActiveTheme::of(app).metrics.diagnostic_graph_side.get())
-    }
-
     /// Begins what a press on `graph`, or on the ruler without one, stands for.
     fn press_time(&mut self, graph: Option<GraphKind>, event: &MouseDownEvent, context: &mut Context<'_, Self>) {
         let (x, tools) = (self.x_of(event.position), self.tools.read(context));
         let on_ruler = || TimePress::on_ruler(tools, x, &ActiveTheme::of(context).metrics);
         self.press = Some(graph.map_or_else(on_ruler, |pressed| TimePress::on_graph(tools, pressed, x)));
         context.notify();
-    }
-
-    /// Begins a drag of the scroll bar's thumb, or scrolls a page when the press is beside it.
-    fn press_bar(&mut self, event: &MouseDownEvent, context: &mut Context<'_, Self>) {
-        let x = self.bar_x_of(event.position, context);
-        let (tools, metrics) = (self.tools.read(context), ActiveTheme::of(context).metrics);
-        let thumb = scroll_thumb(tools, &metrics);
-        if thumb.contains(Pixels::from(x).into()) {
-            self.press = Some(TimePress::Scroll(x - f64::from(thumb.start)));
-            context.notify();
-        } else {
-            let (command, arguments) = page_towards(tools, x, &metrics);
-            context.defer(move |app| run(command, &arguments, app));
-        }
     }
 
     /// Takes note of the pointer at `position` over `graph`, whose upper edge is at `top`.
@@ -143,10 +130,8 @@ impl TimeArea {
                         this.press = None;
                         press_context.notify();
                     }
-                    let is_bar = matches!(this.press, Some(TimePress::Scroll(_)));
-                    let x = if is_bar { this.bar_x_of(event.position, press_context) } else { this.x_of(event.position) };
-                    let metrics = ActiveTheme::of(press_context).metrics;
-                    this.press.as_mut()?.drag_to(this.tools.read(press_context), x, &metrics)
+                    let x = this.x_of(event.position);
+                    this.press.as_mut()?.drag_to(this.tools.read(press_context), x)
                 });
                 if let Some((command, arguments)) = command {
                     run(command, &arguments, app);
@@ -313,30 +298,18 @@ impl TimeArea {
     }
 
     /// Returns the scroll bar while the session is longer than the view (DIAGTOOLS-025).
-    fn render_bar(&self, theme: &Theme, context: &Context<'_, Self>) -> Option<Div> {
+    fn render_bar(&mut self, theme: &Theme, context: &Context<'_, Self>) -> Option<Div> {
         let (metrics, tools) = (&theme.metrics, self.tools.read(context));
         if !tools.view().is_longer_session(tools.now()) {
             return None;
         }
-        let thumb = scroll_thumb(tools, metrics);
-        let inset = (metrics.editor_scroll_bar_width.get() - metrics.editor_scroll_thumb_width.get()) / 2.0;
-        let bar = div()
-            .debug_selector(|| "diagnostic-tools-scroll-bar".to_owned())
-            .relative()
-            .flex_none()
-            .w(Pixels::from(track_width(tools, metrics)))
-            .h(to_pixels(metrics.editor_scroll_bar_width))
-            .bg(to_color(theme.colors.scroll_bar_track))
-            .on_mouse_down(MouseButton::Left, context.listener(|this, event: &MouseDownEvent, _, press_context| this.press_bar(event, press_context)));
-        let shape = div()
-            .debug_selector(|| "diagnostic-tools-scroll-thumb".to_owned())
-            .absolute()
-            .top(px(inset))
-            .left(px(thumb.start))
-            .w(px(thumb.length))
-            .h(to_pixels(metrics.editor_scroll_thumb_width))
-            .bg(to_color(theme.colors.scroll_bar_thumb));
-        Some(bar.child(shape))
+        // It is as wide as the graphs with the room at their sides.
+        let width = to_pixels(metrics.diagnostic_graph_side) * 2.0 + Pixels::from(tools.view().width());
+        let sizes = ScrollBarSizes::of_texts(metrics);
+        self.time_bar.set_sizes(sizes);
+        let source = ScrolledTime(self.tools.clone());
+        let bar = self.time_bar.render(&source, "diagnostic-tools-scroll-bar", |this: &mut Self| &mut this.time_bar, theme, context);
+        Some(div().relative().flex_none().w(width).h(px(sizes.width)).child(bar))
     }
 
     /// Returns the box beside the pointer (DIAGTOOLS-047, DIAGTOOLS-051).

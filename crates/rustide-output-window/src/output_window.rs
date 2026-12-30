@@ -9,18 +9,17 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_text::TextVersion;
 use rustide_user_interface::{
-    ActiveTheme, COPY_OUTPUT, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GO_TO_MESSAGE, GroupPlace, MenuChoice, MenuPopup, MenuPopupEvent,
-    OUTPUT_KEY_CONTEXT, OutputPlace, OutputReading, OutputService, RegistrationError, SELECT_ALL_OUTPUT, SELECT_OUTPUT, SettingsRegistry, SurfaceCorner,
-    SurfaceMarks, TextGeometry, TextKey, TextSurfaceFocus, TextSurfaceHandle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowText,
-    ToolbarButtonBounds, TypingReceiver, VisibleRows, is_context_menu_key, menu_rows_state, register_tool_window, text_key, to_count, tool_window,
-    tool_window_toolbar, toolbar_state,
+    ActiveTheme, COPY_OUTPUT, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GO_TO_MESSAGE, GroupPlace, ListScrollBar, MenuChoice, MenuPopup,
+    MenuPopupEvent, OUTPUT_KEY_CONTEXT, OutputPlace, OutputReading, OutputService, RegistrationError, SELECT_ALL_OUTPUT, SELECT_OUTPUT, SettingsRegistry,
+    SurfaceCorner, SurfaceMarks, TextGeometry, TextKey, TextSurfaceFocus, TextSurfaceHandle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
+    ToolWindowText, ToolbarButtonBounds, TypingReceiver, VisibleRows, is_context_menu_key, menu_rows_state, register_tool_window, text_key, to_count,
+    tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::OutputSnapshot;
 use serde_json::{Value, json};
 
 use crate::{
     line_color::COLORS_LINES,
-    output_pointer::PointerDrag,
     output_surface::WaitingRange,
     output_toolbar::toolbar_items,
     searchable_text::SearchableText,
@@ -46,8 +45,12 @@ pub struct OutputWindow {
     pub(crate) focus_handle: FocusHandle,
     /// Where the rows and columns were drawn last.
     pub(crate) geometry: Option<TextGeometry>,
-    /// What the pointer drags.
-    pub(crate) drag: Option<PointerDrag>,
+    /// Whether the pointer drags the end of the selection.
+    pub(crate) is_selecting: bool,
+    /// The scroll bar that scrolls through the lines.
+    pub(crate) vertical_bar: ListScrollBar,
+    /// The scroll bar that scrolls along them.
+    pub(crate) horizontal_bar: ListScrollBar,
     /// The part of a column that the wheel has turned and that is not scrolled yet.
     pub(crate) wheel_columns: f32,
     /// How often a button of the pointer was pressed in the text.
@@ -152,7 +155,9 @@ impl OutputWindow {
             service,
             focus_handle: context.focus_handle(),
             geometry: None,
-            drag: None,
+            is_selecting: false,
+            vertical_bar: ListScrollBar::default(),
+            horizontal_bar: ListScrollBar::horizontal(),
             wheel_columns: 0.0,
             click_count: 0,
             caret_blink: CaretBlink::default(),

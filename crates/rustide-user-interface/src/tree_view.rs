@@ -19,6 +19,7 @@ use crate::{
     context_menu_key::{is_context_menu_key, show_row_for_menu},
     icon, icon_of_size,
     list_scroll_bar::ListScrollBar,
+    scroll_source::Scrolled as _,
     side_scroll::SideScroll,
     to_color, to_pixels,
     tree_drag::TreeDragging,
@@ -687,10 +688,11 @@ impl Render for TreeView {
         let background = if self.has_names_only { theme.colors.dialog_fill } else { theme.colors.tool_window_background };
         let name = self.name.clone();
         let scroll_bar_selector = self.scroll_bar_name.clone().unwrap_or_else(|| format!("{name}-scroll-bar").into());
+        let rows_scroll = self.scroll.0.borrow().base_handle.with_rows_of(px(self.row_geometry(&theme).row_height.get()));
         let scroll_bar = self
             .scroll_bar
             .is_needed(&self.scroll.0.borrow().base_handle)
-            .then(|| self.scroll_bar.render(&self.scroll.0.borrow().base_handle, scroll_bar_selector, |view: &mut Self| &mut view.scroll_bar, &theme, context));
+            .then(|| self.scroll_bar.render(&rows_scroll, scroll_bar_selector, |view: &mut Self| &mut view.scroll_bar, &theme, context));
         let right_inset = px(if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 });
 
         let list = self.render_list(&marks, &theme, &entity);
@@ -742,10 +744,7 @@ impl TreeView {
     /// Returns the scroll bar to the side, if there is anything to scroll to. The vertical one beside it is `right_inset` wide; the square between the two is
     /// there only when both are (SETREE-039).
     fn render_side_scroll_bar(&self, right_inset: Pixels, theme: &Theme, context: &Context<'_, Self>) -> Option<Div> {
-        let square = (right_inset > px(0.0)).then(|| {
-            let selector = format!("{}-scroll-bar-corner", self.name);
-            div().debug_selector(move || selector).absolute().top_0().right_0().h_full().w(right_inset).bg(to_color(theme.colors.scroll_bar_corner))
-        });
+        let square = (right_inset > px(0.0)).then(|| ListScrollBar::corner(format!("{}-scroll-bar-corner", self.name), theme));
         let bar = self.side_scroll.render_bar(&self.name, right_inset, |view: &mut Self| &mut view.side_scroll.bar, theme, context)?;
         Some(div().relative().flex_none().w_full().child(bar).children(square))
     }

@@ -15,7 +15,9 @@ use crate::{
     options_contents::{ShownButton, ShownList, ShownTextBox},
     options_dialog::{OptionsDialog, run},
     options_page_view::{PageRenderer, focusable},
-    outlined_check_box, to_color, to_pixels,
+    outlined_check_box,
+    scroll_source::Scrolled as _,
+    to_color, to_pixels,
 };
 
 /// Where a list is scrolled to.
@@ -110,8 +112,9 @@ impl PageRenderer<'_> {
         let bar = self.view.bar_of_list(name).zip(scroll.as_ref()).map(|(bar, handle)| {
             let is_needed = bar.is_needed(handle);
             let selector = format!("options-list-scroll-bar-{name}");
-            let drawn =
-                is_needed.then(|| bar.render(handle, selector, move |dialog: &mut OptionsDialog| dialog.page().list_bar(name), self.theme, self.context));
+            let drawn = is_needed.then(|| {
+                bar.render(&handle.with_rows_of(height), selector, move |dialog: &mut OptionsDialog| dialog.page().list_bar(name), self.theme, self.context)
+            });
             div().child(bar.keep_in_step(handle, is_needed, self.context)).children(drawn)
         });
         let scrolled = div()

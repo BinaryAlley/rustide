@@ -889,7 +889,8 @@ fn scroll_when_the_text_is_higher_than_the_field_should_show_the_other_lines() {
             };
             field.window.simulate_event(event);
         } else {
-            field.window.simulate_mouse_down(point(bar.center().x, bar.bottom() - px(5.0)), MouseButton::Left, Modifiers::none());
+            let thumb = field.window.debug_bounds("text-field-scroll-thumb").expect("the bar has a thumb");
+            field.window.simulate_mouse_down(thumb.center(), MouseButton::Left, Modifiers::none());
             field.window.simulate_mouse_move(point(bar.center().x, bar.top() - px(50.0)), Some(MouseButton::Left), Modifiers::none());
             field.window.simulate_mouse_up(point(bar.center().x, bar.top() - px(50.0)), MouseButton::Left, Modifiers::none());
         }

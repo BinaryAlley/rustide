@@ -10,8 +10,8 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, BreakpointId, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ModalDialog, TextField, TextFieldEvent,
-    dialog_frame, dialog_text_box, dialog_text_field_style, mixed_check_box, move_focus, outlined_check_box, to_color, to_pixels,
+    ActiveTheme, BreakpointId, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ModalDialog, Scrolled as _, TextField,
+    TextFieldEvent, dialog_frame, dialog_text_box, dialog_text_field_style, mixed_check_box, move_focus, outlined_check_box, to_color, to_pixels,
 };
 
 use crate::{
@@ -228,7 +228,15 @@ impl WordsDialog {
             .bg(to_color(colors.dialog_text_box_fill))
             .child(rows.track_scroll(scroll).flex_1().min_w_0().h_full())
             .child(bar.keep_in_step(&base, is_bar_shown, context))
-            .children(is_bar_shown.then(|| bar.render(&base, "breakpoints-dialog-labels-scroll-bar", |dialog: &mut Self| dialog.labels.bar(), theme, context)))
+            .children(is_bar_shown.then(|| {
+                bar.render(
+                    &base.with_rows_of(to_pixels(metrics.tree_row_height)),
+                    "breakpoints-dialog-labels-scroll-bar",
+                    |dialog: &mut Self| dialog.labels.bar(),
+                    theme,
+                    context,
+                )
+            }))
     }
 
     /// Returns the row of the label `row` at `index` in the list, which `is_focused` when it has the keyboard.

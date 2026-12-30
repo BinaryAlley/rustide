@@ -3,7 +3,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    App, Bounds, Div, InteractiveElement as _, MouseButton, ParentElement as _, PathBuilder, Pixels, Point, Styled as _, Window, canvas, div, point, px, size,
+    App, Bounds, Canvas, Div, Hsla, InteractiveElement as _, MouseButton, ParentElement as _, PathBuilder, Pixels, Point, Styled as _, Window, canvas, div,
+    point, px, size,
 };
 use rustide_theme::{Theme, ThemeMetrics};
 
@@ -31,19 +32,34 @@ impl ScrollArrow {
     /// Returns the arrow in the middle of an element whose size and place the scroll bar sets. A press of the left button on the element calls `on_press` with
     /// where it is in the window.
     pub fn element(self, theme: &Theme, on_press: impl Fn(&Bounds<Pixels>, &mut Window, &mut App) + 'static) -> Div {
-        let color = to_color(theme.colors.scroll_bar_arrow);
-        let (length, breadth) = (theme.metrics.scroll_arrow_length.get(), theme.metrics.scroll_arrow_breadth.get());
         let drawn_place = Rc::new(Cell::new(Bounds::default()));
         let pressed_place = Rc::clone(&drawn_place);
-        let shape = canvas(
-            move |bounds, _, _| drawn_place.set(bounds),
+        let place = canvas(move |bounds, _, _| drawn_place.set(bounds), |_, (), _, _| {}).absolute().size_full();
+        let shape = self.shape(theme.metrics.scroll_arrow_length.get(), theme.metrics.scroll_arrow_breadth.get(), to_color(theme.colors.scroll_bar_arrow));
+        div().child(place).child(shape.size_full()).on_mouse_down(MouseButton::Left, move |_, window, app| on_press(&pressed_place.get(), window, app))
+    }
+
+    /// Returns the triangle, `length` long and `breadth` across, in the middle of an element. It is not drawn when the element is too small for it
+    /// (SCROLLBAR-003).
+    pub fn shape(self, length: f32, breadth: f32, color: Hsla) -> Canvas<()> {
+        canvas(
+            |_, _, _| (),
             move |bounds, (), window, _| {
                 if let Some(corners) = self.corners(bounds, length, breadth) {
                     paint_polygon(PathBuilder::fill(), &corners, color, window);
                 }
             },
-        );
-        div().child(shape.size_full()).on_mouse_down(MouseButton::Left, move |_, window, app| on_press(&pressed_place.get(), window, app))
+        )
+    }
+
+    /// Returns what tests call the arrow after the name of its scroll bar.
+    pub(crate) const fn part_name(self) -> &'static str {
+        match self {
+            Self::Up => "arrow-up",
+            Self::Down => "arrow-down",
+            Self::Left => "arrow-left",
+            Self::Right => "arrow-right",
+        }
     }
 
     /// Returns the corners of a triangle `length` long and `breadth` across in the middle of `room`, or `None` when it does not fit in there.

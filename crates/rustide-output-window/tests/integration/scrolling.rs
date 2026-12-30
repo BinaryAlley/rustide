@@ -54,7 +54,8 @@ fn horizontal_scroll_bar_when_used_should_scroll_along_the_lines() {
     let thumb_center = |read: &mut OutputWindowShell| read.bounds("output-horizontal-scroll-thumb").center();
 
     // Act
-    let press = point(bar.right() - px(2.0), bar.center().y);
+    let arrow = shell.bounds("output-horizontal-scroll-arrow-right");
+    let press = point(arrow.left() - px(2.0), bar.center().y);
     shell.window.simulate_click(press, Modifiers::none());
     shell.window.run_until_parked();
     let after_a_page = first_column(&mut shell, 0);
@@ -76,12 +77,12 @@ fn horizontal_scroll_bar_when_used_should_scroll_along_the_lines() {
 fn vertical_scroll_bar_when_pressed_beside_the_thumb_should_scroll_by_a_page() {
     // Arrange
     let (mut shell, _output) = OutputWindowShell::with_lines(numbered(1_000)).expect("the shell can be set up");
-    let bar = shell.bounds("output-vertical-scroll-bar");
+    let arrow = shell.bounds("output-vertical-scroll-arrow-up");
     let before = shell.number("firstVisibleLine").expect("the state says which line is first");
     let page = shell.wholly_visible_lines().len();
 
     // Act
-    shell.window.simulate_click(point(bar.center().x, bar.top() + px(2.0)), Modifiers::none());
+    shell.window.simulate_click(point(arrow.center().x, arrow.bottom() + px(2.0)), Modifiers::none());
     shell.window.run_until_parked();
 
     // Assert

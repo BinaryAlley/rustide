@@ -15,6 +15,7 @@ use crate::{
     list_scroll_bar::ListScrollBar,
     question_dialog::QuestionDialog,
     question_row_text::{QuestionRowText, full_text_in_lines},
+    scroll_source::Scrolled as _,
     to_color,
 };
 
@@ -110,7 +111,8 @@ impl QuestionList {
         if !is_scrolling {
             return list.into_any_element();
         }
-        let scroll_bar = self.scroll_bar.render(&self.scroll.0.borrow().base_handle, "question-scroll-bar", QuestionDialog::scroll_bar, theme, context);
+        let scroll = self.scroll.0.borrow().base_handle.with_rows_of(px(theme.metrics.tree_row_height.get()));
+        let scroll_bar = self.scroll_bar.render(&scroll, "question-scroll-bar", QuestionDialog::scroll_bar, theme, context);
         list.track_focus(&self.focus_handle).child(scroll_bar).into_any_element()
     }
 }

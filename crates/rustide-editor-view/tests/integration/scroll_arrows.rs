@@ -290,6 +290,40 @@ fn arrow_when_the_release_was_not_heard_should_stop_with_the_next_move() {
     assert_eq!(scrolled(&shell), after);
 }
 
+/// Covers EDITOR-137, SCROLLBAR-011 and SCROLLBAR-012: the track that is held beside the thumb pages on after a pause until the thumb is under the pointer, and
+/// the release ends it.
+#[test]
+fn track_when_held_should_page_until_the_thumb_is_there() {
+    for is_vertical in [true, false] {
+        // Arrange
+        let mut shell = wide_shell("in-bottom-bar").expect("the window can be opened");
+        let steps = |window: &SurfaceShell| if is_vertical { scrolled(window).0 } else { scrolled(window).1 };
+        let (text, up, down, track) = (bounds(&mut shell, "editor-text-area"), bounds(&mut shell, UP), bounds(&mut shell, DOWN), bounds(&mut shell, TRACK));
+        let pressed = if is_vertical { point(up.center().x, down.top() - px(40.0)) } else { point(track.right() - px(40.0), track.center().y) };
+
+        // Act
+        drag(&mut shell, pressed, &[], false);
+        let first = steps(&shell);
+        wait(&mut shell, 300);
+        let in_the_pause = steps(&shell);
+        wait(&mut shell, 20_000);
+        let rested = steps(&shell);
+        wait(&mut shell, 1_000);
+        let still = steps(&shell);
+        let (_, thumbs) = marks_beside(&mut shell, text);
+        let thumb = bounds(&mut shell, THUMB);
+        release(&mut shell, pressed);
+        wait(&mut shell, 1_000);
+
+        // Assert
+        assert!(first > 0.0 && is_same(in_the_pause, first), "vertical: {is_vertical}: {first}, {in_the_pause}");
+        assert!(rested >= first && is_same(still, rested) && is_same(steps(&shell), rested), "vertical: {is_vertical}: {rested}, {still}");
+        let (start, end, pointer) =
+            if is_vertical { (thumbs[0].0, thumbs[0].1, f32::from(pressed.y)) } else { (thumb.left().into(), thumb.right().into(), f32::from(pressed.x)) };
+        assert!(start - 1.0 <= pointer && pointer <= end + 1.0, "vertical: {is_vertical}: the thumb is from {start} to {end}, the pointer at {pointer}");
+    }
+}
+
 /// Covers EDITOR-138: a document that goes out of view while its arrow is held does not scroll on.
 #[test]
 fn arrow_when_another_document_is_shown_should_stop() {

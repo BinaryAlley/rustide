@@ -15,9 +15,9 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, GroupPlace, ListScrollBar, MainWindowOverlay, MenuPopup, MenuPopupEvent, RegistrationError, TextField, TextFieldEvent,
-    TextFieldStyle, ToolbarButtonBounds, TooltipView, icon_of_size, is_context_menu_key, move_focus, popup_backdrop, register_main_window_overlay,
-    shorten_in_middle, show_row_for_menu, text_width, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, GroupPlace, ListScrollBar, MainWindowOverlay, MenuPopup, MenuPopupEvent, RegistrationError, Scrolled as _, TextField,
+    TextFieldEvent, TextFieldStyle, ToolbarButtonBounds, TooltipView, icon_of_size, is_context_menu_key, move_focus, popup_backdrop,
+    register_main_window_overlay, shorten_in_middle, show_row_for_menu, text_width, to_color, to_pixels,
 };
 
 use crate::{
@@ -747,8 +747,9 @@ impl Render for BranchPicker {
 
         let has_scroll_bar = self.scroll_bar.is_needed(&self.scroll.0.borrow().base_handle);
         let scroll_bar_selector: SharedString = "git-branch-picker-scroll-bar".into();
-        let scroll_bar = has_scroll_bar
-            .then(|| self.scroll_bar.render(&self.scroll.0.borrow().base_handle, scroll_bar_selector, |view: &mut Self| &mut view.scroll_bar, &theme, context));
+        let rows_scroll = self.scroll.0.borrow().base_handle.with_rows_of(to_pixels(metrics.git_branch_picker_row_height));
+        let scroll_bar =
+            has_scroll_bar.then(|| self.scroll_bar.render(&rows_scroll, scroll_bar_selector, |view: &mut Self| &mut view.scroll_bar, &theme, context));
         let in_step = self.scroll_bar.keep_in_step(&self.scroll.0.borrow().base_handle, has_scroll_bar, context);
         let right_inset = if has_scroll_bar { ListScrollBar::WIDTH } else { 0.0 };
         let rows = Rc::new(summary.visible.clone());

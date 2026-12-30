@@ -9,7 +9,7 @@ use gpui::{
 };
 use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{
-    ActiveTheme, AreaColumns, ColoredMarks, MarkTrack, OutputPlace, OutputReading, OutputScroll, ScrollAxis, ShownLine, TextGeometry, character_width,
+    ActiveTheme, AreaColumns, ColoredMarks, MarkTrack, OutputPlace, OutputReading, OutputScroll, ScrollBarSizes, ShownLine, TextGeometry, character_width,
     editor_font, pointer_capture, shown_text, to_color, to_float,
 };
 use rustide_workspace::{OutputLine, OutputLineKind, OutputSnapshot};
@@ -68,10 +68,9 @@ impl OutputWindow {
             })
             .collect();
         let bar_marks = self.render_scroll_bar_marks(&geometry, &frame.theme);
-        let bars = [ScrollAxis::Vertical, ScrollAxis::Horizontal]
-            .map(|axis| Self::render_scroll_bar(axis, axis.thumb(&reading, &snapshot, &geometry), &geometry, &frame.theme, context));
+        let bars = self.render_scroll_bars(&geometry, &frame.theme, context);
         let corner = self.render_corner(bar_width, context);
-        let drag = self.drag.map(|_| pointer_capture(context.listener(Self::drag_to), context.listener(Self::stop_dragging)));
+        let drag = self.is_selecting.then(|| pointer_capture(context.listener(Self::drag_to), context.listener(Self::stop_dragging)));
         let text = div()
             .debug_selector(|| "output-text".to_owned())
             .absolute()
@@ -90,6 +89,8 @@ impl OutputWindow {
             .relative()
             .size_full()
             .bg(to_color(frame.theme.colors.scroll_bar_track))
+            // The scroll bars keep their presses to themselves, but these give the window the focus like all others in it (SCROLLBAR-014).
+            .capture_any_mouse_down(context.listener(|this, _, focused_window, press_context| focused_window.focus(&this.focus_handle, press_context)))
             .child(text)
             .children(bars)
             .children(bar_marks)
@@ -144,8 +145,10 @@ impl OutputWindow {
     fn render_scroll_bar_marks(&mut self, geometry: &TextGeometry, theme: &Theme) -> Vec<Div> {
         let Some(text) = self.searchable.as_ref() else { return Vec::new() };
         let metrics = &theme.metrics;
-        let height = f32::from(geometry.area.size.height);
-        self.marks.follow_scroll_bar(text, MarkTrack { top: 0.0, height, mark_height: metrics.editor_scroll_mark_height.get(), hint_height: 0.0 });
+        // The marks are between the arrows (SCROLLBAR-002).
+        let track = ScrollBarSizes::of_texts(metrics).track(f32::from(geometry.area.size.height));
+        let mark_height = metrics.editor_scroll_mark_height.get();
+        self.marks.follow_scroll_bar(text, MarkTrack { top: track.start, height: track.length, mark_height, hint_height: 0.0 });
         let mark_at = |color: ThemeColor, place: Range<f32>| {
             let left = geometry.area.size.width + px(metrics.editor_scroll_mark_left.get());
             div().absolute().left(left).w(px(metrics.editor_scroll_mark_width.get())).top(px(place.start)).h(px(place.end - place.start)).bg(to_color(color))

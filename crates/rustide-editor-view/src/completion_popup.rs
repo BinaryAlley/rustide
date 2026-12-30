@@ -12,15 +12,15 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_editor::{COMPLETION_PAGE_ROWS, CompletionSelection, CompletionSession, ShownItem};
 use rustide_language::{Accessibility, CompletionItem, CompletionItemKind};
 use rustide_text::ByteOffset;
-use rustide_theme::{Theme, ThemeColor, ThemeColors};
-use rustide_user_interface::{CommandDispatcher, SettingsRegistry, icon_of_size, to_color, to_pixels};
+use rustide_theme::{LogicalPixels, Theme, ThemeColor, ThemeColors};
+use rustide_user_interface::{CommandDispatcher, RowScrollBar, ScrollBarSizes, SettingsRegistry, icon_of_size, to_color, to_pixels};
 
 use crate::{
     EditorView,
     completion_commands::{CompletionAction, completion_commands},
     completion_description::CompletionDescriptionBox,
     completion_settings::SHOW_ITEM_FILTERS,
-    editor_geometry::{row_thumb, to_float},
+    editor_geometry::to_float,
     shown_completion_list::ShownCompletionList,
     split_direction::SplitDirection,
 };
@@ -178,16 +178,18 @@ fn rows(session: &CompletionSession, theme: &Theme, window: &Window) -> AnyEleme
         .flex_col()
         .children(visible.filter_map(|(index, shown_item)| session.item(shown_item).map(|item| row(index, item, shown_item, selected, theme, window))));
     let scroll_bar = (shown.len() > COMPLETION_PAGE_ROWS).then(|| {
-        let (thumb_top, thumb_height) = row_thumb(first, shown.len(), COMPLETION_PAGE_ROWS, height, row_height / 2.0);
-        div().flex_none().w(to_pixels(metrics.completion_scroll_bar_width)).h_full().relative().child(
-            div()
-                .absolute()
-                .top(px(thumb_top))
-                .left(px((metrics.completion_scroll_bar_width.get() - metrics.completion_scroll_thumb_width.get()) / 2.0))
-                .w(to_pixels(metrics.completion_scroll_thumb_width))
-                .h(px(thumb_height))
-                .bg(to_color(theme.colors.scroll_bar_thumb)),
-        )
+        // The list is as large as the text over which it is, and so are the arrows (COMPLETION-109).
+        let scaled = |size: LogicalPixels| size.get() * metrics.zoom_factor;
+        let sizes = ScrollBarSizes {
+            width: metrics.completion_scroll_bar_width.get(),
+            thumb_width: metrics.completion_scroll_thumb_width.get(),
+            minimum_thumb: row_height / 2.0,
+            arrow_length: scaled(metrics.scroll_arrow_length),
+            arrow_breadth: scaled(metrics.scroll_arrow_breadth),
+            arrow_inset: scaled(metrics.scroll_arrow_inset),
+        };
+        let bar = RowScrollBar::new("completion-scroll-bar", (first, COMPLETION_PAGE_ROWS, shown.len()), sizes, scroll_list);
+        div().flex_none().w(to_pixels(metrics.completion_scroll_bar_width)).h_full().relative().child(bar)
     });
     div()
         .id("completion-rows")
@@ -201,12 +203,17 @@ fn rows(session: &CompletionSession, theme: &Theme, window: &Window) -> AnyEleme
             };
             let rows = if notches > 0.0 { -ROWS_PER_NOTCH } else { ROWS_PER_NOTCH };
             if notches != 0.0 {
-                run_list_command(app, CommandId::new("completion.scroll"), &CommandArguments::default().with("rows", rows.to_string()));
+                scroll_list(rows, app);
             }
         })
         .child(column)
         .children(scroll_bar)
         .into_any_element()
+}
+
+/// Scrolls the list by `rows` rows, down when positive (COMPLETION-064).
+fn scroll_list(rows: isize, app: &mut App) {
+    run_list_command(app, CommandId::new("completion.scroll"), &CommandArguments::default().with("rows", rows.to_string()));
 }
 
 /// Returns the row of the shown item at `index`: its icon, its name with the matched letters in bold, its suffix, and

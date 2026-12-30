@@ -4,14 +4,12 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Bounds, Context, Div, Font, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, Pixels, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px, size,
+    AnyElement, Bounds, Context, Div, Font, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, Pixels, SharedString, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px, size,
 };
 use rustide_editor::text_columns;
 use rustide_theme::{Theme, ThemeColor};
-use rustide_user_interface::{
-    ActiveTheme, OutputPlace, OutputScroll, ScrollAxis, TextGeometry, character_width, editor_font, pointer_capture, shown_text, to_color,
-};
+use rustide_user_interface::{ActiveTheme, OutputPlace, OutputScroll, TextGeometry, character_width, editor_font, pointer_capture, shown_text, to_color};
 use rustide_workspace::OUTPUT_TAB_SIZE;
 
 use crate::{
@@ -62,15 +60,8 @@ impl ImmediateWindow {
             font,
         };
         let rows: Vec<Div> = reading.visible_lines(sheet).map(|index| frame.render_row(index, sheet)).collect();
-        let bars = [
-            (ScrollAxis::Vertical, ["immediate-vertical-bar", "immediate-vertical-thumb"]),
-            (ScrollAxis::Horizontal, ["immediate-horizontal-bar", "immediate-horizontal-thumb"]),
-        ]
-        .map(|(axis, debug_names)| {
-            let press = context.listener(move |this, event: &MouseDownEvent, _, press_context| this.press_scroll_bar(axis, event, press_context));
-            axis.render(axis.thumb(reading, sheet, &geometry), &geometry, &frame.theme, debug_names).on_mouse_down(MouseButton::Left, press)
-        });
-        let drag = self.drag.map(|_| pointer_capture(context.listener(Self::drag_to), context.listener(Self::stop_dragging)));
+        let bars = self.render_scroll_bars(&geometry, &frame.theme, context);
+        let drag = self.is_selecting.then(|| pointer_capture(context.listener(Self::drag_to), context.listener(Self::stop_dragging)));
         let text = div()
             .debug_selector(|| "immediate-text".to_owned())
             .absolute()
@@ -85,7 +76,10 @@ impl ImmediateWindow {
             .on_mouse_down(MouseButton::Right, context.listener(Self::press_text_for_menu))
             .on_scroll(context.listener(Self::turn_wheel))
             .children(rows);
-        div().relative().size_full().bg(to_color(frame.theme.colors.scroll_bar_track)).child(text).children(bars).children(drag).into_any_element()
+        // The scroll bars keep their presses to themselves, but these give the window the focus like all others in it (SCROLLBAR-014).
+        let take_focus = context.listener(|this, _, focused_window, press_context| focused_window.focus(&this.focus_handle, press_context));
+        let area = div().relative().size_full().bg(to_color(frame.theme.colors.scroll_bar_track)).capture_any_mouse_down(take_focus);
+        area.child(text).children(bars).children(drag).into_any_element()
     }
 }
 

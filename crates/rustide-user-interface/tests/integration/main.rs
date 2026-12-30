@@ -154,6 +154,7 @@ mod saving_as;
 mod saving_as_written_by_agents;
 mod saving_before_closing;
 mod saving_documents;
+mod scroll_bar_parts;
 mod selecting_document_view;
 mod settings_registry;
 mod several_files_change;

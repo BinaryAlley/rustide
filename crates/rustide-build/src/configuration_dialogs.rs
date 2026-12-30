@@ -11,8 +11,8 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ListScrollBar, MenuChoice, MenuPopup, MenuPopupEvent,
-    ModalDialog, SortDirection, TextField, TextFieldEvent, dialog_frame, dialog_text_box, dialog_text_field_style, move_focus, pointer_capture, to_color,
-    to_pixels, triangle,
+    ModalDialog, Scrolled as _, SortDirection, TextField, TextFieldEvent, dialog_frame, dialog_text_box, dialog_text_field_style, move_focus, pointer_capture,
+    to_color, to_pixels, triangle,
 };
 
 use crate::{
@@ -742,7 +742,7 @@ impl Render for ConfigurationManagerDialog {
             .bg(to_color(theme.colors.grid_fill))
             .child(headings)
             .child({
-                let base = self.grid.scroll.0.borrow().base_handle.clone();
+                let base = self.grid.scroll.0.borrow().base_handle.with_rows_of(to_pixels(metrics.configuration_grid_row_height));
                 let bar = self.grid.scroll_bar.render(&base, "manager-grid-scroll", |dialog: &mut Self| &mut dialog.grid.scroll_bar, &theme, context);
                 div().relative().flex_1().min_h_0().flex().child(rows).child(bar)
             });
@@ -1475,7 +1475,7 @@ impl Render for EditDialog {
             .bg(to_color(theme.colors.grid_fill))
             .child(list)
             .child({
-                let base = self.scroll.0.borrow().base_handle.clone();
+                let base = self.scroll.0.borrow().base_handle.with_rows_of(to_pixels(row_height));
                 self.scroll_bar.render(&base, "edit-dialog-scroll", |dialog: &mut Self| &mut dialog.scroll_bar, &theme, context)
             });
         let side_buttons = div()

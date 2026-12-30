@@ -27,9 +27,15 @@ fn thumb_width(shell: &mut OutputWindowShell) -> Pixels {
     shell.bounds(THUMB).size.width
 }
 
-/// Returns whether the thumb is as wide as the bar, which says that there is nothing to scroll.
+/// Returns where the part of the bar between its arrows begins and ends.
+fn track(shell: &mut OutputWindowShell) -> (Pixels, Pixels) {
+    (shell.bounds("output-horizontal-scroll-arrow-left").right(), shell.bounds("output-horizontal-scroll-arrow-right").left())
+}
+
+/// Returns whether the thumb is as wide as the bar between its arrows, which says that there is nothing to scroll.
 fn fills_the_bar(shell: &mut OutputWindowShell) -> bool {
-    (thumb_width(shell) - shell.bounds(BAR).size.width).abs() < px(1.0)
+    let (start, end) = track(shell);
+    (thumb_width(shell) - (end - start)).abs() < px(1.0)
 }
 
 /// Turns the wheel to the sides by `columns`, to the right when negative.
@@ -76,7 +82,7 @@ fn render_when_scrolled_up_and_down_should_keep_the_horizontal_thumb() {
 fn render_when_scrolled_along_the_widest_line_should_move_the_thumb_to_the_end_of_the_bar() {
     // Arrange
     let (mut shell, _output) = OutputWindowShell::with_lines(wide_then_short(900)).expect("the shell can be set up");
-    let (bar, before) = (shell.bounds(BAR), shell.bounds(THUMB));
+    let ((start, end), before) = (track(&mut shell), shell.bounds(THUMB));
 
     // Act
     turn_sideways(&mut shell, -20.0);
@@ -85,9 +91,9 @@ fn render_when_scrolled_along_the_widest_line_should_move_the_thumb_to_the_end_o
     let furthest = shell.bounds(THUMB);
 
     // Assert
-    assert!((before.left() - bar.left()).abs() < px(1.0), "at first the thumb is at the start");
+    assert!((before.left() - start).abs() < px(1.0), "at first the thumb is at the start");
     assert!(before.left() < between.left() && between.left() < furthest.left(), "the thumb moves: {before:?}, {between:?}, {furthest:?}");
-    assert!((furthest.right() - bar.right()).abs() < px(1.0), "the thumb reaches the end: {furthest:?} in {bar:?}");
+    assert!((furthest.right() - end).abs() < px(1.0), "the thumb reaches the end: {furthest:?} up to {end:?}");
     for thumb in [between, furthest] {
         assert!((thumb.size.width - before.size.width).abs() < px(1.0), "the thumb keeps its width: {before:?}, then {thumb:?}");
     }

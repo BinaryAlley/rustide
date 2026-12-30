@@ -10,7 +10,7 @@ use gpui::{
 use rustide_editor::{EditorSettings, ZoomLevel};
 use rustide_text::ComparedSide;
 use rustide_theme::{Theme, ThemeColor};
-use rustide_user_interface::{ActiveTheme, ListScrollBar, character_width, editor_font, icon_of_size, severity_icon, to_color, to_pixels};
+use rustide_user_interface::{ActiveTheme, ListScrollBar, Scrolled as _, character_width, editor_font, icon_of_size, severity_icon, to_color, to_pixels};
 use rustide_workspace::Severity;
 
 use crate::{
@@ -211,7 +211,13 @@ impl QuickActionPreviewBox {
         let (is_tall, is_wide) = (self.vertical_bar.is_needed(&self.scroll), px(code_width) > width - inset * 2.0);
         let room = |is_needed: bool| px(if is_needed { ListScrollBar::WIDTH } else { 0.0 });
         let vertical = is_tall.then(|| {
-            let bar = self.vertical_bar.render(&self.scroll, "quick-action-preview-scroll-bar", |this: &mut Self| &mut this.vertical_bar, theme, context);
+            let bar = self.vertical_bar.render(
+                &self.scroll.with_rows_of(px(style.geometry.line_height)),
+                "quick-action-preview-scroll-bar",
+                |this: &mut Self| &mut this.vertical_bar,
+                theme,
+                context,
+            );
             div().absolute().top_0().right_0().bottom(room(is_wide)).w(room(true)).child(bar)
         });
         let horizontal = is_wide.then(|| {
@@ -235,6 +241,7 @@ impl QuickActionPreviewBox {
             .child(self.vertical_bar.keep_in_step(&self.scroll, is_tall, context))
             .children(vertical)
             .children(horizontal)
+            .children((is_tall && is_wide).then(|| ListScrollBar::corner("quick-action-preview-scroll-bar-corner", theme)))
     }
 }
 

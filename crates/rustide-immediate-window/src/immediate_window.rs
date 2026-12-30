@@ -10,9 +10,9 @@ use rustide_commands::{Command, CommandArguments, CommandId, CommandOrigin, Guar
 use rustide_editor::{character_length_after, character_length_before, text_columns, word_deletion_length_after, word_deletion_length_before};
 use rustide_editor_view::{CompletedInput as _, CompletedWordPlace};
 use rustide_user_interface::{
-    ActiveTheme, AgentPermissions, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, MenuPopup, MenuPopupEvent, OutputReading,
-    READ_PROGRAM_OUTPUT, RegistrationError, StatePart, StateRegistry, StatusMessage, TextGeometry, TextKey, ToolWindowEntry, ToolWindowHistory, ToolWindowId,
-    TypingReceiver, VisibleRows, is_context_menu_key, menu_rows_state, register_tool_window, text_key, to_count, tool_window,
+    ActiveTheme, AgentPermissions, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, ListScrollBar, MenuPopup, MenuPopupEvent,
+    OutputReading, READ_PROGRAM_OUTPUT, RegistrationError, StatePart, StateRegistry, StatusMessage, TextGeometry, TextKey, ToolWindowEntry, ToolWindowHistory,
+    ToolWindowId, TypingReceiver, VisibleRows, is_context_menu_key, menu_rows_state, register_tool_window, text_key, to_count, tool_window,
 };
 use rustide_workspace::OUTPUT_TAB_SIZE;
 use serde_json::{Map, Value, json};
@@ -20,7 +20,6 @@ use serde_json::{Map, Value, json};
 use crate::{
     immediate_service::{DeletedSide, ImmediateService},
     sheet::{Sheet, SheetLine},
-    sheet_pointer::PointerDrag,
     window_commands::{
         CANCEL_EVALUATION, CLEAR_LAST_LINE, CLOSE_LIST, COPY, CUT, IMMEDIATE_KEY_CONTEXT, NEXT_INPUT, OPEN_LIST_KEY_CONTEXT, PASTE, PREVIOUS_INPUT,
         RUN_LAST_LINE, SELECT_ALL, context_menu, register_commands,
@@ -84,8 +83,12 @@ pub(crate) struct ImmediateWindow {
     pub(crate) focus_handle: FocusHandle,
     /// Where the rows and columns were drawn last.
     pub(crate) geometry: Option<TextGeometry>,
-    /// What the pointer drags.
-    pub(crate) drag: Option<PointerDrag>,
+    /// Whether the pointer drags the end of the selection.
+    pub(crate) is_selecting: bool,
+    /// The scroll bar that scrolls through the lines.
+    pub(crate) vertical_bar: ListScrollBar,
+    /// The scroll bar that scrolls along them.
+    pub(crate) horizontal_bar: ListScrollBar,
     /// The part of a column that the wheel has turned and that is not scrolled yet.
     pub(crate) wheel_columns: f32,
     /// The blinking of the caret.
@@ -114,7 +117,9 @@ impl ImmediateWindow {
             docking: docking.clone(),
             focus_handle: context.focus_handle(),
             geometry: None,
-            drag: None,
+            is_selecting: false,
+            vertical_bar: ListScrollBar::default(),
+            horizontal_bar: ListScrollBar::horizontal(),
             wheel_columns: 0.0,
             caret_blink: CaretBlink::default(),
             typing_receiver,
