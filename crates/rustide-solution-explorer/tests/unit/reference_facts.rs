@@ -46,3 +46,20 @@ fn look_up_when_the_project_file_cannot_be_read_should_say_why_and_list_the_proj
         facts.projects.iter().zip(facts.known.iter()).map(|(project, fact)| (project.name.as_str(), fact.can_be_listed())).collect();
     assert_eq!(listed, [("Sample.Listing", false), ("Sample.Standard", true)]);
 }
+
+/// Covers SETREE-047: a container project is not offered as one that others can reference.
+#[test]
+fn of_session_when_the_solution_has_a_container_project_should_leave_it_out() {
+    // Arrange
+    let folder = SampleSolutionFolder::new(0).expect("the solution can be written");
+    let solution = r#"<Solution><Project Path="c/Compose.dcproj" /><Project Path="a/Alpha.csproj" /><Project Path="t/Target.csproj" /></Solution>"#;
+    let session = SolutionSession::new(SolutionFile::parse(&folder.path("SampleSolution.slnx"), solution).expect("the solution is valid"));
+
+    // Act
+    let facts = ReferenceFacts::of_session(&session, &folder.path("t/Target.csproj"));
+
+    // Assert
+    let names: Vec<&str> = facts.projects.iter().map(|project| project.name.as_str()).collect();
+    assert_eq!(names, ["Alpha"]);
+    assert_eq!(facts.known.len(), 1);
+}

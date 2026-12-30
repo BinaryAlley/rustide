@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectItem, StartTarget};
+use rustide_host_protocol::{EvaluatedProject, ItemPattern, PackageReference, ProjectItem, RestoreFiles, StartTarget};
 use rustide_platform::is_same_path;
 use tempfile::TempDir;
 
@@ -300,4 +300,33 @@ fn leaves_folder_out_when_asked_should_go_by_the_patterns_or_by_the_items() {
 
     // Assert
     assert_eq!(answers, [[false, false, false, true], [false, false, true, true]]);
+}
+
+/// Covers SETREE-047: what a file that MSBuild includes everywhere gives a container project does not make it a project that is tested, started or restored.
+#[test]
+fn new_when_a_container_project_has_the_properties_of_others_should_leave_them_out() {
+    // Arrange
+    let file = Path::new("/solutions").join("Compose").join("compose.yml");
+    let start_target =
+        StartTarget { command: "dotnet".to_owned(), arguments: Vec::new(), working_directory: "/solutions".to_owned(), is_console_program: true };
+    let evaluation = EvaluatedProject {
+        is_web_project: true,
+        is_test_project: true,
+        package_references: vec![PackageReference { name: "Sample.Package".to_owned(), version: None }],
+        start_target: Some(start_target),
+        restore: Some(RestoreFiles { folder: "/solutions/obj".to_owned(), inputs: Vec::new(), central_versions_file: None }),
+        ..evaluation_of(&[&file])
+    };
+    let cases = [("Compose.dcproj", false), ("Compose.csproj", true)];
+
+    for (name, expected) in cases {
+        // Act
+        let project = LoadedProject::new(Path::new("/solutions").join("Compose").join(name), evaluation.clone());
+
+        // Assert
+        let found =
+            [project.is_web_project, project.is_test_project, project.can_be_started(), !project.package_references.is_empty(), project.restore.is_some()];
+        assert_eq!(found, [expected; 5], "case: {name}");
+        assert_eq!(project.files().iter().collect::<Vec<_>>(), [&file], "case: {name}");
+    }
 }

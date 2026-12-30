@@ -95,7 +95,8 @@ internal sealed class SampleProjects : IDisposable
         return PathOf(projectFile);
     }
 
-    private void WriteFile(string relativePath, string content)
+    /// <summary>Writes a file, with its folder.</summary>
+    public void WriteFile(string relativePath, string content)
     {
         string path = PathOf(relativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

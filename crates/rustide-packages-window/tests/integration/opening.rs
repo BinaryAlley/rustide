@@ -2,6 +2,8 @@
 
 use rustide_commands::{CommandId, CommandOutcome};
 use rustide_user_interface::{CommandDispatcher, SolutionService};
+use rustide_workspace::fixtures::SampleSolutionLoad;
+use serde_json::json;
 
 use crate::{
     packages_shell::{LIBRARY, PackagesShell, failure_of},
@@ -90,4 +92,41 @@ fn changes_when_the_feature_is_registered_should_be_implemented() {
     let is_implemented = |id| shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new(id)));
     assert_eq!(outcome, CommandOutcome::Completed);
     assert!(changes.into_iter().all(is_implemented));
+}
+
+/// Covers SETREE-047: a container project has no window, and the reason is told.
+#[test]
+fn manage_when_the_project_is_a_container_project_should_say_so() {
+    // Arrange
+    let sample = SampleSolutionLoad::with_container_project();
+    let shell = PackagesShell::with_load(ShopHost::default(), sample.load(), || sample.finish_everything()).expect("the shell starts");
+
+    // Act
+    let outcome = shell.run("packages.manage", &[("project", "Sample.Compose/Sample.Compose.dcproj")]);
+
+    // Assert
+    assert!(failure_of(outcome).contains("container project"));
+    assert_eq!(shell.titles(), Vec::<String>::new());
+}
+
+/// Covers SETREE-047: the window of the solution says nothing about a container project, also when that one failed to load.
+#[test]
+fn manage_solution_when_a_container_project_failed_to_load_should_not_list_it() {
+    // Arrange
+    let sample = SampleSolutionLoad::with_container_project();
+    let shell = PackagesShell::with_load(ShopHost::default(), sample.load(), || {
+        sample.finish_everything();
+        sample.fail_project(SampleSolutionLoad::CONTAINER_PROJECT);
+        sample.fail_project("Sample.Library.Tests");
+    })
+    .expect("the shell starts");
+
+    // Act
+    shell.run("packages.manage-solution", &[]);
+    shell.settle();
+
+    // Assert
+    let troubles = shell.state("/projectTroubles");
+    let names: Vec<_> = troubles.as_array().into_iter().flatten().filter_map(|trouble| trouble.get("name").cloned()).collect();
+    assert_eq!(names, [json!("Sample.Library.Tests")], "{troubles}");
 }
