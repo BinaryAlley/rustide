@@ -4,7 +4,7 @@ use gpui::{Bounds, Pixels, Point, point, px, size};
 use rustide_theme::Theme;
 
 use crate::{
-    DockSide, DockTarget, GroupId, GroupPosition,
+    DockSide, DockTarget, GroupId, GroupPosition, PageWithTab,
     dock_guides::{DockGuide, DockGuides, DockPane, cross_guides, drop_preview, edge_guides, guide_at, plate_outline, target_glyph},
 };
 
@@ -305,6 +305,58 @@ fn plate_outline_when_it_is_moved_inwards_should_have_its_corners_on_the_plate()
     assert_eq!(extent(&outline), cross.plate.size.width / 2.0);
     assert!(inner.iter().all(|corner| cross.is_on_plate(*corner, &metrics)), "{inner:?}");
     assert!(outer.iter().all(|corner| !cross.is_on_plate(*corner, &metrics)), "{outer:?}");
+}
+
+/// Returns the corners at the ends of `bounds`, all of which belong to an outline around it unless something is joined there.
+fn corners_of(bounds: Bounds<Pixels>) -> [Point<Pixels>; 4] {
+    [bounds.origin, bounds.top_right(), bounds.bottom_right(), bounds.bottom_left()]
+}
+
+/// Covers DOCK-074: the page and its tab have one outline around both, on whichever side the tab is, and it has no corner where the tab ends with the page.
+#[test]
+fn outline_when_the_tab_is_on_a_side_should_go_around_the_page_and_the_tab_as_one() {
+    // Arrange
+    let page = Bounds::new(point(px(100.0), px(100.0)), size(px(300.0), px(200.0)));
+    let (length, depth) = (px(80.0), px(20.0));
+    for side in SIDES {
+        for (offset, expected_count) in [(px(0.0), 7), (px(40.0), 8)] {
+            let tab = match side {
+                DockSide::Left => Bounds::new(point(page.left() - depth, page.top() + offset), size(depth, length)),
+                DockSide::Top => Bounds::new(point(page.left() + offset, page.top() - depth), size(length, depth)),
+                DockSide::Right => Bounds::new(point(page.right(), page.top() + offset), size(depth, length)),
+                DockSide::Bottom => Bounds::new(point(page.left() + offset, page.bottom()), size(length, depth)),
+            };
+            let shape = PageWithTab { page, tab, tab_side: side };
+
+            // Act
+            let outline = shape.outline(0.0);
+
+            // Assert
+            let is_corner = |corner: &Point<Pixels>| corners_of(page).contains(corner) || corners_of(tab).contains(corner);
+            assert_eq!(outline.len(), expected_count, "{side:?}, {offset:?}: {outline:?}");
+            assert!(outline.iter().all(is_corner), "{side:?}, {offset:?}: {outline:?}");
+            let tips = corners_of(tab).into_iter().filter(|corner| distance(Bounds::new(*corner, size(px(0.0), px(0.0))), page, side) < px(0.0));
+            assert!(tips.into_iter().all(|tip| outline.contains(&tip)), "{side:?}, {offset:?}: {outline:?}");
+        }
+    }
+}
+
+/// Covers DOCK-074: the middle of the border's line is inside the page or the tab all around, also where the two meet.
+#[test]
+fn outline_when_it_is_moved_inwards_should_lie_inside_the_page_and_the_tab() {
+    // Arrange
+    let page = Bounds::new(point(px(100.0), px(100.0)), size(px(300.0), px(200.0)));
+    let tab = Bounds::new(point(px(150.0), px(300.0)), size(px(80.0), px(20.0)));
+    let shape = PageWithTab { page, tab, tab_side: DockSide::Bottom };
+
+    // Act
+    let outline = shape.outline(2.5);
+
+    // Assert
+    let depth = |corner: &Point<Pixels>, bounds: Bounds<Pixels>| {
+        SIDES.into_iter().map(|side| distance(Bounds::new(*corner, size(px(0.0), px(0.0))), bounds, side)).fold(px(f32::MAX), Pixels::min)
+    };
+    assert!(outline.iter().all(|corner| depth(corner, page).max(depth(corner, tab)) >= px(2.5)), "{outline:?}");
 }
 
 /// Covers DOCK-058: where the plate covers an edge target, the target does not get the drop, not even between two targets of the cross.

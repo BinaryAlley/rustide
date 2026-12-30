@@ -7,7 +7,7 @@ use gpui::{
 use rustide_theme::{Theme, ThemeColor, ThemeMetrics};
 
 use crate::{
-    DockGuide, DockSide, SplitAxis, TargetArrow,
+    DockGuide, DockSide, PageWithTab, SplitAxis, TargetArrow,
     dock_guides::{DockGuides, plate_outline, target_glyph},
     dotted_line::dots,
     to_color,
@@ -63,6 +63,32 @@ pub(crate) fn render_dock_overlay(shown: &ShownGuides, theme: &Theme) -> AnyElem
             .children(cross.guides.iter().map(|guide| render_target(*guide, in_cross, origin, theme)));
     }
     overlay.into_any_element()
+}
+
+/// Returns the drop preview in the shape of a page with its tab: one see-through area with one border inside its outline, and no line between the two
+/// (DOCK-074). The element fills a parent whose top left corner is at `origin`, in the coordinates of `shape`. It is the same for tool windows, whose tabs are
+/// below the page, and for documents, whose tabs are above it. Tests find the page as `drop-preview` and the tab as `drop-preview-tab`.
+pub fn render_page_with_tab(shape: PageWithTab, origin: Point<Pixels>, theme: &Theme) -> AnyElement {
+    let border = theme.metrics.drop_preview_border.get();
+    let (fill_color, border_color) = (to_color(theme.colors.drop_preview_fill), to_color(theme.colors.drop_preview_border));
+    let painted = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let corners = |inset: f32| -> Vec<Point<Pixels>> { shape.outline(inset).into_iter().map(|corner| corner - origin + bounds.origin).collect() };
+            paint_polygon(PathBuilder::fill(), &corners(0.0), fill_color, window);
+            // The middle of the line is half its width inside, so that the border does not reach beyond the outline.
+            paint_polygon(PathBuilder::stroke(px(border)), &corners(border / 2.0), border_color, window);
+        },
+    );
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(painted.absolute().size_full())
+        .child(placed(shape.page, origin, "drop-preview".to_owned()))
+        .child(placed(shape.tab, origin, "drop-preview-tab".to_owned()))
+        .into_any_element()
 }
 
 /// Returns the target of `guide` with its glyph, which is red when docking there is not implemented (DOCK-056).
