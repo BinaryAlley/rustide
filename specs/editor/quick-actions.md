@@ -340,8 +340,8 @@ changed), 2026-12-25-02-59-52.png (interface implemented), 2026-12-25-03-00-07.p
 - Several errors on one line: the fixes of all are offered, those at the caret first (inferred).
 - A read-only document: no glyph, and the command is disabled (decision).
 - Several carets: the actions are those of the main caret (decision).
-- The right side of a comparison is the document itself (COMPARE-049): actions are offered and applied there as in its tab. The first change gives a document without a
-  tab its own tab behind the comparison, and the keyboard stays in the comparison (decision, 2026-12-28).
+- The right side of a comparison is the document itself (COMPARE-049): actions are offered and applied there as in its tab. A document without a
+  tab of its own gets none by it, and the keyboard stays in the comparison (operator, 2026-12-30; COMPARE-049, COMPARE-107).
 - A menu taller than the room below opens upward, and scrolls when neither side is enough (inferred).
 - What the language services know can change while the menu is open, as when a solution has loaded. The menu stays with the actions that it has, and they are asked
   for again when it has closed (decision).

@@ -288,9 +288,13 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   read-only. A key that would change a read-only text does nothing, and the status bar says why (decision, as PEEK-007).
 - **COMPARE-049** (CMP-2) — **It is the document itself** (GITLINK-013; decision). The right side is a second view of
   the open document: its unsaved text, its undo history, its saving, its breakpoints. Without an open document the
-  comparison opens it and holds it; closing the last view of an unsaved document asks as ever (EDITOR-121). A document
-  that the comparison opened has no tab of its own while it is unchanged; its first change gives it one, behind the
-  comparison, so that saving, closing and recovery treat it as any other document (decision).
+  comparison opens it and holds it; closing the last view of an unsaved document asks as ever (EDITOR-121).
+  - **One tab, not two.** After a change was undone in a comparison, only the tab of the comparison becomes an ordinary
+    tab with the mark for unsaved changes. The file gets no tab of its own (observed by the operator, 2026-12-30). The
+    same holds for every other change of a document that only a comparison shows: typing, a quick action, formatting, an
+    edit from elsewhere, and a file that is gone from the disk (inferred).
+  - A document that had a tab of its own before keeps it, and both tabs show the mark.
+  - Where such a document counts all the same is in COMPARE-107.
 - **COMPARE-050** (CMP-2) — **Following an edit** (decision). The edited line is drawn at once, with its old fill mapped
   forward. The differences are worked out again in the background after each edit and replace the old ones together, so
   colors do not flicker and rows do not jump twice. The edited row stays where it is on the screen.
@@ -317,7 +321,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   - While another repository is open, a comparison keeps what it shows.
   - A file that is only compared, without a tab of its own, follows the disk like an open document (OUTSIDE-011 to
     OUTSIDE-030): it takes the new text as one step that Undo takes back, and is compared again. When the file is gone,
-    its text stays and counts as changed, so it gets a tab of its own (COMPARE-049).
+    its text stays and counts as changed, in the comparison (COMPARE-049, COMPARE-107).
 
 ### Modes
 
@@ -530,13 +534,14 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
 - **COMPARE-081** (CMP-5) — **Unstage one difference** the same way in a comparison of staged changes, "Unstage Change"
   with a minus (documented for lines). The working file does not change.
 - **COMPARE-082** (CMP-5) — **Undo one difference** (observed in the view under a mark). It puts the left lines in the
-  place of the right ones, as one edit of the open document and one step of its history. It is not saved, so nothing is
-  lost for good and nothing is asked (decision). With the last difference the document is also written like the left
-  version, with its encoding and line endings, and Undo takes that back with the step (COMPARE-086; decision).
+  place of the right ones, as one edit of the open document and one step of its history. It is not saved. It asks first
+  (operator, 2026-12-30; COMPARE-108). With the last difference the document is also written like the left version, with
+  its encoding and line endings, and Undo takes that back with the step (COMPARE-086; decision).
 - **COMPARE-083** (CMP-5) — **Lines instead of a difference.** With a selection in a difference the actions take only the
   selected lines and name them: "Stage Line 10", "Stage Lines 12-13", "Undo Line 10", "Unstage Line 10" (observed for the
   first three; documented for unstaging lines). With an added line goes the removed one that stands beside it
-  (COMPARE-002); a removed line beside a filler row goes by itself when it is selected (decision).
+  (COMPARE-002); a removed line beside a filler row goes by itself when it is selected (decision). Undoing lines asks
+  first as well (COMPARE-108).
 - **COMPARE-084** (CMP-5) — **Show Staging Controls** switches the buttons over the text off and on (documented). It is a
   setting, on at first (documented). The commands work either way. The switch is drawn as checked while it is on
   (decision).
@@ -797,7 +802,7 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   | `window.move-comparison-divider` | harmless, within its folders |
   | `solution-explorer.compare-with`, which opens a file picker | user only; an agent uses `comparison.compare-files` |
   | `git.stage-difference`, `git.unstage-difference` | as `git.stage` and `git.unstage`, with GITBASE-101 and GITBASE-102 |
-  | `git.undo-difference` | Discard Unsaved Work, although Undo brings it back: the history ends with the document |
+  | `git.undo-difference` | Discard Unsaved Work, although Undo brings it back: the history ends with the document. The answer that undoes needs it too (COMPARE-108) |
 
   Showing a comparison never looks at the disk, because the window would wait for it (AGENTS.md rule 24), so whatever
   opens one for an agent, such as `git.compare-with-unmodified`, first follows the paths of both sides in the background
@@ -893,6 +898,43 @@ neighboring lines that are removed, added or both. A **filler row** is an empty 
   one branch are refused as one branch (decision, 2026-12-27). A
   commit is named by at least four digits of its id, never by an expression such as `HEAD~1`. That holds also when a
   branch is called like these digits (decision, 2026-12-27).
+- **COMPARE-107** (CMP-2) — **Unsaved text without a tab of its own** (COMPARE-049; decision, 2026-12-30). A document with
+  changes that only comparisons show is an open document in all but the tab, so that nothing of it gets lost:
+  - **Saving.** Save and Save As in the comparison act on it. Save All, and saving before a build, before an operation of
+    Git and before a command that needs the file on the disk, find it like any other.
+  - **Closing.** Closing the last tab that shows it asks about it by the name of its file, whether that is one tab or one
+    of several that close together. Cancel keeps everything, Don't Save gives the changes up. While another tab still
+    shows it, a comparison or its own tab, closing one asks nothing, and the changes stay. Closing the solution, opening
+    another one, unloading its project and exiting ask about it as about a document with a tab.
+  - When a tab that shows it closes without a question, because the feature that the tab belongs to closes it, the
+    document gets a tab of its own in its place.
+  - **Recovering.** Copies for recovery are made of it. After a crash it comes back in a tab of its own with the unsaved
+    text, and the comparison, when it comes back, shows the same document.
+  - **From outside.** A change, deletion or renaming of its file, by another program or in Rustide, reaches it as one
+    with a tab, and so do renaming a symbol and replacing in several files.
+  - **Going to it.** Whatever opens its file, such as Go To Definition, gives it an ordinary tab with the same unsaved
+    text and the same history. When that tab closes again while the comparison is open, it has none again.
+  - The commands for tabs, such as pinning or closing a document by its path, refuse it, because it has no tab. It is not
+    in the list of tabs nor in the Window menu.
+  - **Automation.** In `shell.documents`, `isDirty` of the comparison is true, and its `unsavedDocument` is the path of the
+    document that has to be saved, for `file.save` with `path`; null otherwise. `withoutTab` has the documents themselves,
+    each with `path`, `title`, `isDirty`, `diskState` and `state`. What is closed to an agent stays closed there
+    (MCPOPTIONS-054).
+- **COMPARE-108** (CMP-5) — **The question before undoing** (operator, 2026-12-30; the texts are a decision). It comes from
+  the button over the text, the menu, the view under a mark and every other place that runs `git.undo-difference`. Its
+  kind is `git.undo-difference`, with the answers `undo` and `cancel`.
+  - The title is "Undo Change". The question names what is undone and the file: "This change to Cart.cs will be undone.",
+    "The change to line 10 of Cart.cs will be undone." or "The change to lines 12-13 of Cart.cs will be undone." The list
+    has the file with its folder. The note says that Undo brings the text back while the document is open.
+  - The buttons are "Undo Change", "Undo Line 10" or "Undo Lines 12-13", and "Cancel", which is the default button and
+    what Esc gives, as in the question of GITCHANGES-062.
+  - Nothing changes before the answer. When a text has changed by then, or the comparison is closed, nothing is undone and
+    the message of COMPARE-086 says so; the question does not come again.
+  - Ctrl+Z asks nothing, and neither do staging and unstaging.
+  - An agent needs Discard Unsaved Work for the command and for the answer `undo` (GITBASE-087). The operation of its
+    command has finished once the question is open; nothing is undone by then, and `shell.question` has the question.
+    Where the paths lead is looked up before the question and again after the answer of an agent (COMPARE-105).
+
 ### Speed
 
 - **COMPARE-110** (CMP-1, CMP-2) — **Budgets** (AGENTS.md rule 46; decision), each for two texts of 100,000 lines with
