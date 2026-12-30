@@ -1327,6 +1327,12 @@ pub enum ItemPlanError {
         /// The imported file.
         path: PathBuf,
     },
+    /// The project leaves out the folder that something is to come into (FILEOP-010).
+    #[error("{} leaves this folder out.", path.file_stem().unwrap_or_default().to_string_lossy())]
+    FolderLeftOut {
+        /// The project file.
+        path: PathBuf,
+    },
     /// The entries of a project file cannot follow.
     #[error(transparent)]
     Entry(#[from] EntryChangeError),
@@ -1338,6 +1344,7 @@ impl ItemPlanError {
         match self {
             Self::WouldChange { path }
             | Self::NamedInImport { path, .. }
+            | Self::FolderLeftOut { path }
             | Self::Entry(EntryChangeError::NotAProject { path, .. } | EntryChangeError::Unclear { path, .. }) => path,
         }
     }

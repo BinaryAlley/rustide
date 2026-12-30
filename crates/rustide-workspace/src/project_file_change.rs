@@ -63,6 +63,11 @@ enum FileContent {
 }
 
 impl ProjectFileChange {
+    /// Creates the change of the project file at `path` from the text `before` to `after`.
+    pub(crate) const fn new(path: PathBuf, before: String, after: String) -> Self {
+        Self { path, before, after }
+    }
+
     /// Returns the project file.
     pub fn path(&self) -> &Path {
         &self.path

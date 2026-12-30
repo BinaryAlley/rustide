@@ -90,8 +90,32 @@ impl LoadedProject {
     /// the new files that it compiles; or `None` when nothing changes (OUTSIDE-066). An item of another type than the pattern gives the file is one that the
     /// project names itself, so it stays, under its new name when it was renamed.
     pub(crate) fn following(&self, files: &ChangedFiles) -> Option<(Self, Vec<PathBuf>)> {
-        let Some(without) = self.without_entries(files) else { return self.following_names(files) };
-        Some(without.following_names(files).unwrap_or_else(|| (without, Vec::new())))
+        let without = self.without_entries(files);
+        let added = without.as_ref().unwrap_or(self).with_added_entries(files);
+        let (changed, mut new_sources) = match (added, without) {
+            (Some(added), _) => added,
+            (None, Some(without)) => (without, Vec::new()),
+            (None, None) => return self.following_names(files),
+        };
+        let Some((followed, further_sources)) = changed.following_names(files) else { return Some((changed, new_sources)) };
+        new_sources.extend(further_sources);
+        Some((followed, new_sources))
+    }
+
+    /// Returns the project with the items that its file has a new entry for, and those of them that it compiles and did not have; or `None` when it has them.
+    fn with_added_entries(&self, files: &ChangedFiles) -> Option<(Self, Vec<PathBuf>)> {
+        let mut added: PathMap<ProjectItem> = PathMap::default();
+        for item in files.added_entries(&self.path) {
+            added.insert(Path::new(&item.path), item.clone());
+        }
+        if added.is_empty() || self.items.iter().filter(|item| added.get(Path::new(&item.path)) == Some(item)).count() == added.len() {
+            return None;
+        }
+        let is_new = |item: &&ProjectItem| !self.items.contains(Path::new(&item.path));
+        let new_items: Vec<ProjectItem> = files.added_entries(&self.path).filter(is_new).cloned().collect();
+        let new_sources = new_items.iter().filter(|item| item.item_type == Self::COMPILED_ITEM).map(|item| PathBuf::from(&item.path)).collect();
+        let known = self.items.iter().map(|item| added.get(Path::new(&item.path)).unwrap_or(item)).cloned();
+        Some((Self::with_contents(self.path.clone(), self.contents.with_all_items(known.chain(new_items).collect())), new_sources))
     }
 
     /// Returns the project without the items that its file has no entry for any more, or `None` when that are none.

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rustide_host_protocol::ProjectItem;
 use rustide_platform::is_same_path;
 
 use crate::{EntryRemoval, FilePresence, named_file::NamedFile};
@@ -22,6 +23,8 @@ pub struct ChangedFiles {
     renames: Vec<(PathBuf, PathBuf)>,
     /// What project files have no entry for any more, each project file with the files and folders.
     without_entry: Vec<(PathBuf, EntryRemoval)>,
+    /// What project files have a new entry for, each project file with the items.
+    with_entry: Vec<(PathBuf, Vec<ProjectItem>)>,
 }
 
 impl ChangedFiles {
@@ -66,6 +69,14 @@ impl ChangedFiles {
         self
     }
 
+    /// Adds that the entries of the project file at `project_path` name `items` from now on. An item of the same path that the project has already becomes the
+    /// new one, such as a link that has another place in the tree (FILEOP-036, FILEOP-091).
+    #[must_use]
+    pub fn with_added_entries(mut self, project_path: PathBuf, items: Vec<ProjectItem>) -> Self {
+        self.with_entry.push((project_path, items));
+        self
+    }
+
     /// Creates the value for files of which it is known that those at `present` are there and those at `gone` are not.
     pub(crate) fn new(present: impl IntoIterator<Item = PathBuf>, gone: impl IntoIterator<Item = PathBuf>) -> Self {
         Self {
@@ -75,6 +86,7 @@ impl ChangedFiles {
             gone_folders: Vec::new(),
             renames: Vec::new(),
             without_entry: Vec::new(),
+            with_entry: Vec::new(),
         }
     }
 
@@ -106,6 +118,11 @@ impl ChangedFiles {
     /// Returns what is there under another name than before, each with the path that it had and the one that it has.
     pub(crate) fn renames(&self) -> &[(PathBuf, PathBuf)] {
         &self.renames
+    }
+
+    /// Returns the items that the project file at `project_path` has a new entry for.
+    pub(crate) fn added_entries(&self, project_path: &Path) -> impl Iterator<Item = &ProjectItem> {
+        self.with_entry.iter().filter(move |(path, _)| is_same_path(path, project_path)).flat_map(|(_, items)| items)
     }
 
     /// Returns what the project file at `project_path` has no entry for any more.

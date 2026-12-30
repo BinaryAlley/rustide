@@ -10,12 +10,12 @@ use std::{
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, SharedString, Task, WeakEntity};
 use rustide_commands::CommandOrigin;
-use rustide_host_protocol::ProjectEvaluationOutcome;
+use rustide_host_protocol::{ProjectEvaluationOutcome, ProjectItem};
 use rustide_platform::{SaveRecovery, is_same_path};
 use rustide_workspace::{
     ChangedFiles, EntryRemoval, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, FileNestingChoice, HostLaunchOptions,
     LanguageHostClient, LoadedProject, OutsideChange, PendingEvaluation, ProjectRevision, ProjectState, RecoveredSave, SolutionFile, SolutionLoad,
-    SolutionLoadEvent, SolutionSession, SolutionTree, WorkspaceError,
+    SolutionLoadEvent, SolutionSession, SolutionTree, TransferPlan, WorkspaceError,
 };
 
 use crate::{
@@ -149,6 +149,8 @@ struct UnfollowedFiles {
     renames: Arc<[(PathBuf, PathBuf)]>,
     /// What project files have no entry for any more, each project file with the files and folders.
     without_entry: Arc<[(PathBuf, EntryRemoval)]>,
+    /// What project files have a new entry for, each project file with the items.
+    with_entry: Arc<[(PathBuf, Vec<ProjectItem>)]>,
 }
 
 impl SolutionService {
@@ -720,7 +722,7 @@ impl SolutionService {
         renames: Arc<[(PathBuf, PathBuf)]>,
         context: &mut Context<'_, Self>,
     ) {
-        self.follow_unfollowed(UnfollowedFiles { files, folders, renames, without_entry: Arc::default() }, context);
+        self.follow_unfollowed(UnfollowedFiles { files, folders, renames, without_entry: Arc::default(), with_entry: Arc::default() }, context);
     }
 
     /// Does what [`Self::follow_files`] does, for the empty folders at `folders` too. Each project file of `without_entry` does not name the files and folders
@@ -732,7 +734,20 @@ impl SolutionService {
         without_entry: Arc<[(PathBuf, EntryRemoval)]>,
         context: &mut Context<'_, Self>,
     ) {
-        self.follow_unfollowed(UnfollowedFiles { files, folders, renames: Arc::default(), without_entry }, context);
+        self.follow_unfollowed(UnfollowedFiles { files, folders, renames: Arc::default(), without_entry, with_entry: Arc::default() }, context);
+    }
+
+    /// Does what [`Self::follow_renamed_files`] does for files that came into a project, were moved or are linked to, whose project files were changed as
+    /// `plan` says (FILEOP-091, FILEOP-122).
+    pub(crate) fn follow_transfer(
+        &mut self,
+        (files, folders): (Arc<[PathBuf]>, Arc<[PathBuf]>),
+        renames: Arc<[(PathBuf, PathBuf)]>,
+        plan: &TransferPlan,
+        context: &mut Context<'_, Self>,
+    ) {
+        let (without_entry, with_entry) = (plan.without_entry().into(), plan.with_entry().into());
+        self.follow_unfollowed(UnfollowedFiles { files, folders, renames, without_entry, with_entry }, context);
     }
 
     /// Lets the projects follow `unfollowed`, unless there is nothing in it or no solution.
@@ -757,6 +772,8 @@ impl SolutionService {
             let changed = changed.with_renames_on_disk(files.iter().flat_map(|unfollowed| unfollowed.renames.iter()));
             let without_entry = files.iter().flat_map(|unfollowed| unfollowed.without_entry.iter().cloned());
             let changed = without_entry.fold(changed, |known, (project, removal)| known.with_removed_entries(project, removal));
+            let with_entry = files.iter().flat_map(|unfollowed| unfollowed.with_entry.iter().cloned());
+            let changed = with_entry.fold(changed, |known, (project, items)| known.with_added_entries(project, items));
             (OutsideChange::find(&session, &changed), session, files)
         });
         self.follow_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
