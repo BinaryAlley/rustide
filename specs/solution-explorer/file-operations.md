@@ -860,5 +860,25 @@ Observed 2026-12-25 beside the questions above:
       folder out (2026-12-30-04-31-47.png) and in (2026-12-30-04-32-01.png); an empty folder in (2026-12-30-04-32-18.png); a text
       file out (2026-12-30-04-32-29.png); a C# file out with Show All Files off (2026-12-30-04-32-51.png).
     - The project file is written only with Save All, as in question 15: six seconds after including a file it was still the
-      old one. Rustide writes at once (FILEOP-091), so this is not copied.
+      old one. Rustide does not wait for Save All with the solution file (FILEOP-162); default: the same here.
     - A project that lists its files was not tried.
+20. Which of the inferred parts of FILEOP-054 and FILEOP-150 to FILEOP-154 are so?
+    **Observed 2026-12-30** (the same sample, one project at a time expanded; captures in
+    `plan/inspiration/observer-2026-12-30/`):
+    - **After deleting the last file of a folder** the folder is selected (2026-12-30-04-36-42.png), as FILEOP-054 infers. It
+      stays in the tree, without a chevron.
+    - **Over a file** the file's own row is marked, not that of its folder (2026-12-30-04-35-34.png). Dropped there, the
+      dragged file goes into the folder of that file, as FILEOP-151 infers (2026-12-30-04-36-11.png). *Differs from FILEOP-151*
+      only in what is marked.
+    - **Resting on a collapsed folder** did not expand it, neither with the pointer still for four seconds nor with small
+      movements for three more (2026-12-30-04-35-13.png, 2026-12-30-04-35-32.png). *Differs from FILEOP-151.*
+    - **At the lower edge** the tree scrolls while the pointer rests on the last visible rows, by itself and fast, more than 17
+      rows in a second and a half (2026-12-30-04-37-58.png). Over the horizontal scroll bar below them it moved by one row and
+      stood still (2026-12-30-04-37-36.png). At the upper edge it scrolled back up (2026-12-30-04-37-43.png).
+    - **Over Dependencies** nothing is marked and the pointer shows that a drop is not possible (2026-12-30-04-35-44.png).
+      Esc ends the drag at once, although the button is still down, and nothing is changed, as FILEOP-154 says.
+    - **Dropped on a file of the same folder** a dialog with the red error mark says that the file cannot be moved, since it
+      is in that folder already (2026-12-30-04-36-47.png). *Differs from FILEOP-154*, by which nothing happens.
+    - The moved file's namespace was changed to that of its new folder without a question; a box with a progress bar named the
+      file meanwhile (2026-12-30-04-36-11.png).
+    - FILEOP-050 to FILEOP-053 have nothing inferred any more, and the keys of FILEOP-152 are answered under question 13.
