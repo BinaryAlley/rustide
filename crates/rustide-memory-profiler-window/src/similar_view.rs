@@ -19,10 +19,11 @@ use crate::{
 /// What stands at the right before a group is selected.
 const NOTHING_SELECTED: &str = "Select a group to see two ways in which its objects are held.";
 
-/// How the groups and the paths beside them divide the width (MEMPROF-075).
+/// How the groups and the paths beside them divide the width, or the height in a narrow document (MEMPROF-075).
 const GROUPS_SPLIT: ViewSplitStyle = view_split_style("memory-profiler-groups-splitter");
 
-/// The groups of similar objects at the left, and two paths of the selected one at the right (MEMPROF-075). What they show belongs to the [`MemoryAnalysis`].
+/// The groups of similar objects at the left, and two paths of the selected one at the right, or below them (MEMPROF-075). What they show belongs to the
+/// [`MemoryAnalysis`].
 pub(crate) struct SimilarView {
     /// What the document shows.
     analysis: Entity<MemoryAnalysis>,

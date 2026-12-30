@@ -218,3 +218,22 @@ fn set_arrangement_when_a_column_is_hidden_should_leave_it_out_everywhere() {
     drag(window, point(px(319.0), px(10.0)), -20.0);
     assert_eq!(headings(window), [Some(at(0.0, 300.0)), None, Some(at(300.0, 80.0))]);
 }
+
+/// Covers LISTCOL-001 and MEMPROF-154: a column with a narrowest width of its own keeps it whether or not the user arranges the columns, and moves the others
+/// out of view. One without fits into the list as before.
+#[test]
+fn with_minimum_width_when_the_list_is_narrower_should_move_the_other_columns_out_of_view() {
+    for is_arrangeable in [false, true] {
+        // Arrange
+        let (mut context, mut other_context) = (TestAppContext::single(), TestAppContext::single());
+        let (_other_list, other_window) = open(&mut other_context, is_arrangeable);
+        let without = headings(other_window);
+
+        // Act
+        let (_list, window) = open_with(&mut context, is_arrangeable, |list| list.with_minimum_width("name", LogicalPixels::new(300.0)));
+
+        // Assert
+        assert_eq!(without, [Some(at(0.0, 240.0)), Some(at(240.0, 80.0)), Some(at(320.0, 80.0))], "{is_arrangeable}");
+        assert_eq!(headings(window), [Some(at(0.0, 300.0)), Some(at(300.0, 80.0)), Some(at(380.0, 80.0))], "{is_arrangeable}");
+    }
+}

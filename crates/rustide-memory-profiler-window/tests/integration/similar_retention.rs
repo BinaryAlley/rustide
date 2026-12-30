@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::{
     held_objects::chain_heap,
     profiler_shell::{ProfilerShell, grown_heap, profiling},
-    profiler_window::{click, draw, open_window},
+    profiler_window::{click, draw, narrowest_names, open_window, places, resize},
 };
 
 /// Returns the shell with the similar objects of a snapshot of a heap with two arrays, of which one is held.
@@ -132,4 +132,24 @@ fn run_when_a_stretch_of_a_path_is_opened_should_leave_out_fewer() {
     assert_eq!(outcome, CommandOutcome::Completed);
     assert!(left_out(place) < before, "{before}");
     assert!(matches!(unknown, CommandOutcome::Failed { .. }), "{unknown:?}");
+}
+
+/// Covers MEMPROF-075 and MEMPROF-154: the paths stand beside the groups in a wide document and below them in a narrow one, with names that can be read.
+#[test]
+fn render_when_the_document_is_narrow_should_put_the_paths_below_the_groups() {
+    // Arrange
+    let shell = with_similar_objects();
+    let mut window = open_window(&shell);
+
+    for (width, is_narrow) in [(1_400.0, false), (640.0, true), (400.0, true)] {
+        // Act
+        resize(&mut window, width, 900.0);
+        draw(&mut window);
+
+        // Assert
+        let [groups, paths, names] = places(&mut window, ["memory-profiler-rows-rows", "memory-profiler-paths-message", "memory-profiler-rows-heading-name"]);
+        let (is_below, is_beside) = (paths.top() >= groups.bottom(), paths.left() >= groups.right());
+        assert_eq!((is_below, is_beside), (is_narrow, !is_narrow), "{width}: {groups:?} {paths:?}");
+        assert!(names.size.width.round() >= narrowest_names(), "{width}: {names:?}");
+    }
 }

@@ -9,7 +9,7 @@ use gpui::{
 use rustide_commands::CommandArguments;
 use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{
-    ActiveTheme, SplitAxis, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout, ViewSplitStyle, command_tooltip, to_color, to_pixels,
+    ActiveTheme, ToolbarButton, ToolbarItem, ViewSplit, ViewSplitBorder, ViewSplitLayout, ViewSplitStyle, command_tooltip, to_color, to_pixels,
     tool_window_toolbar,
 };
 
@@ -30,10 +30,10 @@ use crate::{
 /// What stands above the tree when most of the memory is below no single row (MEMPROF-073).
 const HELD_TOGETHER: &str = "More than half of this memory is held only by several objects together, so that no row stands for what holds it.";
 
-/// How the chart and the tree beside it divide the width (MEMPROF-070).
+/// How the chart and the tree beside it divide the width, or the height in a narrow document (MEMPROF-070).
 const CHART_SPLIT: ViewSplitStyle = view_split_style("memory-profiler-chart-splitter");
 
-/// The dominators: the chart at the left and the tree at the right (MEMPROF-070). What they show belongs to the [`MemoryAnalysis`].
+/// The dominators: the chart at the left and the tree at the right, or below it (MEMPROF-070). What they show belongs to the [`MemoryAnalysis`].
 pub(crate) struct DominatorView {
     /// What the document shows.
     analysis: Entity<MemoryAnalysis>,
@@ -49,12 +49,12 @@ pub(crate) struct DominatorView {
     _observation: Subscription,
 }
 
-/// Returns the style of a border inside of a view that tests call `selector`.
+/// Returns the style of a border inside of a view that tests call `selector`. The parts stand below each other in a narrow document (MEMPROF-154).
 pub(crate) const fn view_split_style(selector: &'static str) -> ViewSplitStyle {
     ViewSplitStyle {
         selector,
         command: MOVE_VIEW_SPLITTER,
-        layout: ViewSplitLayout::Fixed(SplitAxis::Row),
+        layout: ViewSplitLayout::SideBySideFrom(|metrics| metrics.memory_profiler_side_by_side_width),
         border: |theme| ViewSplitBorder { thickness: theme.metrics.test_explorer_details_border, color: theme.colors.pane_border, upper_line: None },
     }
 }

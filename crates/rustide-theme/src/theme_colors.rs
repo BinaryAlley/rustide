@@ -570,6 +570,8 @@ pub struct ThemeColors {
     pub memory_profiler_sum: ThemeColor,
     /// The marks of the garbage collections below these areas.
     pub memory_profiler_collection: ThemeColor,
+    /// What lies over the time beside the selected stretch, which it darkens (MEMPROF-090).
+    pub memory_profiler_cover: ThemeColor,
     /// The colors that the snapshots of a session have in turn (MEMPROF-019).
     pub memory_profiler_snapshots: [ThemeColor; 8],
     /// In the comparison of two snapshots what survived, what is new and what is dead (MEMPROF-046).

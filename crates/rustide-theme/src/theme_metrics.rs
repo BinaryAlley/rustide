@@ -1847,7 +1847,12 @@ pub struct ThemeMetrics {
     pub memory_profiler_chart_fraction: f32,
     /// The part of the width of Similar Retention that the groups have beside the paths, until the user drags the splitter (MEMPROF-075).
     pub memory_profiler_groups_fraction: f32,
-    /// The narrowest that the column with the names of programs or types gets in the Memory Profiler, however narrow the document is (MEMPROF-007).
+    /// From which width on the two parts of a view of the Memory Profiler stand side by side. In less the second one is below the first (MEMPROF-154).
+    pub memory_profiler_side_by_side_width: LogicalPixels,
+    /// The lowest that a list below rings gets in the Memory Profiler. With less room the rings and the list scroll together (MEMPROF-154).
+    pub memory_profiler_list_minimum_height: LogicalPixels,
+    /// The narrowest that the column with the names of programs, types or methods gets in the Memory Profiler, however narrow the document is (MEMPROF-007,
+    /// MEMPROF-154).
     pub memory_profiler_name_column_minimum_width: LogicalPixels,
     /// A column with numbers in the Memory Profiler.
     pub memory_profiler_number_column_width: LogicalPixels,

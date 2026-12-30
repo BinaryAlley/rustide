@@ -199,7 +199,7 @@ impl GraphArea {
         let [left, right] = [stretch.start(), stretch.end()].map(|time| view.x_of(time).clamp(0.0, view.width()));
         let cover = |name: &'static str, from: f64, to: f64| {
             let place = div().debug_selector(move || format!("memory-profiler-stretch-{name}")).absolute().top_0().bottom_0();
-            place.left(Pixels::from(from)).w(Pixels::from(to - from)).bg(to_color(theme.colors.diagnostic_cover)).into_any_element()
+            place.left(Pixels::from(from)).w(Pixels::from(to - from)).bg(to_color(theme.colors.memory_profiler_cover)).into_any_element()
         };
         vec![cover("before", 0.0, left), cover("after", right, view.width())]
     }

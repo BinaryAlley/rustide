@@ -9,6 +9,7 @@ use rustide_process_diagnostics::{
     SurvivedCollection, SurvivedStretch, ToldAllocations, ToldGeneration, ToldMethod, ToldMethods, ToldModule,
     fixtures::{FakeHeapRuntime, FakeHeapStep},
 };
+use rustide_theme::Theme;
 use rustide_user_interface::{READ_PROGRAM_OUTPUT, RUN_PROGRAMS, Setting, SettingsRegistry, StatePart, StateRegistry};
 use rustide_workspace::fixtures::FakeMemoryProfiler;
 use serde_json::{Value, json};
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use crate::{
     profiler_limits_shell::{ALLOCATIONS, is_withheld},
     profiler_shell::{ProfilerShell, profiling},
-    profiler_window::{click, draw, middle_of, open_window},
+    profiler_window::{click, draw, middle_of, narrowest_names, open_window, places, resize, turn_wheel},
     session_page::{measured, stretch},
 };
 
@@ -694,4 +695,59 @@ fn simulate_mouse_move_when_shift_is_held_should_move_the_time_and_select_nothin
     assert!(before.0 > 0, "{before:?}");
     assert_eq!(stretch(&shell).0, 0, "it was dragged to the beginning");
     assert_eq!(state(&shell, "/question"), Value::Null, "nothing is selected");
+}
+
+/// Covers MEMPROF-092 and MEMPROF-154: the callers stand beside the types in a wide document and below them, as wide as they are, in a narrow one. The names
+/// can be read in both lists at every width.
+#[test]
+fn render_when_the_document_is_narrow_should_put_the_callers_below_with_readable_names() {
+    // Arrange
+    let shell = recorded();
+    ask_for_everything(&shell);
+    shell.wait_until(|waiting| state(waiting, "/question/beside/state") == "finished");
+    let mut window = open_window(&shell);
+
+    for (width, is_narrow) in [(1_400.0, false), (640.0, true), (400.0, true), (1_400.0, false)] {
+        // Act
+        resize(&mut window, width, 900.0);
+        draw(&mut window);
+
+        // Assert
+        let [types, callers] = places(&mut window, ["memory-profiler-allocations-rows", "memory-profiler-allocations-beside-rows"]);
+        let names = places(&mut window, ["memory-profiler-allocations-heading-name", "memory-profiler-allocations-beside-heading-name"]);
+        assert!(names.iter().all(|heading| heading.size.width.round() >= narrowest_names()), "{width}: {names:?}");
+        if is_narrow {
+            assert!(callers.top() >= types.bottom(), "{width}: {types:?} {callers:?}");
+            assert_eq!((callers.left(), callers.size.width), (types.left(), types.size.width), "{width}");
+        } else {
+            assert!(callers.left() >= types.right() && callers.top() < types.bottom(), "{width}: {types:?} {callers:?}");
+        }
+    }
+}
+
+/// Covers MEMPROF-092 and MEMPROF-154: in a low and narrow document the ring of a method and its callers scroll together, and the callers keep some rows.
+#[test]
+fn simulate_wheel_when_a_ring_and_the_callers_do_not_fit_should_scroll_both() {
+    // Arrange
+    let shell = recorded();
+    ask_for_everything(&shell);
+    ask(&shell, "memory-profiler.show-allocations-by", &[("view", "methods")]);
+    shell.wait_until(|waiting| state(waiting, "/question/beside/state") == "finished");
+    let mut window = open_window(&shell);
+    resize(&mut window, 640.0, 600.0);
+    draw(&mut window);
+    let parts = ["memory-profiler-largest-allocated-types", "memory-profiler-allocations-beside-rows"];
+    let [ring, callers] = places(&mut window, parts);
+
+    // Act
+    turn_wheel(&mut window, "memory-profiler-allocations-rings", -1_000.0);
+
+    // Assert
+    let [moved_ring, moved_callers] = places(&mut window, parts);
+    let [page] = places(&mut window, ["memory-profiler-allocations-rings"]);
+    let lowest = Theme::dark().metrics.memory_profiler_list_minimum_height.get();
+    assert!(callers.top() >= ring.bottom(), "{ring:?} {callers:?}");
+    assert!(callers.size.height > px(lowest / 2.0), "{callers:?}");
+    assert!(moved_ring.top() < ring.top() && moved_callers.top() < callers.top(), "{moved_ring:?} {moved_callers:?}");
+    assert!(moved_callers.bottom().round() <= page.bottom().round(), "the last row can be reached: {moved_callers:?} {page:?}");
 }

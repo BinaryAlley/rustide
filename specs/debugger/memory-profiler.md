@@ -147,6 +147,13 @@ Each stage is useful by itself.
   whole when the document is too low for them, up to their very end, and have the scroll bar of the lists then. No part of them is
   squeezed or covers another one. The bar with the buttons of the session stays where it is. Over the graph the wheel
   does what MEMPROF-018 says.
+- **MEMPROF-154** (stage 5) — **Names can be read in a narrow document** (decision, 2026-12-30). In every table with names the
+  column of the names comes first and never gets narrower than MEMPROF-007 says, also in the two lists of the allocations,
+  whose columns are not arranged by the user. When there is less room, the numbers move out of view at the right, and
+  the list scrolls to the side. The views that have two parts beside each other, which are the allocations, the dominators and
+  Similar Retention, have them so from a width of 1,000 pixels on. In less the second part goes below the first one, over the
+  full width. The share of the first part is the same both ways, and its border can be dragged both ways. Rings that stand above
+  a list scroll with it when both do not fit, and the list keeps the height of a few rows.
 
 ### Choosing a program
 
@@ -589,7 +596,8 @@ Each stage is useful by itself.
   - Below the graph stands a line with Record Allocations, which ends the recording while it goes on, and what there is: how
     many samples, that a limit was reached, why the recording has ended, how many events are missing, or, before the first
     recording, what it is good for and that it costs time.
-  - Once something was recorded, dragging over the graph selects a stretch, and what is beside it is covered. With Shift, and
+  - Once something was recorded, dragging over the graph selects a stretch, and what is beside it is covered: the background of the document
+    lies over it at 60%, so that the stretch is the brightest part of the graph (decision). With Shift, and
     before anything was recorded, it moves the time as MEMPROF-018 says; the strip always does that. A click takes the
     selection back. The command is `memory-profiler.select-stretch` with `start` and `end`, or without them to take it back.
   - Above the graph, over the stretch, stands "About 1.24 MB allocated" as a link, which shows the views of MEMPROF-092 at once,
@@ -611,8 +619,8 @@ Each stage is useful by itself.
   the second kind, only that counts, and what came of the first kind before is taken back, so that nothing counts twice
   (decision, 2026-12-30).
 - **MEMPROF-092** (stage 5) — **Four views** (documented and pictures P18):
-  - Types: a table with Type and Bytes; at the right, for the selected type, the callers as a tree that begins with the
-    method that allocated.
+  - Types: a table with Type and Bytes; at the right, or below in a narrow document (MEMPROF-154), for the selected type, the
+    callers as a tree that begins with the method that allocated.
   - Methods: a table with Method and Bytes; at the right a ring of the five types it allocated most, and below it its
     callers.
   - Call Tree: from the start of each thread downwards, with total and own bytes and the allocated types below the calls;
