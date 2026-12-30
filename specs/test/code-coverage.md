@@ -489,3 +489,60 @@ default holds there too, and no capture is needed.
    their rows (COVERAGE-055).
 6. Are the colors good (Measurements)? Default: yes; green, orange and red nearly as in the pictures, the three others
    ours.
+7. How do the window and the marks of the extension behave (COVERAGE-050 to COVERAGE-059, COVERAGE-070 to COVERAGE-072)?
+   **Observed 2026-12-30** (the extension as the operator has it set up, in a window of 1920 × 1040 px at 100% display
+   scale, dark theme, editor zoom 99%; a sample of our own with two libraries and an xunit project; captures in
+   `plan/inspiration/observer-2026-12-30-afternoon/`):
+   - **Before anything was shown:** the window was opened for the first time after three runs, and it was empty: no
+     table, zeros in the Summary, a blank log (2026-12-30-14-35-43.png, 2026-12-30-14-35-50.png). The marks in the
+     editor were there all the same. It filled with the next run.
+   - **Toolbar:** three buttons without text: the results file, the file of risk hotspots, and one that collects from
+     tests of another framework. Each has a tooltip of two words. The first two are dimmed while a run goes on. The
+     first opens the combined results as an XML document in the Cobertura format in a tab (2026-12-30-14-39-12.png). No
+     button toggles or clears the marks.
+   - **Views:** tabs "Coverage", "Summary", "Risk Hotspots" and "Coverage Log" (the last is in no requirement). The tab
+     of the log has a " *" behind its name while there are new lines nobody has looked at. The scroll place is shared by
+     all views, so a view can come up scrolled down.
+   - **Table** (2026-12-30-14-36-35.png): "Name", "Covered", "Uncovered", "Coverable", "Total", the share with the bar
+     "Line coverage", then "Covered", "Total" and the share with the bar "Branch coverage". Each heading has a small
+     arrow, colored for the column that sorts. Rows are 27 px high, bars 150 × 13 px, green from the left and red for
+     the rest. Shares are cut to one decimal and not rounded: 7 of 8 is 87.5%, 26 of 30 is 86.6%. Where there are no
+     branches the share is empty and the bar gray. The test project is in the table like the others. The row under the
+     pointer turns white.
+   - **Sorting:** a first click on a heading sorts upwards, a second one downwards; it sorts the groups and the classes
+     in each group (2026-12-30-14-37-01.png, 2026-12-30-14-37-03.png). At first it is by name, upwards.
+   - **Grouping** is a slider with the name of the step above it: "No grouping" (one group "All"), "By assembly" (at
+     first), then "By namespace, Level: 1", 2 and 3, as many as the longest namespace has parts. With namespaces the
+     assembly stays the outer group and the namespace is a second one inside it, cut to so many parts. Left and Right
+     move it by one step (2026-12-30-14-36-39.png to 2026-12-30-14-36-44.png).
+   - **Folding:** a minus or a plus before the group's name; "Collapse all" and "Expand all" are links. At first the
+     first group was unfolded and the second folded.
+   - **Filter** narrows while one types, ignoring case, to classes whose name contains the text. Groups without any are
+     gone; the numbers of the others stay those of the whole group (2026-12-30-14-37-06.png). A cross at the end of the
+     box empties it.
+   - **Headings** scroll away with the rows.
+   - **One click on a class** opens its file in the editor. A file that is not open yet shows with the caret in line 1,
+     an open one with the caret where it was; neither goes to the class. The coverage window stays out
+     (2026-12-30-14-39-04.png). A click on a group's name was not tried.
+   - **Summary** (2026-12-30-14-37-30.png): two columns with assemblies, classes, files, covered, uncovered, coverable
+     and total lines, line coverage as "22.1% (63 of 284)", covered and total branches, branch coverage in the same way.
+     It says nothing of the time of the run or the number of tests.
+   - **Risk Hotspots** without any: one line that says so, then the three limits 30, 15 and 200 with their names
+     (2026-12-30-14-37-51.png). The table with entries was not seen.
+   - **Log:** lines with date and time, the newest at the top: the start, the kind of collector, the two reports and how
+     long each took, and a link to the full text in the Output window. A button "Clear" stands there while it is empty
+     (2026-12-30-14-37-34.png, 2026-12-30-14-35-53.png).
+   - **Marks in the margin** at the left edge of the editor, which is 17 px wide (#333333): a bar 3 px wide, 8 px from
+     the margin's left edge, for each line, as high as the line less 1 px, so that lines stay apart. Green is covered,
+     orange partly covered, red not covered (2026-12-30-14-45-07.png). A line without code has none. The text has no
+     fill. The bars have no tooltip.
+   - **Marks on the scroll bar:** 5 px wide in the middle of the bar, which is 19 px wide, at least 6 px high; neighbors
+     of one color grow together, and other colors begin after 1 px. The same three colors.
+   - **An edit:** a changed line keeps its mark, saved or not. A new line has none, so the bar has a gap there, and
+     those below move with their lines (2026-12-30-14-32-19.png). There is no color for changed or new lines with these
+     settings. The next run marks everything anew.
+   - **A run of a single test** replaces everything: what only the other tests had covered turned red
+     (2026-12-30-14-31-52.png).
+   Differs from COVERAGE-054 (the numbers of the groups under a filter), COVERAGE-053 (headings stay in view),
+   COVERAGE-056 (one click, and not at the class) and COVERAGE-052 (the third button). The margin bar is 3 px wide here,
+   4 px in the published pictures.
