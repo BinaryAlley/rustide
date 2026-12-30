@@ -62,6 +62,9 @@ done
 # archive holds no license texts, and every copy that is handed on must go with them.
 cp -r /opt/netcoredbg "$staging_folder/netcoredbg"
 cp -r "$source_folder/build/third-party-licenses/netcoredbg" "$staging_folder/netcoredbg/licenses"
+# The collector of code coverage, in the same way.
+cp -r /opt/coverlet "$staging_folder/coverlet"
+cp -r "$source_folder/build/third-party-licenses/coverlet" "$staging_folder/coverlet/licenses"
 
 # dotnet writes obj/ and bin/ next to the projects, so the host is built from a copy, without the Windows build's
 # obj/ and bin/ folders.

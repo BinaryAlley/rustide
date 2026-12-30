@@ -1,6 +1,7 @@
 # Builds the Rustide desktop app and the command-line app with everything they need at run time into
 # bin/<platform>/<configuration>/: the executables, the language host (host/), the exported icons (assets/icons/) and
-# the debugger (netcoredbg/, copied from tools/netcoredbg/, with the license texts of everything in it).
+# the debugger (netcoredbg/, copied from tools/netcoredbg/, with the license texts of everything in it) and the collector
+# of code coverage (coverlet/, copied from tools/coverlet/ in the same way).
 #     .\build\build-rustide.ps1                          # debug
 #     .\build\build-rustide.ps1 -Configuration Release
 # Export the icons first with .\build\export-icons.ps1 when their sources changed.
@@ -51,6 +52,12 @@ if (-not $hasDebugger) {
     Write-Warning "There is no netcoredbg for $operatingSystem-$architecture in tools/, so this build of Rustide cannot debug."
 }
 
+# The collector of code coverage is the same on every system.
+$collectorSource = Join-Path $repositoryRoot 'tools/coverlet'
+if (-not (Test-Path (Join-Path $collectorSource 'net8.0/coverlet.collector.dll'))) {
+    throw 'Coverlet is not installed yet: run .\build\install-tools.ps1 first.'
+}
+
 $cargoArguments = @('build', '--package', 'rustide', '--package', 'rustide-cli')
 if ($Configuration -eq 'Release') {
     $cargoArguments += '--release'
@@ -83,6 +90,14 @@ if ($hasDebugger) {
     # The debugger's archive holds no license texts, and every copy that is handed on must go with them.
     Copy-Item -Recurse (Join-Path $PSScriptRoot 'third-party-licenses/netcoredbg') (Join-Path $debuggerFolder 'licenses')
 }
+
+$collectorFolder = Join-Path $outputFolder 'coverlet'
+if (Test-Path $collectorFolder) {
+    Remove-Item -Recurse -Force $collectorFolder
+}
+New-Item -ItemType Directory -Force $collectorFolder | Out-Null
+Get-ChildItem $collectorSource | Where-Object { $_.Name -ne 'rustide-installed-version.txt' } | Copy-Item -Recurse -Destination $collectorFolder
+Copy-Item -Recurse (Join-Path $PSScriptRoot 'third-party-licenses/coverlet') (Join-Path $collectorFolder 'licenses')
 
 & (Join-Path $PSScriptRoot 'build-host.ps1') -Configuration $Configuration
 

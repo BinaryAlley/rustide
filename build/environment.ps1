@@ -27,6 +27,10 @@ $env:DOTNET_NOLOGO = '1'
 $rustideDebugAdapterName = if ($env:OS -eq 'Windows_NT') { 'netcoredbg.exe' } else { 'netcoredbg' }
 $env:RUSTIDE_DEBUG_ADAPTER_PATH = Join-Path (Join-Path $rustideToolsFolder 'netcoredbg') $rustideDebugAdapterName
 
+# Coverlet's collector, which takes code coverage. A packaged Rustide has it in the folder coverlet beside its executables and
+# needs no variable.
+$env:RUSTIDE_COVERAGE_COLLECTOR_PATH = Join-Path $rustideToolsFolder 'coverlet'
+
 $rustidePathPrepend = @((Join-Path $env:CARGO_HOME 'bin'), $env:DOTNET_ROOT, (Join-Path $rustideToolsFolder 'photocraft'))
 $rustidePathSeparator = [System.IO.Path]::PathSeparator
 # The @() keeps both sides arrays: with a single match, a string plus an array would concatenate as text.
