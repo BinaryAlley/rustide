@@ -254,13 +254,13 @@ fn render_completion_list_when_a_list_is_open_should_draw_its_rows_under_the_wor
 fn render_completion_list_when_the_editor_is_split_side_by_side_should_stay_in_its_pane() {
     // Arrange
     let mut context = TestAppContext::single();
-    let line = format!("{}p", " ".repeat(40));
+    let line = " ".repeat(40);
     let mut shown = show(&mut context, &line, line.len(), garden_items()).expect("the file opens");
     shown.run("window.split-editor", &[("direction", "side-by-side"), ("share", "0.4")]);
     shown.wait(Duration::from_millis(50));
 
     // Act
-    shown.type_text("l");
+    shown.type_text("pl");
 
     // Assert
     let list = shown.list_bounds();

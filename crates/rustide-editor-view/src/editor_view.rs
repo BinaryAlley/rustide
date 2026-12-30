@@ -2019,6 +2019,7 @@ impl EditorView {
                     "regions": regions,
                     "classifiedLines": self.classified_lines(model, &snapshot),
                     "firstVisibleLine": outlining.display_map().line_of_row(first_row).get().saturating_add(1),
+                    "scrollLeft": f64::from(self.scroll_left),
                     "stickyLines": self.sticky_lines_state(),
                     "referenceHints": self.hints_state(),
                     "symbolHighlights": self.highlights_state(),
