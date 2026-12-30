@@ -539,16 +539,21 @@ drop-downs".
   | 4 | Pin Tab | pin | none | `window.pin-tab` |
   | 4 | Set Tab Color ▸ | none | none | none yet |
   | 5 | Git ▸ | none | none | none yet |
-  | 6 | New Horizontal Document Group | not drawn yet | none | `window.new-horizontal-document-group` |
-  | 6 | New Vertical Document Group | not drawn yet | none | `window.new-vertical-document-group` |
+  | 6 | New Horizontal Document Group (DOCWELL-078) | new-horizontal-document-group | none | `window.new-horizontal-document-group` |
+  | 6 | New Vertical Document Group (DOCWELL-078) | new-vertical-document-group | none | `window.new-vertical-document-group` |
+  | 6 | Move to Next Document Group (DOCWELL-078) | none | none | `window.move-to-next-document-group` |
+  | 6 | Move All to Next Document Group (DOCWELL-078) | none | none | `window.move-all-to-next-document-group` |
+  | 6 | Move to Previous Document Group (DOCWELL-078) | none | none | `window.move-to-previous-document-group` |
+  | 6 | Move All to Previous Document Group (DOCWELL-078) | none | none | `window.move-all-to-previous-document-group` |
   | 7 | Set Tab Layout ▸ | none | none | none yet |
   | 7 | Show Tabs in Multiple Rows, with a check mark while it is on | none | none | `window.show-tabs-in-multiple-rows` |
   | 7 | Toggle Multiple Rows with Mouse Wheel, with a check mark while it is on | none | none | `window.toggle-multiple-rows-with-mouse-wheel` |
 
   Close All But Pinned is in the capture of 2026-12-23, when two tabs were pinned, and not in the one of 2026-12-30;
-  that it comes with the pinned tabs is inferred. The three submenus and the two rows for document groups are not
-  implemented and so red (AGENTS.md rule 30). What the rows of group 3 do is in DOCWELL-070; "Float All" is disabled
-  while no document has its tab in the well.
+  that it comes with the pinned tabs is inferred. The three submenus are not implemented and so red (AGENTS.md rule 30).
+  *Revised (2026-12-30; before, the rows for document groups were red too):* which rows of group 6 a tab has is in
+  DOCWELL-078; without any of them, its separator is missing too. What the rows of group 3 do is in DOCWELL-070; "Float
+  All" is disabled while no document has its tab in the well.
 - **DOCWELL-058** — **The menu of other tabs** (decision, 2026-12-30):
   - a pinned tab has "Unpin Tab" in the place of "Pin Tab", as the tooltip of its pin says;
   - a preview has the row "Keep Tab Open" (`window.keep-tab-open`) before "Pin Tab", as the tab of a peek view has it
@@ -673,6 +678,69 @@ says decision, neither the operator nor a capture says it.
   `x`, `y`, `width`, `height` and `monitor`. `shownInWell` is the path of the document that the well shows. `window.tab-list`
   takes the `path` of a floating document for the list of its window. None of the commands changes more than the place of
   a document on the screen, so none needs a permission (ADR 0006).
+
+### Document groups
+
+Documents can stand side by side in the well, or one above the other, each group with a row of tabs of its own. What the
+product does is in answer 17. **Rustide differs from it on purpose** in which tab goes where: the product puts the tab
+that was clicked into the new group at the right, or below. The operator, 2026-12-30: that feels backwards; the file that
+was clicked belongs at the left, and the file whose tab is at its right belongs in the group at the right.
+
+- **DOCWELL-077** — **Groups.** The well has one group or several. They stand all side by side or all one above the other
+  (observed: the menu offers no other direction while there are two). Each has its own row of tabs, tab list button and
+  tab list, and below them the document of its own that was used last, with its navigation bar and the row at its bottom
+  (observed). Between two groups is a gap as wide as the one between docked windows, 6 px (observed). Only the first group
+  has the gear (observed). The tab of the document that shows has the active look in each group, and only the group with
+  the focus shows the close button on it (observed; DOCWELL-010).
+  - What this spec says of the order of the tabs, of pinned ones, of tabs that do not fit and of places counted from 0 holds
+    for each group by itself. The well still has one preview (DOCWELL-050); it stands at the end of the group that it was
+    opened in (decision). What closes or floats several tabs does so in all groups (decision).
+  - **The group with the focus** is that of the document of the well that was used last, also while the user works in a tool
+    window or a floating document (decision). A click into a group gives it the focus.
+- **DOCWELL-078** — **The rows of the menu** (observed, answer 17, except as said):
+  - "New Vertical Document Group" and "New Horizontal Document Group" while the group of the tab has several tabs. With
+    several groups, only the one that makes another group in the direction in which they stand: the first while they stand
+    side by side, the second while they stand one above the other.
+  - "Move to Next Document Group" while a group follows, at the right or below, and "Move to Previous Document Group" while
+    one comes before. The two rows with "Move All" stand right after those, while the group of the tab has several tabs.
+    With three groups or more, one in the middle has the rows for both (decision).
+  - A floating document has none of them (decision).
+- **DOCWELL-079** — **New Vertical Document Group** (operator): afterwards the tab and **the tab at its right** stand side by
+  side. **The one that was clicked stays in its group, at the left, in front and with the focus; the tab at its right goes
+  alone into a new group at the right of that one**, where it is in front. All other tabs stay in the group at the left, in
+  their order. If the tab is the last one, the tab at its left goes into the new group instead; the clicked one is at the
+  left in every case.
+- **DOCWELL-080** — **New Horizontal Document Group** does the same one above the other: the clicked one above, the tab at
+  its right, or at its left if it is the last one, below (operator).
+- **DOCWELL-081** — **For both** (operator, except as said):
+  - the tab at the right is the next one in the order of the tabs, whether it is pinned, the preview (which is the last one)
+    or hidden because it does not fit. A pinned one stays pinned. A preview that goes into another group becomes an
+    ordinary document;
+  - the new group stands directly beside the group it came from, and each has half of the room of that one. Other groups
+    keep theirs;
+  - a group with a single tab cannot be parted: its rows are missing, and the command says so.
+- **DOCWELL-082** — **Moving to another group** (observed; operator): the tab becomes the first one there behind the pinned
+  ones, in front and with the focus. A pinned one stays pinned and is the last of the pinned ones there; a preview becomes
+  an ordinary document. "Move All" moves every tab of the group in the same way: they keep their order, and the tab of the
+  menu is in front, with the focus (decision). There is no going round from the last group to the first (decision).
+- **DOCWELL-083** — **A group without tabs** goes, whether its last tab was closed, moved or floated, and the others take its
+  room, each as much more as it is larger (observed for two; decision for more). When the active document closes, the one
+  used last in its group follows it, and one of another group only when that one is empty (decision).
+- **DOCWELL-084** — **Where documents open.** A file that is opened, a tab that is restored, and a floating document that is
+  docked without a place go to the group with the focus (observed for the first; decision for the rest). Opening a file
+  that is open goes to its tab, in whatever group. A floating document that is let go on the row of tabs of a group becomes a
+  tab there. A tab that is dragged out of its row floats as in DOCWELL-071, as large as its group (decision). Next and
+  Previous Document go through the groups in their order (decision).
+- **DOCWELL-085** — **Automation.** All six commands take `path`, the active document when left out, run headless and
+  through MCP, and need no permission, since they only change where a tab is. None has a shortcut; one that the user gives it
+  acts on the active document (operator). In `shell.documents`, `groups` has each group in its order: `documents`, the paths
+  of its tabs in their order, `shown`, the path of the one in front, `hasFocus`, and `share`, its part of the room of the
+  well. `groupDirection` is `side-by-side`, `one-above-the-other`, or null while there is one group. Each document has
+  `group`, the place of its group counted from 0, or null when it floats. `rows` has the rows of all groups in their order,
+  and `hidden` the hidden tabs of all. `window.dock-document` takes `group`, and its `index` counts in that group.
+  Groups come back with their solution (SOLSTATE-037).
+- **Later stage:** dragging the gap between two groups to make one wider, dragging a tab straight from one row of tabs to that
+  of another group, and the four inner targets of DOCWELL-071.
 
 ## Measurements
 
@@ -963,6 +1031,30 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
     preview and of a document that was never saved (DOCWELL-058); whether "Close Other Tabs" closes pinned tabs and which
     tabs "Close Document Tabs" leaves (DOCWELL-059); where a restored tab goes, and whether it is pinned again
     (DOCWELL-060).
+    **Document groups, observed 2026-12-30** (Visual Studio 2022, main window of 1920 × 1040 px at 100% display scale, dark
+    theme; a sample of our own; captures in `plan/inspiration/observer-2026-12-30-afternoon/`):
+    - **"New Vertical Document Group"** (2026-12-30-15-10-36.png) puts the tab into a new group at the right with half
+      of the width. Each group has its own strip, navigation bar, scroll bars and bottom bar, a gap of about 6 px
+      between them. The tab that was active before is in front in the left group. Both active tabs are filled with the
+      tab color; only the group with the focus shows the close button on its tab. The gear is only at the first group;
+      each has its own list button. *Rustide differs on purpose*, see DOCWELL-079.
+    - **"New Horizontal Document Group"** (2026-12-30-15-11-18.png) does the same with the new group below, with half of
+      the height.
+    - **The rows for groups in the menu:** with one group the two "New ..." rows. With two side by side: "New Vertical
+      Document Group", "Move to Next Document Group" and "Move All to Next Document Group" in the left one with several
+      tabs (2026-12-30-15-10-54.png); only "Move to Previous Document Group" in the right one with a single tab
+      (2026-12-30-15-10-51.png). The same in the lower one of two groups one below the other (2026-12-30-15-11-28.png).
+      So the other direction is not offered while there are two groups, and a group of one tab cannot be parted.
+    - **Moving:** the row of the menu brings the tab to the first place of the other group, behind pinned ones, in front
+      and with the focus (2026-12-30-15-11-07.png, 2026-12-30-15-12-14.png). A file that is opened goes to the group
+      with the focus (2026-12-30-15-11-52.png).
+    - **Dragging** a tab out of its strip makes it a floating window that follows the pointer; over the strip of the
+      other group that group is filled translucent violet with a tab-shaped piece at the place where the tab would go,
+      and letting go puts it there (2026-12-30-15-11-59.png, 2026-12-30-15-12-01.png).
+    - **The last tab of a group closed or moved away:** the group goes, and the other takes the whole room at once, its
+      tab in front with the focus (2026-12-30-15-11-12.png, 2026-12-30-15-12-14.png).
+
+    Still open: three groups; the width of a group changed by dragging.
 18. In a C# file that begins with top-level statements and has types below them, what do the type box and the member box
     (DOCWELL-042) show with the caret in a statement, on an empty line between the statements and the first type, and
     inside a type, and what do their lists hold?

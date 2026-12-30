@@ -163,6 +163,17 @@ project, 2026-12-19).
   without a size, is left out, and the document comes back with a tab (decision). A file from before this has no places,
   and an older Rustide that reads a newer one opens those documents as tabs. A document that is open already when the
   solution opens stays where it is, floating or not (decision).
+- **SOLSTATE-037** (stage 1) — **Groups of documents** (DOCWELL-077) come back: which there were, side by side or one
+  above the other, how the room was shared, which tabs each had, and which one was in front in it (operator, 2026-12-30).
+  They are in `document-groups.json`, which is there only while there are several groups (decision).
+  - A group none of whose tabs comes back is left out, and the others take its room. A tab that no group names comes back in
+    the first one (decision).
+  - What the file says that makes no sense is left out. Without a file that makes sense, all tabs are in one group. An older
+    Rustide does not read it, and shows all of them in one group too (decision).
+  - If the well has several groups already when the solution opens, these stay, and the documents that come back go to the
+    group with the focus. If it has one, the documents that are open already and were not remembered stand in the first group
+    (decision).
+  - Each document that is in front in its group is on screen, so it is read with the first ones (SOLSTATE-022).
 
 ### The tree
 
