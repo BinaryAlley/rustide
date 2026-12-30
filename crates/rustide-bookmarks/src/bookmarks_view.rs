@@ -4,7 +4,7 @@ use std::{cell::RefCell, collections::HashSet, mem};
 
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription};
 use rustide_user_interface::{
-    CommandDispatcher, FileAccess, ListSelection, SelectionChange, TextField, TextFieldEvent, dialog_text_field_style, drop_in_background,
+    ClosedGroups, CommandDispatcher, FileAccess, ListSelection, SelectionChange, TextField, TextFieldEvent, dialog_text_field_style, drop_in_background,
 };
 
 use crate::{
@@ -33,6 +33,8 @@ pub(crate) struct BookmarksView {
     rows: RefCell<Option<BookmarkRows>>,
     /// The folders that are closed.
     closed: HashSet<FolderId>,
+    /// The folders that are closed again once the bookmarks were read that the solution kept (SOLSTATE-043).
+    awaited_closed: Option<ClosedGroups>,
     /// The selected rows.
     selection: ListSelection<BookmarkRows>,
     /// The open text box with a name.
@@ -62,6 +64,7 @@ impl BookmarksView {
             service: service.clone(),
             rows: RefCell::default(),
             closed: HashSet::new(),
+            awaited_closed: None,
             selection: ListSelection::default(),
             renaming: None,
             _subscription: subscription,
@@ -181,6 +184,33 @@ impl BookmarksView {
         }
     }
 
+    /// Returns the names of the closed folders, or of those that are still to be closed again (SOLSTATE-043).
+    pub(crate) fn closed_groups(&self, app: &App) -> ClosedGroups {
+        if let Some(awaited) = &self.awaited_closed {
+            return awaited.clone();
+        }
+        let folders = self.service.read(app).list().folders().iter();
+        ClosedGroups { names: folders.filter(|folder| self.closed.contains(&folder.id)).map(|folder| folder.name.to_string()).collect() }
+    }
+
+    /// Closes the folders that `closed` names and opens all others, once the bookmarks were read that the solution kept (SOLSTATE-043).
+    pub(crate) fn put_back(&mut self, closed: ClosedGroups, context: &mut Context<'_, Self>) {
+        self.awaited_closed = Some(closed);
+        self.change(context);
+    }
+
+    /// Closes the folders that wait for that, when the bookmarks were read.
+    fn close_awaited(&mut self, app: &App) {
+        let service = self.service.read(app);
+        if service.is_reading() {
+            return;
+        }
+        if let Some(awaited) = self.awaited_closed.take() {
+            let folders = service.list().folders().iter();
+            self.closed = folders.filter(|folder| awaited.names.contains(&*folder.name)).map(|folder| folder.id).collect();
+        }
+    }
+
     /// Returns which of `rows` can be deleted: all bookmarks, and the folders without a bookmark that is not given (BOOKMARK-061).
     pub(crate) fn deletable(&self, rows: Vec<BookmarkRow>, app: &App) -> Vec<BookmarkRow> {
         let (service, access) = (self.service.read(app), FileAccess::now(app));
@@ -293,6 +323,7 @@ impl BookmarksView {
 
     /// Lets go of the rows, because something has changed that they show. A text box whose row is gone goes too.
     fn change(&mut self, context: &mut Context<'_, Self>) {
+        self.close_awaited(context);
         drop_in_background(self.rows.take(), context);
         let list = self.service.read(context).list();
         let is_there = |key: BookmarkRowKey| match key {

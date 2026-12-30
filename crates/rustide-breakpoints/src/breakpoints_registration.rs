@@ -1,9 +1,11 @@
 //! [`register_breakpoints`].
 
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 use gpui::{App, AppContext as _, Entity};
-use rustide_user_interface::{BreakpointService, DockingService, DocumentWell, RegistrationError, SettingsRegistry, SolutionService};
+use rustide_user_interface::{
+    BreakpointService, DockingService, DocumentWell, RegistrationError, RememberedWindow, SettingsRegistry, SolutionService, register_remembered_window,
+};
 
 use crate::{
     breakpoint_column::COLUMNS_SETTING,
@@ -61,5 +63,13 @@ pub fn register_breakpoints(
     register_breakpoint_exchange(app, &view, solution, documents)?;
     register_breakpoints_window(app, &view, docking)?;
     register_breakpoint_margin(app, &view, documents)?;
-    register_editor_rows(app, &view)
+    register_editor_rows(app, &view)?;
+    let (shown, returning) = (view.clone(), view.clone());
+    let remembered = RememberedWindow {
+        name: "breakpoints",
+        setting: None,
+        place: Rc::new(move |place_app| shown.read(place_app).closed_groups()),
+        put_back: Rc::new(move |closed, return_app| returning.update(return_app, |this, context| this.put_back(&closed, context))),
+    };
+    register_remembered_window(app, &view, remembered)
 }

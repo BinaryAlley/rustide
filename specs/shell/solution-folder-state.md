@@ -190,8 +190,8 @@ project, 2026-12-19).
   - Whether the files show as a list or as a tree is a setting for all solutions (GITCHANGES-081), and the unfinished message is kept for each
     repository (GITCHANGES-031). Neither needs anything here.
 - **SOLSTATE-043** (stage 2) — **Groups that were closed** are closed again in the Test Explorer, once their tests are there, in Bookmarks and in
-  Breakpoints (operator, 2026-12-30, "etc"; which windows: decision). For the Test Explorer, a new version of Rustide may begin with all of them
-  open (decision).
+  Breakpoints (operator, 2026-12-30, "etc"; which windows: decision). Test projects are found again when they were moved together with the
+  solution (decision).
 - **SOLSTATE-044** (stage 2) — **What the windows do not bring back** (decision, 2026-12-30): the results of searches, of builds and of tests, output, and
   the lists of errors and tasks come from work that is done again, and so do the selection and the place in them. Which window of a group is in
   front is kept with the layout, for all solutions (DOCK-049).

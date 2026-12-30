@@ -1,7 +1,9 @@
 //! [`register_bookmarks`].
 
+use std::rc::Rc;
+
 use gpui::{App, AppContext as _, Entity};
-use rustide_user_interface::{DockingService, DocumentWell, RegistrationError, SettingsRegistry};
+use rustide_user_interface::{DockingService, DocumentWell, RegistrationError, RememberedWindow, SettingsRegistry, register_remembered_window};
 
 use crate::{
     bookmark_column::COLUMNS_SETTING, bookmark_commands::register_bookmark_commands, bookmark_marks::register_bookmark_marks,
@@ -25,5 +27,13 @@ pub fn register_bookmarks(app: &mut App, documents: &Entity<DocumentWell>, docki
     register_bookmark_marks(app, &service, documents);
     register_window_commands(app, &view, documents)?;
     register_deleting(app, &view)?;
-    register_bookmarks_window(app, &view, docking)
+    register_bookmarks_window(app, &view, docking)?;
+    let (shown, returning) = (view.clone(), view.clone());
+    let remembered = RememberedWindow {
+        name: "bookmarks",
+        setting: None,
+        place: Rc::new(move |place_app| shown.read(place_app).closed_groups(place_app)),
+        put_back: Rc::new(move |closed, return_app| returning.update(return_app, |this, context| this.put_back(closed, context))),
+    };
+    register_remembered_window(app, &view, remembered)
 }

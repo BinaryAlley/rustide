@@ -14,6 +14,7 @@ mod changing_all;
 mod condition_commands;
 mod condition_limits;
 mod inserting_breakpoints;
+mod returning_groups;
 mod run_to_click;
 mod run_to_place;
 mod settings_box;

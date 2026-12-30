@@ -2,7 +2,6 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    hash::{DefaultHasher, Hash as _, Hasher as _},
     iter, mem,
     path::{Path, PathBuf},
     sync::Arc,
@@ -14,6 +13,7 @@ use rustide_user_interface::RowExpansion;
 
 use crate::{
     TestItem, TestReport, TestState,
+    folded_groups::{FoldedGroups, GroupPath, project_identity, row_key},
     left_out_tests::LeftOutTests,
     result_text::ResultTexts,
     run_selection::{RunScope, RunSelection, TestName},
@@ -88,6 +88,8 @@ struct TreeNode {
     end: usize,
     /// The test, for a row that is one.
     entry: Option<usize>,
+    /// What tells a group from others of its kind in the same group, and nothing for a test.
+    identity: String,
 }
 
 /// How the class of a test stands to a type.
@@ -180,8 +182,8 @@ pub(crate) struct TestModel {
     nodes: Vec<TreeNode>,
     /// Whether tests came or went since the rows of the tree were made.
     is_tree_outdated: bool,
-    /// The keys of the groups that are folded.
-    folded: HashSet<u64>,
+    /// The groups that are folded.
+    folded: FoldedGroups,
     /// The identifiers of the tests that were named for each project and framework since tests began to be found (TESTEXP-123).
     found: HashMap<(PathBuf, String), HashSet<String>>,
     /// The serial of the work that these tests were named for.
@@ -318,11 +320,11 @@ impl TestModel {
     /// its kind in the same group.
     fn add_node(&mut self, parent: Option<usize>, kind: RowKind, (name, identity): (String, &str), entry: Option<usize>) -> usize {
         let above = parent.and_then(|position| self.nodes.get(position));
-        let mut hasher = DefaultHasher::new();
-        (above.map(|node| node.key), kind.name(), identity).hash(&mut hasher);
+        let key = row_key(above.map(|node| node.key), kind, identity);
+        let kept_identity = if entry.is_none() { identity.to_owned() } else { String::new() };
         let level = above.map_or(0, |node| node.level.saturating_add(1));
         let position = self.nodes.len();
-        self.nodes.push(TreeNode { key: hasher.finish(), kind, name, level, parent, end: position.saturating_add(1), entry });
+        self.nodes.push(TreeNode { key, kind, name, level, parent, end: position.saturating_add(1), entry, identity: kept_identity });
         position
     }
 
@@ -559,26 +561,40 @@ impl TestModel {
     pub(crate) fn set_expanded(&mut self, rows: &[u64], is_expanded: bool, is_deep: bool) {
         for (start, end) in self.spans_of(rows) {
             let last = if is_deep { end } else { start.saturating_add(1) };
-            let groups: Vec<u64> = self.nodes.get(start..last).into_iter().flatten().filter(|node| node.entry.is_none()).map(|node| node.key).collect();
-            for key in groups {
-                if is_expanded {
-                    self.folded.remove(&key);
-                } else {
-                    self.folded.insert(key);
-                }
+            let groups = self.nodes.get(start..last).into_iter().flatten().filter(|node| node.entry.is_none());
+            if is_expanded {
+                let keys: Vec<u64> = groups.map(|node| node.key).collect();
+                self.folded.unfold(&keys);
+            } else {
+                let paths: Vec<GroupPath> = groups.map(|node| self.path_of(node)).collect();
+                self.folded.fold(paths);
             }
         }
     }
 
+    /// Returns what names the group `node` for good.
+    fn path_of(&self, node: &TreeNode) -> GroupPath {
+        let above = iter::successors(Some(node), |inner| self.nodes.get(inner.parent?));
+        let mut path: GroupPath = above.map(|group| (group.kind, group.identity.clone())).collect();
+        path.reverse();
+        path
+    }
+
+    /// Folds the groups `folded` and unfolds all others. One that has no tests yet is folded when it has some (SOLSTATE-043).
+    pub(crate) fn put_back(&mut self, folded: FoldedGroups) {
+        self.folded = folded;
+    }
+
     /// Unfolds all groups.
     pub(crate) fn expand_all(&mut self) {
-        self.folded.clear();
+        self.folded = FoldedGroups::default();
     }
 
     /// Folds all groups.
     pub(crate) fn collapse_all(&mut self) {
         self.refresh_tree();
-        self.folded.extend(self.nodes.iter().filter(|node| node.entry.is_none()).map(|node| node.key));
+        let paths: Vec<GroupPath> = self.nodes.iter().filter(|node| node.entry.is_none()).map(|node| self.path_of(node)).collect();
+        self.folded.fold(paths);
     }
 
     /// Returns where each of the rows `rows` and what is below it stands in the tree: its position and the one after the last row below it.
@@ -620,14 +636,15 @@ impl TestModel {
             position = if is_folded { node.end.max(position.saturating_add(1)) } else { position.saturating_add(1) };
         }
         let found_count = self.found.values().map(HashSet::len).sum();
-        TestRows::new(self.sequence, rows, all.counts, self.tally).with_left_out(self.left_out).with_found(self.finding_serial, found_count)
+        let shown = TestRows::new(self.sequence, rows, all.counts, self.tally).with_folded(self.folded.clone());
+        shown.with_left_out(self.left_out).with_found(self.finding_serial, found_count)
     }
 
     /// Returns the row of the list for the row `node` of the tree, which knows `totals` of its tests.
     fn row_of(&self, node: &TreeNode, totals: Totals) -> TestRow {
         let entry = node.entry.and_then(|place| self.entries.get(place));
         let test_count = totals.counts.iter().sum();
-        let (name, expansion) = match (entry, self.folded.contains(&node.key)) {
+        let (name, expansion) = match (entry, self.folded.has(node.key)) {
             (Some(_), _) => (node.name.clone(), RowExpansion::None),
             (None, false) => (format!("{} ({test_count})", node.name), RowExpansion::Expanded),
             (None, true) => (format!("{} ({test_count})", node.name), RowExpansion::Collapsed),
@@ -721,7 +738,7 @@ fn groups_of(test: &TestItem, several_frameworks: &HashSet<PathBuf>, case_counts
     let whole_path = || test.project_path.to_string_lossy().into_owned();
     let project = test.project_path.file_stem().map_or_else(whole_path, |stem| stem.to_string_lossy().into_owned());
     let name = if several_frameworks.contains(&test.project_path) { format!("{project} ({})", test.target_framework) } else { project };
-    let identity = format!("{}\n{}", test.project_path.display(), test.target_framework);
+    let identity = project_identity(&test.project_path, &test.target_framework);
     let mut groups = vec![GroupStep { kind: RowKind::Project, name, identity }];
     let named = |kind: RowKind, text: &String| GroupStep { kind, name: text.clone(), identity: text.clone() };
     groups.extend(test.namespace_name.as_ref().map(|namespace| named(RowKind::Namespace, namespace)));

@@ -24,6 +24,7 @@ mod narrow_toolbar;
 mod narrow_window;
 mod outdated_results;
 mod real_host;
+mod returning_groups;
 mod running_at_the_caret;
 mod running_tests;
 mod runs_that_miss_results;

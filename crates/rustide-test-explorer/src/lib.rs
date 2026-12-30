@@ -8,6 +8,7 @@ pub mod fixtures;
 mod detail_line;
 mod details_selection;
 mod ended_run;
+mod folded_groups;
 mod left_out_tests;
 mod open_menu;
 mod result_text;

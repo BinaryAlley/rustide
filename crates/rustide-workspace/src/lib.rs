@@ -421,7 +421,7 @@ pub use recovery_limits::RecoveryLimits;
 pub use recovery_store::{CopyOutcome, RecoveryStore};
 pub use remembered_bookmarks::{MOST_BOOKMARK_FOLDERS, MOST_BOOKMARKS, RememberedBookmark, RememberedBookmarks};
 pub use remembered_configurations::{RememberedConfiguration, RememberedConfigurationsFile};
-pub use remembered_document::RememberedDocument;
+pub use remembered_document::{RememberedDocument, full_path, path_inside};
 pub use remembered_documents::RememberedDocuments;
 pub use remembered_floating_place::RememberedFloatingPlace;
 pub use remembered_package_choices::RememberedPackageChoices;

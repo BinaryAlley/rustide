@@ -62,7 +62,7 @@ impl RememberedDocument {
 }
 
 /// Returns `path` relative to `folder`, with `/` between its parts, or `None` when it is not inside or no text.
-pub(crate) fn path_inside(path: &Path, folder: &Path) -> Option<String> {
+pub fn path_inside(path: &Path, folder: &Path) -> Option<String> {
     let mut parts = path.components();
     let above: PathBuf = parts.by_ref().take(folder.components().count()).collect();
     let names = parts.map(|part| part.as_os_str().to_str()).collect::<Option<Vec<_>>>()?;
@@ -70,7 +70,7 @@ pub(crate) fn path_inside(path: &Path, folder: &Path) -> Option<String> {
 }
 
 /// Returns the path that `written` stands for with the solution in `folder`, or `None` when it is neither a full path nor one that stays inside the folder.
-pub(crate) fn full_path(written: &str, folder: &Path) -> Option<PathBuf> {
+pub fn full_path(written: &str, folder: &Path) -> Option<PathBuf> {
     if written.contains('\0') {
         return None;
     }

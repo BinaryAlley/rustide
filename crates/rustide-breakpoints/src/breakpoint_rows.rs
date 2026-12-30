@@ -2,7 +2,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::Path,
     sync::Arc,
 };
@@ -103,6 +103,11 @@ impl GroupNumbers {
                 self.0.insert(name.to_owned(), next);
             }
         }
+    }
+
+    /// Returns the names of the groups with the numbers `numbers`.
+    pub(crate) fn names(&self, numbers: &HashSet<u32>) -> BTreeSet<String> {
+        self.0.iter().filter(|(_, number)| numbers.contains(number)).map(|(name, _)| name.clone()).collect()
     }
 
     /// Returns the number of the group `name`, if it has one.
