@@ -1,6 +1,6 @@
 //! Hostile-input tests for the permissions that an AI agent needs to stage, unstage and undo a single difference, and for what it changes when it has them
-//! (specs/editor/comparison.md: COMPARE-080 to COMPARE-083, COMPARE-103 and COMPARE-104; specs/git/shared-behavior.md: GITBASE-101 and GITBASE-102;
-//! specs/options/mcp-page.md: MCPOPTIONS-041 and MCPOPTIONS-043). The agents may use the solution's folder only.
+//! (specs/editor/comparison.md: COMPARE-080 to COMPARE-083, COMPARE-103, COMPARE-104 and COMPARE-108; specs/git/shared-behavior.md: GITBASE-101 and
+//! GITBASE-102; specs/options/mcp-page.md: MCPOPTIONS-041 and MCPOPTIONS-043). The agents may use the solution's folder only.
 
 use std::{collections::BTreeMap, error::Error, fs};
 
@@ -28,7 +28,8 @@ fn needed(id: &str) -> &'static [&'static str] {
     if id == UNDO { &[DISCARD_UNSAVED_WORK.name] } else { &[] }
 }
 
-/// Covers COMPARE-080 to COMPARE-082, COMPARE-103 and COMPARE-104: an agent stages and unstages without a permission, and undoes with Discard Unsaved Work.
+/// Covers COMPARE-080 to COMPARE-082, COMPARE-103 and COMPARE-104: an agent stages and unstages without a permission, and undoes with Discard Unsaved Work,
+/// once the question is answered (COMPARE-108).
 /// Just the difference that it names changes, and neither the file on the disk nor what the command is not about.
 #[test]
 fn answer_request_when_an_agent_names_a_difference_should_change_just_that_one() {
@@ -41,7 +42,7 @@ fn answer_request_when_an_agent_names_a_difference_should_change_just_that_one()
             let before = (parts.disk_text(HERON), parts.staged_text(HERON), parts.right_text());
 
             // Act
-            let told = parts.run_as_an_agent(id, &arguments);
+            let told = parts.carry_out_as_an_agent(id, &arguments);
 
             // Assert
             assert_eq!(parts.changed_text(id, HERON), text_after(id, HERON, index), "{id}, difference {index}: {told}");
@@ -83,7 +84,7 @@ fn answer_request_when_an_agent_names_lines_should_change_only_these() {
         let arguments = changed(&parts.arguments(HERON, index), &lines);
 
         // Act
-        let told = parts.run_as_an_agent(id, &arguments);
+        let told = parts.carry_out_as_an_agent(id, &arguments);
 
         // Assert
         assert_eq!(parts.changed_text(id, HERON), expected.trim_end(), "{id}, {lines:?}: {told}");
@@ -99,7 +100,7 @@ fn answer_request_when_an_agent_undoes_a_difference_should_leave_one_step_to_tak
     let everything = text_with(HERON, &EVERY);
 
     // Act
-    let told = parts.run_as_an_agent(UNDO, &parts.arguments(HERON, REMOVED));
+    let told = parts.carry_out_as_an_agent(UNDO, &parts.arguments(HERON, REMOVED));
     let undone = parts.right_text();
     parts.versions.compared.shell().run("edit.undo", &[]);
 
@@ -144,34 +145,46 @@ fn answer_request_when_an_agent_may_not_discard_work_should_undo_nothing_and_nam
     }
 }
 
-/// Covers COMPARE-104 and MCPOPTIONS-041: once the user has switched Discard Unsaved Work off again, an agent undoes nothing more. That holds as well for a
-/// command that was run before and has not changed anything yet.
+/// Covers COMPARE-104, COMPARE-108 and MCPOPTIONS-041: once the user has switched Discard Unsaved Work off again, an agent undoes nothing more. That holds as
+/// well for a command that was run before and has not asked yet, and for the answer to a question that is open already, which stays open then.
 #[test]
 fn answer_request_when_the_permission_is_switched_off_meanwhile_should_undo_nothing_more() {
-    for is_switched_off in [false, true] {
+    let refusal = permission_refusal(&DISCARD_UNSAVED_WORK);
+    for (moment, is_asked, stays_asked) in [("never", true, false), ("before the question", false, false), ("before the answer", true, true)] {
         // Arrange
         let parts = ComparedPartsShell::comparing(UNDO, HERON).expect("the comparison opens");
         parts.permit_only(needed(UNDO));
-        let context = &parts.versions.compared.shell().context;
+        let switch_off = || parts.versions.compared.shell().context.update(|app| switch_agent_permissions_off(app, needed(UNDO)));
+        let before = parts.right_text();
 
         // Act
-        let answer = parts.start_as_an_agent(UNDO, &parts.arguments(HERON, REMOVED));
-        let changed_at_once = parts.right_text();
-        if is_switched_off {
-            context.update(|app| switch_agent_permissions_off(app, needed(UNDO)));
+        let started = parts.start_as_an_agent(UNDO, &parts.arguments(HERON, REMOVED));
+        if moment == "before the question" {
+            switch_off();
         }
-        let told = parts.end_of(&answer);
+        let mut told = parts.end_of(&started);
+        let was_asked = parts.is_asked_before_undoing();
+        let while_asked = parts.right_text();
+        if moment == "before the answer" {
+            switch_off();
+        }
+        if was_asked {
+            told = parts.answer_as_an_agent("undo");
+        }
+        let is_still_asked = parts.is_asked_before_undoing();
         let left = parts.right_text();
-        let later = parts.run_as_an_agent(UNDO, &parts.arguments(HERON, 0));
+        let later = parts.carry_out_as_an_agent(UNDO, &parts.arguments(HERON, 0));
 
         // Assert
-        if is_switched_off {
-            assert_eq!(left, changed_at_once, "nothing changes after the switch: {told}");
-            assert!(later.contains(&permission_refusal(&DISCARD_UNSAVED_WORK)), "{later}");
-            assert_eq!(parts.right_text(), left, "{later}");
-        } else {
+        assert_eq!((was_asked, is_still_asked), (is_asked, stays_asked), "{moment}: {told}");
+        assert_eq!(while_asked, before, "{moment}: nothing changes before the answer");
+        if moment == "never" {
             assert_eq!(left.map(|text| text.trim_end().to_owned()), Some(text_after(UNDO, HERON, REMOVED)), "{told}");
             assert_eq!(parts.right_text(), Some(text_with(HERON, &[ADDED, 3])), "{later}");
+        } else {
+            assert_eq!(left, before, "{moment}: nothing changes after the switch: {told}");
+            assert!(told.contains(&refusal) && later.contains(&refusal), "{moment}: {told}, {later}");
+            assert_eq!(parts.right_text(), before, "{moment}: {later}");
         }
     }
 }
@@ -207,7 +220,7 @@ fn run_when_a_person_names_a_difference_should_need_no_permission() {
             parts.versions.compared.shell().context.update(|app| switch_mcp(app, false));
 
             // Act
-            let outcome = parts.run_as_a_person(id, &parts.arguments(file, ADDED));
+            let outcome = parts.carry_out_as_a_person(id, &parts.arguments(file, ADDED));
 
             // Assert
             assert!(matches!(outcome, CommandOutcome::Completed | CommandOutcome::Started { .. }), "{id}, {}: {outcome:?}", file.path);
@@ -303,7 +316,7 @@ fn answer_request_when_an_agent_undoes_a_difference_should_start_no_program_of_g
     parts.permit_only(needed(UNDO));
 
     // Act
-    let told = parts.run_as_an_agent(UNDO, &parts.arguments(HERON, ADDED));
+    let told = parts.carry_out_as_an_agent(UNDO, &parts.arguments(HERON, ADDED));
 
     // Assert
     assert_eq!(parts.changed_text(UNDO, HERON), text_after(UNDO, HERON, ADDED), "{told}");
