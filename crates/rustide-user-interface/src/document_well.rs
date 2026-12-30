@@ -736,6 +736,11 @@ impl DocumentWell {
         self.closed_tabs.take_last(|tab| documents.iter().any(|document| is_same_path(document.entry.path(), &tab.path)))
     }
 
+    /// Returns the number of a restoring of a closed tab that goes on after its command has returned, which an agent is told (DOCWELL-060).
+    pub(crate) const fn next_restoring(&mut self) -> u64 {
+        self.closed_tabs.next_restoring()
+    }
+
     /// Closes every document that [closes with the solution](DocumentEntry::closes_with_solution), whatever is unsaved in it (RECENTSLN-008). The other tabs
     /// stay; the one of them that was active last becomes the active one.
     pub(crate) fn close_files(&mut self, context: &mut Context<'_, Self>) {

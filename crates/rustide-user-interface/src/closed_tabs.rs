@@ -21,6 +21,8 @@ pub(crate) struct ClosedTab {
 pub(crate) struct ClosedTabs {
     /// The files.
     tabs: Vec<ClosedTab>,
+    /// How often opening one again went on after its command had returned.
+    restorings: u64,
 }
 
 impl ClosedTabs {
@@ -31,6 +33,12 @@ impl ClosedTabs {
         if self.tabs.len() > MOST_REMEMBERED {
             self.tabs.remove(0);
         }
+    }
+
+    /// Returns the number of a restoring that goes on after its command has returned.
+    pub(crate) const fn next_restoring(&mut self) -> u64 {
+        self.restorings = self.restorings.saturating_add(1);
+        self.restorings
     }
 
     /// Returns the tab closed last of those that are not open again, as `is_open` says.

@@ -64,6 +64,9 @@ const PATH_COPIED: &str = "Copied the path of a file";
 /// What such an agent reads when the folder could not be shown.
 const FOLDER_NOT_OPENED: &str = "The folder cannot be opened.";
 
+/// What Restore Closed Tab tells an agent about where it reads how that went (DOCWELL-060).
+const RESTORE_RESULT_NOTE: &str = "\"Started\" means that where the file really is, is still being looked up. How it ended is read as state: shell.documents has the file once it is open again, and otherwise shell.status-bar says why it was not opened.";
+
 /// Registers the commands, whose handlers act on `documents`.
 ///
 /// # Errors
@@ -122,24 +125,27 @@ fn register_close_others(app: &mut App, documents: &Entity<DocumentWell>) -> Res
 /// Registers Restore Closed Tab, which is enabled while there is one to restore (DOCWELL-060).
 fn register_restore(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     let restore_documents = documents.clone();
-    let restore: CommandHandler = Rc::new(move |_, handler_app| restore_closed_tab(&restore_documents, handler_app));
-    CommandDispatcher::register(app, Command::new(RESTORE_CLOSED_TAB, "Restore Closed Tab").with_shortcut("Ctrl+K, Ctrl+Z"), Some(restore))?;
+    let command = Command::new(RESTORE_CLOSED_TAB, "Restore Closed Tab").with_shortcut("Ctrl+K, Ctrl+Z").with_result_note(RESTORE_RESULT_NOTE);
+    CommandDispatcher::register_maybe_starting(app, command, Rc::new(move |_, handler_app| restore_closed_tab(&restore_documents, handler_app)))?;
     let enabled_documents = documents.clone();
     CommandDispatcher::set_enablement(app, RESTORE_CLOSED_TAB, Rc::new(move |enabled_app| enabled_documents.read(enabled_app).closed_tab().is_some()));
     Ok(())
 }
 
 /// Opens the file again whose tab was closed last, where the user was in it. Where its path leads only the disk knows, so for an agent that is looked up in the
-/// background first. The file stays the next one while nobody has found that the agent may use it.
+/// background first: such an agent gets the number of a restoring that has started, not the news of a success. The file stays the next one while nobody has
+/// found that the agent may use it.
 ///
 /// # Errors
 ///
 /// Returns that there is none, that it is closed by its name to the agent that wants it, or that no editor opens it.
-fn restore_closed_tab(documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
+fn restore_closed_tab(documents: &Entity<DocumentWell>, app: &mut App) -> Result<Option<u64>, String> {
     let next = documents.read(app).closed_tab().map(|tab| tab.path.clone()).ok_or_else(|| "No tab was closed.".to_owned())?;
-    FileAccess::now(app).check(&next, None).map_err(|_| CLOSED_TO_AGENT.to_owned())?;
+    let access = FileAccess::now(app);
+    access.check(&next, None).map_err(|_| CLOSED_TO_AGENT.to_owned())?;
     let (well, allowed) = (documents.clone(), next.clone());
-    open_if_allowed(&next, app, move |open_app| open_closed_tab(&well, &allowed, open_app))
+    open_if_allowed(&next, app, move |open_app| open_closed_tab(&well, &allowed, open_app))?;
+    Ok((!access.is_unrestricted()).then(|| documents.update(app, |well, _| well.next_restoring())))
 }
 
 /// Opens the file at `allowed` again when it is still the one whose tab was closed last. Another one may be closed to whoever wants this.

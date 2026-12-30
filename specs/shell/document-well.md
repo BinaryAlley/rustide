@@ -575,7 +575,9 @@ drop-downs".
   those that closed with their solution or gave way to another preview. A file that is open again is passed over. The last
   100 are remembered, until Rustide exits. The command is disabled while there is none (observed, [docking.md](docking.md),
   answer 15). An agent cannot restore a file that is closed to it, also when only a link leads out of its folders, is
-  told so without its name, and the file stays the next one for the user (decision).
+  told so without its name, and the file stays the next one for the user (decision). Where a link leads takes a look at
+  the disk, so an agent that is kept to folders gets the answer "started" with a number: `shell.documents` has the file
+  once it is open again, and otherwise `shell.status-bar` says why it is not (decision, 2026-12-30; as FILECMD-045).
 - **DOCWELL-061** — **Path and folder** (decision). Copy Full Path puts the path of the file on the clipboard as text, and
   the status bar says so (as PEEK-028). Open Containing Folder shows the folder of the file in the file manager of the
   system; when that fails the status bar says why. It starts a program, so an agent needs Run Programs for it, as for the
