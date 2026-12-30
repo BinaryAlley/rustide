@@ -931,3 +931,54 @@ to THEMEDARK-307).
 19. What exactly does the product leave out of a stack trace (TESTEXP-052)? Default: only the entries whose method is
     in a namespace of a test framework or of the test platform. What the runtime wrote of how the test was called,
     below the test's own method, stays as plain text.
+20. What do the hints above tests and tested methods show in each state, and what is in the box behind them (TESTEXP-080
+    to TESTEXP-082)?
+    **Observed 2026-12-30** (Visual Studio 2022, main window of 1920 × 1040 px at 100% display scale, dark theme, editor
+    zoom 99%; a sample of our own with an xunit project of ten tests; captures in
+    `plan/inspiration/observer-2026-12-30-afternoon/`):
+    - **Before the Test Explorer has found the tests** nothing stands there but the references, although the solution
+      was built (2026-12-30-14-28-29.png). After the first run the glyphs came late: they were missing about 25 s after
+      its end and were there half a minute later.
+    - **Above a test** stands only the glyph, about 9 px, then "|" and the references. A green disc with a tick is
+      passed, a red disc with a cross failed, a yellow triangle skipped, a blue disc with an exclamation mark not run
+      (2026-12-30-14-30-13.png, 2026-12-30-14-33-01.png, 2026-12-30-14-34-17.png). A `[Theory]` with one failed case of
+      three has the red one. The class has no glyph.
+    - **Under the pointer:** the hand, and a tooltip with the state in two or three words and the keys Alt+1
+      (2026-12-30-14-30-40.png). Alt+1 opens the box of the test with the caret.
+    - **Above a method or property that tests call** stand the references, "|", the glyph and, for example, "1/3
+      passing" (2026-12-30-14-34-02.png). The words "0/3 passing" stand there too when no test has run, with the blue
+      glyph. The keys named in the tooltip are Alt+5 there. The glyph is that of the worst result: red with one failed,
+      one skipped and one passed.
+    - **Which tests count:** only those that call the member in their own body, a skipped one too. Each case of a theory
+      counts: "0/3 passing" above `Size`, which one theory with three cases calls. `Total` is also used by other tests
+      through `Size` and through a class of another library; those did not count. A method that only other methods call
+      has no part for tests.
+    - **An edit changes nothing:** after a changed line in a test, a new line and saving, the glyph stayed as it was,
+      and the tooltip still said that the test passed (2026-12-30-14-32-19.png). There is no look for "out of date".
+    - **While a run goes on** the hint has no look of its own: it keeps the last result until the new one arrives, seen
+      every four seconds through a run (2026-12-30-14-32-27.png). Above a method it changes with each result that comes
+      in, before the run is over (2026-12-30-14-33-45.png: the triangle of the skipped test while the slow one still
+      ran).
+    - **The box of a test** is 700 px wide and 158 px high, with the colors and the triangle of the list of references
+      (REFHINT-050). At the top stand the glyph and the full name, then the duration, and for a failed one a section
+      "Message", which can be folded, with the text; for a skipped one the reason stands there. What does not fit
+      scrolls. Below stand the links "Run", "Debug" and "Show in Test Explorer" with lines between them; a failed one
+      has one more for an AI service. At the top right is the button that moves the box into a window
+      (2026-12-30-14-30-43.png, 2026-12-30-14-30-47.png, 2026-12-30-14-34-20.png).
+    - **The box of a theory** has no list of its cases but a summary: the name, the number of tests, the total duration
+      and the number of each result, and more below that has to be scrolled to (2026-12-30-14-30-58.png).
+    - **The box of a tested method** is a table with a glyph, "Test" and "Duration", 19 px a row and as high as its
+      rows, sorted failed, skipped, passed. Not run ones have no duration. Durations stand in ms, 9040 ms for 9 s, while
+      the box of the test says 9 sec. The links are "Run All" and "Debug All", and "Run" and "Debug", which are dimmed
+      until a row is chosen (2026-12-30-14-33-22.png, 2026-12-30-14-34-03.png). A double click on a row opens the test
+      with the caret at the beginning of the line of its declaration (2026-12-30-14-34-06.png).
+    - **Esc**, or a click into the text, closes the box. A click also sets the caret.
+    - **Run and Run All** leave the box open. The links that start something are dimmed until the run is over, the rows
+      keep their old state, and all rows change and are sorted again at the end (2026-12-30-14-33-41.png,
+      2026-12-30-14-34-02.png). The box of a single test keeps its old content meanwhile. Run brought the Test Explorer
+      to the front, which had been closed before (2026-12-30-14-31-08.png).
+    - **Show in Test Explorer** did not choose the test here: the Test Explorer, whose list was folded, showed an error
+      of the product in its status line (2026-12-30-14-34-27.png). Not a model.
+    - Not tried: the two links that debug, because a debugging session rearranges the windows.
+    Differs from TESTEXP-082: it lists for a test the links but no summary for a theory, and it says nothing of skipped
+    tests, which stand between failed and passed ones.
