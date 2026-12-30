@@ -12,15 +12,16 @@ use parking_lot::Mutex;
 use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot};
 
 use crate::{
-    CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, LanguageDocument, LanguageServiceError,
-    PendingCallInformation, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingRename, PendingRenamePlaces,
-    PendingSymbolLocations, QuickActionId, QuickActionListId, ReferenceSearch, RenameTarget, SemanticClassification, SymbolRelation,
+    CompletionItemId, CompletionTrigger, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, LanguageDocument,
+    LanguageServiceError, PendingCallInformation, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting,
+    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingOrganizedImports, PendingQuickActionChanges, PendingQuickActions,
+    PendingReferenceCount, PendingRename, PendingRenamePlaces, PendingSymbolLocations, QuickActionId, QuickActionListId, ReferenceSearch, RenameTarget,
+    SemanticClassification, SymbolRelation,
     fixtures::{
         FakeReferenceSearch,
         fake_language_service::{
             FakeCall, FakeCallKind, FakeCallRequest, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeFormatRequest,
-            FakeHighlightRequest, FakeInformationRequest, FakeInheritanceRequest, FakeInputCompletion, FakeLanguageServiceShared,
+            FakeHighlightRequest, FakeInformationRequest, FakeInheritanceRequest, FakeInputCompletion, FakeLanguageServiceShared, FakeOrganizeRequest,
             FakeQuickActionChangesRequest, FakeQuickActionsRequest, FakeRenamePlacesRequest, FakeRenameRequest, FakeSymbolLocationRequest,
         },
     },
@@ -130,6 +131,17 @@ impl LanguageDocument for FakeLanguageDocument {
         let call = shared.format_calls.len();
         shared.format_calls.push(FakeCall::new(self.document, FakeFormatRequest { snapshot: snapshot.clone(), scope, style }, answer));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::format_calls_mut, call })
+    }
+
+    fn organizes_imports(&self) -> bool {
+        self.shared.lock().organizes_imports
+    }
+
+    fn organize_imports(&mut self, snapshot: &TextSnapshot, action: ImportsAction) -> PendingOrganizedImports {
+        let mut shared = self.shared.lock();
+        let call = shared.organize_calls.len();
+        shared.organize_calls.push(FakeCall::new(self.document, FakeOrganizeRequest { snapshot: snapshot.clone(), action }, None));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::organize_calls_mut, call })
     }
 
     fn has_quick_actions(&self) -> bool {

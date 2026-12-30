@@ -145,6 +145,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case FormatRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerFormatAsync(request, cancellationToken), readsDocuments: true);
                 break;
+            case OrganizeUsingsRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerOrganizeUsingsAsync(request, cancellationToken), readsDocuments: true);
+                break;
             case FindReferencesRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerFindReferencesAsync(request, cancellationToken), readsDocuments: true);
                 break;
@@ -467,6 +470,20 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new FormatOutcome.Failed(exception.Message);
         }
         output.Write(new FormatResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerOrganizeUsingsAsync(OrganizeUsingsRequest request, CancellationToken cancellationToken)
+    {
+        OrganizeUsingsOutcome outcome;
+        try
+        {
+            outcome = await _workspace.OrganizeUsingsAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new OrganizeUsingsOutcome.Failed(exception.Message);
+        }
+        output.Write(new OrganizeUsingsResponse(request.RequestId, outcome));
     }
 
     private async Task AnswerFindReferencesAsync(FindReferencesRequest request, CancellationToken cancellationToken)

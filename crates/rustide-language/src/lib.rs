@@ -28,6 +28,7 @@ mod language_document;
 mod language_service;
 mod language_service_error;
 mod new_file_place;
+mod organized_imports;
 mod quick_action;
 mod quick_action_changes;
 mod reference_count;
@@ -58,12 +59,13 @@ pub use inheritance_relationship::InheritanceRelationship;
 pub use inheritance_target::InheritanceTarget;
 pub use language_document::{
     LanguageDocument, PendingCallInformation, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights,
-    PendingInformation, PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingRename, PendingRenamePlaces,
-    PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification,
+    PendingInformation, PendingInheritanceMargin, PendingOrganizedImports, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount,
+    PendingRename, PendingRenamePlaces, PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification,
 };
 pub use language_service::LanguageService;
 pub use language_service_error::LanguageServiceError;
 pub use new_file_place::NewFilePlace;
+pub use organized_imports::{ImportsAction, ImportsLeftUndone, ImportsReport, OrganizedImports};
 pub use quick_action::{QuickAction, QuickActionDiagnostic, QuickActionId, QuickActionKind, QuickActionList, QuickActionListId};
 pub use quick_action_changes::{ChangedFile, ChangedPlace, ChangedText, NewName, QuickActionChanges, QuickActionObstacle, Utf16Place};
 pub use reference_count::ReferenceCount;

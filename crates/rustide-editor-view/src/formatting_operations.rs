@@ -1,8 +1,10 @@
-//! What became of the last runs of Format Document and Format Selection, as the state `editor.formatting` tells it (FORMAT-016, FORMAT-017).
+//! What became of the last runs of the commands that format code or sort using directives, as the state `editor.formatting` tells it (FORMAT-016,
+//! FORMAT-017, USINGS-034).
 
 use std::{collections::VecDeque, rc::Rc};
 
 use gpui::{App, Global};
+use rustide_language::{ImportsLeftUndone, ImportsReport};
 use rustide_user_interface::StateRegistry;
 use serde_json::{Value, json};
 
@@ -19,6 +21,8 @@ pub(crate) enum FormattingStatus {
     Running,
     /// The code is in style now, and so many lines are not as they were.
     Finished(usize),
+    /// The using directives are in order as far as the report says, and so many lines are not as they were.
+    Organized(usize, ImportsReport),
     /// The text changed meanwhile, another command took its place, or the document was closed. It changed nothing.
     Cancelled,
     /// It changed nothing, for the reason in the message.
@@ -55,7 +59,7 @@ impl FormattingOperations {
         StateRegistry::register(
             app,
             FORMATTING_STATE,
-            "The last runs of Format Document and Format Selection, oldest first: the number that the command returned as its operation, its status (running, finished, cancelled or failed), how many lines changed when it is finished, and why nothing changed when it failed. A change of the text while it runs cancels it.",
+            "The last runs of Format Document, Format Selection, Sort Usings and Remove and Sort Usings, oldest first: the number that the command returned as its operation, its status (running, finished, cancelled or failed), how many lines changed when it is finished, and why nothing changed when it failed. A finished run of the last two also has how many using directives were removed (removedCount) and what was not done and why (leftUndone: noProject, missingReferences, errors and otherProjects kept it from removing any, preprocessorDirectives from sorting some). A change of the text while it runs cancels it.",
             Rc::new(Self::state),
         )
     }
@@ -84,6 +88,17 @@ impl FormattingOperations {
             let (status, changed_line_count, message) = match &operation.status {
                 FormattingStatus::Running => ("running", None, None),
                 FormattingStatus::Finished(count) => ("finished", Some(*count), None),
+                FormattingStatus::Organized(count, report) => {
+                    let left_undone: Vec<&str> = report.left_undone.iter().copied().map(name_of).collect();
+                    return json!({
+                        "operation": operation.number,
+                        "status": "finished",
+                        "changedLineCount": count,
+                        "message": null,
+                        "removedCount": report.removed_count,
+                        "leftUndone": left_undone,
+                    });
+                }
                 FormattingStatus::Cancelled => ("cancelled", None, None),
                 FormattingStatus::Failed(message) => ("failed", None, Some(message.as_str())),
             };
@@ -91,6 +106,17 @@ impl FormattingOperations {
         };
         let entries: Vec<Value> = app.try_global::<Self>().map_or_default(|operations| operations.kept.iter().map(entry).collect());
         json!({ "operations": entries })
+    }
+}
+
+/// Returns the name of `left_undone` in the state (USINGS-042).
+const fn name_of(left_undone: ImportsLeftUndone) -> &'static str {
+    match left_undone {
+        ImportsLeftUndone::NoProject => "noProject",
+        ImportsLeftUndone::MissingReferences => "missingReferences",
+        ImportsLeftUndone::Errors => "errors",
+        ImportsLeftUndone::OtherProjects => "otherProjects",
+        ImportsLeftUndone::PreprocessorDirectives => "preprocessorDirectives",
     }
 }
 

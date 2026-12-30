@@ -16,19 +16,19 @@ use rustide_host_protocol::{
     EntryAccessibility, FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
     InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
     InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
-    ParameterInfoOutcome, ParameterInfoRequest, QuickActionChangesRequest, QuickActionsRequest, RenamePlacesRequest, RenameRequest, SymbolDescription,
-    SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation, UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind,
-    UnnecessaryCodeOutcome, UnnecessaryCodeRequest, UnnecessaryRange, Utf16Offset,
+    OrganizeUsingsRequest, ParameterInfoOutcome, ParameterInfoRequest, QuickActionChangesRequest, QuickActionsRequest, RenamePlacesRequest, RenameRequest,
+    SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation,
+    UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind, UnnecessaryCodeOutcome, UnnecessaryCodeRequest, UnnecessaryRange, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
-    CompletionTrigger, DescriptionPart, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, InformationSection, InformationSectionKind,
-    InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService, LanguageServiceError,
-    PendingCallInformation, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights, PendingInformation,
-    PendingInheritanceMargin, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount, PendingRename, PendingRenamePlaces,
-    PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId, QuickActionListId, ReferenceCount, ReferenceSearch, RenameTarget, SemanticClassification,
-    SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, UnnecessaryCode,
-    UnnecessaryCodeKind, Utf16Column,
+    CompletionTrigger, DescriptionPart, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, InformationSection,
+    InformationSectionKind, InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService,
+    LanguageServiceError, PendingCallInformation, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting,
+    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingOrganizedImports, PendingQuickActionChanges, PendingQuickActions,
+    PendingReferenceCount, PendingRename, PendingRenamePlaces, PendingSymbolLocations, PendingUnnecessaryCode, QuickActionId, QuickActionListId,
+    ReferenceCount, ReferenceSearch, RenameTarget, SemanticClassification, SymbolHighlight, SymbolHighlightKind, SymbolInformation,
+    SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, UnnecessaryCode, UnnecessaryCodeKind, Utf16Column,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, ChangedPlaces, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
@@ -42,9 +42,11 @@ use crate::{
     edits_since_searches::EditsSinceSearches,
     embedded_coloring::EmbeddedColoring,
     formatting_answer::{formatted_code, scope_of, style_of},
+    organize_usings_answer::{action_of, organized_imports},
     quick_actions_answer::{action_changes, action_list, action_of_host, list_of_host},
     rename_answer::{rename_changes, rename_places},
     single_request::{SingleAnswer, SingleRequest},
+    using_order::UsingOrder,
 };
 
 /// The C# language services: the semantic pass of coloring (specs/editor/syntax-coloring.md), the completion list
@@ -61,6 +63,8 @@ pub struct CSharpLanguageService {
     coloring: Arc<EmbeddedColoring>,
     /// What formats code without being asked.
     formatting: Arc<AutomaticFormatting>,
+    /// In which order using directives belong.
+    using_order: Arc<UsingOrder>,
     /// The edits of the open documents while references are searched.
     edits: EditsSinceSearches,
     /// The requests about quick actions.
@@ -91,16 +95,22 @@ impl CSharpLanguageService {
     /// Creates the semantic pass, sending its requests to `host`. Regular expressions and JSON in strings are colored, and
     /// everything formats code that can.
     pub fn new(host: LanguageHostClient) -> Self {
-        Self::with_settings(host, Arc::default(), Arc::default())
+        Self::with_settings(host, Arc::default(), Arc::default(), Arc::default())
     }
 
     /// Creates the semantic pass, sending its requests to `host`, which color the languages inside of strings that `coloring` says at the time.
-    /// Code is formatted without being asked after what `formatting` says at the time.
-    pub(crate) fn with_settings(host: LanguageHostClient, coloring: Arc<EmbeddedColoring>, formatting: Arc<AutomaticFormatting>) -> Self {
+    /// Code is formatted without being asked after what `formatting` says at the time, and using directives are sorted as `using_order` says then.
+    pub(crate) fn with_settings(
+        host: LanguageHostClient,
+        coloring: Arc<EmbeddedColoring>,
+        formatting: Arc<AutomaticFormatting>,
+        using_order: Arc<UsingOrder>,
+    ) -> Self {
         Self {
             host,
             coloring,
             formatting,
+            using_order,
             edits: EditsSinceSearches::default(),
             quick_actions: QuickActionRequests::default(),
             renames: RenameRequests::default(),
@@ -115,6 +125,7 @@ impl LanguageService for CSharpLanguageService {
             host: self.host.clone(),
             coloring: Arc::clone(&self.coloring),
             formatting: Arc::clone(&self.formatting),
+            using_order: Arc::clone(&self.using_order),
             edits: self.edits.clone(),
             quick_actions: self.quick_actions.clone(),
             renames: self.renames.clone(),
@@ -133,6 +144,8 @@ struct CSharpLanguageDocument {
     coloring: Arc<EmbeddedColoring>,
     /// What formats code without being asked.
     formatting: Arc<AutomaticFormatting>,
+    /// In which order using directives belong.
+    using_order: Arc<UsingOrder>,
     /// The edits of the open documents while references are searched.
     edits: EditsSinceSearches,
     /// The requests about quick actions.
@@ -365,6 +378,25 @@ impl LanguageDocument for CSharpLanguageDocument {
                 FormatOutcome::Cancelled => Err(LanguageServiceError::Outdated),
                 FormatOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
             })
+        })
+    }
+
+    fn organizes_imports(&self) -> bool {
+        true
+    }
+
+    fn organize_imports(&mut self, snapshot: &TextSnapshot, action: ImportsAction) -> PendingOrganizedImports {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let action = action_of(action);
+        let (system_first, separate_groups) = (self.using_order.puts_system_first(), self.using_order.separates_groups());
+        let pending = self.host.request(|request_id| {
+            MessageToHost::OrganizeUsingsRequest(OrganizeUsingsRequest { request_id, path, version, action, system_first, separate_groups })
+        });
+        let snapshot = snapshot.clone();
+        answer(pending, move |answered| {
+            let MessageFromHost::OrganizeUsingsResponse(response) = answered else { return None };
+            Some(organized_imports(&snapshot, response.outcome))
         })
     }
 

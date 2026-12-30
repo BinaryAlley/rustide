@@ -96,8 +96,8 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Go To Definition | Always use default symbol servers for navigation | check box | on | — | — | not decided; it contacts servers, so it needs the user's choice |
   | Rename | Rename asynchronously (experimental) | check box | off | — | — | leave out: the UI thread never waits (AGENTS.md rule 24) |
   | Rename | Where should the rename UI be shown? | list, label above | Show UI Inline | — | — | not decided |
-  | Using Directives | Place 'System' directives first when sorting usings | check box | off | — | — | not decided |
-  | Using Directives | Separate using directive groups | check box | off | — | an empty line between groups with the same first name | not decided |
+  | Using Directives | Place 'System' directives first when sorting usings | check box | off | — | — | `csharp.sort-system-usings-first` (USINGS-022); **differs**: on, as the documentation has it |
+  | Using Directives | Separate using directive groups | check box | off | — | an empty line between groups with the same first name | `csharp.separate-using-groups` (USINGS-022) |
   | Using Directives | Suggest usings for types in .NET Framework assemblies | check box | on | — | offers to add the directive for an unknown type | not decided |
   | Using Directives | Suggest usings for types in NuGet packages | check box | on | — | offers to install the package and add the directive | not decided |
   | Using Directives | Add missing using directives on paste | check box | off | — | — | not decided |

@@ -7,8 +7,8 @@ use std::{
 
 use rustide_language::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart, FormattedCode,
-    FormattingScope, FormattingStyle, FormattingTrigger, FoundReferences, LanguageService, LanguageServiceError, ReferenceSearchStep, SymbolLocation,
-    SymbolLocations, SymbolRelation,
+    FormattingScope, FormattingStyle, FormattingTrigger, FoundReferences, ImportsAction, ImportsReport, LanguageService, LanguageServiceError,
+    OrganizedImports, ReferenceSearchStep, SymbolLocation, SymbolLocations, SymbolRelation,
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
 };
 use rustide_syntax::Classification;
@@ -439,4 +439,36 @@ fn answer_format_when_formatting_is_held_should_wait_and_see_a_cancelled_call() 
     assert_eq!(first.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(unchanged)));
     assert_eq!(second.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Err(LanguageServiceError::Outdated)));
     assert_eq!([0, 1, 2].map(|call| service.is_format_cancelled(call)), [false, false, true]);
+}
+
+/// Covers USINGS-002: a call to organize imports is recorded, waits until the test answers it, and is cancelled when it is dropped.
+#[test]
+fn answer_organize_with_when_a_call_waits_should_answer_it_and_see_a_cancelled_call() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let snapshot = TextSnapshot::new("using B;\nusing A;\n", TextVersion::new(3));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    let could_before = document.organizes_imports();
+    service.offer_organizing_imports();
+    let organized = OrganizedImports {
+        code: FormattedCode { version: TextVersion::new(3), edits: vec![TextEdit::new(ByteOffset::new(0)..ByteOffset::new(9), "")] },
+        report: ImportsReport { removed_count: 1, left_undone: Vec::new() },
+    };
+
+    // Act
+    let mut kept = document.organize_imports(&snapshot, ImportsAction::RemoveAndSort);
+    let dropped = document.organize_imports(&snapshot, ImportsAction::Sort);
+    drop(dropped);
+    let mut context = Context::from_waker(Waker::noop());
+    let before = kept.as_mut().poll(&mut context);
+    service.answer_organize_with(0, Ok(organized.clone()));
+    let after = kept.as_mut().poll(&mut context);
+
+    // Assert
+    assert!(!could_before);
+    assert!(document.organizes_imports());
+    assert_eq!(service.organize_calls(), [(snapshot.clone(), ImportsAction::RemoveAndSort), (snapshot, ImportsAction::Sort)]);
+    assert_eq!(before, Poll::Pending);
+    assert_eq!(after, Poll::Ready(Ok(organized)));
+    assert_eq!([0, 1].map(|call| service.is_organize_cancelled(call)), [false, true]);
 }

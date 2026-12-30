@@ -33,7 +33,7 @@ const WAIT_LIMIT: Duration = Duration::from_secs(120);
 /// A workbench in which a person works, with an agent connected to it.
 pub(crate) struct SharedWorkbench {
     /// The application.
-    context: TestAppContext,
+    pub(crate) context: TestAppContext,
     /// The agent's connection.
     client: ChannelAutomationClient,
     /// What is in the application.

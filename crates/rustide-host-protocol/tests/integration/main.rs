@@ -4,6 +4,7 @@ mod diagnostics;
 mod find_references;
 mod formatting;
 mod hostile_input;
+mod organizing_usings;
 mod package_messages;
 mod project_messages;
 mod quick_action_changes;

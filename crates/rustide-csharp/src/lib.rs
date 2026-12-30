@@ -28,10 +28,12 @@ mod embedded_coloring;
 mod formatting_answer;
 mod links;
 mod namespace_declarations;
+mod organize_usings_answer;
 mod preprocessor;
 mod quick_actions_answer;
 mod rename_answer;
 mod single_request;
+mod using_order;
 
 pub use csharp_classifier::CSharpClassifier;
 pub use csharp_language::register_csharp;

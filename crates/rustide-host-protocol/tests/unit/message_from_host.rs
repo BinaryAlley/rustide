@@ -8,10 +8,11 @@ use crate::{
     DescribeSymbolResponse, DescriptionPart, DocumentChange, EntryAccessibility, EvaluateProjectsResponse, EvaluationCompletion, HighlightKind,
     HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, HostReadyNotification, LanguageKnowledgeChangedNotification,
     ListInstalledPackagesOutcome, ListInstalledPackagesResponse, ListPackageSourcesOutcome, ListPackageSourcesResponse, ListPackageVersionsOutcome,
-    ListPackageVersionsResponse, ListProjectKindsOutcome, ListProjectKindsResponse, MessageFromHost, OpenWorkspaceResponse, PreparePackageChangeOutcome,
-    PreparePackageChangeResponse, ProjectBuildFinishedNotification, ProjectBuildOutcome, ProjectBuildStartedNotification, ProjectCreationPlannedNotification,
-    ProjectNumber, ReadPackageIconOutcome, ReadPackageIconResponse, ReadPackageTextOutcome, ReadPackageTextResponse, RequestId, SearchPackagesOutcome,
-    SearchPackagesResponse, SymbolLocation, SymbolLocationOutcome, SymbolLocationResponse, Utf16Offset,
+    ListPackageVersionsResponse, ListProjectKindsOutcome, ListProjectKindsResponse, MessageFromHost, OpenWorkspaceResponse, OrganizeUsingsOutcome,
+    OrganizeUsingsResponse, PreparePackageChangeOutcome, PreparePackageChangeResponse, ProjectBuildFinishedNotification, ProjectBuildOutcome,
+    ProjectBuildStartedNotification, ProjectCreationPlannedNotification, ProjectNumber, ReadPackageIconOutcome, ReadPackageIconResponse,
+    ReadPackageTextOutcome, ReadPackageTextResponse, RequestId, SearchPackagesOutcome, SearchPackagesResponse, SymbolLocation, SymbolLocationOutcome,
+    SymbolLocationResponse, Utf16Offset,
 };
 
 #[test]
@@ -545,6 +546,7 @@ fn serialize_when_message_is_about_packages_should_name_its_type_and_carry_its_b
             MessageFromHost::ReadPackageIconResponse(ReadPackageIconResponse { request_id, outcome: ReadPackageIconOutcome::Cancelled }),
             "readPackageIconResponse",
         ),
+        (MessageFromHost::OrganizeUsingsResponse(OrganizeUsingsResponse { request_id, outcome: OrganizeUsingsOutcome::Cancelled }), "organizeUsingsResponse"),
         (
             MessageFromHost::PreparePackageChangeResponse(PreparePackageChangeResponse { request_id, outcome: PreparePackageChangeOutcome::Cancelled }),
             "preparePackageChangeResponse",

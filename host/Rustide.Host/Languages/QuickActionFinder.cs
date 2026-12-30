@@ -20,9 +20,6 @@ namespace Rustide.Host.Languages;
 /// <param name="log">Takes a line for each provider that is left out because it failed.</param>
 internal sealed class QuickActionFinder(Document document, bool isLoose, TextSpan place, QuickActionProviders providers, Action<string> log)
 {
-    /// <summary>What the compiler reports for a <c>using</c> directive that is not needed. It does so only when it looks at a whole file.</summary>
-    private const string UnnecessaryUsing = "CS8019";
-
     private readonly List<FoundQuickAction> _found = [];
     private readonly HashSet<(string Provider, string Title, string Id, string Message)> _knownByMessage = [];
     private readonly HashSet<(string Provider, string Title, string Id, TextSpan Span)> _knownByPlace = [];
@@ -129,7 +126,7 @@ internal sealed class QuickActionFinder(Document document, bool isLoose, TextSpa
                         provider,
                         async (fixes, offered) =>
                         {
-                            if (GivenTo(provider.Name, fixes, diagnostic) is { } given)
+                            if (UnnecessaryUsings.GivenTo(provider.Name, fixes, diagnostic) is { } given)
                             {
                                 await fixes.RegisterCodeFixesAsync(new CodeFixContext(reportedIn, given, (action, _) => offered(action), cancellationToken)).ConfigureAwait(false);
                             }
@@ -178,25 +175,6 @@ internal sealed class QuickActionFinder(Document document, bool isLoose, TextSpa
                 _nextGroup++;
             }
         }
-    }
-
-    /// <summary>
-    /// Returns what the provider <paramref name="name"/> is told of <paramref name="diagnostic"/>, or <see langword="null"/> when it does not fix it. The one
-    /// that removes <c>using</c> directives goes by the id of an analyzer, which it names, instead of the compiler's (QUICKACT-027).
-    /// </summary>
-    private static Diagnostic? GivenTo(string name, CodeFixProvider provider, Diagnostic diagnostic)
-    {
-        ImmutableArray<string> fixable = provider.FixableDiagnosticIds;
-        if (fixable.Contains(diagnostic.Id))
-        {
-            return diagnostic;
-        }
-        if (name != QuickActionProviders.RemovesUnnecessaryUsings || diagnostic.Id != UnnecessaryUsing || fixable.IsEmpty)
-        {
-            return null;
-        }
-        string message = diagnostic.GetMessage();
-        return Diagnostic.Create(new DiagnosticDescriptor(fixable[0], message, message, diagnostic.Descriptor.Category, DiagnosticSeverity.Hidden, isEnabledByDefault: true), diagnostic.Location);
     }
 
     /// <summary>Lets <paramref name="provider"/> offer actions. One that throws is left out, with a line in the log.</summary>

@@ -755,6 +755,8 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
         "csharp.format-on-return",
         "csharp.format-statement-on-semicolon",
         "csharp.format-when-typing",
+        "csharp.separate-using-groups",
+        "csharp.sort-system-usings-first",
     ]
     .into_iter()
     .chain(DEBUGGER_SETTINGS.into_iter().filter(|name| cfg!(windows) || *name != CLOSE_CONSOLE))

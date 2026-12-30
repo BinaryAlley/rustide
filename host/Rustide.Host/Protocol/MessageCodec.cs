@@ -55,6 +55,7 @@ internal static class MessageCodec
             RenameResponse => ("renameResponse", ProtocolJsonContext.Default.RenameResponse),
             ReadExpressionResponse => ("readExpressionResponse", ProtocolJsonContext.Default.ReadExpressionResponse),
             FormatResponse => ("formatResponse", ProtocolJsonContext.Default.FormatResponse),
+            OrganizeUsingsResponse => ("organizeUsingsResponse", ProtocolJsonContext.Default.OrganizeUsingsResponse),
             ReferencesFoundNotification => ("referencesFoundNotification", ProtocolJsonContext.Default.ReferencesFoundNotification),
             FindReferencesResponse => ("findReferencesResponse", ProtocolJsonContext.Default.FindReferencesResponse),
             DeclarationsFoundNotification => ("declarationsFoundNotification", ProtocolJsonContext.Default.DeclarationsFoundNotification),
@@ -140,6 +141,7 @@ internal static class MessageCodec
                 "renameRequest" => body.Deserialize(ProtocolJsonContext.Default.RenameRequest),
                 "readExpressionRequest" => body.Deserialize(ProtocolJsonContext.Default.ReadExpressionRequest),
                 "formatRequest" => body.Deserialize(ProtocolJsonContext.Default.FormatRequest),
+                "organizeUsingsRequest" => body.Deserialize(ProtocolJsonContext.Default.OrganizeUsingsRequest),
                 "findReferencesRequest" => body.Deserialize(ProtocolJsonContext.Default.FindReferencesRequest),
                 "referencesTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.ReferencesTakenNotification),
                 "listDeclarationsRequest" => body.Deserialize(ProtocolJsonContext.Default.ListDeclarationsRequest),
@@ -191,7 +193,11 @@ internal static class MessageCodec
             {
                 throw new InvalidMessageException("the field `character` is not one character");
             }
-            if (message is SymbolLocationRequest { Relation: not (SymbolRelation.Definition or SymbolRelation.Base or SymbolRelation.Implementation) } unknownRelation)
+            if (message is OrganizeUsingsRequest { Action: not (OrganizeUsingsAction.Sort or OrganizeUsingsAction.RemoveAndSort) } unknownAction)
+        {
+            throw new InvalidMessageException($"the field `action` is not a known action: `{unknownAction.Action}`");
+        }
+        if (message is SymbolLocationRequest { Relation: not (SymbolRelation.Definition or SymbolRelation.Base or SymbolRelation.Implementation) } unknownRelation)
             {
                 throw new InvalidMessageException($"the field `relation` is not a known relation: `{unknownRelation.Relation}`");
             }

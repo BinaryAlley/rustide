@@ -351,7 +351,7 @@ changed), 2026-12-25-02-59-52.png (interface implemented), 2026-12-25-03-00-07.p
 
 - "Suppress or configure issues": a submenu that puts `#pragma warning disable` around the code or sets a severity in
   `.editorconfig`. A round of its own.
-- Actions that need a dialog, such as Extract base class; Remove and Sort Usings as a command; code cleanup.
+- Actions that need a dialog, such as Extract base class; Remove and Sort Usings as a command ([sort-usings.md](sort-usings.md)); code cleanup.
 - Everything of an assistant service.
 
 ## Open questions

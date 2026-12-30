@@ -19,6 +19,7 @@ use crate::{
     csharp_structure::CSharpStructureProvider,
     embedded_coloring::{COLORIZE_JSON_STRINGS, COLORIZE_REGULAR_EXPRESSIONS, EmbeddedColoring},
     namespace_declarations::NAMESPACE_DECLARATIONS,
+    using_order::{SEPARATE_USING_GROUPS, SORT_SYSTEM_USINGS_FIRST, UsingOrder},
 };
 
 /// The file extensions of C# files.
@@ -41,7 +42,8 @@ const CSHARP_BRACKET_PAIRS: &[BracketPair] = &[
 /// `csharp.namespace-declarations` chooses. Its declarations are the blocks that a search can be limited to (QUICKFIND-038).
 /// With a language host, the settings `csharp.colorize-regular-expressions` and `csharp.colorize-json-strings` choose which languages inside of strings are
 /// colored (SYNTAX-091), and the settings on the page Text Editor > C# > Code Style > Formatting > General of the options window what is formatted while the
-/// user types (FORMAT-010). It also reads what the user types for the debugger while a C# program is paused (EXPREAD-001).
+/// user types (FORMAT-010). The settings `csharp.sort-system-usings-first` and `csharp.separate-using-groups` choose the order of using directives
+/// (USINGS-022). It also reads what the user types for the debugger while a C# program is paused (EXPREAD-001).
 ///
 /// # Errors
 ///
@@ -89,9 +91,10 @@ pub fn register_csharp(app: &mut App) -> Result<(), SyntaxError> {
 
 /// Returns the language service over `host`, which colors regular expressions and JSON in strings as the settings say that are registered with it. When these
 /// change, the language service says something else about the same text, so all colors are asked for anew (SYNTAX-091).
-/// What it formats without being asked follows its own settings, which are registered here too, with their page of the options window.
+/// What it formats without being asked follows its own settings, which are registered here too, with their page of the options window, and so does the
+/// order of using directives.
 fn language_service(host: LanguageHostClient, app: &mut App) -> Arc<dyn LanguageService> {
-    for setting in [&COLORIZE_REGULAR_EXPRESSIONS, &COLORIZE_JSON_STRINGS] {
+    for setting in [&COLORIZE_REGULAR_EXPRESSIONS, &COLORIZE_JSON_STRINGS, &SORT_SYSTEM_USINGS_FIRST, &SEPARATE_USING_GROUPS] {
         if let Err(name) = SettingsRegistry::register(app, setting) {
             tracing::debug!(name, "the C# language service is created again");
         }
@@ -100,17 +103,20 @@ fn language_service(host: LanguageHostClient, app: &mut App) -> Arc<dyn Language
         tracing::debug!(%error, "the C# language service is created again");
     }
     let (coloring, formatting) = (Arc::new(EmbeddedColoring::default()), Arc::new(AutomaticFormatting::default()));
+    let using_order = Arc::new(UsingOrder::default());
+    using_order.follow_settings(app);
     coloring.follow_settings(app);
     formatting.follow_settings(app);
-    let (followed, followed_formatting) = (Arc::clone(&coloring), Arc::clone(&formatting));
+    let (followed, followed_formatting, followed_order) = (Arc::clone(&coloring), Arc::clone(&formatting), Arc::clone(&using_order));
     app.observe_global::<SettingsRegistry>(move |settings_app| {
         followed_formatting.follow_settings(settings_app);
+        followed_order.follow_settings(settings_app);
         if followed.follow_settings(settings_app) {
             LanguageKnowledge::mark_changed(settings_app);
         }
     })
     .detach();
-    Arc::new(CSharpLanguageService::with_settings(host, coloring, formatting))
+    Arc::new(CSharpLanguageService::with_settings(host, coloring, formatting, using_order))
 }
 
 /// Returns what is in a new C# file at `place`, as the user's settings say.
