@@ -453,6 +453,26 @@ fn pane_when_the_wheel_turns_over_the_right_one_should_scroll_alone() {
     assert_eq!(split(&shell.fixture)["focusedPane"], json!("left"));
 }
 
+/// Covers SPLIT-037: at no width does the length of the text decide which items the bottom bar has.
+#[test]
+fn bottom_bar_when_the_text_gets_longer_should_keep_its_items() {
+    // Arrange
+    let mut short = SurfaceShell::new("notes.txt", "one\n").expect("the window can be opened");
+    let mut long = SurfaceShell::new("notes.txt", &format!("one\n{}", "x".repeat(1_500))).expect("the window can be opened");
+
+    for width in (10_u8..=50).map(|tens| f32::from(tens) * 10.0) {
+        // Act
+        let [of_short, of_long] = [&mut short, &mut long].map(|shell| {
+            shell.window.simulate_resize(size(px(width), px(600.0)));
+            shell.draw();
+            ["editor-line-ending", "editor-indentation", "editor-zoom-box"].map(|item| shell.window.debug_bounds(item).is_some())
+        });
+
+        // Assert
+        assert_eq!(of_short, of_long, "at a width of {width}");
+    }
+}
+
 /// Covers SPLIT-037: while the window gets narrower the items of the bottom bar go one by one in the order of the spec; the caret position and the button stay.
 #[test]
 fn bottom_bar_when_the_window_gets_narrower_should_leave_out_whole_items_in_order() {

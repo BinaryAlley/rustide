@@ -540,11 +540,12 @@ impl EditorView {
         let boxed = |item: &str| text(item) + 2.0 * (metrics.editor_bottom_bar_item_padding.get() + 1.0);
         let gap = metrics.editor_bottom_bar_gap.get();
         let in_context = |item, width: f32| if self.followed_settings.shows_in_bottom_bar(item) { width + gap } else { 0.0 };
+        let widest_caret_position = text(WIDEST_CARET_POSITION);
         BottomBarWidths {
             zoom_box: metrics.zoom_box_width.get() + gap,
             file_health: self.file_health_room(theme, window),
-            widest_caret_position: in_context(EditorSwitch::ShowCaretPosition, text(WIDEST_CARET_POSITION)),
-            caret_position: in_context(EditorSwitch::ShowCaretPosition, f32::from(self.caret_position_room.width())),
+            widest_caret_position: in_context(EditorSwitch::ShowCaretPosition, widest_caret_position),
+            caret_position: in_context(EditorSwitch::ShowCaretPosition, f32::from(self.caret_position_room.width()).max(widest_caret_position)),
             indentation: in_context(EditorSwitch::ShowIndentation, boxed(model.settings().indentation.short_name())),
             line_ending: in_context(EditorSwitch::ShowLineEndings, boxed(model.line_ending().name())),
             split_button: if self.has_side_split_button() { metrics.editor_scroll_bar_width.get() + gap } else { 0.0 },

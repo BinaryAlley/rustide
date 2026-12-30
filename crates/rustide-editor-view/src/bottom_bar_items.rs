@@ -9,7 +9,8 @@ pub(crate) struct BottomBarWidths {
     pub(crate) file_health: f32,
     /// The widest caret position that the bar makes room for before it moves the horizontal scroll bar (EDITOR-039).
     pub(crate) widest_caret_position: f32,
-    /// The widest caret position of this document.
+    /// The room that the caret position keeps while other items go: that of [`Self::widest_caret_position`], so that the text does not decide which items are
+    /// there, or more in a document so long that its own takes more.
     pub(crate) caret_position: f32,
     /// The kind of indentation.
     pub(crate) indentation: f32,
@@ -53,7 +54,7 @@ impl BottomBarItems {
         let mut room = widths.room_in(width);
         let mut last_left_out = None;
         if room < 0.0 {
-            // The file health indicator is gone by now, and the caret position takes no more than it needs in this document.
+            // The file health indicator is gone by now.
             room += widths.file_health + widths.widest_caret_position - widths.caret_position;
         }
         let in_order = [

@@ -247,7 +247,8 @@ pane.
   items are left out and nothing overlaps. In this order they go: how much is selected (SELCOUNT-003), that typing
   overwrites (OVERWRITE-030), the file health indicator, the line endings, the indentation, the zoom box. What comes and
   goes gives way first, so that selecting hides nothing else; then what both panes tell alike. The caret position stays to the last, and is cut
-  off at its right end where even that has no room. The split button always stays. The horizontal scroll bar moves to its own
+  off at its right end where even that has no room. It counts as wide as in EDITOR-039, or wider in a document so long that
+  its own position is, so that typing makes no item come or go. The split button always stays. The horizontal scroll bar moves to its own
   row before any of this, unless the setting keeps it in the bar (EDITOR-039).
 - **SPLIT-038** — **What stays within its pane.** The peek view, the sticky lines, the box in the upper right corner (Quick
   Find), which gets narrower with its pane, and the margins are drawn inside their pane only. The completion list and the list
