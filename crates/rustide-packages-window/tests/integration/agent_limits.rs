@@ -55,7 +55,7 @@ fn host() -> ShopHost {
             name: "Alpha".to_owned(),
             version_before: Some(before.to_owned()),
             version_after: Some("1.2.0".to_owned()),
-            frameworks: Vec::new(),
+            frameworks: vec!["net11.0".to_owned()],
         };
         PreparePackageChangeOutcome::Prepared { effects: vec![effect], licenses: Vec::new(), still_needed: Vec::new() }
     };
@@ -163,8 +163,8 @@ fn change_when_the_agent_has_checked_everything_itself_should_be_refused_too() {
     let updated = several.shell.run_for(AGENT, "packages.update-checked", &[]);
 
     // Assert
-    assert!(!failure_of(installed).is_empty());
-    assert!(!failure_of(updated).is_empty());
+    assert_ne!(failure_of(installed), "");
+    assert_ne!(failure_of(updated), "");
     assert_nothing_begun(&several, "checked by the agent");
 }
 
@@ -203,7 +203,7 @@ fn change_when_only_one_agent_was_given_the_folder_should_be_refused_to_the_othe
     let read_by = |connection| several.table(CommandOrigin::Agent(Some(connection)), "installed");
     let tables = [given, other].map(read_by);
     let refused = several.shell.run_for(CommandOrigin::Agent(Some(other)), "packages.install", &[]);
-    assert!(!failure_of(refused).is_empty());
+    assert_ne!(failure_of(refused), "");
     assert_nothing_begun(&several, "the other agent");
     several.let_restore_succeed();
 
@@ -442,7 +442,7 @@ fn answer_when_the_change_reaches_outside_should_be_refused_to_an_agent() {
     let outcome = several.answer(AGENT, "apply");
 
     // Assert
-    assert!(!failure_of(outcome).is_empty());
+    assert_ne!(failure_of(outcome), "");
     assert_eq!(several.question(CommandOrigin::User)["id"], asked);
     assert_eq!(several.changed_files(), Vec::<&str>::new());
 }
