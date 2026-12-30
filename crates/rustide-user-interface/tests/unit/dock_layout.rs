@@ -1236,7 +1236,8 @@ fn dock_when_the_target_is_a_place_among_tabs_should_put_the_window_there() {
 
         // Assert
         assert_eq!((result, fault(&docked)), (Ok(()), None), "{place}");
-        assert_eq!(tabs_with(&docked, PROPERTIES), Some((expected.to_vec(), Some(PROPERTIES))), "{place}");
+        let all_tabs = docked.group_of(PROPERTIES).map(|found| (found.windows.clone(), docked.shown_window(found)));
+        assert_eq!(all_tabs, Some((expected.to_vec(), Some(PROPERTIES))), "{place}");
         assert_eq!(docked.is_open(EXPLORER), before.is_open(EXPLORER), "{place}");
     }
 }

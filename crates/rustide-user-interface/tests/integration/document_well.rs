@@ -1695,6 +1695,8 @@ fn render_when_esc_is_pressed_during_a_drag_should_put_the_tab_back() {
     assert_eq!(tabs(&context, &documents).0, vec![file("a.txt"), file("b.txt"), file("c.txt")], "DOCWELL-025: Esc puts the tab back");
 }
 
+/// Covers DOCWELL-025 and DOCWELL-071: a tab that is dragged out of the strip changes places with no other. Let go there, it floats, and the others stay as
+/// they were.
 #[test]
 fn render_when_a_drag_leaves_the_strip_vertically_should_leave_the_tab_order_alone() {
     // Arrange
@@ -1709,7 +1711,9 @@ fn render_when_a_drag_leaves_the_strip_vertically_should_leave_the_tab_order_alo
     drag(&mut window, first.center(), last.center(), point(last.center().x, last.center().y + px(200.0)));
 
     // Assert
-    assert_eq!(tabs(&context, &documents).0, vec![file("a.txt"), file("b.txt"), file("c.txt")], "DOCWELL-025: a drag out of the strip does not reorder");
+    let (left, floats): (Vec<PathBuf>, Vec<PathBuf>) =
+        context.read(|app| tabs(&context, &documents).0.into_iter().partition(|path| !documents.read(app).is_floating(path)));
+    assert_eq!((left, floats), (vec![file("b.txt"), file("c.txt")], vec![file("a.txt")]), "a drag out of the strip does not reorder");
 }
 
 /// Covers DOCWELL-040, DOCWELL-041 and AGENTS.md rule 22: a document that is not a file has no tab color whatever the setting says, and the document
