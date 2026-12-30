@@ -181,3 +181,24 @@ fn change_project_entries_when_an_agent_may_not_should_write_nothing() {
         assert_eq!(desk.shell.on_disk("Shop.csproj"), PROJECT_TEXT, "case: {folder}");
     }
 }
+
+/// Covers FILEOP-095: a write-protected project file stays as it is, and the reason is told.
+#[test]
+fn change_project_entries_when_the_project_file_is_write_protected_should_write_nothing() {
+    // Arrange
+    let desk = Desk::new();
+    let plan = desk.plan();
+    let path = desk.shell.path("Shop.csproj");
+    let usual = fs::metadata(&path).expect("the file is there").permissions();
+    let mut protected = usual.clone();
+    protected.set_readonly(true);
+    fs::set_permissions(&path, protected).expect("the file can be protected");
+
+    // Act
+    let outcome = desk.change(CommandOrigin::User, plan, Arc::default());
+    fs::set_permissions(&path, usual).expect("the protection can be taken away");
+
+    // Assert
+    assert_eq!(outcome, Err(FileChangesError::File { path, reason: "is write-protected".to_owned() }));
+    assert_eq!(desk.shell.on_disk("Shop.csproj"), PROJECT_TEXT);
+}
