@@ -193,19 +193,17 @@ public sealed class HostSessionUsingsLimitsTests(UsingsSolution solution) : ICla
     public Task RunAsync_WhenPreprocessorDirectivesStandBetween_ShouldKeepTheOrderAndSaySo(string testCase, string text) =>
         AssertOrganizedAsync(testCase, solution.UsePath, UsingsSolution.Sort, text, text, 0, "preprocessorDirectives");
 
-    /// <summary>Covers USINGS-024: what is unnecessary goes all the same, and every line with <c>#</c> stays.</summary>
-    [Fact]
-    public Task RunAsync_WhenPreprocessorDirectivesStandBetween_ShouldStillRemove()
+    /// <summary>
+    /// Covers USINGS-024 and USINGS-042: what is unnecessary goes all the same, and every line with <c>#</c> stays. Something stayed undone only when the
+    /// directives that are left would be in another order without those lines.
+    /// </summary>
+    [Theory]
+    [InlineData("what is left is in order", "using System.Text;\n#region Ours\nusing Models;\n#endregion\n", "")]
+    [InlineData("what is left is not in order", "using Models;\n#region Ours\nusing System.Text;\n#endregion\n", "preprocessorDirectives")]
+    public Task RunAsync_WhenPreprocessorDirectivesStandBetween_ShouldStillRemove(string testCase, string left, string reason)
     {
         const string Code = "class Use\n{\n    public Shelf? Own { get; set; }\n    public StringBuilder? Text { get; set; }\n}\n";
-        return AssertOrganizedAsync(
-            "a region",
-            solution.UsePath,
-            UsingsSolution.RemoveAndSort,
-            $"using System.Text;\n#region Ours\nusing Models;\n#endregion\nusing System;\n\n{Code}",
-            $"using System.Text;\n#region Ours\nusing Models;\n#endregion\n\n{Code}",
-            1,
-            "preprocessorDirectives");
+        return AssertOrganizedAsync(testCase, solution.UsePath, UsingsSolution.RemoveAndSort, $"{left}using System;\n\n{Code}", $"{left}\n{Code}", 1, reason);
     }
 
     /// <summary>Covers USINGS-042: two things left undone are named in the order of the specification, each once, also when several places have them.</summary>
