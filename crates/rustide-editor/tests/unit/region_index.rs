@@ -1,6 +1,6 @@
 //! Unit tests for [`RegionIndex`].
 
-use std::{ops::Range, slice};
+use std::{collections::HashSet, ops::Range, slice};
 
 use proptest::{collection, prelude::*, sample::select};
 use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextEdit, TextSnapshot, TextVersion};
@@ -187,4 +187,22 @@ proptest! {
             prop_assert_eq!(starting, plain(&|region| searched.contains(&region.header)));
         }
     }
+}
+
+/// Covers EDITOR-150: exactly the regions that are named are collapsed, whatever was before, and the index goes along with a text that gets another version.
+#[test]
+fn with_collapsed_when_headers_are_given_should_collapse_only_their_regions() {
+    // Arrange
+    let snapshot = TextSnapshot::new(&class_of(200), TextVersion::default());
+    let index = index_of(&snapshot);
+    let headers: Vec<ByteOffset> = index.iter().map(|region| region.header).collect();
+    let wanted = HashSet::from([headers[1], headers[150]]);
+    let version = snapshot.version().next();
+
+    // Act
+    let changed = index.with_collapsed(&HashSet::from([headers[7]])).with_collapsed(&wanted).at_version(version);
+
+    // Assert
+    let collapsed: HashSet<ByteOffset> = headers.into_iter().filter(|header| changed.is_collapsed(*header)).collect();
+    assert_eq!((collapsed, changed.version()), (wanted, version));
 }

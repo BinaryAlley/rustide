@@ -70,6 +70,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Structure guide**: the dotted vertical line beside the inner lines of a region, broken where a line's text
   reaches into its column.
 - **Structure provider**: what finds a text's regions.
+- **Region place**: what a `#region` block is recognized by in a later text of its file: its name, those of the blocks
+  around it, and its number among equal ones, never its line.
 - **Region index**: a text's regions, kept so that finding those around a line, or moving them along with an edit, does
   not look at every one of them.
 - **Bracket pair**: an opening character whose closer typing inserts with it, such as `(` and `)` or a quote and

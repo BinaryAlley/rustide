@@ -1,6 +1,7 @@
 //! The [`RegionIndex`] type.
 
 use std::{
+    collections::HashSet,
     ops::{Range, RangeInclusive},
     sync::Arc,
 };
@@ -41,6 +42,22 @@ impl RegionIndex {
     /// Returns the version of the text the regions are in.
     pub const fn version(&self) -> TextVersion {
         self.version
+    }
+
+    /// Returns the index for the same text at `version`.
+    #[must_use]
+    pub fn at_version(self, version: TextVersion) -> Self {
+        Self { version, ..self }
+    }
+
+    /// Returns the index with the collapsible regions collapsed that have one of `headers`, and the others expanded.
+    #[must_use]
+    pub fn with_collapsed(mut self, headers: &HashSet<ByteOffset>) -> Self {
+        for chunk in &mut self.chunks {
+            let start = chunk.start;
+            chunk.collapse_where(|region, _| headers.contains(&absolute(start, region.header)));
+        }
+        self
     }
 
     /// Returns the number of regions.
@@ -92,7 +109,7 @@ impl RegionIndex {
     }
 
     /// Returns whether the collapsible regions with `header` are collapsed: regions with the same header collapse together, as they share one glyph.
-    pub(crate) fn is_collapsed(&self, header: ByteOffset) -> bool {
+    pub fn is_collapsed(&self, header: ByteOffset) -> bool {
         let first = self.chunks.partition_point(|chunk| chunk.absolute(chunk.last_header) < header);
         let mut chunks = self.chunks.iter().skip(first).take_while(|chunk| chunk.first_header() <= header);
         chunks.any(|chunk| chunk.has_collapsed && chunk.regions.iter().any(|indexed| indexed.is_collapsed && chunk.absolute(indexed.region.header) == header))
