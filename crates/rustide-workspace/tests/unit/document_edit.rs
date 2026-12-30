@@ -101,6 +101,21 @@ fn places_around_when_places_are_before_in_and_behind_the_range_should_return_th
     assert_eq!(around, [place(7, 8, 9), place(5, 6, 7), place(1, 4, 6)]);
 }
 
+/// Covers BREAKPOINT-018: a statement that begins with its line, without a column, moves behind the line above when the break between them goes, and there it
+/// follows the other places of that line.
+#[test]
+fn places_around_when_the_line_break_above_a_statement_without_a_column_goes_should_follow_the_other_places_of_the_line_above() {
+    // Arrange
+    let (_, edit) = edited("one\ntwo\n", &[(0..0, "new\n"), (1..1, "x"), (3..4, "")]);
+    let breakpoint = Breakpoint::new(PathBuf::from("Cart.cs"), SourcePosition { line: 2, column: None }..at(2, 4));
+
+    // Act
+    let followed = breakpoint.statement_after(&edit);
+
+    // Assert
+    assert_eq!(followed, Some(at(2, 5)..at(2, 8)));
+}
+
 #[test]
 fn map_when_nothing_was_changed_should_leave_the_position() {
     // Arrange

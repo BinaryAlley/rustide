@@ -119,6 +119,9 @@ impl DocumentEdit {
 
     /// Returns what the edit does to `range`, as places to follow one after the other, each as if it were the only one: first those that touch the range, from
     /// the last to the first, and then all before it as one.
+    ///
+    /// Whoever follows them gives the start of `range` its column first. Without one, it moves to the start of the line above when the line break between them
+    /// goes, among places that are not returned by themselves.
     pub fn places_around(&self, range: &Range<SourcePosition>) -> impl Iterator<Item = EditedPlace> {
         let first = self.count_ending_before(range.start);
         let behind = self.count_starting_up_to(range.end);

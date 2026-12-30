@@ -47,9 +47,11 @@ impl Breakpoint {
     }
 }
 
-/// Returns where `statement` is once `edited` was changed, or `None` when it is gone.
+/// Returns where `statement` is once `edited` was changed, or `None` when it is gone. Its start has a column then.
 fn statement_after_place(statement: Range<SourcePosition>, edited: &EditedPlace) -> Option<Range<SourcePosition>> {
     let Range { start, end } = statement;
+    // Without its column, the start would become the start of the line above when the line break between them goes, and not the place behind that line.
+    let start = SourcePosition { column: Some(place_of(start).1), ..start };
     let (Range { start: edit_start, end: edit_end }, new_end) = (edited.replaced.clone(), edited.new.end);
     if place_of(edit_start) >= place_of(end) {
         return Some(start..end);
