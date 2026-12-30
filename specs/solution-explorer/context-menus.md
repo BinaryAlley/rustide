@@ -556,9 +556,6 @@ All of this was observed on 2026-12-30 with three projects of our own; the captu
 - **SECTX-051** — **Reload Project with Dependencies** also loads the unloaded projects that the project references. **Load
   Direct Dependencies**, on a project that is loaded, loads those that it references itself. The first goes on with what the
   loaded projects reference in turn, as soon as that is known (decision, 2026-12-30).
-@end@@@ specs\solution-explorer\context-menus.md
-Those of SECTX-045 work; the others are not implemented yet:
-Those of SECTX-045 and SECTX-050 to SECTX-056 work; the others are not implemented yet:
 - **SECTX-052** — **Edit Project File** on an unloaded project opens its file in the editor as text, as for a loaded one. The
   project stays unloaded.
 - **SECTX-053** — **On a solution folder** the two items are Reload Project and Unload Project. Each is replaced by an enabled
@@ -580,7 +577,10 @@ Those of SECTX-045 and SECTX-050 to SECTX-056 work; the others are not implement
   that are loaded by it. Only the language services load the solution again, in the background, and what they know stays in use until then.
 - **SECTX-060** — **For an agent** (decision, 2026-12-30). Every command that unloads or loads a project needs Open Solutions, since loading runs
   what the build files of the project say. Nobody asks an agent about unsaved edits: the command refuses while a document that it
-  would close has some, and names the documents; the agent saves them first.
+  would close has some, and names the documents; the agent saves them first. An agent unloads and loads only projects in its folders:
+  a command that names another one, or would load or unload another one with it, is refused with the sentence of MCPOPTIONS-059 and does
+  nothing, and Reload Project with Dependencies leaves a referenced project outside as it is. In the question of SECTX-057 that a person
+  has open, an agent reads that there are files it may not use, but not their names, as in FILEOP-217, and cannot answer Save or Don't Save.
 
 
 ## Icons

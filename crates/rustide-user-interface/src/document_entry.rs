@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::{
     AgentPermissions, CommandDispatcher, DocumentEdits, DocumentSave, DocumentSaveAs, DocumentView, DocumentVisibility, Evaluations, FileAccess, FilesInChange,
     OpenFiles, QuestionItem, RecoveredText, SaveTarget, SecondView, SystemEncoding, TextFromDisk, TextPart, TextStep, TextSurfaceHandle, UndoDirection,
-    UnsavedText, WorkInProgress, disk_state::DiskState, document_changer::DocumentChanger, waiting_tab::WaitingTab,
+    UnsavedText, WorkInProgress, WritingStart, disk_state::DiskState, document_changer::DocumentChanger, waiting_tab::WaitingTab,
 };
 
 /// Reads something from a document's view.
@@ -30,7 +30,7 @@ type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
 type DocumentSavePreparer = Rc<dyn Fn(&mut App) -> Option<Task<Result<(), String>>>>;
 
 /// Starts saving a document over the contents of its file that are known or decided about, and returns the task that ends with the outcome.
-type DocumentSaver = Rc<dyn Fn(Option<FileFingerprint>, &mut App) -> Task<Result<DocumentSave, String>>>;
+type DocumentSaver = Rc<dyn Fn(Option<FileFingerprint>, WritingStart, &mut App) -> Task<Result<DocumentSave, String>>>;
 
 /// Starts writing a document to another file, and returns the task that ends with the outcome.
 type DocumentAsSaver = Rc<dyn Fn(SaveTarget, &mut App) -> Task<Result<DocumentSaveAs, String>>>;
@@ -230,7 +230,7 @@ impl DocumentEntry {
             ask_before_closing: Rc::new(move |asking_app| V::ask_before_closing(&closing_view, asking_app)),
             state: reader_in_app(view, V::state),
             prepare_save: Rc::new(move |save_app| prepared_view.update(save_app, V::prepare_save)),
-            save: Rc::new(move |decided, save_app| save_view.update(save_app, |saved, context| saved.save_over(decided, context))),
+            save: Rc::new(move |decided, start, save_app| save_view.update(save_app, |saved, context| saved.save_over(decided, start, context))),
             save_as: Rc::new(move |target, save_app| written_view.update(save_app, |written, context| written.save_as(target, context))),
             renew: Rc::new(move |renew_app| Self::new(&renewed_view, renew_app)),
             set_disk_content: setter(view, V::set_disk_content),
@@ -460,7 +460,7 @@ impl DocumentEntry {
     /// asks the user then (OUTSIDE-040). The document gets itself ready first ([`DocumentView::prepare_save`]). Once it is saved, everybody who follows
     /// [`DocumentEdits`] is told. Rustide does not end while a document is being saved (EXITING-011).
     pub fn save(&self, app: &mut App) -> Task<Result<(), String>> {
-        let saving = self.save_over(None, app);
+        let saving = self.save_over(None, WritingStart::default(), app);
         app.background_spawn(async move {
             match saving.await? {
                 DocumentSave::Saved => Ok(()),
@@ -471,9 +471,9 @@ impl DocumentEntry {
 
     /// Starts saving the document as [`Self::save`] does, over the content that its file held last and the one with the fingerprint `decided`, as
     /// [`DocumentView::save_over`] says. When the file holds something else, its versions differ from then on. While the file gets another name this waits, and
-    /// then saves under the name that it has.
-    pub(crate) fn save_over(&self, decided: Option<FileFingerprint>, app: &mut App) -> Task<Result<DocumentSave, String>> {
-        self.once_ready(app, move |ready, save_app| ready.save_ready(decided, save_app))
+    /// then saves under the name that it has. Nothing is written once `start` is forbidden.
+    pub(crate) fn save_over(&self, decided: Option<FileFingerprint>, start: WritingStart, app: &mut App) -> Task<Result<DocumentSave, String>> {
+        self.once_ready(app, move |ready, save_app| ready.save_ready(decided, start, save_app))
     }
 
     /// Gets the document ready to be saved ([`DocumentView::prepare_save`]), and then runs `save` with the entry that it has by then, on behalf of whoever
@@ -505,7 +505,7 @@ impl DocumentEntry {
     }
 
     /// Starts saving the document, which is ready for that, as [`Self::save_over`] says.
-    fn save_ready(&self, decided: Option<FileFingerprint>, app: &mut App) -> Task<Result<DocumentSave, String>> {
+    fn save_ready(&self, decided: Option<FileFingerprint>, start: WritingStart, app: &mut App) -> Task<Result<DocumentSave, String>> {
         if let Err(refusal) = self.check_access(app) {
             return Task::ready(Err(refusal));
         }
@@ -514,7 +514,7 @@ impl DocumentEntry {
             return app.spawn(async move |task_app| {
                 let _waiting = waiting;
                 let _closed = end.recv().await;
-                let save = |save_app: &mut App| document.as_it_is_now(save_app).save_ready(decided, save_app);
+                let save = |save_app: &mut App| document.as_it_is_now(save_app).save_ready(decided, start, save_app);
                 task_app.update(|save_app| CommandDispatcher::run_for(save_app, origin, save)).await
             });
         }
@@ -526,7 +526,7 @@ impl DocumentEntry {
         let saved_count = Rc::new(Cell::new(0));
         let (save, saved_path, counted) = (Rc::clone(&self.save), path.clone(), Rc::clone(&saved_count));
         let saving = Evaluations::write_noted(app, writing, move |save_app| {
-            let saving = save(decided, save_app);
+            let saving = save(decided, start, save_app);
             counted.set(DocumentEdits::edit_count(save_app, &saved_path));
             saving
         });

@@ -34,7 +34,7 @@ use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentSave, DocumentSaveAs, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup,
     OpenSolutionSaves, ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField,
     TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, UnsavedText,
-    WaitingAccess, copy_to_clipboard, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
+    WaitingAccess, WritingStart, copy_to_clipboard, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
 use rustide_workspace::{ConventionFiles, DocumentPlace, FileFingerprint, FileSave, RecoveredSave, TextFile, TextFileError};
 use serde_json::{Value, json};
@@ -1837,8 +1837,8 @@ impl EditorView {
 
     /// Starts saving the text to its file on a background thread, keeping the file's encoding and line endings. It waits for the save before it, so that the
     /// newest text is the last one to reach the file (FILECMD-037). Nothing is written when another program has changed the file, unless to the content with
-    /// the fingerprint `decided` (OUTSIDE-040).
-    fn start_save(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+    /// the fingerprint `decided` (OUTSIDE-040), or once `start` is forbidden (FILEOP-218).
+    fn start_save(&mut self, decided: Option<FileFingerprint>, start: WritingStart, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         if self.new_name.is_some() {
             return Task::ready(Err("it has no file yet".to_owned()));
         }
@@ -1859,7 +1859,10 @@ impl EditorView {
                 let _closed = earlier_ended.recv().await;
             }
             let known: Vec<FileFingerprint> = disk_content.lock().iter().copied().chain(decided).collect();
-            let written = access.place_to_write(&path).and_then(|place| saves.save(&place, (&text, encoding), &known).map_err(|error| error.to_string()));
+            let written = access.place_to_write(&path).and_then(|place| {
+                start.begin()?;
+                saves.save(&place, (&text, encoding), &known).map_err(|error| error.to_string())
+            });
             if let Ok(FileSave::Saved(fingerprint)) = written {
                 *disk_content.lock() = Some(fingerprint);
             }
@@ -2446,7 +2449,7 @@ impl rustide_user_interface::DocumentView for EditorView {
     }
 
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
-        let saving = self.start_save(None, context);
+        let saving = self.start_save(None, WritingStart::default(), context);
         context.background_spawn(async move {
             match saving.await? {
                 DocumentSave::Saved => Ok(()),
@@ -2455,8 +2458,8 @@ impl rustide_user_interface::DocumentView for EditorView {
         })
     }
 
-    fn save_over(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
-        self.start_save(decided, context)
+    fn save_over(&mut self, decided: Option<FileFingerprint>, start: WritingStart, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+        self.start_save(decided, start, context)
     }
 
     fn save_as(&mut self, target: SaveTarget, context: &mut Context<'_, Self>) -> Task<Result<DocumentSaveAs, String>> {

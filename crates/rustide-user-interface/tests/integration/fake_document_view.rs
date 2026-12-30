@@ -6,7 +6,7 @@ use futures_channel::oneshot;
 use gpui::{App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
 use rustide_commands::Guarded;
 use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition, TextSnapshot, TextVersion};
-use rustide_user_interface::{DocumentSave, DocumentSaveAs, DocumentView, NavigationService, READ_PROGRAM_OUTPUT, SaveTarget, file_icon};
+use rustide_user_interface::{DocumentSave, DocumentSaveAs, DocumentView, NavigationService, READ_PROGRAM_OUTPUT, SaveTarget, WritingStart, file_icon};
 use rustide_workspace::{FileFingerprint, FileKind};
 use serde_json::{Value, json};
 
@@ -142,11 +142,14 @@ impl DocumentView for FakeDocumentView {
         })
     }
 
-    fn save_over(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+    fn save_over(&mut self, decided: Option<FileFingerprint>, start: WritingStart, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         if let Some(mark) = self.disk_mark.filter(|mark| Some(*mark) != decided) {
             return Task::ready(Ok(DocumentSave::ChangedOnDisk(mark)));
         }
         self.disk_mark = None;
+        if let Err(refusal) = start.begin() {
+            return Task::ready(Err(refusal));
+        }
         let saving = self.save(context);
         context.background_spawn(async move { saving.await.map(|()| DocumentSave::Saved) })
     }

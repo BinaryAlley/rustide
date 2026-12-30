@@ -63,7 +63,7 @@ pub(crate) struct FilesOnDisk {
 /// Why files on disk were not changed.
 #[derive(Debug)]
 pub(crate) struct UnchangedFiles {
-    /// What stopped it, or `None` when nobody wanted it any more.
+    /// What stopped it, or `None` when nobody wanted it any more, such as an agent that is gone.
     pub(crate) cause: Option<DiskProblem>,
     /// The files that were written before and could not be put back.
     pub(crate) left: Vec<LeftFile>,
@@ -76,6 +76,8 @@ pub(crate) enum DiskProblem {
     Text(PathBuf, TextFileError),
     /// A file could not get its name.
     Rename(FileRenameError),
+    /// The agent that wanted it may not have it any more, for the reason given, and nothing had begun.
+    Refused(String),
 }
 
 /// Files that several threads go through at the same time.
@@ -109,11 +111,16 @@ impl FilesOnDisk {
             failed.sort_by_key(|(place, _)| *place);
             let left = self.put_back_at(written, executor).await;
             let cause = failed.into_iter().next().and_then(|(place, error)| Some(DiskProblem::Text(self.path_at(place)?, error)));
-            return Err(UnchangedFiles { cause, left });
+            return Err(UnchangedFiles { cause: cause.or_else(|| self.refused()), left });
         }
         let Err((renamed_count, cause)) = self.rename_all(executor).await else { return Ok(()) };
         let left = self.put_back_from(renamed_count, executor).await;
-        Err(UnchangedFiles { cause, left })
+        Err(UnchangedFiles { cause: cause.or_else(|| self.refused()), left })
+    }
+
+    /// Returns that the start was forbidden with a reason, if so.
+    fn refused(&self) -> Option<DiskProblem> {
+        self.start.refusal().map(DiskProblem::Refused)
     }
 
     /// Puts all files back, which were written and renamed before. Returns those that cannot be, such as because another program has written them since.

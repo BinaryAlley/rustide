@@ -18,7 +18,7 @@ use rustide_git::{
 use rustide_platform::{FolderChangeReporter, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     CommandDispatcher, DocumentEditorFactory, DocumentEntry, DocumentOpener, DocumentSave, DocumentView, DocumentWell, SolutionService, StatePart,
-    StateRegistry, StatusMessage,
+    StateRegistry, StatusMessage, WritingStart,
     fixtures::{switch_agent_permissions_on, switch_mcp},
     register_document_editor, register_shell_commands,
 };
@@ -124,9 +124,12 @@ impl DocumentView for FakeDocumentView {
         Task::ready(self.save_outcome.clone())
     }
 
-    fn save_over(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+    fn save_over(&mut self, decided: Option<FileFingerprint>, start: WritingStart, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         if let Some(mark) = self.disk_mark.filter(|mark| Some(*mark) != decided) {
             return Task::ready(Ok(DocumentSave::ChangedOnDisk(mark)));
+        }
+        if let Err(refusal) = start.begin() {
+            return Task::ready(Err(refusal));
         }
         let saving = self.save(context);
         context.background_spawn(async move { saving.await.map(|()| DocumentSave::Saved) })

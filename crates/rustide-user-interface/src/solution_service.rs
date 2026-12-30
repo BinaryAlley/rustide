@@ -323,12 +323,17 @@ impl SolutionService {
     }
 
     /// Loads `projects` as [`Self::load_projects`] does, and the projects that they reference and that are not loaded, and so on (SECTX-051). What a project
-    /// references is known once it is loaded, so the rest follows then, on behalf of whoever this happens for. Returns whether anything is loaded now.
+    /// references is known once it is loaded, so the rest follows then, on behalf of whoever this happens for. What lies outside of an agent's folders stays as
+    /// it is (SECTX-060). Returns whether anything is loaded now.
     pub fn load_projects_with_dependencies(&mut self, projects: &[PathBuf], context: &mut Context<'_, Self>) -> bool {
         let Some(session) = &self.session else { return false };
         let mut seen: HashSet<PathBuf> = HashSet::new();
+        let access = FileAccess::now(context);
         let (mut waiting, mut missing, mut awaited) = (projects.to_vec(), Vec::new(), Vec::new());
         while let Some(project) = waiting.pop() {
+            if access.check(&project, None).is_err() {
+                continue;
+            }
             let Some(state) = session.project_state(&project) else { continue };
             if !seen.insert(project.clone()) {
                 continue;

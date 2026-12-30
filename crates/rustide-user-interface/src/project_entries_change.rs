@@ -11,21 +11,22 @@ use rustide_commands::CommandOrigin;
 use rustide_workspace::{AgentChange, AgentWriting, ProjectFileChange, TransferPlan};
 
 use crate::{
-    AgentConnections, AgentPermissions, CommandDispatcher, DocumentEntry, Evaluations, FileAccess, FileChangesError, FileHold, FilesInChange, LanguageHost,
-    OpenSolutionSaves, RENAME_AND_MOVE_FILES, SolutionService, SystemEncoding, UndoDirection,
+    CommandDispatcher, DocumentEntry, Evaluations, FileAccess, FileChangesError, FileHold, FilesInChange, LanguageHost, OpenSolutionSaves,
+    RENAME_AND_MOVE_FILES, SolutionService, SystemEncoding, UndoDirection,
     changed_on_disk::follow_changed_files,
     document_editors::main_document_well,
     files_in_change::FileKey,
     files_on_disk::{FileOnDisk, FilesOnDisk},
     items_rename::{check_saved, new_project_file, not_renamed},
     several_files_change::wait_for_unknown_documents,
+    writing_start::WritingStart,
 };
 
 /// Writes the project files of `plan`, all or none, and lets the projects follow. The plan is about the files and folders at `items`, which stay as they are.
 /// A project file that has unsaved edits is in the way.
 ///
-/// An agent needs [`RENAME_AND_MOVE_FILES`], and the project files and `items` have to be in its folders, wherever links lead. That is asked for whoever is
-/// behind what runs now. Setting `stop` gives it up as long as nothing is written. It goes on when the task is dropped.
+/// An agent needs [`RENAME_AND_MOVE_FILES`], and the project files and `items` have to be in its folders, wherever links lead, except that a link
+/// among the items counts for itself. That is asked for whoever is behind what runs now. Setting `stop` gives it up as long as nothing is written. It goes on when the task is dropped.
 ///
 /// # Errors
 ///
@@ -92,7 +93,8 @@ impl ProjectEntriesChange {
         let (items, changes) = (Arc::clone(&self.items), self.plan.project_files().to_vec());
         let checking = async move {
             let refused = |refusal| FileChangesError::Refused { refusal };
-            items.iter().try_for_each(|path| access.check_on_disk(path)).map_err(refused)?;
+            // A link counts for itself, since only the project file changes (FILEOP-212).
+            items.iter().try_for_each(|path| access.check_itself_on_disk(path)).map_err(refused)?;
             let folders_of_agent = access.with_followed_folders();
             let on_disk = |change: &ProjectFileChange| {
                 let destination = folders_of_agent.follow_in_folders(change.path()).map_err(refused)?;
@@ -127,12 +129,13 @@ impl ProjectEntriesChange {
     /// Returns why they are as they were.
     async fn write(&self, project_files: Vec<FileOnDisk>, writing: &mut Option<AgentWriting>, app: &mut AsyncApp) -> Result<(), FileChangesError> {
         Evaluations::note_on_disk(writing, app).await.map_err(|refusal| FileChangesError::Refused { refusal })?;
-        let (saves, _under_way) = app.update(|begin_app| {
-            self.check_may_go_on(begin_app)?;
+        let (saves, _under_way, (start, _watching)) = app.update(|begin_app| {
+            // More time can pass until the first file is written (FILEOP-218).
+            let watched = WritingStart::with_needs(begin_app, self.origin, vec![&RENAME_AND_MOVE_FILES])?;
             check_saved(&project_files, begin_app)?;
             let saves = CommandDispatcher::run_for(begin_app, self.origin, |origin_app| OpenSolutionSaves::now(origin_app));
             // Rustide does not end in the middle of it.
-            Ok::<_, FileChangesError>((saves, DocumentEntry::saves(begin_app).begin()))
+            Ok::<_, FileChangesError>((saves, DocumentEntry::saves(begin_app).begin(), watched))
         })?;
         let on_disk = FilesOnDisk {
             files: project_files.into(),
@@ -140,6 +143,7 @@ impl ProjectEntriesChange {
             renames: Arc::default(),
             saves,
             is_given_up: Arc::clone(&self.stop),
+            start,
             is_patient: true,
             are_names_in_texts: false,
         };
@@ -147,19 +151,6 @@ impl ProjectEntriesChange {
         on_disk.write(&executor).await.map_err(not_renamed)?;
         app.update(|follow_app| self.follow(follow_app));
         Ok(())
-    }
-
-    /// Checks that whoever wants the change is still there and may make it.
-    ///
-    /// # Errors
-    ///
-    /// Returns that the connection of the agent has ended, or that its permission is off.
-    fn check_may_go_on(&self, app: &mut App) -> Result<(), FileChangesError> {
-        if AgentConnections::has_ended(app, self.origin) {
-            return Err(FileChangesError::GivenUp);
-        }
-        CommandDispatcher::run_for(app, self.origin, |origin_app| AgentPermissions::check_going_on(origin_app, &[&RENAME_AND_MOVE_FILES]))
-            .map_err(|refusal| FileChangesError::Refused { refusal })
     }
 
     /// Lets the projects have what the plan says, and the tabs with project files show what is in these now (FILEOP-012, FILEOP-094).

@@ -24,7 +24,7 @@ use rustide_host_protocol::{
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentSave, DocumentView, DocumentWell, MainWindow,
-    SolutionService, StatePart, StateRegistry, StatusMessage, install_key_bindings, register_docking_commands, register_document_editor,
+    SolutionService, StatePart, StateRegistry, StatusMessage, WritingStart, install_key_bindings, register_docking_commands, register_document_editor,
     register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{
@@ -105,9 +105,12 @@ impl DocumentView for FakeDocument {
         })
     }
 
-    fn save_over(&mut self, decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+    fn save_over(&mut self, decided: Option<FileFingerprint>, start: WritingStart, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
         if let Some(mark) = self.disk_mark.filter(|mark| Some(*mark) != decided) {
             return Task::ready(Ok(DocumentSave::ChangedOnDisk(mark)));
+        }
+        if let Err(refusal) = start.begin() {
+            return Task::ready(Err(refusal));
         }
         let saving = self.save(context);
         context.background_spawn(async move { saving.await.map(|()| DocumentSave::Saved) })

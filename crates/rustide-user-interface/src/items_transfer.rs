@@ -14,15 +14,15 @@ use std::{
 };
 
 use futures_channel::oneshot;
-use gpui::{App, AppContext as _, AsyncApp, Task};
+use gpui::{App, AppContext as _, AsyncApp, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_platform::{PathSet, RecycleBin, path_after_rename, rename_without_replacing};
 use rustide_workspace::{AgentChange, AgentWriting, FailureReason, ProjectFileChange, TransferPlan};
 
 use crate::{
-    AgentConnections, AgentPermissions, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, DocumentEntry, Evaluations, FileAccess, FileChangesError,
-    FileHold, FilesInChange, FilesToTransfer, FoundEntry, FoundItem, LanguageHost, OpenSolutionSaves, RENAME_AND_MOVE_FILES, RecycleBinInUse, SolutionService,
-    SystemEncoding, TransferError, TransferKind, UndoDirection,
+    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, DocumentEntry, Evaluations, FileAccess, FileChangesError, FileHold, FilesInChange, FilesToTransfer,
+    FoundEntry, FoundItem, LanguageHost, OpenSolutionSaves, RENAME_AND_MOVE_FILES, RecycleBinInUse, SolutionService, SystemEncoding, TransferError,
+    TransferKind, UndoDirection,
     changed_on_disk::follow_changed_files,
     document_editors::{main_document_well, open_documents},
     file_rename::{FileRename, FollowedRename, PlacedRename},
@@ -125,6 +125,16 @@ struct Transferred {
     is_stopped: bool,
 }
 
+impl Transferred {
+    /// Returns whether something on the disk was changed. A file that only gets an entry was not.
+    fn has_begun(&self) -> bool {
+        self.done.iter().any(|step| !matches!(step, TransferStep::Include(_)))
+    }
+}
+
+/// What the project files say now, and those that could not be written, each with the reason.
+type EntriesWritten = (TransferPlan, Vec<(PathBuf, TransferError)>);
+
 impl ItemsTransfer {
     /// Makes the transfer.
     ///
@@ -213,7 +223,7 @@ impl ItemsTransfer {
     ) -> Result<TransferOutcome, FileChangesError> {
         Evaluations::note_on_disk(writing, app).await.map_err(|refusal| FileChangesError::Refused { refusal })?;
         let _under_way = app.update(|begin_app| {
-            self.check_may_go_on(begin_app)?;
+            self.start(begin_app)?;
             check_saved(project_files, begin_app)?;
             // Rustide does not end in the middle of it.
             Ok::<_, FileChangesError>(DocumentEntry::saves(begin_app).begin())
@@ -221,7 +231,7 @@ impl ItemsTransfer {
         self.check_writable(project_files, app).await?;
         let mut transferred = self.go_through(app).await;
         self.remove_emptied(&mut transferred, app).await;
-        let (plan, not_written) = self.write_entries(&transferred, app).await;
+        let (plan, not_written) = self.write_entries(&transferred, app).await?;
         let Transferred { done, mut failed, is_stopped, .. } = transferred;
         failed.extend(not_written);
         app.update(|follow_app| self.follow(&done, &plan, follow_app));
@@ -261,13 +271,15 @@ impl ItemsTransfer {
         let mut waiting: VecDeque<TransferStep> = self.files.steps.iter().cloned().collect();
         let (mut done_count, mut total) = (0_usize, waiting.len());
         while let Some(step) = waiting.pop_front() {
-            // What has begun goes on, also when a permission is taken away meanwhile (MCPOPTIONS-041).
-            let may_begin = !transferred.done.is_empty() || app.update(|check_app| self.check_may_go_on(check_app)).is_ok();
-            if self.stop.load(Ordering::Relaxed) || !may_begin {
+            if self.stop.load(Ordering::Relaxed) {
                 transferred.is_stopped = true;
                 break;
             }
-            match self.do_step(&step, app).await {
+            match self.do_step(&step, transferred.has_begun(), app).await {
+                Err(StepProblem::NotAllowed) => {
+                    transferred.is_stopped = true;
+                    break;
+                }
                 Ok(()) => transferred.done.push(step),
                 Err(StepProblem::OtherDrive) => {
                     let TransferStep::MoveFolder { entries, to } = &step else { continue };
@@ -292,12 +304,16 @@ impl ItemsTransfer {
         transferred
     }
 
-    /// Does `step`, and lets the documents and everybody who knows files by their paths follow.
+    /// Does `step`, and lets the documents and everybody who knows files by their paths follow. Once something `has_begun` to come, a permission that is taken
+    /// away ends nothing any more (MCPOPTIONS-041).
     ///
     /// # Errors
     ///
     /// Returns why it was not done.
-    async fn do_step(&self, step: &TransferStep, app: &mut AsyncApp) -> Result<(), StepProblem> {
+    async fn do_step(&self, step: &TransferStep, has_begun: bool, app: &mut AsyncApp) -> Result<(), StepProblem> {
+        if !has_begun {
+            app.update(|check_app| self.start(check_app)).map_err(|_| StepProblem::NotAllowed)?;
+        }
         let moving = step.clone();
         let placed = app.background_spawn(async move { rename_of(&moving) }).await;
         let rename = app.update(|prepare_app| {
@@ -313,13 +329,13 @@ impl ItemsTransfer {
             let noted = CommandDispatcher::run_for(note_app, self.origin, |origin_app| rename.as_ref().map(|followed| followed.note_writing(origin_app)));
             noted.unwrap_or_default()
         });
-        let mut outcome = self.try_step(step, app).await;
+        let mut outcome = self.try_step(step, has_begun, app).await;
         for _ in 0..FURTHER_TRY_COUNT {
             if !matches!(&outcome, Err(StepProblem::Failed(error)) if error.is_in_use()) {
                 break;
             }
             app.background_executor().timer(TIME_BETWEEN_TRIES).await;
-            outcome = self.try_step(step, app).await;
+            outcome = self.try_step(step, has_begun, app).await;
         }
         let has_arrived = matches!(&outcome, Err(StepProblem::Failed(error)) if error.has_arrived());
         if outcome.is_ok() || has_arrived {
@@ -342,10 +358,16 @@ impl ItemsTransfer {
     /// # Errors
     ///
     /// Returns why it was not done.
-    async fn try_step(&self, step: &TransferStep, app: &AsyncApp) -> Result<(), StepProblem> {
+    async fn try_step(&self, step: &TransferStep, has_begun: bool, app: &mut AsyncApp) -> Result<(), StepProblem> {
+        // More time can pass until the step has its turn (FILEOP-218).
+        let watched = app.update(|check_app| if has_begun { Ok((WritingStart::default(), Vec::new())) } else { self.start(check_app) });
+        let (start, _watching) = watched.map_err(|_| StepProblem::NotAllowed)?;
         let (wanted, bin, is_for_good) = (step.clone(), self.bin.clone(), self.consent.is_for_good);
         // The current step is finished, so nothing ends it.
         let doing = async move {
+            if !start.try_begin() {
+                return Err(StepProblem::NotAllowed);
+            }
             match &wanted {
                 TransferStep::MakeFolder(path) => fs::create_dir_all(path).map_err(|error| StepProblem::Failed(failed(path, &error))),
                 TransferStep::Include(_) => Ok(()),
@@ -374,7 +396,11 @@ impl ItemsTransfer {
 
     /// Writes the entries of what `transferred` has done into the project files, all of them once. Returns what they say now, and the project files that could
     /// not be written.
-    async fn write_entries(&self, transferred: &Transferred, app: &mut AsyncApp) -> (TransferPlan, Vec<(PathBuf, TransferError)>) {
+    ///
+    /// # Errors
+    ///
+    /// Returns, when the entries are the first that is changed on the disk, that whoever wants the transfer is gone or may not make it any more.
+    async fn write_entries(&self, transferred: &Transferred, app: &mut AsyncApp) -> Result<EntriesWritten, FileChangesError> {
         let detection = app.update(|read_app| SystemEncoding::detection(read_app));
         for _ in 0..=MOST_FURTHER_PLANS {
             let (files, done) = (Arc::clone(&self.files), transferred.done.clone());
@@ -390,71 +416,69 @@ impl ItemsTransfer {
                 Ok(plan) => plan,
                 Err(error) => {
                     tracing::warn!(%error, "the entries of copied or moved files could not be worked out");
-                    return (TransferPlan::default(), vec![(error.path().to_path_buf(), TransferError::EntriesLost)]);
+                    return Ok((TransferPlan::default(), vec![(error.path().to_path_buf(), TransferError::EntriesLost)]));
                 }
             };
             if plan.project_files().is_empty() {
-                return (plan, Vec::new());
+                return Ok((plan, Vec::new()));
             }
             let written = match self.check(plan.project_files().to_vec(), app).await {
-                Ok(project_files) => self.write(project_files, app).await,
+                Ok(project_files) => self.write(project_files, transferred.has_begun(), app).await,
                 Err(error) => Err(error),
             };
             match written {
-                Ok(()) => return (plan, Vec::new()),
+                Ok(()) => return Ok((plan, Vec::new())),
                 Err(FileChangesError::Outdated { .. }) => {}
+                Err(error @ (FileChangesError::Refused { .. } | FileChangesError::GivenUp)) if !transferred.has_begun() => return Err(error),
                 Err(error) => {
                     tracing::warn!(%error, "the entries of copied or moved files could not be written");
                     let lost = plan.project_files().iter().map(|change| (change.path().to_path_buf(), TransferError::EntriesLost)).collect();
-                    return (TransferPlan::default(), lost);
+                    return Ok((TransferPlan::default(), lost));
                 }
             }
         }
-        (TransferPlan::default(), vec![(self.files.wanted.project.clone(), TransferError::EntriesLost)])
+        Ok((TransferPlan::default(), vec![(self.files.wanted.project.clone(), TransferError::EntriesLost)]))
     }
 
-    /// Writes `project_files`, all or none.
+    /// Writes `project_files`, all or none. When files have come already, which `has_begun` says, nothing that is taken away stops it.
     ///
     /// # Errors
     ///
     /// Returns why they are as they were.
-    async fn write(&self, project_files: Vec<FileOnDisk>, app: &mut AsyncApp) -> Result<(), FileChangesError> {
+    async fn write(&self, project_files: Vec<FileOnDisk>, has_begun: bool, app: &mut AsyncApp) -> Result<(), FileChangesError> {
         let executor = app.background_executor().clone();
-        let on_disk = app.update(|write_app| {
+        let (on_disk, _watching) = app.update(|write_app| {
+            let (start, watching) = if has_begun { (WritingStart::default(), Vec::new()) } else { self.start(write_app)? };
             check_saved(&project_files, write_app)?;
-            Ok::<_, FileChangesError>(FilesOnDisk {
+            let on_disk = FilesOnDisk {
                 files: project_files.into(),
                 direction: UndoDirection::Redo,
                 renames: Arc::default(),
                 saves: CommandDispatcher::run_for(write_app, self.origin, OpenSolutionSaves::now),
                 // Nobody stops this, since the files have come already.
                 is_given_up: Arc::default(),
-                start: WritingStart::default(),
+                start,
                 is_patient: true,
                 are_names_in_texts: false,
-            })
+            };
+            Ok::<_, FileChangesError>((on_disk, watching))
         })?;
         on_disk.write(&executor).await.map_err(not_renamed)
     }
 
-    /// Checks that whoever wants the transfer is still there and may make it.
+    /// Returns the start of what is changed next, which is forbidden once whoever wants the transfer is gone or may not make it any more.
     ///
     /// # Errors
     ///
     /// Returns that the connection of the agent has ended, or that a permission is off.
-    fn check_may_go_on(&self, app: &mut App) -> Result<(), FileChangesError> {
-        if AgentConnections::has_ended(app, self.origin) {
-            return Err(FileChangesError::GivenUp);
-        }
+    fn start(&self, app: &mut App) -> Result<(WritingStart, Vec<Subscription>), FileChangesError> {
         let moves = self.files.wanted.items.iter().any(|(_, kind)| *kind == TransferKind::Move);
         let needs = [
             moves.then_some(&RENAME_AND_MOVE_FILES),
             (self.files.replaced().next().is_some()).then_some(&DELETE_FILES),
             (!self.consent.unsaved.is_empty()).then_some(&DISCARD_UNSAVED_WORK),
         ];
-        let needs: Vec<_> = needs.into_iter().flatten().collect();
-        CommandDispatcher::run_for(app, self.origin, |origin_app| AgentPermissions::check_going_on(origin_app, &needs))
-            .map_err(|refusal| FileChangesError::Refused { refusal })
+        WritingStart::with_needs(app, self.origin, needs.into_iter().flatten().collect())
     }
 
     /// Checks that it was agreed to that `replaced` goes, with the unsaved edits that it has.
@@ -496,6 +520,8 @@ impl ItemsTransfer {
 enum StepProblem {
     /// The folder is on another drive than the place that it goes to.
     OtherDrive,
+    /// Whoever wants the transfer is gone or may not make it any more, and nothing had begun.
+    NotAllowed,
     /// It could not be.
     Failed(TransferError),
 }

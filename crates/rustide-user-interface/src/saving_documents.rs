@@ -3,13 +3,13 @@
 
 use std::{fmt, mem, path::PathBuf, rc::Rc};
 
-use gpui::{App, AsyncApp, Task};
+use gpui::{App, AsyncApp, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_workspace::FileFingerprint;
 
 use crate::{
     AwaitedAnswer, CommandDispatcher, DELETE_FILES, DocumentEntry, DocumentSave, EXIT_RUSTIDE, OPEN_SOLUTIONS, Question, QuestionAnswer, QuestionError,
-    QuestionKind, SaveTarget,
+    QuestionKind, SaveTarget, WritingStart,
     changed_on_disk::{item_for, load_replacing},
     document_commands::save_failure_message,
     failed_save::FailedSave,
@@ -161,7 +161,7 @@ pub fn save_documents(documents: Vec<DocumentEntry>, purpose: SavePurpose, app: 
 
 /// Does what [`save_documents`] does, and ends with the files that each reason names when not all were saved.
 pub(crate) fn save_documents_by_file(documents: Vec<DocumentEntry>, purpose: SavePurpose, app: &mut App) -> Task<Result<SavedDocuments, FailedSaving>> {
-    let mut round = SavingRound { purpose, origin: CommandDispatcher::origin(app), is_any_saved: false, failures: Vec::new() };
+    let mut round = SavingRound { purpose, origin: CommandDispatcher::origin(app), is_any_saved: false, failures: Vec::new(), watching: Vec::new() };
     let (files, new): (Vec<_>, Vec<_>) = documents.into_iter().partition(DocumentEntry::is_file_document);
     let saving = round.start(files.into_iter().map(|document| (document, None)).collect(), app);
     app.spawn(async move |task_app| {
@@ -193,16 +193,24 @@ struct SavingRound {
     is_any_saved: bool,
     /// What the status bar has to say about those that could not be saved or loaded.
     failures: Vec<FailedSave>,
+    /// What notices that an agent may not have any more what follows the saving.
+    watching: Vec<Subscription>,
 }
 
 impl SavingRound {
-    /// Starts saving `documents`, each over the version with the fingerprint beside it too, if there is one.
-    fn start(&self, documents: Vec<(DocumentEntry, Option<FileFingerprint>)>, app: &mut App) -> Vec<SavingDocument> {
+    /// Starts saving `documents`, each over the version with the fingerprint beside it too, if there is one. When an agent may not have any more what goes on
+    /// after it, and no file was written yet, none is (FILEOP-218).
+    fn start(&mut self, documents: Vec<(DocumentEntry, Option<FileFingerprint>)>, app: &mut App) -> Vec<SavingDocument> {
+        let (writing_start, watching) = match self.purpose.go_on_check.clone() {
+            Some(check) => WritingStart::with_check(app, self.origin, move |check_app| check(check_app)),
+            None => (WritingStart::default(), Vec::new()),
+        };
+        self.watching = watching;
         let start = |save_app: &mut App| {
             documents
                 .into_iter()
                 .map(|(document, decided)| {
-                    let saving = document.save_over(decided, save_app);
+                    let saving = document.save_over(decided, writing_start.clone(), save_app);
                     (document, saving)
                 })
                 .collect()

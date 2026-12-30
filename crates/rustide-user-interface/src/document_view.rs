@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::{
     DocumentEntry, DocumentSave, DocumentSaveAs, DocumentVisibility, RecoveredText, SaveTarget, SecondView, TextFromDisk, TextPart, TextStep,
-    TextSurfaceHandle, UndoDirection, UnsavedText, file_icon,
+    TextSurfaceHandle, UndoDirection, UnsavedText, WritingStart, file_icon,
 };
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
@@ -139,8 +139,12 @@ pub trait DocumentView: Render + Focusable {
     /// writing, in the background, the editor compares what the file holds with what it held when the document last read or wrote it, byte for byte. When that
     /// is something else and not the content with the fingerprint `decided` either, which the user has decided to replace, nothing is written, and the task
     /// ends with [`DocumentSave::ChangedOnDisk`] (OUTSIDE-040). A file that is gone is written again (OUTSIDE-031), and one that holds the document's text
-    /// already counts as saved (OUTSIDE-025). An editor whose document is no file that another program could change keeps the default.
-    fn save_over(&mut self, _decided: Option<FileFingerprint>, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+    /// already counts as saved (OUTSIDE-025). The very last thing before writing is [`WritingStart::begin`] of `start`, because what an agent may do can be
+    /// taken away until then (FILEOP-218). An editor whose document is no file that another program could change keeps the default.
+    fn save_over(&mut self, _decided: Option<FileFingerprint>, start: WritingStart, context: &mut Context<'_, Self>) -> Task<Result<DocumentSave, String>> {
+        if let Err(refusal) = start.begin() {
+            return Task::ready(Err(refusal));
+        }
         let saving = self.save(context);
         context.background_spawn(async move { saving.await.map(|()| DocumentSave::Saved) })
     }

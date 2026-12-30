@@ -12,15 +12,14 @@ use std::{
 };
 
 use futures_channel::oneshot;
-use gpui::{App, AppContext as _, AsyncApp, Task};
+use gpui::{App, AppContext as _, AsyncApp, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_platform::{RecycleBin, RecycleBinError};
 use rustide_workspace::{AgentChange, AgentWriting, EntryRemoval, FailureReason, ProjectFileChange};
 
 use crate::{
-    AgentConnections, AgentPermissions, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, DeletionError, DocumentEntry, Evaluations, FileAccess,
-    FileChangesError, FileHold, FilesInChange, FoundEntry, FoundItem, ItemsToDelete, LanguageHost, OpenSolutionSaves, RecycleBinInUse, SolutionService,
-    SystemEncoding, UndoDirection,
+    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, DeletionError, DocumentEntry, Evaluations, FileAccess, FileChangesError, FileHold, FilesInChange,
+    FoundEntry, FoundItem, ItemsToDelete, LanguageHost, OpenSolutionSaves, RecycleBinInUse, SolutionService, SystemEncoding, UndoDirection,
     changed_on_disk::follow_changed_files,
     document_editors::main_document_well,
     files_in_change::FileKey,
@@ -197,18 +196,19 @@ impl ItemsDeletion {
         app: &mut AsyncApp,
     ) -> Result<DeletionOutcome, FileChangesError> {
         Evaluations::note_on_disk(writing, app).await.map_err(|refusal| FileChangesError::Refused { refusal })?;
-        let _under_way = app.update(|begin_app| {
-            self.check_may_delete(begin_app)?;
+        let ((start, _watching), _under_way) = app.update(|begin_app| {
+            // More time can pass until the first project file is written (FILEOP-218).
+            let watched = self.start(begin_app)?;
             check_saved(&project_files, begin_app)?;
             if let Some(path) = self.items.found().find_map(|item| self.unknown_edits(item, begin_app)) {
                 return Err(FileChangesError::File { path, reason: "has unsaved edits by now".to_owned() });
             }
             // Rustide does not end in the middle of it.
-            Ok(DocumentEntry::saves(begin_app).begin())
+            Ok((watched, DocumentEntry::saves(begin_app).begin()))
         })?;
         let executor = app.background_executor().clone();
         let stop = Arc::clone(&self.stop);
-        app.update(|write_app| self.on_disk(project_files, stop, write_app)).write(&executor).await.map_err(not_renamed)?;
+        app.update(|write_app| self.on_disk(project_files, (stop, start), write_app)).write(&executor).await.map_err(not_renamed)?;
         let mut deleted = self.delete_all(app).await;
         // What a project only links to stays, but its entry does not.
         let removal = EntryRemoval::new(deleted.gone.iter().chain(self.items.plan().links()).cloned());
@@ -218,15 +218,15 @@ impl ItemsDeletion {
         Ok(deleted.outcome)
     }
 
-    /// Returns `project_files` as files that are written all or none, until `stop` is set.
-    fn on_disk(&self, project_files: Vec<FileOnDisk>, stop: Arc<AtomicBool>, app: &mut App) -> FilesOnDisk {
+    /// Returns `project_files` as files that are written all or none, unless `start` is forbidden and until `stop` is set.
+    fn on_disk(&self, project_files: Vec<FileOnDisk>, (stop, start): (Arc<AtomicBool>, WritingStart), app: &mut App) -> FilesOnDisk {
         FilesOnDisk {
             files: project_files.into(),
             direction: UndoDirection::Redo,
             renames: Arc::default(),
             saves: CommandDispatcher::run_for(app, self.origin, OpenSolutionSaves::now),
             is_given_up: stop,
-            start: WritingStart::default(),
+            start,
             is_patient: true,
             are_names_in_texts: false,
         }
@@ -268,19 +268,13 @@ impl ItemsDeletion {
     ///
     /// Returns why it stayed.
     async fn delete_one(&self, item: &FoundItem, has_begun: bool, app: &mut AsyncApp) -> Result<(), DeletionError> {
-        app.update(|check_app| {
-            if !has_begun {
-                self.check_may_delete(check_app).map_err(|_| DeletionError::NotAllowed)?;
-            }
-            if self.unknown_edits(item, check_app).is_some() { Err(DeletionError::Unsaved) } else { Ok(()) }
-        })?;
-        let mut outcome = self.try_to_delete(item, app).await;
+        let mut outcome = self.try_to_delete(item, has_begun, app).await;
         for _ in 0..FURTHER_TRY_COUNT {
             if !matches!(outcome, Err(DeletionError::Failed { reason: FailureReason::InUse | FailureReason::InUseOrNoPermission })) {
                 break;
             }
             app.background_executor().timer(TIME_BETWEEN_TRIES).await;
-            outcome = self.try_to_delete(item, app).await;
+            outcome = self.try_to_delete(item, has_begun, app).await;
         }
         outcome?;
         app.update(|close_app| close_documents(item, close_app));
@@ -292,10 +286,16 @@ impl ItemsDeletion {
     /// # Errors
     ///
     /// Returns why it stayed.
-    async fn try_to_delete(&self, item: &FoundItem, app: &AsyncApp) -> Result<(), DeletionError> {
+    async fn try_to_delete(&self, item: &FoundItem, has_begun: bool, app: &mut AsyncApp) -> Result<(), DeletionError> {
+        let (start, _watching) = app.update(|check_app| {
+            let watched = if has_begun { Ok((WritingStart::default(), Vec::new())) } else { self.start(check_app) };
+            let watched = watched.map_err(|_| DeletionError::NotAllowed)?;
+            if self.unknown_edits(item, check_app).is_some() { Err(DeletionError::Unsaved) } else { Ok(watched) }
+        })?;
         let (wanted, bin, is_for_good) = (item.clone(), self.bin.clone(), self.consent.is_for_good);
         // The current item is finished, so nothing ends the look at it.
-        app.background_spawn(async move { delete_on_disk(&wanted, &bin, is_for_good) }).await
+        let deleting = async move { if start.try_begin() { delete_on_disk(&wanted, &bin, is_for_good) } else { Err(DeletionError::NotAllowed) } };
+        app.background_spawn(deleting).await
     }
 
     /// Returns the files below `item`, which could not be deleted as a whole, of which nothing is left because it was deleted for good in part.
@@ -323,7 +323,7 @@ impl ItemsDeletion {
             Ok(files) => {
                 let executor = app.background_executor().clone();
                 // Nobody stops this, since the entries belong to files that are still there.
-                app.update(|write_app| self.on_disk(files, Arc::default(), write_app)).write(&executor).await.map_err(not_renamed)
+                app.update(|write_app| self.on_disk(files, (Arc::default(), WritingStart::default()), write_app)).write(&executor).await.map_err(not_renamed)
             }
             Err(error) => Err(error),
         };
@@ -332,18 +332,14 @@ impl ItemsDeletion {
         lost
     }
 
-    /// Checks that whoever wants the deletion is still there and may make it.
+    /// Returns the start of what is changed next, which is forbidden once whoever wants the deletion is gone or may not make it any more.
     ///
     /// # Errors
     ///
     /// Returns that the connection of the agent has ended, or that a permission is off.
-    fn check_may_delete(&self, app: &mut App) -> Result<(), FileChangesError> {
-        if AgentConnections::has_ended(app, self.origin) {
-            return Err(FileChangesError::GivenUp);
-        }
+    fn start(&self, app: &mut App) -> Result<(WritingStart, Vec<Subscription>), FileChangesError> {
         let needs = if self.consent.unsaved.is_empty() { vec![&DELETE_FILES] } else { vec![&DELETE_FILES, &DISCARD_UNSAVED_WORK] };
-        CommandDispatcher::run_for(app, self.origin, |origin_app| AgentPermissions::check_going_on(origin_app, &needs))
-            .map_err(|refusal| FileChangesError::Refused { refusal })
+        WritingStart::with_needs(app, self.origin, needs)
     }
 
     /// Returns the path of a document of `item` with unsaved edits that the question has not named, if there is one.

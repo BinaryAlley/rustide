@@ -458,7 +458,9 @@ operations must look and work the same.
   project the first writes an entry that takes the file out of the pattern's result. Both come with Show All Files
   (SETOOL-008), without which an excluded file could not be found again. In detail (decision, 2026-12-30):
   - The project file is written at once and not with Save All (FILEOP-162). When it has unsaved edits, Rustide asks to save them first.
-  - Items of several projects are changed one project after the other. Each project file is written once.
+  - Items of several projects are changed one project after the other. Each project file is written once. When one cannot be written, the
+    projects before it stay changed, those after it are not tried, and the failure names that project file (FILEOP-143).
+  - An agent hears of them what FILEOP-217 says, also in the question about unsaved edits.
   - An entry in a file that the project imports is not changed; the operation is refused as in FILEOP-092.
   - A project that names each of its files loses the entry, or gets one. It gets no entry for the folder.
   - It is no step of Undo (FILEOP-005).
@@ -804,6 +806,10 @@ operations must look and work the same.
 
   In the question of Enable All: "rename and move files and projects". It stands in the list of ADR 0006 and on the page of MCPOPTIONS-022, after
   Delete Files, and is first needed with stage 3 (operator, 2026-12-18).
+- **FILEOP-218** (stage 1) â€” **Until the first file.** What is switched off right before the first file on the disk is changed still counts, however
+  long the operation has waited for its turn: a permission that it needs, MCP itself, and the end of the agent's connection. Nothing is changed then. This holds for Rename, Delete, for copying
+  and moving, for Exclude From Project and Include In Project, for undoing and redoing an action in several files (UNDOREDO-048), and for the
+  files that are saved before one of these or before a project is unloaded (SECTX-057). What has begun goes on (MCPOPTIONS-041) (decision, 2026-12-30).
 - **FILEOP-212** (stage 1) — **Folders an agent may use** (AGENTS.md rule 63): every file an agent's command reads,
   makes, changes or deletes has to lie in them, the target and the project or solution file it changes included; if
   one does not, nothing happens. Rustide's configuration folder stays closed (MCPOPTIONS-054), and so is Git's own data
@@ -812,7 +818,10 @@ operations must look and work the same.
   has started, and the operation ends as failed with the reason, with nothing made or changed (decision, 2026-12-19).
   - **Links** (decision, 2026-12-30). With Delete Files, an agent may delete a link of the file system that lies in its folders,
     wherever it leads, and take the link of a project in its folders to a file elsewhere out of that project. Only the link
-    or the entry goes. What it leads to is never touched, and where that is, is not told.
+    or the entry goes. What it leads to is never touched, and where that is, is not told. The same holds for Exclude From Project
+    and Include In Project: the agent may take the link itself out or bring it in, but nothing that lies behind it outside of its folders.
+  - **Links in the tree** (decision, 2026-12-30). A link in the agent's folders that leads outside is a row that the agent reads as any other. Where it leads is not
+    told, and what is below it is withheld.
   - **A permission that is switched off** (decision, 2026-12-30). Before the first item is gone or has come, nothing is deleted,
     copied or moved. After it, the operation goes on (MCPOPTIONS-041).
 - **FILEOP-213** (stage 1) — An operation goes on after its command has returned. Its result says that it has started,
@@ -859,7 +868,7 @@ operations must look and work the same.
   | | `delete-unsaved`, the same button when the list has unsaved edits | Delete Files and Discard Unsaved Work |
   | `solution-explorer.replace-files` | `replace`, `replace-unsaved` | the same two |
   | | `keep-existing` | harmless; the other files come only if the agent has what the command needs, else nothing comes |
-  | `solution-explorer.save-project-file` | `save` | harmless; Delete Files when a reference is taken away after it (REFS-055) |
+  | `solution-explorer.save-project-file` | `save` | what the operation needs that goes on after it (decision, 2026-12-30), so nothing for adding and copying; Delete Files when a reference is taken away (REFS-055) |
   | `solution-explorer.remove` | `remove` | Delete Files |
 
 ## Icons

@@ -10,7 +10,7 @@ use rustide_text::TextSnapshot;
 use rustide_workspace::SolutionSaves;
 
 use crate::{
-    AgentPermissions, CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, LanguageHost,
+    CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileChangesError, FileHold, FilesInChange, GlobalActions, LanguageHost,
     LeftFile, OpenFiles, OpenSolutionSaves, PreparedQuestion, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, RENAME_AND_MOVE_FILES,
     Setting, SettingsRegistry, StatusMessage, TextByReader, TextStep, UndoDirection, WorkGuard,
     file_rename::PlacedRename,
@@ -18,7 +18,7 @@ use crate::{
     files_on_disk::{DiskProblem, FilesOnDisk, UnchangedFiles},
     global_action::{ChangePlace, ChangedDocument},
     global_action_plan::{GlobalActionPlan, OpenedDocument, PlannedChange, Steps, name_of},
-    writing_start::WritingStart,
+    writing_start::{AGENT_IS_GONE, WritingStart},
 };
 
 /// What an agent reads in place of the reason why an action was not taken back or made again, which can name a file that it may not use.
@@ -219,13 +219,15 @@ async fn write_and_change(
 ) -> Result<(), String> {
     let direction = plan.direction;
     let renames = plan.renames.iter().map(|rename| rename.placed.clone()).collect();
+    // From here to the first file or name, however long that takes, an agent has to be there and allowed to have it.
+    let (start, _watching) = task_app.update(|app| WritingStart::with_needs(app, origin, plan.permissions())).map_err(|error| about_start(&error))?;
     let on_disk = FilesOnDisk {
         files: Arc::clone(&plan.files),
         direction,
         renames,
         saves,
         is_given_up: Arc::default(),
-        start: WritingStart::default(),
+        start,
         is_patient: false,
         are_names_in_texts: false,
     };
@@ -240,10 +242,9 @@ async fn write_and_change(
             check_files(&checked, &access)
         })
         .await?;
-    // All of this took time, in which the user can have switched a permission off, and a document can have been closed or edited.
+    // All of this took time, in which a document can have been closed or edited.
     let _writing = task_app.update(|app| {
         CommandDispatcher::run_for(app, origin, |origin_app| {
-            AgentPermissions::check_going_on(origin_app, &plan.permissions())?;
             plan.check_unchanged(origin_app)?;
             Ok::<_, String>(plan.renames.iter().flat_map(|rename| rename.note_writing(origin_app)).collect::<Vec<_>>())
         })
@@ -342,11 +343,20 @@ fn check_files(on_disk: &FilesOnDisk, access: &FileAccess) -> Result<(), String>
 
 /// Returns what is said when files were not changed because of `unchanged`.
 fn about_unchanged(unchanged: &UnchangedFiles) -> String {
-    let cause = unchanged.cause.as_ref().map_or_default(|problem| match problem {
-        DiskProblem::Text(path, error) => sentence(path, &error.reason()),
-        DiskProblem::Rename(error) => format!("{error}."),
-    });
+    let cause = unchanged.cause.as_ref().map_or_else(
+        || AGENT_IS_GONE.to_owned(),
+        |problem| match problem {
+            DiskProblem::Text(path, error) => sentence(path, &error.reason()),
+            DiskProblem::Rename(error) => format!("{error}."),
+            DiskProblem::Refused(refusal) => refusal.clone(),
+        },
+    );
     format!("{cause}{}", about_left(&unchanged.left))
+}
+
+/// Returns the sentence for `error`, which says why an agent may not begin.
+fn about_start(error: &FileChangesError) -> String {
+    if *error == FileChangesError::GivenUp { AGENT_IS_GONE.to_owned() } else { error.to_string() }
 }
 
 /// Returns what there is to add to a message when the files `left` could not be put back, or nothing.

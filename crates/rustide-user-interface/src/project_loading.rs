@@ -8,7 +8,7 @@ use rustide_commands::CommandOrigin;
 use rustide_workspace::{SolutionEntry, SolutionNode, SolutionTree};
 
 use crate::{
-    AgentPermissions, CommandDispatcher, DocumentEntry, OPEN_SOLUTIONS, QuestionItem, SolutionService, main_document_well, saving_before_closing::Leaving,
+    AgentPermissions, CommandDispatcher, DocumentEntry, FileAccess, OPEN_SOLUTIONS, QuestionItem, SolutionService, main_document_well, saving_before_closing::Leaving,
 };
 
 /// What happens to projects of the open solution.
@@ -40,10 +40,11 @@ pub(crate) struct ChangedLoading {
 ///
 /// # Errors
 ///
-/// Returns why nothing happened: a question is open, there is no document well, or an agent would lose unsaved edits.
+/// Returns why nothing happened: a question is open, there is no document well, or an agent would lose unsaved edits or may not use one of the projects.
 pub fn change_loaded_projects(solution: &Entity<SolutionService>, projects: Vec<PathBuf>, loading: ProjectLoading, app: &mut App) -> Result<(), String> {
     let documents = main_document_well(app).ok_or_else(|| "No document well is open.".to_owned())?;
     let changed = ChangedLoading { solution: solution.clone(), closing_count: solution.read(app).closing_count(), projects, loading };
+    changed.check_projects(app)?;
     Leaving::of_projects(documents, changed, app).leave_or_ask(app)
 }
 
@@ -53,13 +54,24 @@ impl ChangedLoading {
         self.solution.read(app).closing_count() == self.closing_count
     }
 
-    /// Checks that whoever things happen for now may unload and load projects (SECTX-060).
+    /// Checks that whoever things happen for now may unload and load projects, and these (SECTX-060).
     ///
     /// # Errors
     ///
     /// Returns the sentence for the agent that may not.
-    pub(crate) fn check_may_go_on(app: &App) -> Result<(), String> {
+    pub(crate) fn check_may_go_on(&self, app: &App) -> Result<(), String> {
+        self.check_projects(app)?;
         AgentPermissions::check_going_on(app, &[&OPEN_SOLUTIONS])
+    }
+
+    /// Checks that the projects are in the folders of the agent that things happen for now.
+    ///
+    /// # Errors
+    ///
+    /// Returns the sentence for the agent that may not use one of them.
+    fn check_projects(&self, app: &App) -> Result<(), String> {
+        let access = FileAccess::now(app);
+        self.projects.iter().try_for_each(|project| access.check(project, None))
     }
 
     /// Checks that nobody but a person is to be asked about the edits in `unsaved` (SECTX-060).

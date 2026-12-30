@@ -13,7 +13,7 @@ use std::{
 };
 
 use futures_channel::oneshot;
-use gpui::{App, AppContext as _, AsyncApp, SharedString, Subscription, Task};
+use gpui::{App, AppContext as _, AsyncApp, SharedString, Task};
 use rustide_commands::CommandOrigin;
 use rustide_editor::{PreparedChange, TextToChange};
 use rustide_host_protocol::FileEdits;
@@ -23,7 +23,7 @@ use rustide_workspace::{ExpectedText, FileToChange, KnownText, TextFileError};
 
 use crate::{
     AgentConnections, AgentPermissions, ChangedFile, CommandDispatcher, DocumentEntry, FileAccess, FileChangesError, FileHold, FileRename, FileRenameError,
-    FilesInChange, GlobalActions, LeftFile, OpenFiles, OpenSolutionSaves, ReadingTurns, SettingsRegistry, SystemEncoding, UndoDirection,
+    FilesInChange, GlobalActions, LeftFile, OpenFiles, OpenSolutionSaves, ReadingTurns, SystemEncoding, UndoDirection,
     closed_file::{check_new_text, read_closed_file},
     document_editors::{editor_for, main_document_well, open_documents},
     drop_in_background,
@@ -341,17 +341,6 @@ impl SeveralFilesChange {
             .map_err(|refusal| FileChangesError::Refused { refusal })
     }
 
-    /// Forbids `start` as soon as the user takes something away that whoever wants the change needs to write files on disk, if it does that, and to rename a
-    /// file, if it does that, for as long as the returned subscription lives (RENAME-034).
-    fn watch_may_write(&self, (writes_files, renames_file): (bool, bool), start: WritingStart, app: &mut App) -> Subscription {
-        let (origin, needs) = (self.origin, permissions_for(writes_files, renames_file));
-        app.observe_global::<SettingsRegistry>(move |settings_app| {
-            if let Err(refusal) = AgentPermissions::check_going_on_for(settings_app, origin, &needs) {
-                start.forbid(refusal);
-            }
-        })
-    }
-
     /// Returns the documents of the files `wanted`, and those among them that had no tab and get one now, behind the others: they were not open, or only shown
     /// beside something else, as in a comparison (COMPARE-049).
     ///
@@ -401,19 +390,16 @@ impl SeveralFilesChange {
             followed.wait_for_save().await;
             self.check_names(followed, app).await?;
         }
-        let start = WritingStart::default();
-        let (saves, _under_way, _writing, _watching) = app.update(|ways_app| {
+        let (saves, _under_way, _writing, (start, _watching)) = app.update(|ways_app| {
             // Reading took time, in which the user can have switched the permission off. Until a thread begins to write, more time can pass.
-            let kinds = (!files.is_empty(), rename.is_some());
-            self.check_may_write(kinds, ways_app)?;
-            let watching = self.watch_may_write(kinds, start.clone(), ways_app);
+            let watched = WritingStart::with_needs(ways_app, self.origin, permissions_for(!files.is_empty(), rename.is_some()))?;
             FollowedRename::check_all(rename.as_slice(), ways_app)?;
             // Rustide does not end in the middle of it.
             let under_way = DocumentEntry::saves(ways_app).begin();
             let (saves, writing) = CommandDispatcher::run_for(ways_app, self.origin, |origin_app| {
                 (OpenSolutionSaves::now(origin_app), rename.as_ref().map(|followed| followed.note_writing(origin_app)))
             });
-            Ok::<_, FileChangesError>((saves, under_way, writing, watching))
+            Ok::<_, FileChangesError>((saves, under_way, writing, watched))
         })?;
         let renames = rename.iter().map(|followed| followed.placed.clone()).collect();
         let on_disk = FilesOnDisk {
@@ -461,9 +447,7 @@ impl SeveralFilesChange {
         app: &mut AsyncApp,
     ) -> Outcome {
         let executor = app.background_executor().clone();
-        if let Err(unchanged) = on_disk.write(&executor).await {
-            return Err(on_disk.start.refusal().map_or_else(|| not_written(unchanged), |refusal| FileChangesError::Refused { refusal }));
-        }
+        on_disk.write(&executor).await.map_err(not_written)?;
         let Err(cause) = self.change(documents, Some(DoneOnDisk { files: &on_disk.files, rename }), app).await else { return Ok(()) };
         Err(with_left(cause, on_disk.put_back(&executor).await))
     }
@@ -648,6 +632,7 @@ pub(crate) async fn wait_for_unknown_documents(app: &mut AsyncApp) {
 pub(crate) fn not_written(UnchangedFiles { cause, left }: UnchangedFiles) -> FileChangesError {
     let error = cause.map_or(FileChangesError::GivenUp, |problem| match problem {
         DiskProblem::Rename(error) => error.into(),
+        DiskProblem::Refused(refusal) => FileChangesError::Refused { refusal },
         DiskProblem::Text(path, error) => {
             let reason = match error {
                 TextFileError::Changed { .. } => CHANGED_SINCE_SEARCHED.to_owned(),

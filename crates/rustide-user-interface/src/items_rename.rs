@@ -14,8 +14,8 @@ use rustide_text::{ByteOffset, EncodingDetection, ReversibleEdits, TextEdit};
 use rustide_workspace::{AgentChange, AgentWriting, KnownText, ProjectFileChange, RenamePlan, TextFileError};
 
 use crate::{
-    AgentConnections, AgentPermissions, ChangedFile, CommandDispatcher, DocumentEntry, Evaluations, FileAccess, FileChangesError, FileRename, LanguageHost,
-    OpenSolutionSaves, RENAME_AND_MOVE_FILES, SolutionService, SystemEncoding, UndoDirection,
+    ChangedFile, CommandDispatcher, DocumentEntry, Evaluations, FileAccess, FileChangesError, FileRename, LanguageHost, OpenSolutionSaves,
+    RENAME_AND_MOVE_FILES, SolutionService, SystemEncoding, UndoDirection,
     changed_on_disk::follow_changed_files,
     closed_file::{check_new_text, read_closed_file},
     document_editors::{main_document_well, open_documents},
@@ -175,8 +175,9 @@ impl ItemsRename {
         app: &mut AsyncApp,
     ) -> Outcome {
         Evaluations::note_on_disk(writing, app).await.map_err(|refusal| FileChangesError::Refused { refusal })?;
-        let (saves, _under_way, _documents) = app.update(|begin_app| {
-            self.check_may_rename(begin_app)?;
+        let (saves, _under_way, _documents, (start, _watching)) = app.update(|begin_app| {
+            // More time can pass until the first file or name is changed (FILEOP-218).
+            let watched = WritingStart::with_needs(begin_app, self.origin, vec![&RENAME_AND_MOVE_FILES])?;
             FollowedRename::check_all(renames, begin_app)?;
             check_saved(project_files, begin_app)?;
             // Rustide does not end in the middle of it.
@@ -185,7 +186,7 @@ impl ItemsRename {
                 let documents: Vec<_> = renames.iter().flat_map(|rename| rename.note_writing(origin_app)).collect();
                 (OpenSolutionSaves::now(origin_app), documents)
             });
-            Ok::<_, FileChangesError>((saves, under_way, documents))
+            Ok::<_, FileChangesError>((saves, under_way, documents, watched))
         })?;
         let placed = renames.iter().map(|rename| rename.placed.clone()).collect();
         let is_given_up = Arc::clone(&self.stop);
@@ -195,7 +196,7 @@ impl ItemsRename {
             renames: placed,
             saves,
             is_given_up,
-            start: WritingStart::default(),
+            start,
             is_patient: true,
             are_names_in_texts: true,
         };
@@ -211,19 +212,6 @@ impl ItemsRename {
         let changed = app.background_spawn(async move { told.to_vec() }).await;
         app.update(|tell_app| LanguageHost::tell_of_changed_files(tell_app, changed));
         outcome
-    }
-
-    /// Checks that whoever wants the rename is still there and may make it.
-    ///
-    /// # Errors
-    ///
-    /// Returns that the connection of the agent has ended, or that its permission is off.
-    fn check_may_rename(&self, app: &mut App) -> Outcome {
-        if AgentConnections::has_ended(app, self.origin) {
-            return Err(FileChangesError::GivenUp);
-        }
-        CommandDispatcher::run_for(app, self.origin, |origin_app| AgentPermissions::check_going_on(origin_app, &[&RENAME_AND_MOVE_FILES]))
-            .map_err(|refusal| FileChangesError::Refused { refusal })
     }
 
     /// Lets everybody follow `renames`, which are made on the disk, unless a document of them has come, gone or got another name meanwhile. The projects follow

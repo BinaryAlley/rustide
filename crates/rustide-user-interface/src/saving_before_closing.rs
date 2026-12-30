@@ -394,7 +394,7 @@ impl Leaving {
     fn check_may_go_on(&self, app: &App) -> Result<(), String> {
         match &self.left {
             Left::Solution(closing) => closing.check_may_go_on(app),
-            Left::Projects(_) => ChangedLoading::check_may_go_on(app),
+            Left::Projects(changed) => changed.check_may_go_on(app),
             Left::Document(_) | Left::Rustide => Ok(()),
         }
     }
@@ -462,7 +462,10 @@ impl Leaving {
         let purpose = match &self.left {
             Left::Document(_) => SavePurpose::SAVING,
             Left::Solution(closing) => closing.save_purpose(),
-            Left::Projects(_) => SavePurpose::before(|check_app| ChangedLoading::check_may_go_on(check_app)),
+            Left::Projects(changed) => {
+                let changed = changed.clone();
+                SavePurpose::before(move |check_app| changed.check_may_go_on(check_app))
+            }
             Left::Rustide => SavePurpose::EXITING,
         };
         let (has_files, documents) = (!unsaved.files.is_empty(), unsaved.documents.clone());
