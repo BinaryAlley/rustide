@@ -503,10 +503,10 @@ text a semicolon stands for a separator.
 
 All of this was observed on 2026-12-30 with three projects of our own; the captures are named under open question 13.
 
-- **SECTX-046** — **Unload Project** takes the project out of the session without asking, unless files of it have unsaved
+- **SECTX-056** — **Unload Project** takes the project out of the session without asking, unless files of it have unsaved
   edits. Its row stays in its place in the order, stays selected, is collapsed, and looks as SETREE-042 says. The number of
   loaded projects in the solution's row goes down (SETREE-012). The solution file and the project file do not change.
-- **SECTX-047** — **Its documents.** All open documents of the project's files are closed. If some have unsaved edits, a
+- **SECTX-057** — **Its documents.** All open documents of the project's files are closed. If some have unsaved edits, a
   question comes first, with a list of only these files below the names of the solution, the solution folder and the project,
   and the buttons Save (the default), Don't Save and Cancel. Don't Save loses the edits. Cancel, or Esc, unloads nothing and
   leaves the documents as they are. Documents of other projects stay open.
@@ -518,7 +518,7 @@ All of this was observed on 2026-12-30 with three projects of our own; the captu
   tree, becomes the startup project, a library too. Reloading the old one does not give it back its part while another project
   has it. With no loaded project the lists of configuration and platform are disabled.
 - **SECTX-050** — **Reload Project** loads the project again, collapsed or expanded as it was when it was unloaded, and
-  selected. Its documents are not opened again. If its project file is open with unsaved edits, the question of SECTX-047 comes
+  selected. Its documents are not opened again. If its project file is open with unsaved edits, the question of SECTX-057 comes
   first, for that file alone; the document of the project file is closed by reloading.
 - **SECTX-051** — **Reload Project with Dependencies** also loads the unloaded projects that the project references. **Load
   Direct Dependencies**, on a project that is loaded, loads those that it references itself.
@@ -736,7 +736,7 @@ Also out of scope: three menus seen on node kinds outside the milestone (see `tr
       the Output window (2026-12-28-01-39-19.png).
 13. What happens when a project is unloaded and loaded again?
     **Observed 2026-12-30** (dark theme, 100%; captures in `plan/inspiration/observer-2026-12-30/`; a program at the root that
-    references two libraries in a solution folder, one of which references the other): SECTX-046 to SECTX-055.
+    references two libraries in a solution folder, one of which references the other): SECTX-056 to SECTX-055.
     - The question about unsaved edits (2026-12-30-04-20-18.png). After Cancel the tree was collapsed to its first level with
       the startup project selected, although nothing was unloaded (2026-12-30-04-20-19.png): not worth copying.
     - The row, collapsed and expanded (2026-12-30-04-21-05.png, 2026-12-30-04-21-08.png). *Differs from SETREE-042:* the row
