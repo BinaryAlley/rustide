@@ -83,6 +83,8 @@ struct ClientState {
     events: Sender<LanguageHostEvent>,
     /// The solution configuration and platform that evaluations and the workspace use, once chosen.
     pair: Option<(String, String)>,
+    /// The files of the projects that the workspace goes without, because the user has unloaded them.
+    unloaded_projects: Vec<String>,
 }
 
 /// A message queued for the writer thread, with what it changes in the mirror of the workspace and the documents.
@@ -158,6 +160,7 @@ impl LanguageHostClient {
             is_given_up: false,
             events: event_sender,
             pair: None,
+            unloaded_projects: Vec::new(),
         }));
         let writer_state = Arc::clone(&state);
         let spawned = thread::Builder::new().name("language host writer".to_owned()).spawn(move || write_messages(&queue, &writer_state, &connect));
@@ -189,20 +192,26 @@ impl LanguageHostClient {
         self.state.lock().pair = Some((configuration.to_owned(), platform.to_owned()));
     }
 
+    /// Makes `projects`, given as the paths of their files, the ones that the language workspace goes without from the next time it is opened on, also in a new
+    /// host (SECTX-048).
+    pub fn set_unloaded_projects(&self, projects: &[PathBuf]) {
+        self.state.lock().unloaded_projects = projects.iter().map(|path| path.to_string_lossy().into_owned()).collect();
+    }
+
     /// Asks the host to load the solution at `solution_path` for its language services, replacing any workspace opened
     /// before; every new host gets it too, unless `clearance` cannot be repeated then. The response is an [`rustide_host_protocol::OpenWorkspaceResponse`].
     pub fn open_workspace(&self, solution_path: &Path, clearance: EvaluationClearance) -> PendingResponse {
-        {
+        let (pair, unloaded_project_paths) = {
             let mut state = self.state.lock();
             state.is_given_up = false;
             state.stops_without_response = 0;
-        }
+            (state.pair.clone(), state.unloaded_projects.clone())
+        };
         let path = solution_path.to_owned();
         let solution_path = solution_path.to_string_lossy().into_owned();
-        let pair = self.state.lock().pair.clone();
         self.send_request(PendingResponse::new, |request_id| {
             let (configuration, platform) = pair.map_or((None, None), |(configuration, platform)| (Some(configuration), Some(platform)));
-            let request = OpenWorkspaceRequest { request_id, solution_path, configuration, platform };
+            let request = OpenWorkspaceRequest { request_id, solution_path, configuration, platform, unloaded_project_paths };
             Outgoing::Workspace(Some((path, clearance)), MessageToHost::OpenWorkspaceRequest(request))
         })
     }
@@ -492,12 +501,17 @@ fn replay(mirror: &Mirror, writer: &mut Box<dyn Write + Send>, trigger: &Outgoin
         tell_listeners(state, LanguageHostEvent::WorkspaceWaits);
     } else if let Some((workspace, _)) = repeated {
         tell_listeners(state, LanguageHostEvent::WorkspaceRepeating);
-        let (configuration, platform) = state.lock().pair.clone().unzip();
+        let (pair, unloaded_project_paths) = {
+            let known = state.lock();
+            (known.pair.clone(), known.unloaded_projects.clone())
+        };
+        let (configuration, platform) = pair.unzip();
         messages.push(MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest {
             request_id: REPEATED_LOAD,
             solution_path: workspace.to_string_lossy().into_owned(),
             configuration,
             platform,
+            unloaded_project_paths,
         }));
     }
     messages.extend(mirror.documents.iter().map(|(path, snapshot)| MessageToHost::DocumentOpenedNotification(opened(path, snapshot))));

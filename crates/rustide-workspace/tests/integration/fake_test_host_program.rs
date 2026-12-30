@@ -114,7 +114,7 @@ fn answering_when_a_solution_is_loaded_should_report_each_project_as_a_test_proj
             SolutionLoadEvent::ProjectEvaluated { project_path, outcome } => {
                 session.apply_project_outcome(&project_path, outcome);
             }
-            SolutionLoadEvent::SolutionRead(_) | SolutionLoadEvent::SaveRecovered { .. } => {}
+            SolutionLoadEvent::ProjectsUnloaded(_) | SolutionLoadEvent::SolutionRead(_) | SolutionLoadEvent::SaveRecovered { .. } => {}
             SolutionLoadEvent::Finished | SolutionLoadEvent::Failed(_) => {
                 last = Some(event);
                 break;
@@ -124,7 +124,7 @@ fn answering_when_a_solution_is_loaded_should_report_each_project_as_a_test_proj
     assert!(matches!(last, Some(SolutionLoadEvent::Finished)), "the load ended with: {last:?}");
     let project = match session.project_state(&project_paths[0]) {
         Some(ProjectState::Loaded(project)) => Some((project.is_test_project, project.items.len(), project.can_be_started())),
-        Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. }) | None => None,
+        Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } | ProjectState::Unloaded) | None => None,
     };
     assert_eq!(project, Some((true, 1, true)));
     assert_eq!(program.notes().expect("the notes can be read"), ["services"]);

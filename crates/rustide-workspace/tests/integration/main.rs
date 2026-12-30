@@ -46,6 +46,7 @@ mod remembered_package_choices;
 mod remembered_shown_files;
 mod remembered_tabs;
 mod remembered_tabs_in_front;
+mod remembered_unloaded_projects;
 mod remembered_watches;
 mod running_to_a_place;
 mod sample_solution_folder;

@@ -84,7 +84,7 @@ pub(crate) fn unread_projects(session: &SolutionSession) -> Vec<PathBuf> {
 pub(crate) fn projects_to_restore(session: &SolutionSession) -> Vec<(PathBuf, RestoreFiles)> {
     let files_of = |project: PathBuf| match session.project_state(&project)? {
         ProjectState::Loaded(loaded) => loaded.restore.clone().map(|files| (project, files)),
-        ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } => None,
+        ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } | ProjectState::Unloaded => None,
     };
     session.solution().project_paths().into_iter().filter_map(files_of).collect()
 }

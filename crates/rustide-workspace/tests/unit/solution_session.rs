@@ -237,6 +237,98 @@ fn build_tree_when_projects_failed_to_load_should_place_them_after_the_others() 
     assert_eq!(child_texts(&tree, node_called(&tree, "src")), ["Epsilon", "Delta (unloaded)", "notes.md"]);
 }
 
+/// Covers SECTX-056 and SETREE-042: an unloaded project keeps its place among the others, counts as not loaded, and the row below it says that it is unloaded.
+#[test]
+fn unload_when_the_project_is_loaded_should_keep_its_place_and_lower_the_count() {
+    // Arrange
+    let text = r#"<Solution><Project Path="b/Beta.csproj" /><Project Path="a/Alpha.csproj" /><Project Path="c/Core.csproj" /></Solution>"#;
+    let mut session = SolutionSession::new(SolutionFile::parse(Path::new("/solutions/Order.slnx"), text).expect("the sample is a valid slnx file"));
+    let [alpha, beta] = ["a/Alpha.csproj", "b/Beta.csproj"].map(|path| resolve_path(Path::new("/solutions"), path));
+    let source = beta.with_file_name("Lamp.cs");
+    for project in [&alpha, &beta] {
+        assert!(session.apply_project_outcome(project, ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[&source])) }));
+    }
+    let version = session.version();
+
+    // Act
+    let known = session.unload(&beta);
+
+    // Assert
+    assert!(matches!(known, Some(ProjectState::Loaded(_))), "unexpected state: {known:?}");
+    assert!(session.version() > version);
+    let tree = session.build_tree();
+    assert_eq!(tree.node(tree.root()).map(SolutionNode::text), Some("Solution 'Order' (2 of 3 projects)"));
+    assert_eq!(child_texts(&tree, tree.root()), ["Alpha", "Beta (unloaded)", "Core"]);
+    let node = node_called(&tree, "Beta (unloaded)");
+    assert_eq!(tree.node(node).map(SolutionNode::kind), Some(NodeKind::UnloadedProject));
+    assert_eq!(child_texts(&tree, node), ["The project file is unloaded."]);
+    assert!(!tree.is_loaded_project(node));
+    assert_eq!((session.unloaded_projects(), session.has_failed_project()), (vec![beta], false));
+}
+
+/// Covers SECTX-056 and SECTX-059: what is found out about a project after it was unloaded changes nothing, and unloading it again does not either.
+#[test]
+fn apply_project_outcome_when_the_project_was_unloaded_meanwhile_should_change_nothing() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    session.unload(&library_path());
+    let before = session.clone();
+
+    // Act
+    let is_taken = session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[])) });
+
+    // Assert
+    session.mark_unreadable(&library_path(), "broken".to_owned());
+    session.fail_loading_projects("the host stopped");
+    assert_eq!((is_taken, session.unload(&library_path())), (false, None));
+    assert_eq!(session.project_state(&library_path()), before.project_state(&library_path()));
+    assert_eq!(session.unload(Path::new("/solutions/Unknown.csproj")), None);
+}
+
+/// Covers SECTX-050: an unloaded project and one that failed are loading again, and one that is loaded or loading stays as it is.
+#[test]
+fn begin_loading_when_the_project_is_not_loaded_should_make_it_load() {
+    // Arrange
+    let evaluated = ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[])) };
+    let failed = ProjectEvaluationOutcome::Failed { message: "broken".to_owned() };
+    let mut unloaded = SolutionSession::new(sample_solution());
+    unloaded.unload(&library_path());
+    let cases = [("unloaded", unloaded, None, true), ("failed", SolutionSession::new(sample_solution()), Some(failed), true)];
+    let others =
+        [("loading", SolutionSession::new(sample_solution()), None, false), ("loaded", SolutionSession::new(sample_solution()), Some(evaluated), false)];
+
+    for (case, mut session, outcome, expected) in cases.into_iter().chain(others) {
+        if let Some(outcome) = outcome {
+            session.apply_project_outcome(&library_path(), outcome);
+        }
+        let before = session.project_state(&library_path()).cloned();
+
+        // Act
+        let has_begun = session.begin_loading(&library_path());
+
+        // Assert
+        assert_eq!(has_begun, expected, "case: {case}");
+        let after = session.project_state(&library_path()).cloned();
+        assert_eq!(after, if expected { Some(ProjectState::Loading) } else { before }, "case: {case}");
+    }
+}
+
+/// Covers SECTX-058: a change of an unloaded project's file, or of one that any project could read, does not have that project evaluated.
+#[test]
+fn projects_made_from_when_a_project_is_unloaded_should_leave_it_out() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    session.unload(&library_path());
+    let shared = resolve_path(Path::new("/solutions"), "Directory.Build.props");
+    let files = ChangedFiles::on_disk([library_path().as_path(), shared.as_path()].into_iter());
+
+    // Act
+    let projects = session.projects_made_from(&files);
+
+    // Assert
+    assert_eq!(projects, [resolve_path(Path::new("/solutions"), "src/Sample.App/Sample.App.csproj")]);
+}
+
 #[test]
 fn apply_project_outcome_when_project_is_unknown_should_change_nothing() {
     // Arrange
@@ -533,7 +625,7 @@ fn app_path() -> PathBuf {
 fn project_at(session: &SolutionSession, path: &Path) -> Option<Arc<LoadedProject>> {
     match session.project_state(path) {
         Some(ProjectState::Loaded(project)) => Some(Arc::clone(project)),
-        Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. }) | None => None,
+        Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } | ProjectState::Unloaded) | None => None,
     }
 }
 

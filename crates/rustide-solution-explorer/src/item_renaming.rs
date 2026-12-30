@@ -179,10 +179,11 @@ impl SolutionExplorer {
 fn is_part_of_solution(tree: &SolutionTree, node_id: NodeId) -> bool {
     let above = |node: &SolutionNode| node.parent().and_then(|parent| tree.node(parent));
     match tree.node(node_id) {
-        Some(node) if matches!(node.kind(), NodeKind::File(_)) => {
-            iter::successors(Some(node), |below| above(below)).all(|ancestor| !matches!(ancestor.kind(), NodeKind::Project(_) | NodeKind::FailedProject))
+        Some(node) if matches!(node.kind(), NodeKind::File(_)) => iter::successors(Some(node), |below| above(below))
+            .all(|ancestor| !matches!(ancestor.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject)),
+        Some(node) => {
+            matches!(node.kind(), NodeKind::Solution | NodeKind::SolutionFolder | NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject)
         }
-        Some(node) => matches!(node.kind(), NodeKind::Solution | NodeKind::SolutionFolder | NodeKind::Project(_) | NodeKind::FailedProject),
         None => false,
     }
 }

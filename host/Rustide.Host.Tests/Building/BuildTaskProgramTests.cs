@@ -52,6 +52,53 @@ public sealed class BuildTaskProgramTests : IDisposable
         Assert.Equal([new ProjectBuildOutcome.UpToDate(), new ProjectBuildOutcome.Succeeded()], report.Finished.Select(finished => finished.Outcome));
     }
 
+    /// <summary>
+    /// SECTX-048: an unloaded project is neither built nor counted, also when its code has changed. What needs it is built with the file that the last build left.
+    /// </summary>
+    [Fact]
+    public async Task Build_WhenANeededProjectIsUnloadedAndWasBuilt_ShouldUseItsBuiltFile()
+    {
+        // Arrange
+        await BuildProgram.BuildAsync(_solution);
+        _solution.WriteFile("Shop.Core/Code.cs", "this does not compile");
+        _solution.WriteFile("Shop.Web/Code.cs", "public class Page : Customer { public int Number; }");
+
+        // Act
+        BuildReport report = await BuildWithoutCoreAsync();
+
+        // Assert
+        Assert.Equal(new BuildCounts("succeeded", Succeeded: 1, Failed: 0, UpToDate: 1, Skipped: 0, Errors: 0, Warnings: 0), BuildCounts.Of(report));
+        Assert.Equal(2U, report.Started.ProjectCount);
+        Assert.DoesNotContain(report.Finished, finished => Path.GetFileName(finished.Project.Path) == "Shop.Core.csproj");
+    }
+
+    /// <summary>SECTX-048: where the unloaded project was never built, the compiler says that its file and the names in it are missing.</summary>
+    [Fact]
+    public async Task Build_WhenANeededProjectIsUnloadedAndWasNeverBuilt_ShouldFailWithTheErrorsOfTheCompiler()
+    {
+        // Act
+        BuildReport report = await BuildWithoutCoreAsync();
+
+        // Assert
+        Assert.Equal(("failed", 1U, 1U, 0U), (report.Response.Outcome, report.Response.SucceededCount, report.Response.FailedCount, report.Response.SkippedCount));
+        Assert.Contains(report.Diagnostics, reported => reported.Diagnostic.Code is "CS0006" or "CS0246");
+        Assert.False(HasAssembly("Shop.Core"), "the unloaded project was built");
+    }
+
+    /// <summary>SECTX-048: with nothing changed, everything is up to date, although an unloaded project is needed.</summary>
+    [Fact]
+    public async Task Build_WhenNothingChangedBesideAnUnloadedProject_ShouldCompileNothing()
+    {
+        // Arrange
+        await BuildProgram.BuildAsync(_solution);
+
+        // Act
+        BuildReport report = await BuildWithoutCoreAsync();
+
+        // Assert
+        Assert.Equal(new BuildCounts("succeeded", Succeeded: 0, Failed: 0, UpToDate: 2, Skipped: 0, Errors: 0, Warnings: 0), BuildCounts.Of(report));
+    }
+
     /// <summary>BUILD-013: a project that cannot be cleaned has failed, and those that need it are skipped.</summary>
     [Fact]
     public async Task Rebuild_WhenAProjectCannotBeCleaned_ShouldFailItWithoutBuildingIt()
@@ -168,6 +215,12 @@ public sealed class BuildTaskProgramTests : IDisposable
     private static string OutputFolderOf(string name) => $"{name}/bin/Debug/{BuildSolution.TargetFramework}";
 
     private bool HasAssembly(string name) => File.Exists(_solution.PathOf($"{OutputFolderOf(name)}/{name}.dll"));
+
+    private async Task<BuildReport> BuildWithoutCoreAsync()
+    {
+        using BuildProgram program = new();
+        return await program.BuildAsync(BuildProgram.RequestFor(_solution) with { UnloadedProjectPaths = [_solution.PathOf("Shop.Core/Shop.Core.csproj")] });
+    }
 
     private string[] Packages() => Directory.GetFiles(_solution.Folder, "*.nupkg", SearchOption.AllDirectories);
 }

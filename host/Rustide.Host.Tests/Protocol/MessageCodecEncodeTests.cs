@@ -52,7 +52,7 @@ public sealed class MessageCodecEncodeTests
         string line = Encode(new HostReadyNotification(ProtocolVersion.Current));
 
         // Assert
-        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":36}}""" + "\n", line);
+        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":37}}""" + "\n", line);
     }
 
     [Fact]

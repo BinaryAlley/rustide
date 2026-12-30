@@ -12,7 +12,7 @@ use rustide_user_interface::{
     DocumentEntry, DocumentWell, DocumentWellEvent, FileAccess, OUTSIDE_PROJECT, ProjectUsedLast, RegistrationError, SelectedProject, SolutionService,
     StateRegistry,
 };
-use rustide_workspace::{NodeKey, SolutionSession};
+use rustide_workspace::{NodeKey, ProjectState, SolutionSession};
 use serde_json::{Value, json};
 
 use crate::{
@@ -145,7 +145,21 @@ impl ProjectPropertiesService {
             None => self.current_project(app).ok_or_else(|| "No project is selected.".to_owned())?,
         };
         FileAccess::now(app).check(&project, None)?;
+        self.check_not_unloaded(&project, app)?;
         Ok(project)
+    }
+
+    /// Checks that the user has not unloaded the project at `project`, of which nothing can be shown then (SECTX-058).
+    ///
+    /// # Errors
+    ///
+    /// Returns, as a sentence, that they have.
+    fn check_not_unloaded(&self, project: &Path, app: &App) -> Result<(), String> {
+        if self.solution.read(app).session().is_some_and(|session| session.is_unloaded(project)) {
+            let name = project.file_stem().unwrap_or_default().to_string_lossy();
+            return Err(format!("{name} is unloaded, so its properties cannot be shown. Reload the project first."));
+        }
+        Ok(())
     }
 
     /// Returns the project that the user works with (PROJPROP-001).
@@ -186,6 +200,7 @@ impl ProjectPropertiesService {
         };
         let project = projects.into_iter().find(is_meant).ok_or_else(not_a_project)?;
         FileAccess::now(app).check(&project, None)?;
+        self.check_not_unloaded(&project, app)?;
         Ok(project)
     }
 
@@ -223,10 +238,10 @@ impl ProjectPropertiesService {
         context.notify();
     }
 
-    /// Closes the page of each project that the solution does not have any more.
+    /// Closes the page of each project that the solution does not have any more, or that the user has unloaded (SECTX-057).
     fn follow_solution(&self, context: &mut Context<'_, Self>) {
         let solution = self.solution.read(context);
-        let is_there = |session: &SolutionSession, project: &Path| session.project_state(project).is_some();
+        let is_there = |session: &SolutionSession, project: &Path| session.project_state(project).is_some_and(|state| *state != ProjectState::Unloaded);
         let is_gone = |page: &&Entity<PropertiesPage>| {
             let place = page.read(context).place();
             !solution.session().is_some_and(|session| session.solution().path() == place.solution && is_there(session, &place.project))

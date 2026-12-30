@@ -3,7 +3,7 @@
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RENAME_AND_MOVE_FILES, RESTORE_PACKAGES, RUN_PROGRAMS};
 
-use crate::{forwarded_commands::forwarded_commands, membership_work::Membership, opening_folders::folder_commands};
+use crate::{forwarded_commands::forwarded_commands, loading_commands::loading_commands, membership_work::Membership, opening_folders::folder_commands};
 
 /// Toolbar: Back, to the place before the current one in the search history (SETOOL-018).
 pub(crate) const BACK: CommandId = CommandId::new("solution-explorer.back");
@@ -422,7 +422,7 @@ const FOCUSED_SHORTCUTS: [&str; 12] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 43] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 36] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -439,19 +439,12 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 43] = [
     ("solution-explorer.hide-unloaded-projects", "Hide Unloaded Projects", None, None),
     ("solution-explorer.scope-to-this", "Scope to This", None, None),
     ("solution-explorer.rename-in-solution", "Rename", Some("F2"), Some("rename")),
-    ("solution-explorer.reload-project", "Reload Project", None, None),
-    ("solution-explorer.unload-project", "Unload Project", None, None),
     ("solution-explorer.hide-folder", "Hide Folder", None, None),
     ("solution-explorer.unhide-folders", "Unhide Folders", None, Some("unhide")),
     ("solution-explorer.publish", "Publish...", None, Some("publish")),
     ("solution-explorer.manage-user-secrets", "Manage User Secrets", None, None),
     ("solution-explorer.remove-unused-references", "Remove Unused References...", None, None),
-    ("solution-explorer.load-direct-dependencies", "Load Direct Dependencies", None, None),
     ("solution-explorer.load-entire-dependency-tree", "Load Entire Dependency Tree", None, None),
-    ("solution-explorer.load-all-projects", "Load All Projects", None, None),
-    ("solution-explorer.unload-projects-in-solution-folder", "Unload Projects in Solution Folder", None, None),
-    ("solution-explorer.reload-project-with-dependencies", "Reload Project with Dependencies", None, None),
-    ("solution-explorer.resolve-errors", "Resolve Errors", None, None),
     ("solution-explorer.add-project-file-nesting", "Add Project Settings", None, Some("plus")),
     ("solution-explorer.add-solution-file-nesting", "Add Solution Settings", None, Some("plus")),
     ("solution-explorer.add-shared-project-reference", "Shared Project Reference...", None, None),
@@ -535,6 +528,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
     ]
     .into_iter()
     .chain(forwarded_commands().map(|command| command.id))
+    .chain(loading_commands().map(|command| command.id))
     .chain(NOT_IMPLEMENTED.iter().map(|(id, ..)| CommandId::new(id)));
     known.into_iter().find(|id| id.as_str().strip_prefix("solution-explorer.") == Some(suffix)).unwrap_or(UNKNOWN)
 }
@@ -613,6 +607,7 @@ fn commands_of_parts() -> Vec<Command> {
     commands.extend(project_commands());
     commands.extend(reference_commands());
     commands.extend(forwarded_commands());
+    commands.extend(loading_commands());
     commands
 }
 
@@ -755,15 +750,7 @@ fn agent_access(id: &str) -> AgentAccess {
         }
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
         "solution-explorer.rename-in-solution" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
-
-        "solution-explorer.reload-project"
-        | "solution-explorer.reload-project-with-dependencies"
-        | "solution-explorer.resolve-errors"
-        | "solution-explorer.unload-project"
-        | "solution-explorer.unload-projects-in-solution-folder"
-        | "solution-explorer.load-all-projects"
-        | "solution-explorer.load-direct-dependencies"
-        | "solution-explorer.load-entire-dependency-tree" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+        "solution-explorer.load-entire-dependency-tree" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
         "solution-explorer.add-com-reference"
         | "solution-explorer.add-existing-project"
         | "solution-explorer.add-custom-file-nesting"

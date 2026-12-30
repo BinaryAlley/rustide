@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{DiscoverTestsResponse, MessageFromHost, TestOutputSeverity, TestRequestOutcome};
 use rustide_user_interface::{CommandDispatcher, Evaluations, SolutionBuildEvent};
-use rustide_workspace::{AgentChange, EvaluationWork};
+use rustide_workspace::{AgentChange, EvaluationWork, fixtures::SampleSolutionLoad};
 use serde_json::{Value, json};
 
 use crate::{
@@ -53,6 +53,33 @@ fn open_solution_when_a_person_opened_it_should_ask_a_host_for_all_tests_and_lis
     assert_eq!(shell.shown(), sample_rows());
     assert_eq!((shell.window_state("statusLine"), shell.window_state("progressLine")), (json!("Ready"), Value::Null));
     assert_eq!(shell.build_hold(), None);
+}
+
+/// Covers SECTX-058: the tests of a project that is unloaded are gone, those of the others stay, and what is looked for next goes without the project.
+#[test]
+fn unload_projects_when_a_project_has_tests_should_forget_them_and_leave_it_out_of_the_next_search() {
+    // Arrange
+    let mut shell = TestExplorerShell::new().expect("the shell can be set up");
+    let library = SampleSolutionLoad::new().project_path("Sample.Library");
+    let mut tests = sample_tests();
+    for test in tests.iter_mut().filter(|test| test.name.starts_with("Counts")) {
+        test.project_path.clone_from(&library);
+    }
+    shell.open_solution_with(&tests);
+    let before = shell.names();
+
+    // Act
+    shell.context.update(|app| shell.solution.update(app, |service, context| service.unload_projects(&[library.clone()], context)));
+    let has_forgotten = shell.wait_until(|waiting| !waiting.names().iter().any(|name| name.starts_with("Counts")));
+    let after = shell.names();
+    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: true, rebuilt_project_paths: Arc::default() });
+    let (_process, request) = shell.next_host();
+
+    // Assert
+    assert!(before.iter().any(|name| name.starts_with("Counts")), "{before:?}");
+    assert!(has_forgotten && after.iter().any(|name| name == "Adds_the_price"), "{after:?}");
+    let named = discover_request(&request).and_then(|asked| asked.project_paths.clone()).expect("the projects to search are named");
+    assert!(!named.is_empty() && !named.contains(&library.to_string_lossy().into_owned()), "{named:?}");
 }
 
 /// Covers TESTEXP-004: a test that the host names twice, in one message or in two, counts once among the tests found.

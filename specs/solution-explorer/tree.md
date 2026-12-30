@@ -97,7 +97,9 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
     space, and a character that could disguise the text, such as one that changes the direction of writing, shows as the
     replacement character (decision). The state `solution-explorer.tree` gives the row the same text as `tooltip`; the whole
     message is in `shell.solution`.
-  - Rustide has no command that unloads a project yet, so today every such project failed to load.
+  - *Revised (observed 2026-12-30):* below a project that the user unloaded, the row says in our own words that the project
+    file was unloaded: "The project file is unloaded.", and has no tooltip. Such a project is collapsed when it is
+    unloaded (SECTX-056). Below one that failed to load the row stays as it is.
 - **SETREE-019** — A folder inside a project shows its name and the folder icon.
 - **SETREE-020** — A folder icon looks the same whether the folder is expanded or collapsed. This holds for solution
   folders and for project folders.

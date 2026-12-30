@@ -468,7 +468,7 @@ fn projects_of(tree: &SolutionTree) -> Vec<(String, bool)> {
     let children = tree.node(tree.root()).map_or_else(Vec::new, |root| root.children().to_vec());
     let nodes = children.into_iter().filter_map(|child| tree.node(child));
     nodes
-        .filter(|node| matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject))
+        .filter(|node| matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject))
         .map(|node| (node.text().to_owned(), !node.children().is_empty()))
         .collect()
 }

@@ -245,7 +245,7 @@ impl ExplorerTree {
     fn is_in_unloaded_project(&self, tree: &ShownTree, node_id: NodeId) -> bool {
         iter::successors(tree.parent(node_id), |parent| tree.parent(*parent))
             .filter_map(|parent| tree.solution_tree().node(parent))
-            .filter(|parent| matches!(parent.kind(), NodeKind::Project(_) | NodeKind::FailedProject))
+            .filter(|parent| matches!(parent.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject))
             .filter_map(|project| self.solution_tree().find(project.key()))
             .any(|project| !self.solution_tree().is_loaded_project(project))
     }
@@ -312,7 +312,7 @@ impl ExplorerTree {
     /// Has the rows show the nodes whose keys are `keys` expanded or collapsed as they are, where the tree has them.
     fn apply_expansion_of(&mut self, keys: &[NodeKey]) {
         for key in keys {
-            if let Some(node_id) = self.find(key) {
+            if let Some(node_id) = self.rows.tree().node_of_expansion(key) {
                 Arc::make_mut(&mut self.rows).set_expanded(node_id, self.expansion.is_expanded(key));
             }
         }
@@ -574,12 +574,12 @@ impl ExplorerTree {
 
     /// Returns whether the user expanded the node `node_id`.
     pub(crate) fn is_expanded(&self, node_id: NodeId) -> bool {
-        self.node(node_id).is_some_and(|node| self.expansion.is_expanded(node.key()))
+        self.rows.tree().expansion_key(node_id).is_some_and(|key| self.expansion.is_expanded(key))
     }
 
     /// Expands the node `node_id` when `is_expanded`, or collapses it otherwise.
     pub(crate) fn set_expanded(&mut self, node_id: NodeId, is_expanded: bool) {
-        if let Some(key) = self.key_of(node_id) {
+        if let Some(key) = self.rows.tree().expansion_key(node_id).cloned() {
             self.expansion.set_expanded(&key, is_expanded);
             Arc::make_mut(&mut self.rows).set_expanded(node_id, is_expanded);
             self.changed_meanwhile.note(key);

@@ -223,6 +223,10 @@ internal static class MessageCodec
             {
                 throw new InvalidMessageException($"the field `task` is not a known task: `{unknownTask.Task}`");
             }
+            if ((message as BuildSolutionRequest)?.UnloadedProjectPaths?.Contains(null!) == true || (message as OpenWorkspaceRequest)?.UnloadedProjectPaths?.Contains(null!) == true)
+            {
+                throw new InvalidMessageException("the field `unloadedProjectPaths` holds a null");
+            }
             if (message is BuildSolutionRequest { ProjectPaths: { } built } && (built.Count == 0 || built.Any(projectPath => projectPath is null)))
             {
                 throw new InvalidMessageException("the field `projectPaths` is empty or holds a null");

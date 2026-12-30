@@ -42,7 +42,7 @@ pub(crate) fn keys_at(tree: &SolutionTree, path: &Path) -> Vec<NodeKey> {
         let Some(node) = tree.node(node_id) else { continue };
         if matches!(node.kind(), NodeKind::Solution | NodeKind::SolutionFolder) {
             pending.extend(children_of(tree, node_id));
-        } else if let (NodeKind::Project(_) | NodeKind::FailedProject, Some(project)) = (node.kind(), node.path())
+        } else if let (NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject, Some(project)) = (node.kind(), node.path())
             && let Some(names) = names_below(project.parent(), path)
         {
             keys.extend(key_below(tree, node_id, &names, path));

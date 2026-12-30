@@ -13,13 +13,14 @@ use async_channel::Receiver;
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::{
-    DiscoverTestsRequest, RequestId, RunTestsRequest, RunTestsResponse, TestRequestOutcome, TestResultsNotification, TestsDiscoveredNotification,
+    DiscoverTestsRequest, RequestId, RunTestsRequest, RunTestsResponse, TestProjectSelection, TestRequestOutcome, TestResultsNotification,
+    TestsDiscoveredNotification,
 };
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, Evaluations, ExitWork, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService,
     StateRegistry, StatusMessage, drop_in_background, register_exit_work,
 };
-use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputEntry, OutputLimits, OutputLineKind, OutputText, ProjectState};
+use rustide_workspace::{EvaluationClearance, EvaluationWork, OutputEntry, OutputLimits, OutputLineKind, OutputText, ProjectState, SolutionSession};
 use serde_json::{Value, json};
 
 use crate::{
@@ -68,6 +69,20 @@ type SolutionTarget = (String, Option<String>, Option<String>);
 
 /// What picks the tests of a run out of all tests, where the tests are asked: on a background thread.
 type TestSelector = Box<dyn FnOnce(&mut TestModel) -> RunSelection + Send>;
+
+/// Returns the files of the projects of `session` that are not unloaded, as a request about tests names them, or `None` when none is unloaded, so that all of
+/// them are meant (SECTX-058).
+fn loaded_beside_unloaded(session: &SolutionSession) -> Option<Vec<String>> {
+    let mut projects = session.solution().project_paths();
+    let count = projects.len();
+    projects.retain(|project| !session.is_unloaded(project));
+    (projects.len() < count).then(|| projects.iter().map(|project| project.to_string_lossy().into_owned()).collect())
+}
+
+/// Returns what names all tests of the project whose file is at `project_path`.
+const fn all_tests_of(project_path: String) -> TestProjectSelection {
+    TestProjectSelection { project_path, target_framework: None, test_identifiers: None }
+}
 
 /// What a run, or finding tests, is doing (TESTEXP-112).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +205,10 @@ pub(crate) struct TestRunService {
     solution_path: Option<PathBuf>,
     /// Whether it was decided, once the open solution had loaded, whether its tests are looked for.
     has_looked: bool,
+    /// The projects of the open solution that are unloaded, as far as this service has taken note of them (SECTX-058).
+    unloaded: HashSet<PathBuf>,
+    /// The projects that were loaded again and whose tests are looked for as soon as they are read.
+    loaded_again: Vec<PathBuf>,
     /// The serial of the last work.
     last_serial: u64,
     /// The number of the last run.
@@ -268,6 +287,8 @@ impl TestRunService {
             output: None,
             solution_path: None,
             has_looked: false,
+            unloaded: HashSet::new(),
+            loaded_again: Vec::new(),
             last_serial: 0,
             last_number: 0,
             active: None,
@@ -528,6 +549,14 @@ impl TestRunService {
             }
         };
         let (solution_path, configuration, platform) = target?;
+        // The tests were chosen before the build, and a project can have been unloaded since; the last run can have had tests of one too.
+        let projects = match projects {
+            Some(mut chosen) => {
+                chosen.retain(|project| !self.unloaded.contains(Path::new(&project.project_path)));
+                Some(chosen)
+            }
+            None => self.solution.read(context).session().and_then(loaded_beside_unloaded).map(|loaded| loaded.into_iter().map(all_tests_of).collect()),
+        };
         let request = RunTestsRequest { request_id: REQUEST_ID, solution_path, configuration, platform, projects };
         let heading = Some(format!("Test run {number} started."));
         let events = self.start_host((TestHostRequest::Run(request), clearance), heading, context)?;
@@ -570,7 +599,8 @@ impl TestRunService {
             Ok(clearance) => clearance,
             Err(refusal) => return StatusMessage::set(context, refusal),
         };
-        let request = DiscoverTestsRequest { request_id: REQUEST_ID, solution_path, configuration, platform, project_paths: None };
+        let project_paths = self.solution.read(context).session().and_then(loaded_beside_unloaded);
+        let request = DiscoverTestsRequest { request_id: REQUEST_ID, solution_path, configuration, platform, project_paths };
         let serial = self.next_serial();
         self.active = Some(ActiveWork::new(serial, None, CommandOrigin::Rustide, RunPhase::Finding));
         self.finding_problem = None;
@@ -881,8 +911,44 @@ impl TestRunService {
             self.solution_path = open_path.map(ToOwned::to_owned);
             self.forget_solution(context);
         }
+        self.follow_unloaded(context);
         if is_loaded && !self.has_looked {
             self.has_looked = true;
+            self.loaded_again.clear();
+            if !is_opened_by_agent {
+                self.start_finding(context);
+            }
+        }
+    }
+
+    /// Follows which projects are unloaded: the tests of those that are unloaded now are gone, and those of the ones that were loaded again are found once
+    /// these are read, where tests are looked for by themselves (SECTX-058, TESTEXP-114).
+    fn follow_unloaded(&mut self, context: &mut Context<'_, Self>) {
+        let solution = self.solution.read(context);
+        let Some(session) = solution.session() else { return };
+        let is_opened_by_agent = solution.is_opened_by_agent();
+        let unloaded: HashSet<PathBuf> = session.unloaded_projects().into_iter().collect();
+        if unloaded != self.unloaded {
+            let gone: HashSet<PathBuf> = unloaded.difference(&self.unloaded).cloned().collect();
+            self.loaded_again.extend(self.unloaded.difference(&unloaded).cloned());
+            self.loaded_again.retain(|project| !gone.contains(project));
+            self.rebuilt.retain(|project| !gone.contains(project));
+            self.unloaded = unloaded;
+            if !gone.is_empty() {
+                let is_only_finding = self.active.as_ref().is_some_and(|work| work.run_number.is_none());
+                if is_only_finding {
+                    self.give_up_active(context);
+                }
+                self.tests.read(context).change(move |model| model.forget_projects(&gone));
+                if is_only_finding {
+                    self.start_finding(context);
+                }
+            }
+        }
+        let session = self.solution.read(context).session();
+        let is_read = |project: &PathBuf| !matches!(session.and_then(|open| open.project_state(project)), Some(ProjectState::Loading));
+        if self.active.is_none() && !self.loaded_again.is_empty() && self.loaded_again.iter().all(is_read) {
+            self.loaded_again.clear();
             if !is_opened_by_agent {
                 self.start_finding(context);
             }
@@ -906,6 +972,8 @@ impl TestRunService {
             })
             .detach();
         self.has_looked = false;
+        self.unloaded.clear();
+        self.loaded_again.clear();
         self.last = None;
         drop_in_background(self.last_selection.take(), context);
         self.rebuilt.clear();

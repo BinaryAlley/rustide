@@ -85,7 +85,13 @@ fn menu_rows(node: TreeMenuNode<'_>) -> Vec<MenuItem> {
             vec![MenuItem::Command(STAGE), MenuItem::Separator, MenuItem::Command(UNDO)]
         }
         NodeKind::File(_) => vec![MenuItem::Command(STAGE), MenuItem::Command(UNDO)],
-        NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder | NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::Solution => {
+        NodeKind::Folder
+        | NodeKind::PropertiesFolder
+        | NodeKind::WebRootFolder
+        | NodeKind::Project(_)
+        | NodeKind::FailedProject
+        | NodeKind::UnloadedProject
+        | NodeKind::Solution => {
             let path = node.path.map_or_default(|path| path.to_string_lossy().into_owned());
             vec![MenuItem::CommandRow(MenuCommandRow::new(STAGE).with_argument("path", &path))]
         }

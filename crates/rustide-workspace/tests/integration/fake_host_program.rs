@@ -32,7 +32,7 @@ fn reporting_when_a_solution_is_loaded_should_give_each_project_its_files() {
             SolutionLoadEvent::ProjectEvaluated { project_path, outcome } => {
                 session.apply_project_outcome(&project_path, outcome);
             }
-            SolutionLoadEvent::SolutionRead(_) | SolutionLoadEvent::SaveRecovered { .. } => {}
+            SolutionLoadEvent::ProjectsUnloaded(_) | SolutionLoadEvent::SolutionRead(_) | SolutionLoadEvent::SaveRecovered { .. } => {}
             SolutionLoadEvent::Finished | SolutionLoadEvent::Failed(_) => {
                 last = Some(event);
                 break;
@@ -44,7 +44,7 @@ fn reporting_when_a_solution_is_loaded_should_give_each_project_its_files() {
         .iter()
         .map(|project_path| match session.project_state(project_path) {
             Some(ProjectState::Loaded(project)) => Some(project.items.len()),
-            Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. }) | None => None,
+            Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } | ProjectState::Unloaded) | None => None,
         })
         .collect();
     assert_eq!(item_counts, [Some(1), Some(0)]);
@@ -93,7 +93,7 @@ fn reporting_programs_when_a_solution_is_loaded_should_tell_the_programs_from_th
             SolutionLoadEvent::ProjectEvaluated { project_path, outcome } => {
                 session.apply_project_outcome(&project_path, outcome);
             }
-            SolutionLoadEvent::SolutionRead(_) | SolutionLoadEvent::SaveRecovered { .. } => {}
+            SolutionLoadEvent::ProjectsUnloaded(_) | SolutionLoadEvent::SolutionRead(_) | SolutionLoadEvent::SaveRecovered { .. } => {}
             SolutionLoadEvent::Finished | SolutionLoadEvent::Failed(_) => {
                 last = Some(event);
                 break;
@@ -105,7 +105,7 @@ fn reporting_programs_when_a_solution_is_loaded_should_tell_the_programs_from_th
         .iter()
         .map(|project_path| match session.project_state(project_path) {
             Some(ProjectState::Loaded(project)) => Some((project.start_target.clone(), project.can_be_started())),
-            Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. }) | None => None,
+            Some(ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } | ProjectState::Unloaded) | None => None,
         })
         .collect();
     assert_eq!(start_targets, [Some((Some(target), true)), Some((None, false))]);
@@ -130,6 +130,7 @@ fn succeeding_at_builds_when_started_for_a_build_should_say_that_the_build_succe
         restore: RestoreChoice::Run,
         task: BuildTask::Build,
         project_paths: None,
+        unloaded_project_paths: Vec::new(),
     };
 
     // Act
@@ -151,7 +152,7 @@ fn succeeding_at_builds_when_started_for_a_build_should_say_that_the_build_succe
     while let Ok(event) = load.events().recv_blocking() {
         match event {
             SolutionLoadEvent::ProjectEvaluated { .. } => evaluated_count += 1,
-            SolutionLoadEvent::SolutionRead(_) | SolutionLoadEvent::SaveRecovered { .. } => {}
+            SolutionLoadEvent::ProjectsUnloaded(_) | SolutionLoadEvent::SolutionRead(_) | SolutionLoadEvent::SaveRecovered { .. } => {}
             SolutionLoadEvent::Finished | SolutionLoadEvent::Failed(_) => {
                 last = Some(event);
                 break;

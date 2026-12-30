@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use rustide_workspace::{NodeId, SearchedTree, SolutionNode, SolutionTree};
+use rustide_workspace::{NodeId, NodeKey, NodeKind, SearchedTree, SolutionNode, SolutionTree};
 
 use crate::filtered_tree::FilteredTree;
 
@@ -48,6 +48,24 @@ impl ShownTree {
             Self::Results(searched) => searched.children(node_id),
             Self::Filtered(filtered) => filtered.children(node_id),
         }
+    }
+
+    /// Returns the key by which an [`Expansion`](crate::expansion::Expansion) names the node `node_id`: its own, or that of the row below it for a project that
+    /// the user has unloaded. So such a project is collapsed, and once it is loaded again it is expanded as it was before (SECTX-050, SECTX-056).
+    pub(crate) fn expansion_key(&self, node_id: NodeId) -> Option<&NodeKey> {
+        let tree = self.solution_tree();
+        let node = tree.node(node_id)?;
+        let below = node.children().first().filter(|_| node.kind() == NodeKind::UnloadedProject).and_then(|child| tree.node(*child));
+        Some(below.unwrap_or(node).key())
+    }
+
+    /// Returns the node that `key` names in an expansion, as [`Self::expansion_key`] does, or `None` when the tree has none.
+    pub(crate) fn node_of_expansion(&self, key: &NodeKey) -> Option<NodeId> {
+        let tree = self.solution_tree();
+        let found = tree.find(key)?;
+        let is_unloaded = |node_id: &NodeId| tree.node(*node_id).is_some_and(|node| node.kind() == NodeKind::UnloadedProject);
+        let named = self.parent(found).filter(is_unloaded).or_else(|| Some(found).filter(|node_id| !is_unloaded(node_id)))?;
+        Some(named).filter(|node_id| self.contains(*node_id))
     }
 
     /// Returns the filtered tree, when this is what the pending changes filter shows.

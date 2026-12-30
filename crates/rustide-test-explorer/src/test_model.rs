@@ -231,6 +231,12 @@ impl TestModel {
         }
     }
 
+    /// Forgets the tests of `projects`, which the user has unloaded (SECTX-058).
+    pub(crate) fn forget_projects(&mut self, projects: &HashSet<PathBuf>) {
+        self.found.retain(|(project_path, _), _| !projects.contains(project_path));
+        self.keep_tests(|test| !projects.contains(&test.project_path));
+    }
+
     /// Forgets which tests were named, because the host of the work `serial` begins to find tests.
     pub(crate) fn begin_finding_for(&mut self, serial: u64) {
         self.begin_finding();

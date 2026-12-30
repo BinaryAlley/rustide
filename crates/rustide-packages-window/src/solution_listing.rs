@@ -112,7 +112,8 @@ impl ListingPlan {
                     }
                     Some(_) | None => plan.asked.push((path, Arc::clone(evaluated))),
                 },
-                None => {}
+                // The packages of an unloaded project are nobody's concern until it is loaded again (SECTX-058).
+                Some(ProjectState::Unloaded) | None => {}
             }
         }
         Some(plan)

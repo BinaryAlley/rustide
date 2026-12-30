@@ -17,6 +17,7 @@ fn session_after(events: Vec<SolutionLoadEvent>) -> Option<SolutionSession> {
             (
                 SolutionLoadEvent::Finished
                 | SolutionLoadEvent::ProjectEvaluated { .. }
+                | SolutionLoadEvent::ProjectsUnloaded(_)
                 | SolutionLoadEvent::SaveRecovered { .. }
                 | SolutionLoadEvent::Failed(_),
                 _,

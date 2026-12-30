@@ -115,7 +115,7 @@ does not include.
 - **SETOOL-025** — **Turning it off** takes these rows away again; if one of them was selected, the row above it is selected
   (observed 2026-12-30).
 - **SETOOL-026** — **It is remembered** for each project: after opening the solution again the same projects show all their
-  files (observed 2026-12-30). SOLSTATE-014 says where.
+  files (observed 2026-12-30). SOLSTATE-015 says where.
 - **SETOOL-009** — **File Nesting** is a toggle with a dropdown. While file nesting is on, the button is drawn in its
   checked state: a lighter fill and a one-pixel accent-colored border around the icon, but not its dropdown arrow. Its
   dropdown chooses the nesting settings (see `file-nesting.md`). *Revised (observed 2026-12-23):* the arrow is outside the

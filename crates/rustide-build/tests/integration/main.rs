@@ -89,5 +89,6 @@ mod status_bar;
 mod symbol_file;
 mod taskbar_button;
 mod telling_other_features;
+mod unloaded_projects;
 mod unsaved_files_by_reader;
 mod unsaved_files_for_agents;

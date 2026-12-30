@@ -32,6 +32,9 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
     // Holds the project that restores the packages. The processes that build may keep it open until they have ended.
     private DirectoryInfo? _restoreFolder;
 
+    // Holds the MSBuild file that keeps the projects from building those that are unloaded, when they need any.
+    private DirectoryInfo? _targetsFolder;
+
     /// <summary>Builds the solution and sends the response. No program the build started runs after that.</summary>
     /// <param name="cancellationToken">Ends the build.</param>
     /// <returns>A task that ends once the response was sent.</returns>
@@ -54,7 +57,8 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
             {
                 // The compiler keeps a program running for the next compilation, and a tool may have left something behind.
                 End(programs);
-                DeleteRestoreFolder();
+                Delete(_restoreFolder);
+                Delete(_targetsFolder);
             }
         }
         catch (Exception exception)
@@ -143,8 +147,8 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
             plan = request.ProjectPaths is { } projectPaths
                 ? BuildPlan.ReadForProjects(request, projectPaths, cancellationToken)
                 : isRestoreOnly
-                    ? BuildPlan.ReadForRestoring(request.SolutionPath, request.Configuration, request.Platform, cancellationToken)
-                    : BuildPlan.Read(request.SolutionPath, request.Configuration, request.Platform, cancellationToken);
+                    ? BuildPlan.ReadForRestoring(request.SolutionPath, request.Configuration, request.Platform, cancellationToken, request.UnloadedProjectPaths)
+                    : BuildPlan.Read(request.SolutionPath, request.Configuration, request.Platform, cancellationToken, request.UnloadedProjectPaths);
         }
         catch (OperationCanceledException)
         {
@@ -161,6 +165,11 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
         {
             reporter.AddError(null, exception.Message);
             return true;
+        }
+        if (!isRestoreOnly && plan.NeededUnloadedProjects.Count > 0)
+        {
+            _targetsFolder = Directory.CreateTempSubdirectory("rustide-build-");
+            plan.ImportEverywhere(UnloadedReferences.WriteTargets(_targetsFolder.FullName, plan.NeededUnloadedProjects));
         }
         reporter.Start(plan.Configuration, plan.Platform, isRestoreOnly ? 0 : plan.Projects.Count + plan.ProjectsLeftOut.Count);
 
@@ -460,15 +469,15 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
         }
     }
 
-    private void DeleteRestoreFolder()
+    private void Delete(DirectoryInfo? folder)
     {
         try
         {
-            _restoreFolder?.Delete(recursive: true);
+            folder?.Delete(recursive: true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            diagnostics.WriteLine($"Could not delete {_restoreFolder}: {exception.Message}");
+            diagnostics.WriteLine($"Could not delete {folder}: {exception.Message}");
         }
     }
 }

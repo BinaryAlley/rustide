@@ -51,7 +51,7 @@ impl SolutionFiles {
         let mut waiting: Vec<(_, Option<Arc<NamedProject>>)> = vec![(tree.root(), None)];
         while let Some((node_id, around)) = waiting.pop() {
             let Some(node) = tree.node(node_id) else { continue };
-            let is_project = matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject);
+            let is_project = matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject);
             let project = match node.path() {
                 Some(path) if is_project => Some(Arc::new(NamedProject { name: node.text().to_owned(), path: path.clone() })),
                 Some(_) | None => around,

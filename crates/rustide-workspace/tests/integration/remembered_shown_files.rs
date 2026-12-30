@@ -1,4 +1,4 @@
-//! Integration tests for [`RememberedShownFiles`] (specs/shell/solution-folder-state.md, SOLSTATE-014; specs/solution-explorer/toolbar.md, SETOOL-026).
+//! Integration tests for [`RememberedShownFiles`] (specs/shell/solution-folder-state.md, SOLSTATE-015; specs/solution-explorer/toolbar.md, SETOOL-026).
 
 use rustide_workspace::{RememberedShownFiles, SolutionFile, fixtures::SolutionOnDisk};
 use serde_json::json;
@@ -40,7 +40,7 @@ fn write_when_no_project_is_left_should_forget_the_earlier_ones() {
     assert_eq!((written, RememberedShownFiles::read(&folder, &solution_of(&files))), (Ok(()), RememberedShownFiles::default()));
 }
 
-/// Covers SOLSTATE-014: what is no project of the solution is left out.
+/// Covers SOLSTATE-015: what is no project of the solution is left out.
 #[test]
 fn read_when_other_things_are_listed_should_leave_them_out() {
     // Arrange

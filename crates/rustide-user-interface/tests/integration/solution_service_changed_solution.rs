@@ -39,6 +39,7 @@ fn state_name(service: &SolutionService, files: &SampleSolutionFolder) -> &'stat
         Some(ProjectState::Loading) => "loading",
         Some(ProjectState::Loaded(_)) => "loaded",
         Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) => "failed",
+        Some(ProjectState::Unloaded) => "unloaded",
     }
 }
 

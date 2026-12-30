@@ -33,6 +33,19 @@ public sealed class BuildMessageCodecTests
         Assert.Equal(new BuildSolutionRequest(3, "C:/Shop/Shop.slnx", configuration, platform, uint.MaxValue, 1, restore, task, null), request with { ProjectPaths = null });
     }
 
+    /// <summary>SECTX-048: both requests can name the projects that are unloaded.</summary>
+    [Fact]
+    public void DecodeMessageToHost_WhenProjectsAreUnloaded_ShouldNameThem()
+    {
+        // Act
+        IMessageToHost build = MessageCodec.DecodeMessageToHost("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":"run","task":"build","projectPaths":null,"unloadedProjectPaths":["C:/a.csproj"]}}""");
+        IMessageToHost load = MessageCodec.DecodeMessageToHost("""{"type":"openWorkspaceRequest","body":{"requestId":4,"solutionPath":"a","unloadedProjectPaths":["C:/a.csproj"]}}""");
+
+        // Assert
+        Assert.Equal(["C:/a.csproj"], Assert.IsType<BuildSolutionRequest>(build).UnloadedProjectPaths);
+        Assert.Equal(["C:/a.csproj"], Assert.IsType<OpenWorkspaceRequest>(load).UnloadedProjectPaths);
+    }
+
     [Fact]
     public void DecodeMessageToHost_WhenLineIsBuildOutputTakenNotification_ShouldReturnTheNotification()
     {
@@ -46,6 +59,8 @@ public sealed class BuildMessageCodecTests
     [Theory]
     [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":null,"configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":"run","task":"build","projectPaths":null}}""")]
     [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":"run","task":"build","projectPaths":null}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"restore":"run","task":"build","projectPaths":null,"unloadedProjectPaths":[null]}}""")]
+    [InlineData("""{"type":"openWorkspaceRequest","body":{"requestId":3,"solutionPath":"a","unloadedProjectPaths":[null]}}""")]
     [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":0,"maximumPendingBatchCount":1,"restore":"run","task":"build","projectPaths":null}}""")]
     [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":0,"restore":"run","task":"build","projectPaths":null}}""")]
     [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":-1,"maximumPendingBatchCount":1,"restore":"run","task":"build","projectPaths":null}}""")]

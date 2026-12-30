@@ -28,6 +28,7 @@ use crate::{
     BuildService,
     build_options::DebuggerConnector,
     build_state::BuildState,
+    chosen_projects::unloaded_text,
     configuration_service::ConfigurationService,
     console_service::ConsoleService,
     debug_commands::{START_WITHOUT_DEBUGGING, start_without_debugging_command},
@@ -152,6 +153,7 @@ impl StartService {
             }
             Some(ProjectState::Loading) => Err(format!("{name} cannot be started yet: the project is still being loaded.")),
             Some(ProjectState::Failed { .. } | ProjectState::Outdated { .. }) => Err(format!("{name} cannot be started: the project could not be loaded.")),
+            Some(ProjectState::Unloaded) => Err(unloaded_text(project, "started")),
             None => Err(format!("{name} is not a project of the open solution.")),
         }
     }

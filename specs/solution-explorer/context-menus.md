@@ -147,7 +147,7 @@ text a semicolon stands for a separator.
     loading does not count (decision).
   - **Resolve Errors** is there only while a project failed to load, in a group of its own after File Nesting ▸ (observed
     2026-12-23 and 2026-12-28). It loads the failed projects again, as Reload Project does for one (observed with one failed
-    project). It waits for Reload Project and is red until then.
+    project).
   - **Unhide Folders** (icon: unhide) is there only while a solution folder is hidden, in a group of its own between Rename and
     Copy Full Path. Nothing can be hidden yet, so it is not there.
 
@@ -179,7 +179,7 @@ text a semicolon stands for a separator.
   ```
 
   Unhide Folders stays disabled here, also while a folder is hidden (observed 2026-12-23); the solution's menu has the one
-  that works.
+  that works. *Revised (observed 2026-12-30):* Reload Project and Unload Project are as SECTX-053 says.
 - **SECTX-029** — A solution folder that holds a project has the same menu with Build and Rebuild enabled, and with **Unload
   Projects in Solution Folder** in the place of Unload Project, enabled (observed 2026-12-23). A project in a solution folder
   below it counts too (inferred, as BUILD-006).
@@ -268,10 +268,9 @@ text a semicolon stands for a separator.
   The product has no Edit Project File here. Rustide keeps it, because the project file is where the failure is repaired
   (SETREE-034, decision). Collapse All Descendants is enabled while the project is expanded (SECTX-003).
 - **SECTX-032** — **A project that the user unloaded** has the menu of SECTX-031 with a last group: Copy Full Path (icon:
-  copy), Open Folder in File Explorer (icon: go to) (observed 2026-12-23). *Waits:* no command unloads a project yet
-  (SETREE-042).
+  copy), Open Folder in File Explorer (icon: go to) (observed 2026-12-23).
 - **SECTX-042** — **Several projects selected** (observed 2026-12-23): Build Selection "Shift+F6", Rebuild Selection, Clean
-  Selection; Project Dependencies..., Project Build Order...; Git ▸; Cut, Copy (disabled), Remove; Configure Startup
+  Selection; Project Dependencies..., Project Build Order...; Git ▸; Cut, Copy (both disabled; Cut observed 2026-12-30), Remove; Configure Startup
   Projects...; Unload Project, Load Direct Dependencies, Load Entire Dependency Tree; Properties. The menu does not show
   Shift+F6 as long as that key builds one project only (BUILD-003; decision, 2026-12-30).
 
@@ -496,6 +495,7 @@ text a semicolon stands for a separator.
   |---|---|---|
   | `solution-explorer.load-all-projects` | Load All Projects | Open Solutions |
   | `solution-explorer.unload-projects-in-solution-folder` | Unload Projects in Solution Folder | Open Solutions |
+  | `solution-explorer.reload-projects-in-solution-folder` | Reload Projects in Solution Folder | Open Solutions |
   | `solution-explorer.reload-project-with-dependencies` | Reload Project with Dependencies | Open Solutions |
   | `solution-explorer.start-new-instance` | Start New Instance | Run Programs |
   | `solution-explorer.start-without-debugging` | Start Without Debugging | Run Programs |
@@ -541,7 +541,8 @@ All of this was observed on 2026-12-30 with three projects of our own; the captu
 - **SECTX-057** — **Its documents.** All open documents of the project's files are closed. If some have unsaved edits, a
   question comes first, with a list of only these files below the names of the solution, the solution folder and the project,
   and the buttons Save (the default), Don't Save and Cancel. Don't Save loses the edits. Cancel, or Esc, unloads nothing and
-  leaves the documents as they are. Documents of other projects stay open.
+  leaves the documents as they are. Documents of other projects stay open, and so does one that a project which stays loaded
+  has too (decision, 2026-12-30). The question is `documents.save-changes-before-unloading`.
 - **SECTX-048** — **Building.** An unloaded project is not built and not counted in the summary, not as skipped either. A
   project that references it is built against the files that the last build of the unloaded one left. Where there are none, the
   build fails with the compiler's errors for the missing file and the names in it. Its reference stays under Dependencies >
@@ -553,7 +554,11 @@ All of this was observed on 2026-12-30 with three projects of our own; the captu
   selected. Its documents are not opened again. If its project file is open with unsaved edits, the question of SECTX-057 comes
   first, for that file alone; the document of the project file is closed by reloading.
 - **SECTX-051** — **Reload Project with Dependencies** also loads the unloaded projects that the project references. **Load
-  Direct Dependencies**, on a project that is loaded, loads those that it references itself.
+  Direct Dependencies**, on a project that is loaded, loads those that it references itself. The first goes on with what the
+  loaded projects reference in turn, as soon as that is known (decision, 2026-12-30).
+@end@@@ specs\solution-explorer\context-menus.md
+Those of SECTX-045 work; the others are not implemented yet:
+Those of SECTX-045 and SECTX-050 to SECTX-056 work; the others are not implemented yet:
 - **SECTX-052** — **Edit Project File** on an unloaded project opens its file in the editor as text, as for a loaded one. The
   project stays unloaded.
 - **SECTX-053** — **On a solution folder** the two items are Reload Project and Unload Project. Each is replaced by an enabled
@@ -563,7 +568,20 @@ All of this was observed on 2026-12-30 with three projects of our own; the captu
   projects have: Build Selection, Rebuild Selection, Clean Selection, all dimmed; Cut and Copy, dimmed, Remove; Configure Startup
   Projects...; Reload Project, Reload Project with Dependencies.
 - **SECTX-055** — **It is remembered.** After closing the solution and opening it again, an unloaded project is still
-  unloaded. This is state of the user, kept apart from the solution file, which does not change.
+  unloaded. This is state of the user, kept apart from the solution file, which does not change. It is in `unloaded-projects.json` of
+  the solution's hidden folder (SOLSTATE-014). What a person unloads or loads counts, and so does what an agent does in a solution that a
+  person has opened (decision, 2026-12-30).
+- **SECTX-058** — **What the rest of Rustide does with an unloaded project** (decision, 2026-12-30). It stays in the solution and in the lists
+  that only need its path, such as the references dialog (REFS-068) and the configurations. It is not evaluated, its tests are not run and
+  not looked for, its packages are neither shown nor changed nor restored for its own sake, and it cannot be started or be the startup project.
+  The language services know no code of it; what others use of it comes from its built file (SECTX-048). A command that names it refuses and
+  says that the project is unloaded. The state `shell.solution` gives its state as `unloaded`.
+- **SECTX-059** — **Speed** (decision, 2026-12-30). Unloading a project evaluates no other project again, and reloading evaluates only those
+  that are loaded by it. Only the language services load the solution again, in the background, and what they know stays in use until then.
+- **SECTX-060** — **For an agent** (decision, 2026-12-30). Every command that unloads or loads a project needs Open Solutions, since loading runs
+  what the build files of the project say. Nobody asks an agent about unsaved edits: the command refuses while a document that it
+  would close has some, and names the documents; the agent saves them first.
+
 
 ## Icons
 
@@ -601,7 +619,7 @@ Menu sizes and colors are in `specs/shell/context-menu.md`.
 - Collapse All Descendants on a collapsed node: shown disabled (SECTX-003).
 - Build and Rebuild on a solution folder that holds no projects: shown disabled (SECTX-011; with a project they are enabled,
   SECTX-029).
-- Reload Project and Unload Project on a solution folder: shown disabled (SECTX-011).
+- Reload Project and Unload Project on a solution folder that holds no project they apply to: shown disabled (SECTX-053).
 
 ## Out of scope
 
@@ -621,9 +639,8 @@ them. From the menus above, those are:
 - Source control: Git ▸.
 - Document editor: Open With..., View ▸, View in Browser, Browse With....
 - Properties of anything but a project (`specs/projects/project-properties.md`, PROJPROP-001).
-- Loading and hiding: Hide Folder, Unhide Folders, Hide Unloaded Projects, Load All Projects, Unload Project, Unload Projects in
-  Solution Folder, Reload Project, Reload Project with Dependencies, Load Direct Dependencies, Load Entire Dependency Tree. What
-  they do is not specified yet, only where they stand.
+- Loading and hiding: Hide Folder, Unhide Folders, Hide Unloaded Projects, Load Entire Dependency Tree. What they do is not
+  specified yet, only where they stand.
 - Other tools: Publish..., Manage User Secrets, View in Object Browser, Add COM Reference..., Add Shared Project Reference....
 - Solution filters: Save As Solution Filter.
 

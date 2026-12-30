@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::Context;
 use rustide_user_interface::{BackgroundDrop, drop_in_background};
-use rustide_workspace::{NodeId, NodeKey, SolutionNode};
+use rustide_workspace::{NodeId, NodeKey};
 
 use crate::{
     SolutionExplorer,
@@ -37,7 +37,7 @@ impl DescendantExpansion {
             // The solution is always expanded and not among the expanded nodes (SETREE-011).
             if !children.is_empty()
                 && tree.root() != Some(parent)
-                && let Some(key) = tree.solution_tree().node(parent).map(SolutionNode::key)
+                && let Some(key) = tree.expansion_key(parent)
             {
                 expansion.set_expanded(key, true);
             }
@@ -117,7 +117,7 @@ impl ExplorerTree {
         let changed = listed.or_else(|| self.expansion().changes_since(&earlier)).unwrap_or_default();
         let (replaced_expansion, replaced_rows) = self.replace(expansion, rows);
         for key in changed {
-            if let Some(node_id) = self.find(&key) {
+            if let Some(node_id) = self.rows().tree().node_of_expansion(&key) {
                 self.set_expanded(node_id, replaced_expansion.is_expanded(&key));
             }
         }

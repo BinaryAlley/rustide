@@ -152,6 +152,7 @@ fn solution_state(service: &SolutionService) -> Value {
             let (state, message) = match session.project_state(path) {
                 Some(ProjectState::Loaded(_)) => ("loaded", None),
                 Some(ProjectState::Failed { message } | ProjectState::Outdated { message, .. }) => ("failed", Some(message.clone())),
+                Some(ProjectState::Unloaded) => ("unloaded", None),
                 Some(ProjectState::Loading) | None => ("loading", None),
             };
             json!({ "path": path.display().to_string(), "state": state, "message": message })

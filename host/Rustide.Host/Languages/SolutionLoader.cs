@@ -14,8 +14,14 @@ namespace Rustide.Host.Languages;
 /// <param name="solutionPath">The absolute path of the solution file.</param>
 /// <param name="configuration">The solution configuration, or <see langword="null"/> for the default.</param>
 /// <param name="platform">The solution platform, or <see langword="null"/> for the default.</param>
-internal sealed class SolutionLoader(string solutionPath, string? configuration, string? platform)
+/// <param name="unloadedProjects">
+/// The absolute paths of the projects that the user has unloaded. They are left out, and a project that references one gets its built file instead, or nothing
+/// where there is none (SECTX-048).
+/// </param>
+internal sealed class SolutionLoader(string solutionPath, string? configuration, string? platform, IReadOnlyList<string>? unloadedProjects = null)
 {
+    private readonly HashSet<string> _unloaded = new((unloadedProjects ?? []).Select(Path.GetFullPath), ProjectPath.Comparer);
+
     // All projects that were loaded, also those that are not kept.
     private readonly Dictionary<ProjectId, ProjectInfo> _loaded = [];
     private readonly Dictionary<ProjectId, ProjectInfo> _kept = [];
@@ -23,9 +29,9 @@ internal sealed class SolutionLoader(string solutionPath, string? configuration,
 
     /// <summary>
     /// The files of the C# projects that the solution names and whose code is not known after the load (REFHINT-016): the file is not there or cannot be
-    /// read, or nothing that the project refers to was found.
+    /// read, or nothing that the project refers to was found. Those that the user has unloaded are not among them.
     /// </summary>
-    public IReadOnlyList<string> UnloadedProjects { get; private set; } = [];
+    public IReadOnlyList<string> UnknownProjects { get; private set; } = [];
 
     /// <summary>Loads the solution.</summary>
     /// <param name="cancellationToken">Cancels the load.</param>
@@ -57,11 +63,13 @@ internal sealed class SolutionLoader(string solutionPath, string? configuration,
         // Projects that are not there cannot be loaded, and a filter file must not name them.
         (ProjectPair Pair, string[] Paths)[] groups =
         [
-            .. pairs.ProjectPaths.Where(File.Exists)
+            .. pairs.ProjectPaths.Where(path => !_unloaded.Contains(path) && File.Exists(path))
                 .GroupBy(path => pairs.PairOf(path, solutionPair) with { IsBuilt = true }, PairComparer.Instance)
                 .Select(group => (group.Key, group.ToArray())),
         ];
-        if (groups.Length <= 1)
+        // With unloaded projects, only a filter file keeps Roslyn from reading them too.
+        bool isComplete = !pairs.ProjectPaths.Any(_unloaded.Contains);
+        if (groups.Length <= 1 && isComplete)
         {
             ProjectPair pair = groups.Length == 0 ? outside : groups[0].Pair;
             Keep((await LoaderFor(pair).LoadSolutionInfoAsync(solutionPath, cancellationToken: cancellationToken).ConfigureAwait(false)).Projects, pair);
@@ -73,15 +81,15 @@ internal sealed class SolutionLoader(string solutionPath, string? configuration,
                 Keep(await LoadPartAsync(LoaderFor(pair), paths, cancellationToken).ConfigureAwait(false), pair);
             }
         }
-        UnloadedProjects =
+        UnknownProjects =
         [
-            .. pairs.ProjectPaths.Where(path => Path.GetExtension(path).Equals(".csproj", StringComparison.OrdinalIgnoreCase)
+            .. pairs.ProjectPaths.Where(path => !_unloaded.Contains(path) && Path.GetExtension(path).Equals(".csproj", StringComparison.OrdinalIgnoreCase)
                 && (!_keptByPath.TryGetValue(path, out List<ProjectInfo>? kept) || kept.Exists(IsUnknown))),
         ];
         // A project outside the solution that only projects with another pair need has not been loaded in its own one yet.
         foreach (string path in _loaded.Values.Select(project => project.FilePath).OfType<string>().Distinct(ProjectPath.Comparer).ToArray())
         {
-            if (!_keptByPath.ContainsKey(path))
+            if (!_keptByPath.ContainsKey(path) && !_unloaded.Contains(path))
             {
                 Keep(await LoaderFor(outside).LoadProjectInfoAsync(path, cancellationToken: cancellationToken).ConfigureAwait(false), outside);
             }
@@ -97,7 +105,7 @@ internal sealed class SolutionLoader(string solutionPath, string? configuration,
             foreach (ProjectInfo project in projects)
             {
                 _loaded.Add(project.Id, project);
-                if (project.FilePath is not { } path || known.Contains(path) || !pairs.PairOf(path, solutionPair).HasNamesOf(pair))
+                if (project.FilePath is not { } path || known.Contains(path) || _unloaded.Contains(path) || !pairs.PairOf(path, solutionPair).HasNamesOf(pair))
                 {
                     continue;
                 }
@@ -151,8 +159,17 @@ internal sealed class SolutionLoader(string solutionPath, string? configuration,
                 return;
             }
             List<ProjectReference> references = [];
+            List<MetadataReference> builtFiles = [];
             foreach (ProjectReference reference in project.ProjectReferences.Select(ToKept).Distinct())
             {
+                if (_loaded.TryGetValue(reference.ProjectId, out ProjectInfo? unloaded) && unloaded.FilePath is { } path && _unloaded.Contains(path))
+                {
+                    if (BuiltFileOf(unloaded) is { } file)
+                    {
+                        builtFiles.Add(MetadataReference.CreateFromFile(file, new MetadataReferenceProperties(aliases: reference.Aliases, embedInteropTypes: reference.EmbedInteropTypes)));
+                    }
+                    continue;
+                }
                 if (_kept.TryGetValue(reference.ProjectId, out ProjectInfo? needed))
                 {
                     Visit(needed);
@@ -164,9 +181,12 @@ internal sealed class SolutionLoader(string solutionPath, string? configuration,
                 references.Add(reference);
             }
             isDone[project.Id] = true;
-            projects.Add(project.WithProjectReferences(references));
+            projects.Add(project.WithProjectReferences(references).WithMetadataReferences([.. project.MetadataReferences, .. builtFiles]));
         }
     }
+
+    // The compiler reads the reference assembly where a project makes one.
+    private static string? BuiltFileOf(ProjectInfo project) => new[] { project.OutputRefFilePath, project.OutputFilePath }.FirstOrDefault(File.Exists);
 
     // The target framework is part of the name of a project that has several.
     private ProjectReference ToKept(ProjectReference reference)

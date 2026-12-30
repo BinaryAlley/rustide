@@ -72,6 +72,25 @@ fn sample_tests(fixture: &mut TestItemFixture) -> Vec<TestItem> {
     ]
 }
 
+/// Covers SECTX-058: the tests of a project that was unloaded are gone, and those of the others stay.
+#[test]
+fn forget_projects_when_a_project_was_unloaded_should_keep_the_tests_of_the_others() {
+    // Arrange
+    let mut fixture = TestItemFixture::default();
+    let mut model = TestModel::default();
+    let mail = TestItem { project_path: PathBuf::from(MAIL_PROJECT), ..test_of(&mut fixture, "MailTests", "Sends_the_order", "Sends_the_order") };
+    model.replace_tests(sample_tests(&mut fixture).into_iter().chain([mail]).collect());
+    model.expand_all();
+
+    // Act
+    model.forget_projects(&HashSet::from([PathBuf::from(PROJECT)]));
+
+    // Assert
+    let rows = model.snapshot();
+    let names: Vec<&str> = shown(&rows).into_iter().map(|(_, name)| name).collect();
+    assert!(names.contains(&"Sends_the_order") && !names.contains(&"CartTests"), "{names:?}");
+}
+
 /// Covers TESTEXP-020: tests are grouped by project, namespace and class, a method with several cases is one more group, groups and tests are sorted by name,
 /// and a group's name is followed by its number of tests.
 #[test]

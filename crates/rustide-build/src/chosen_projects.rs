@@ -6,19 +6,21 @@ use gpui::App;
 use rustide_commands::split_list_argument;
 use rustide_platform::{PathMap, PathSet};
 use rustide_user_interface::{DocumentWell, FileAccess, ProjectUsedLast, SolutionService, ToolWindowInUse};
+use rustide_workspace::ProjectState;
 
 use crate::build_windows::SOLUTION_EXPLORER_WINDOW;
 
 /// Returns the project that the rows of the Build menu name (BUILD-003): that of the item selected in Solution Explorer while the user works there, or since a
-/// document was used, and otherwise that of the active one of `documents`.
+/// document was used, and otherwise that of the active one of `documents`. An unloaded project cannot be built, so it is none of them (SECTX-058).
 pub(crate) fn current_project(solution: &SolutionService, documents: &DocumentWell, app: &App) -> Option<PathBuf> {
     let session = solution.session()?;
     let in_front = || {
         let tree = solution.tree()?;
-        tree.node(tree.project_of(documents.active()?.path())?)?.path().cloned()
+        tree.node(tree.project_of(documents.active()?.path())?)?.path().filter(|path| !session.is_unloaded(path)).cloned()
     };
     // The selected item can be one of the solution before.
-    let selected = || ProjectUsedLast::of_selected_item(app).filter(|path| session.project_state(path).is_some()).map(Path::to_path_buf);
+    let is_there = |path: &&Path| session.project_state(path).is_some_and(|state| *state != ProjectState::Unloaded);
+    let selected = || ProjectUsedLast::of_selected_item(app).filter(is_there).map(Path::to_path_buf);
     match ToolWindowInUse::current(app) {
         Some(SOLUTION_EXPLORER_WINDOW) => selected(),
         Some(_) => in_front().or_else(selected),
@@ -30,7 +32,7 @@ pub(crate) fn current_project(solution: &SolutionService, documents: &DocumentWe
 ///
 /// # Errors
 ///
-/// Returns, as a sentence, which of them there is not, or not for whoever asks, or that none is named.
+/// Returns, as a sentence, which of them there is not, or not for whoever asks, or is unloaded, or that none is named.
 pub(crate) fn named_projects(argument: &str, solution: &SolutionService, app: &App) -> Result<Vec<PathBuf>, String> {
     let session = solution.session().ok_or_else(|| "There is no open solution.".to_owned())?;
     let words = split_list_argument(argument)?;
@@ -50,12 +52,21 @@ pub(crate) fn named_projects(argument: &str, solution: &SolutionService, app: &A
             Some(path) => path,
             None => project_called(&word, &known, &access)?,
         };
+        if session.is_unloaded(found) {
+            return Err(unloaded_text(found, "built"));
+        }
         if !chosen.contains(found) {
             chosen.extend([found.clone()]);
             projects.push(found.clone());
         }
     }
     Ok(projects)
+}
+
+/// Returns why the project at `path`, which the user has unloaded, cannot be `done`, such as "built" (SECTX-058).
+pub(crate) fn unloaded_text(path: &Path, done: &str) -> String {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    format!("{name} is unloaded, so it cannot be {done}. Reload the project first.")
 }
 
 /// Returns the one of the projects `known` that is called `name` and that somebody with `access` may know of.

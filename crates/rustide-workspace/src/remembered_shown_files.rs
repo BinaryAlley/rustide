@@ -16,7 +16,7 @@ const FILE_NAME: &str = "all-files.json";
 /// The kind that the file has to be of, and the field with the list.
 const KIND: (&str, &str) = ("all-files", "projects");
 
-/// The projects that show all files of their folders, as `all-files.json` in the solution's state folder keeps them (SOLSTATE-014, SETOOL-026): by their paths
+/// The projects that show all files of their folders, as `all-files.json` in the solution's state folder keeps them (SOLSTATE-015, SETOOL-026): by their paths
 /// from the folder of the solution on, so that a solution can be moved.
 ///
 /// Reading and writing block, so they run on a background thread (AGENTS.md rule 24).

@@ -12,6 +12,7 @@ fn serialize_when_called_should_produce_the_wire_format() {
         solution_path: "C:/Solutions/Sample/Sample.slnx".to_owned(),
         configuration: None,
         platform: None,
+        unloaded_project_paths: Vec::new(),
     };
 
     // Act
@@ -19,6 +20,26 @@ fn serialize_when_called_should_produce_the_wire_format() {
 
     // Assert
     assert_eq!(json, r#"{"requestId":4,"solutionPath":"C:/Solutions/Sample/Sample.slnx"}"#);
+}
+
+/// Covers SECTX-058.
+#[test]
+fn serialize_when_projects_are_unloaded_should_name_them_in_the_wire_format() {
+    // Arrange
+    let request = OpenWorkspaceRequest {
+        request_id: RequestId::new(4),
+        solution_path: "C:/Shop/Shop.slnx".to_owned(),
+        configuration: None,
+        platform: None,
+        unloaded_project_paths: vec!["C:/Shop/Core/Core.csproj".to_owned()],
+    };
+
+    // Act
+    let json = serde_json::to_string(&request).expect("a request always serializes");
+
+    // Assert
+    assert_eq!(json, r#"{"requestId":4,"solutionPath":"C:/Shop/Shop.slnx","unloadedProjectPaths":["C:/Shop/Core/Core.csproj"]}"#);
+    assert_eq!(serde_json::from_str::<OpenWorkspaceRequest>(&json).expect("serialized output always deserializes"), request);
 }
 
 #[test]
@@ -45,7 +66,7 @@ proptest! {
     #[test]
     fn deserialize_when_given_serialized_request_should_return_the_same_request(request_id in 0..=u64::MAX, solution_path in "\\PC{0,64}") {
         // Arrange
-        let request = OpenWorkspaceRequest { request_id: RequestId::new(request_id), solution_path, configuration: None, platform: None };
+        let request = OpenWorkspaceRequest { request_id: RequestId::new(request_id), solution_path, configuration: None, platform: None, unloaded_project_paths: Vec::new() };
         let json = serde_json::to_string(&request).expect("a request always serializes");
 
         // Act
@@ -64,6 +85,7 @@ fn serialize_when_configuration_is_given_should_include_it_in_the_wire_format() 
         solution_path: "C:/Sample.slnx".to_owned(),
         configuration: Some("Debug".to_owned()),
         platform: Some("Any CPU".to_owned()),
+        unloaded_project_paths: Vec::new(),
     };
 
     // Act

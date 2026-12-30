@@ -29,7 +29,9 @@ use rustide_workspace::{
 use serde_json::{Value, json};
 
 use crate::{
-    BuildService, configuration_dialogs,
+    BuildService,
+    chosen_projects::unloaded_text,
+    configuration_dialogs,
     configuration_files::{change_project_file, unclear_names},
     configuration_model::{ConfigurationModel, ModelProject, NameProblem, project_name},
     debug_commands::{
@@ -399,6 +401,8 @@ pub(crate) struct ConfigurationService {
     chosen_startup_project: Option<PathBuf>,
     /// Whether the user chose the startup project of the open solution, so that a remembered one that arrives later does not replace it.
     has_chosen_startup_project: bool,
+    /// Whether the solution has projects and the user has unloaded all of them, so that there is nothing to choose a configuration for (SECTX-049).
+    has_only_unloaded_projects: bool,
     /// The configuration model of the open solution, or `None` while none is open.
     pub(crate) model: Option<ConfigurationModel>,
     /// Where the path of each project file of the open solution led when the project was read, for what an agent may change (BUILDCONFIG-065). A project
@@ -472,6 +476,7 @@ impl ConfigurationService {
                 profiles,
                 chosen_startup_project: None,
                 has_chosen_startup_project: false,
+                has_only_unloaded_projects: false,
                 model: None,
                 project_destinations: HashMap::new(),
                 project_configurations_task: None,
@@ -540,7 +545,8 @@ impl ConfigurationService {
         if !self.has_chosen_startup_project
             && let Some(project) = remembered.as_ref().and_then(|known| known.startup_project.clone())
         {
-            self.chosen_startup_project = Some(project);
+            self.chosen_startup_project = Some(project.clone());
+            self.replace_unloaded_startup_project(Some(&project), context);
         }
         if !self.startup.is_chosen
             && let Some(known) = &remembered
@@ -591,10 +597,12 @@ impl ConfigurationService {
             return;
         };
         if self.model.as_ref().is_some_and(|model| model.solution_path == path) {
+            let startup_before = self.single_startup_project().map(|project| project.path.clone());
             let is_usability_changed = self.update_project_usability(&states);
             let are_candidates_changed = self.update_startup_candidates(&solution, &startable);
+            let is_startup_replaced = self.replace_unloaded_startup_project(startup_before.as_deref(), context);
             self.read_added_projects(states.into_iter().map(|(project, _)| project), context);
-            if is_usability_changed || are_candidates_changed {
+            if is_usability_changed || are_candidates_changed || is_startup_replaced {
                 refresh_window_overlays(context);
                 context.notify();
             }
@@ -615,6 +623,8 @@ impl ConfigurationService {
         let (configuration, platform) = (model.active_configuration.clone(), model.active_platform.clone());
         let project_paths: Vec<PathBuf> = model.projects.iter().map(|project| project.path.clone()).collect();
         self.model = Some(model);
+        let startup = self.chosen_startup_project.clone();
+        self.replace_unloaded_startup_project(startup.as_deref(), context);
         self.has_chosen_pair = false;
         self.open_list = None;
         self.projects_being_read = HashSet::new();
@@ -622,6 +632,32 @@ impl ConfigurationService {
         self.apply_pair_to_solution(&configuration, &platform, context);
         refresh_window_overlays(context);
         context.notify();
+    }
+
+    /// Makes the first project that is still loaded, in the order of the tree, the startup project when the user has unloaded the one at `startup`, which was
+    /// it until now (SECTX-049). Returns whether that changed anything. When none is loaded, there is no startup project. The lists of the configuration and
+    /// the platform close when no project is left for them.
+    fn replace_unloaded_startup_project(&mut self, startup: Option<&Path>, context: &mut Context<'_, Self>) -> bool {
+        let service = self.solution.read(context);
+        let Some(session) = service.session() else { return false };
+        let paths = session.solution().project_paths();
+        let had_only_unloaded = self.has_only_unloaded_projects;
+        self.has_only_unloaded_projects = !paths.is_empty() && paths.iter().all(|project| session.is_unloaded(project));
+        if self.has_only_unloaded_projects && matches!(self.open_list, Some(ToolbarListKind::Configuration | ToolbarListKind::Platform)) {
+            self.open_list = None;
+        }
+        let is_changed = had_only_unloaded != self.has_only_unloaded_projects;
+        if startup.is_none_or(|project| !session.is_unloaded(project)) {
+            return is_changed;
+        }
+        let is_loaded = |project: &&Path| session.project_state(project).is_some_and(|state| !state.is_not_loaded());
+        let tree = service.tree();
+        let shown = tree.as_ref().and_then(|shown| shown.projects_in_order().find(is_loaded).map(Path::to_path_buf));
+        match shown.or_else(|| paths.iter().map(AsRef::<Path>::as_ref).find(is_loaded).map(Path::to_path_buf)) {
+            Some(project) => self.keep_startup_project(project),
+            None => self.chosen_startup_project = None,
+        }
+        true
     }
 
     /// Takes in what something else changed in the solution file or in files that projects are made from (OUTSIDE-070, OUTSIDE-073).
@@ -703,6 +739,7 @@ impl ConfigurationService {
         self.startup_candidates = Vec::new();
         self.chosen_startup_project = None;
         self.has_chosen_startup_project = false;
+        self.has_only_unloaded_projects = false;
         self.startup = StartupState::default();
         self.open_list = None;
         self.manager = None;
@@ -1097,6 +1134,9 @@ impl ConfigurationService {
             return Err(format!("The open solution has no project at {path}."));
         };
         let project = chosen.path.clone();
+        if self.solution.read(context).session().is_some_and(|session| session.is_unloaded(&project)) {
+            return Err(unloaded_text(&project, "the startup project"));
+        }
         self.keep_startup_project(project);
         self.choose(StartupChoice::Single);
         Self::show_startup_change(context);
@@ -1933,9 +1973,9 @@ fn can_be_started(session: &SolutionSession, path: &Path) -> bool {
     matches!(session.project_state(path), Some(ProjectState::Loaded(loaded)) if loaded.can_be_started())
 }
 
-/// Returns whether the project at `path` of `session` can be used, as far as it is known.
+/// Returns whether the project at `path` of `session` can be used, as far as it is known. An unloaded one cannot.
 fn is_usable(session: &SolutionSession, path: &Path) -> bool {
-    !session.project_state(path).is_some_and(ProjectState::has_failed)
+    !session.project_state(path).is_some_and(ProjectState::is_not_loaded)
 }
 
 /// Returns the project names of `entries`, by project path.
@@ -2821,19 +2861,18 @@ fn set_enablements(app: &mut App, service: &Entity<ConfigurationService>) {
         let service = service.clone();
         Rc::new(move |enabled_app| service.read(enabled_app).can_use_debug_toolbar(enabled_app))
     };
-    for command in [
-        SET_CONFIGURATION,
-        SET_PLATFORM,
-        CONFIGURATION_LIST,
-        PLATFORM_LIST,
-        CONFIGURATION_MANAGER,
-        CREATE_CONFIGURATION,
-        RENAME_CONFIGURATION,
-        REMOVE_CONFIGURATION,
-        CREATE_PLATFORM,
-        RENAME_PLATFORM,
-        REMOVE_PLATFORM,
-    ] {
+    let can_choose_pair: CommandEnablement = {
+        let service = service.clone();
+        Rc::new(move |enabled_app| {
+            let configuration = service.read(enabled_app);
+            configuration.can_use_debug_toolbar(enabled_app) && !configuration.has_only_unloaded_projects
+        })
+    };
+    for command in [SET_CONFIGURATION, SET_PLATFORM, CONFIGURATION_LIST, PLATFORM_LIST] {
+        CommandDispatcher::set_enablement(app, command, Rc::clone(&can_choose_pair));
+    }
+    for command in [CONFIGURATION_MANAGER, CREATE_CONFIGURATION, RENAME_CONFIGURATION, REMOVE_CONFIGURATION, CREATE_PLATFORM, RENAME_PLATFORM, REMOVE_PLATFORM]
+    {
         CommandDispatcher::set_enablement(app, command, Rc::clone(&can_use));
     }
     CommandDispatcher::set_enablement(app, SELECT_STARTUP_ITEM, can_use);

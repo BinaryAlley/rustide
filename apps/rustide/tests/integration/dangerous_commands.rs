@@ -1326,6 +1326,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("solution-explorer.rebuild-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.reload-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.reload-project-with-dependencies", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("solution-explorer.reload-projects-in-solution-folder", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.rename", &[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
     ("solution-explorer.rename-in-solution", &[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
     ("solution-explorer.resolve-errors", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
@@ -1470,6 +1471,10 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
         Some(&[("save", &[&OPEN_SOLUTIONS]), ("dont-save", &[&DISCARD_UNSAVED_WORK, &OPEN_SOLUTIONS]), ("cancel", &[])]),
     ),
     ("documents.save-changes-before-exit", Some(&[("save", &[&EXIT_RUSTIDE]), ("dont-save", &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE]), ("cancel", &[])])),
+    (
+        "documents.save-changes-before-unloading",
+        Some(&[("save", &[&OPEN_SOLUTIONS]), ("dont-save", &[&DISCARD_UNSAVED_WORK, &OPEN_SOLUTIONS]), ("cancel", &[])]),
+    ),
     ("documents.save-over-changes", Some(&[("save-mine", &[&DELETE_FILES]), ("load", &[&DISCARD_UNSAVED_WORK]), ("cancel", &[])])),
     (
         "documents.save-over-changes-before-closing-solution",

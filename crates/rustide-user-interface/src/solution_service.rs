@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     iter, mem,
     path::{self, Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -11,21 +12,23 @@ use std::{
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, SharedString, Task, WeakEntity};
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{ProjectEvaluationOutcome, ProjectItem};
-use rustide_platform::{SaveRecovery, is_same_path};
+use rustide_platform::{SaveRecovery, is_same_path, normalize_lexically};
 use rustide_workspace::{
     ChangedFiles, EntryRemoval, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, FileNestingChoice, FolderListing, HostLaunchOptions,
     LanguageHostClient, LoadedProject, OutsideChange, PendingEvaluation, ProjectRevision, ProjectState, RecoveredSave, SolutionFile, SolutionLoad,
-    SolutionLoadEvent, SolutionSession, SolutionTree, TransferPlan, WorkspaceError,
+    SolutionLoadEvent, SolutionSession, SolutionStateFolder, SolutionTree, TransferPlan, WorkspaceError,
 };
 
 use crate::{
-    AgentFolders, AgentPermissions, CommandDispatcher, DebugService, ErrorListService, Evaluations, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge,
-    NavigationService, OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState, StatusMessage, TextByReader,
-    UnfinishedSaves, check_no_program_is_debugged,
+    AgentFolders, AgentPermissions, CommandDispatcher, DebugService, ErrorListService, Evaluations, ExitWork, FileAccess, FolderPlace, LanguageHost,
+    LanguageKnowledge, NavigationService, OpenSolutionSaves, OutputService, RecentSolutions, SolutionBuilds, SolutionDocuments, SolutionState, StatusMessage,
+    TextByReader, UnfinishedSaves, check_no_program_is_debugged,
     disk_showing::{DiskShowing, read_changed_folders},
     drop_in_background,
     language_knowledge::SolutionGap,
     recent_solution_places::RecentSolutionPlaces,
+    register_exit_work,
+    unloaded_project_memory::UnloadedProjectMemory,
     workspace_load::WorkspaceLoad,
 };
 
@@ -43,6 +46,9 @@ const TOLD_SOURCES_LIMIT: usize = 1_000;
 
 /// How long the changes of a project file can lie apart that make one evaluation (OUTSIDE-070).
 const READING_DELAY: Duration = Duration::from_millis(500);
+
+/// How long Rustide waits at its exit until it is remembered which projects are unloaded.
+const REMEMBERING_PATIENCE: Duration = Duration::from_secs(2);
 
 /// The application's solution service.
 struct MainSolution(Entity<SolutionService>);
@@ -142,6 +148,12 @@ pub struct SolutionService {
     pub(crate) disk_showing: DiskShowing,
     /// Writes which projects those are.
     pub(crate) shown_files_saving: Option<Task<()>>,
+    /// The projects of the solution that is being opened that are unloaded, from when the load has named them until it has read the solution (SECTX-055).
+    unloaded_at_opening: Vec<PathBuf>,
+    /// Remembers which projects are unloaded, once a solution was opened.
+    unloaded_memory: Option<UnloadedProjectMemory>,
+    /// The projects that are being loaded and whose unloaded references are loaded after them, each with whoever wanted that (SECTX-051).
+    awaited_dependencies: HashMap<PathBuf, CommandOrigin>,
 }
 
 impl EventEmitter<SolutionEvent> for SolutionService {}
@@ -218,12 +230,140 @@ impl SolutionService {
             file_nesting: Vec::new(),
             disk_showing: DiskShowing::default(),
             shown_files_saving: None,
+            unloaded_at_opening: Vec::new(),
+            unloaded_memory: None,
+            awaited_dependencies: HashMap::new(),
         }
     }
 
-    /// Makes `solution` the service that [`Self::main`] returns.
+    /// Makes `solution` the service that [`Self::main`] returns. When Rustide exits, it waits until it is remembered which projects are unloaded.
     pub(crate) fn set_main(app: &mut App, solution: &Entity<Self>) {
         app.set_global(MainSolution(solution.clone()));
+        let finishing = solution.clone();
+        let finish = Rc::new(move |finish_app: &mut App| finishing.update(finish_app, |this, context| this.finish_remembering(context)));
+        if let Err(error) = register_exit_work(app, ExitWork { name: "Unloaded projects", limit: REMEMBERING_PATIENCE, finish }) {
+            tracing::error!(%error, "Rustide does not wait for the unloaded projects to be remembered when it exits");
+        }
+    }
+
+    /// Returns what ends when everything about unloaded projects is remembered.
+    fn finish_remembering(&self, context: &Context<'_, Self>) -> Task<Result<(), String>> {
+        let Some(memory) = &self.unloaded_memory else { return Task::ready(Ok(())) };
+        let finished = memory.finish();
+        context.background_spawn(async move { finished.recv().await.map_err(|_| "the unloaded projects are not remembered any more".to_owned()) })
+    }
+
+    /// Remembers which projects are unloaded, unless an agent has opened the solution (SECTX-055, SOLSTATE-014).
+    fn remember_unloaded(&mut self, context: &Context<'_, Self>) {
+        let Some((session, folder)) = self.session.as_ref().zip(SolutionState::folder(context)).filter(|_| !self.is_opened_by_agent()) else { return };
+        let projects = session.unloaded_projects();
+        self.unloaded_memory.get_or_insert_with(|| UnloadedProjectMemory::new(context)).write(folder, projects);
+    }
+
+    /// Unloads those of `projects` that are not unloaded yet, whose documents are closed already (SECTX-056). No other project is read again; the language
+    /// services load the solution without them in the background (SECTX-059). When whoever is behind it may not have that done, it is put off until a person
+    /// goes on (MCPOPTIONS-065). Returns whether there was one.
+    pub fn unload_projects(&mut self, projects: &[PathBuf], context: &mut Context<'_, Self>) -> bool {
+        let Some(session) = &mut self.session else { return false };
+        let known: Vec<ProjectState> = projects.iter().filter_map(|project| session.unload(project)).collect();
+        if known.is_empty() {
+            return false;
+        }
+        drop_in_background(known, context);
+        for project in projects {
+            // An answer that is still to come is about nothing any more.
+            self.readings.remove(project);
+            self.awaited_dependencies.remove(project);
+            self.put_off_projects.remove(project);
+            self.changed_projects.remove(project);
+            if let Some(untold) = &mut self.untold_projects {
+                untold.remove(project);
+            }
+        }
+        self.follow_unloaded(context);
+        self.tell_of_read_projects(context);
+        true
+    }
+
+    /// Loads those of `projects` that are unloaded or could not be loaded (SECTX-050). They are loading at once. The language host reads them, and no others,
+    /// and the language services load the solution again in the background (SECTX-059). When whoever is behind it may not have that done, it is put off until a
+    /// person goes on (MCPOPTIONS-065). Returns whether there was one.
+    pub fn load_projects(&mut self, projects: &[PathBuf], context: &mut Context<'_, Self>) -> bool {
+        let Some(session) = &mut self.session else { return false };
+        let begun: Vec<&PathBuf> = projects.iter().filter(|project| session.begin_loading(project)).collect();
+        if begun.is_empty() {
+            return false;
+        }
+        let client = LanguageHost::client(context);
+        for project in begun {
+            match &client {
+                Some(client) => self.read_again(project, client, context),
+                None => self.fail_loading(project, NO_HOST),
+            }
+        }
+        self.follow_unloaded(context);
+        true
+    }
+
+    /// Loads `projects` as [`Self::load_projects`] does, and the projects that they reference and that are not loaded, and so on (SECTX-051). What a project
+    /// references is known once it is loaded, so the rest follows then, on behalf of whoever this happens for. Returns whether anything is loaded now.
+    pub fn load_projects_with_dependencies(&mut self, projects: &[PathBuf], context: &mut Context<'_, Self>) -> bool {
+        let Some(session) = &self.session else { return false };
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        let (mut waiting, mut missing, mut awaited) = (projects.to_vec(), Vec::new(), Vec::new());
+        while let Some(project) = waiting.pop() {
+            let Some(state) = session.project_state(&project) else { continue };
+            if !seen.insert(project.clone()) {
+                continue;
+            }
+            if state.is_not_loaded() {
+                missing.push(project.clone());
+                awaited.push(project);
+            } else if let Some(loaded) = state.last_evaluated() {
+                waiting.extend(referenced_projects(loaded));
+            } else {
+                awaited.push(project);
+            }
+        }
+        let is_begun = self.load_projects(&missing, context);
+        let origin = CommandDispatcher::origin(context);
+        for project in awaited {
+            if matches!(self.session.as_ref().and_then(|open| open.project_state(&project)), Some(ProjectState::Loading)) {
+                self.awaited_dependencies.insert(project, origin);
+            }
+        }
+        is_begun
+    }
+
+    /// Returns the projects that the loaded project at `project` references itself and that the user has unloaded or that could not be loaded (SECTX-051).
+    pub fn missing_dependencies(&self, project: &Path) -> Vec<PathBuf> {
+        let Some(session) = &self.session else { return Vec::new() };
+        let Some(loaded) = session.project_state(project).and_then(ProjectState::last_evaluated) else { return Vec::new() };
+        referenced_projects(loaded).filter(|referenced| session.project_state(referenced).is_some_and(ProjectState::is_not_loaded)).collect()
+    }
+
+    /// Loads what the project at `project`, which was read now, references and is not loaded, when somebody waits for that (SECTX-051).
+    fn load_awaited_dependencies(&mut self, project: &Path, context: &mut Context<'_, Self>) {
+        let Some(origin) = self.awaited_dependencies.remove(project) else { return };
+        let (service, project) = (context.entity(), project.to_path_buf());
+        context.defer(move |app| {
+            CommandDispatcher::run_for(app, origin, |origin_app| {
+                service.update(origin_app, |this, update_context| this.load_projects_with_dependencies(&[project], update_context));
+            });
+        });
+    }
+
+    /// Takes in that other projects are unloaded than before: that is remembered, the tree follows, and the language services load the solution again.
+    fn follow_unloaded(&mut self, context: &mut Context<'_, Self>) {
+        self.remember_unloaded(context);
+        let Some(session) = &self.session else { return };
+        let path = session.solution().path().to_path_buf();
+        if let Some(client) = LanguageHost::client(context) {
+            client.set_unloaded_projects(&session.unloaded_projects());
+            self.load_changed_workspace(&path, &client, context);
+        }
+        self.catch_up(context);
+        context.notify();
     }
 
     /// Returns the service of `app`, or `None` when no shell has been set up.
@@ -319,12 +459,13 @@ impl SolutionService {
         context.notify();
     }
 
-    /// Has the language host behind `client` load the open solution for its language services and read all its projects again, as `clearance` allows.
+    /// Has the language host behind `client` load the open solution for its language services and read all its projects again except the unloaded ones, as
+    /// `clearance` allows.
     fn load_again(&mut self, client: &LanguageHostClient, clearance: &EvaluationClearance, context: &mut Context<'_, Self>) {
-        let Some((path, project_paths)) = self.session.as_ref().map(|session| (session.solution().path().to_path_buf(), session.solution().project_paths()))
-        else {
-            return;
-        };
+        let Some(session) = &self.session else { return };
+        let path = session.solution().path().to_path_buf();
+        let mut project_paths = session.solution().project_paths();
+        project_paths.retain(|project| !session.is_unloaded(project));
         self.is_load_put_off = false;
         self.is_load_outdated = true;
         self.put_off_projects.clear();
@@ -517,7 +658,15 @@ impl SolutionService {
         self.unread_workspace = Some((path.clone(), clearance.clone()));
         let is_loading = LanguageHost::client(context).is_some();
         LanguageKnowledge::set_loading(context, is_loading);
-        self.follow(SolutionLoad::start(path, self.host_options.clone(), clearance), context);
+        let options = self.host_options.clone();
+        let load = match SolutionState::key_folder(context) {
+            Some(key_folder) => {
+                let memory = self.unloaded_memory.get_or_insert_with(|| UnloadedProjectMemory::new(context));
+                SolutionLoad::start_without(memory.read(SolutionStateFolder::new(&path, &key_folder)), path, options, clearance)
+            }
+            None => SolutionLoad::start(path, options, clearance),
+        };
+        self.follow(load, context);
     }
 
     /// Has the language host load the solution that was just read for its language services, unless that is not wanted.
@@ -604,6 +753,8 @@ impl SolutionService {
         self.opened_path = None;
         self.load_failure = None;
         self.unread_workspace = None;
+        self.unloaded_at_opening.clear();
+        self.awaited_dependencies.clear();
         self.configuration = None;
         self.platform = None;
         self.opener = CommandOrigin::Rustide;
@@ -718,7 +869,13 @@ impl SolutionService {
 
     /// Puts `solution` in the place of the solution file as it was, and returns the projects that are new; `None` when no solution is open.
     fn replace_solution(&mut self, solution: SolutionFile, context: &mut Context<'_, Self>) -> Option<Vec<PathBuf>> {
-        let added = self.session.as_mut()?.replace_solution(solution);
+        let session = self.session.as_mut()?;
+        let unloaded_before = session.unloaded_projects();
+        let added = session.replace_solution(solution);
+        if unloaded_before != session.unloaded_projects() {
+            // One that comes back into the solution later is loaded.
+            self.remember_unloaded(context);
+        }
         self.package_change_count += 1;
         let gate = Evaluations::gate(context);
         for project in &added {
@@ -1022,8 +1179,12 @@ impl SolutionService {
     }
 
     /// Has the language host behind `client` read the project at `project` again. While it does so already, that request is cancelled, because its answer may
-    /// lack the latest change. When whoever is behind it may not have the project evaluated, that is put off until a person goes on (MCPOPTIONS-065).
+    /// lack the latest change. When whoever is behind it may not have the project evaluated, that is put off until a person goes on (MCPOPTIONS-065). An
+    /// unloaded project is not read (SECTX-058).
     fn read_again(&mut self, project: &Path, client: &LanguageHostClient, context: &mut Context<'_, Self>) {
+        if self.session.as_ref().is_some_and(|session| session.is_unloaded(project)) {
+            return;
+        }
         match Evaluations::clear(context, EvaluationWork::Project(project.to_path_buf())) {
             Ok(clearance) => self.evaluate(project, client, clearance, context),
             Err(_) => self.put_off_reading(project, context),
@@ -1104,6 +1265,7 @@ impl SolutionService {
                     self.catch_up(context);
                     context.notify();
                 }
+                self.load_awaited_dependencies(project, context);
             }
             Ok(ProjectEvaluationOutcome::Failed { message }) => self.mark_unreadable(project, message, context),
             Err(WorkspaceError::NotCleared(_)) => self.put_off_reading(project, context),
@@ -1159,6 +1321,7 @@ impl SolutionService {
         for event in events {
             applied_count += 1;
             match event {
+                SolutionLoadEvent::ProjectsUnloaded(projects) => self.unloaded_at_opening = projects,
                 SolutionLoadEvent::SolutionRead(solution) => {
                     let loading = format!("Loading the projects of {}...", solution.name());
                     StatusMessage::set_naming_files(context, loading, vec![solution.path().to_path_buf()], "Loading the projects of a solution...");
@@ -1172,10 +1335,17 @@ impl SolutionService {
                     let (configuration, platform) = solution.configurations().default_pair();
                     self.configuration = Some(configuration);
                     self.platform = Some(platform);
+                    let unloaded = mem::take(&mut self.unloaded_at_opening);
+                    if let Some(client) = LanguageHost::client(context) {
+                        client.set_unloaded_projects(&unloaded);
+                    }
                     self.open_workspace(context);
                     let chosen = self.file_nesting.iter().find(|(path, _)| is_same_path(path, solution.path())).map(|(_, choice)| *choice);
                     let mut session = SolutionSession::new(solution);
                     session.set_file_nesting(chosen.unwrap_or_default());
+                    for project in &unloaded {
+                        session.unload(project);
+                    }
                     self.session = Some(session);
                     self.recall_shown_files(context);
                 }
@@ -1277,6 +1447,11 @@ fn changed_paths(files: &[UnfollowedFiles]) -> Vec<PathBuf> {
     let named = files.iter().flat_map(|unfollowed| unfollowed.files.iter().chain(unfollowed.folders.iter()));
     let renamed = files.iter().flat_map(|unfollowed| unfollowed.renames.iter()).flat_map(|(old, new)| [old, new]);
     named.chain(renamed).cloned().collect()
+}
+
+/// Returns the files of the projects that `project` references.
+fn referenced_projects(project: &LoadedProject) -> impl Iterator<Item = PathBuf> {
+    project.project_references.iter().map(|reference| normalize_lexically(Path::new(reference)))
 }
 
 /// Returns what the status bar says when the project at `project`, which has changed, cannot be evaluated because of `message` (OUTSIDE-072).

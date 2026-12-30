@@ -79,7 +79,7 @@ fn build_solution_when_one_project_does_not_compile_should_show_its_error_and_bu
 fn program_of(shell: &BuildShell, project: &Path) -> Option<PathBuf> {
     shell.context.read(|app| match shell.solution.read(app).session()?.project_state(project)? {
         ProjectState::Loaded(loaded) => loaded.start_target.as_ref().map(|target| PathBuf::from(&target.command)),
-        ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } => None,
+        ProjectState::Loading | ProjectState::Failed { .. } | ProjectState::Outdated { .. } | ProjectState::Unloaded => None,
     })
 }
 

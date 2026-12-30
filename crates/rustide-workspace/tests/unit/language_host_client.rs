@@ -62,6 +62,7 @@ fn open_workspace_when_host_is_ready_should_send_the_solution_path_with_the_requ
             solution_path: solution_path.to_string_lossy().into_owned(),
             configuration: None,
             platform: None,
+            unloaded_project_paths: Vec::new(),
         })
     );
 }
@@ -262,6 +263,7 @@ fn change_document_when_called_after_open_should_write_every_message_in_the_orde
                 solution_path: solution_path.to_string_lossy().into_owned(),
                 configuration: None,
                 platform: None,
+                unloaded_project_paths: Vec::new(),
             }),
             MessageToHost::DocumentOpenedNotification(DocumentOpenedNotification { path: path.clone(), version: 1, text: "a".to_owned() }),
             MessageToHost::DocumentChangedNotification(DocumentChangedNotification { path: path.clone(), version: 2, changes: vec![first_change] }),
@@ -529,6 +531,32 @@ fn request_when_host_stopped_should_start_a_new_host_that_first_gets_the_workspa
     assert_eq!(second_host.mirrored_document(&shelf_path.to_string_lossy()), Some((2, "class Shélf { }".to_owned())));
     assert_eq!(second_host.mirrored_document(&crate_path.to_string_lossy()), Some((7, "class 𝄞 { }".to_owned())));
     assert!(!received.iter().any(|message| matches!(message, MessageToHost::DocumentChangedNotification(_))), "nothing is sent twice: {received:?}");
+}
+
+/// Covers SECTX-058: a host that starts later loads the solution without the projects that were unloaded meanwhile.
+#[test]
+fn set_unloaded_projects_when_a_new_host_starts_later_should_hand_them_to_it_too() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let unloaded = env::temp_dir().join("Core.csproj");
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"), persons_clearance());
+    let mut first_host = fake_host.next_start().expect("the first message starts a host");
+    first_host.send_ready().expect("the client reads the host's messages");
+    client.set_unloaded_projects(slice::from_ref(&unloaded));
+    first_host.exit();
+    fake_host.next_stop(&events).expect("the client notices the stop");
+
+    // Act
+    client.open_document(&env::temp_dir().join("Shelf.cs"), &TextSnapshot::new("class Shelf { }", TextVersion::new(1)));
+
+    // Assert
+    let mut second_host = fake_host.next_start().expect("the next message starts a new host");
+    second_host.send_ready().expect("the client reads the host's messages");
+    let first_message = second_host.receive_until(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_)));
+    let Some(MessageToHost::OpenWorkspaceRequest(request)) = first_message else { panic!("unexpected message: {first_message:?}") };
+    assert_eq!(request.unloaded_project_paths, [unloaded.to_string_lossy().into_owned()]);
 }
 
 /// Covers RENAME-004: whoever needs the whole solution learns when a new host starts to load it, before anything else is answered, and when that has ended.
@@ -1481,8 +1509,15 @@ fn request_when_the_message_has_projects_evaluated_should_fail() {
     let solution_path = env::temp_dir().join("Sample.slnx").to_string_lossy().into_owned();
 
     // Act
-    let pending = client
-        .request(|request_id| MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path, configuration: None, platform: None }));
+    let pending = client.request(|request_id| {
+        MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest {
+            request_id,
+            solution_path,
+            configuration: None,
+            platform: None,
+            unloaded_project_paths: Vec::new(),
+        })
+    });
 
     // Assert
     let _host = fake_host.next_start().expect("the first message starts a host");

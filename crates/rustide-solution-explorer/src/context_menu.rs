@@ -21,13 +21,15 @@ enum Row {
     RunLabeled(&'static str, &'static str),
     /// A disabled command, by identifier suffix.
     Dimmed(&'static str),
+    /// A disabled command, by identifier suffix, with a label of the row's own.
+    DimmedLabeled(&'static str, &'static str),
     /// A submenu with this label and these rows; none when they are not observed yet or come from a provider.
     Submenu(&'static str, &'static [Self]),
     /// A separator. One that is left without a row on one of its sides goes (SECTX-025).
     Line,
 }
 
-use Row::{Dimmed, Line, Run, RunLabeled, RunOther, Submenu};
+use Row::{Dimmed, DimmedLabeled, Line, Run, RunLabeled, RunOther, Submenu};
 
 /// What can be added to the solution and to a solution folder (FILEOP-200). New Item... comes with the items of solution folders, until then it works elsewhere
 /// only.
@@ -116,6 +118,7 @@ pub(crate) fn context_menu(facts: MenuFacts) -> Vec<MenuItem> {
         NodeKind::SolutionFolder => solution_folder_menu(facts),
         NodeKind::Project(project_kind) => project_menu(project_kind, facts),
         NodeKind::FailedProject => failed_project_menu(facts),
+        NodeKind::UnloadedProject => [failed_project_menu(facts), vec![Line, Run("copy-full-path"), Run("open-folder-in-file-explorer")]].concat(),
         NodeKind::Dependencies => dependencies_menu(facts),
         NodeKind::DependencyGroup(DependencyGroupKind::Packages) => [&[Run("update-packages"), Run("manage-packages"), Line], COLLAPSE_GROUP].concat(),
         NodeKind::DependencyGroup(DependencyGroupKind::Projects) => {
@@ -144,6 +147,10 @@ fn menu_items(rows: &[Row], is_expanded: bool) -> Vec<MenuItem> {
             RunOther(id) => MenuItem::Command(id),
             RunLabeled(suffix, label) => MenuItem::CommandRow(MenuCommandRow::new(command_id(suffix)).with_label(label)),
             Dimmed(suffix) => MenuItem::DisabledCommand(command_id(suffix)),
+            DimmedLabeled(suffix, label) => {
+                let row = MenuCommandRow::new(command_id(suffix)).with_label(label);
+                MenuItem::CommandRow(MenuCommandRow { is_available: false, ..row })
+            }
             Submenu(label, items) => MenuItem::Submenu { label, items: menu_items(items, is_expanded) },
             Line => MenuItem::Separator,
         })
@@ -198,24 +205,26 @@ fn solution_menu(facts: MenuFacts) -> Vec<Row> {
         ],
         paste_rows(facts),
         &[Run("rename-in-solution"), Line, Run("copy-full-path"), Run("open-folder-in-file-explorer"), Run("open-in-terminal"), Run("save-as-solution-filter")],
-        rows_if(facts.contents == NodeContents::FailedProject, &[Run("load-all-projects")]),
+        rows_if(facts.held.has_not_loaded, &[Run("load-all-projects")]),
         &[Run("hide-unloaded-projects"), Line, Run("properties")],
     ]
     .concat()
 }
 
-/// A solution folder's menu (SECTX-011, SECTX-029).
+/// A solution folder's menu (SECTX-011, SECTX-029, SECTX-053).
 fn solution_folder_menu(facts: MenuFacts) -> Vec<Row> {
     let holds_project = facts.contents == NodeContents::Project;
     let build: &[Row] = if holds_project { &[Run("build"), Run("rebuild")] } else { &[Dimmed("build"), Dimmed("rebuild")] };
-    let unload: &[Row] = if holds_project { &[Run("unload-projects-in-solution-folder")] } else { &[Dimmed("unload-project")] };
+    let reload: &[Row] = if facts.held.has_not_loaded { &[Run("reload-projects-in-solution-folder")] } else { &[Dimmed("reload-project")] };
+    let unload: &[Row] = if facts.held.has_loaded { &[Run("unload-projects-in-solution-folder")] } else { &[Dimmed("unload-project")] };
     [
         build,
         &[Line, ADD_TO_SOLUTION, Line],
         COLLAPSE_GROUP,
         &[Line, Run("cut")],
         paste_rows(facts),
-        &[Dimmed("remove"), Run("rename-in-solution"), Line, Dimmed("reload-project")],
+        &[Dimmed("remove"), Run("rename-in-solution"), Line],
+        reload,
         unload,
         &[Run("hide-folder"), Dimmed("unhide-folders"), Line, Run("properties")],
     ]
@@ -270,7 +279,7 @@ fn project_menu(kind: ProjectKind, facts: MenuFacts) -> Vec<Row> {
     .concat()
 }
 
-/// The menu of a project that failed to load (SECTX-031).
+/// The menu of a project that failed to load (SECTX-031), with which that of an unloaded one begins (SECTX-032).
 fn failed_project_menu(facts: MenuFacts) -> Vec<Row> {
     [
         &[Run("reload-project"), Run("reload-project-with-dependencies"), Line],
@@ -388,6 +397,20 @@ pub(crate) fn menu_of_several(common: CommonFacts) -> Vec<MenuItem> {
         CommonKind::FailedProjects => {
             vec![Run("reload-project"), Run("reload-project-with-dependencies"), Line, Run("cut"), Dimmed("paste"), Dimmed("remove")]
         }
+        CommonKind::UnloadedProjects => vec![
+            DimmedLabeled("build", "Build Selection"),
+            DimmedLabeled("rebuild", "Rebuild Selection"),
+            DimmedLabeled("clean", "Clean Selection"),
+            Line,
+            Dimmed("cut"),
+            Dimmed("copy"),
+            Dimmed("remove"),
+            Line,
+            Run("configure-startup-projects"),
+            Line,
+            Run("reload-project"),
+            Run("reload-project-with-dependencies"),
+        ],
         CommonKind::SolutionFolders => vec![Run("cut"), Dimmed("paste"), Dimmed("remove"), Line, Run("properties")],
         CommonKind::References => vec![Dimmed("remove"), Line, Run("properties")],
         CommonKind::Changeable => vec![GIT, Line, Run("properties")],
@@ -438,7 +461,7 @@ fn projects_menu() -> Vec<Row> {
         Line,
         GIT,
         Line,
-        Run("cut"),
+        Dimmed("cut"),
         Dimmed("copy"),
         Dimmed("remove"),
         Line,

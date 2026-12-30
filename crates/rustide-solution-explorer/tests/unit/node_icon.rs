@@ -26,6 +26,7 @@ fn every_kind() -> Vec<NodeKind> {
         NodeKind::Solution,
         NodeKind::SolutionFolder,
         NodeKind::FailedProject,
+        NodeKind::UnloadedProject,
         NodeKind::Dependencies,
         NodeKind::PropertiesFolder,
         NodeKind::WebRootFolder,
@@ -99,6 +100,7 @@ fn node_icon_when_kinds_differ_in_meaning_should_tell_them_apart() {
         (NodeKind::Folder, NodeKind::PropertiesFolder),
         (NodeKind::PropertiesFolder, NodeKind::WebRootFolder),
         (NodeKind::FailedProject, NodeKind::Project(ProjectKind::Other)),
+        (NodeKind::FailedProject, NodeKind::UnloadedProject),
         (NodeKind::File(FileKind::CSharp), NodeKind::File(FileKind::Json)),
     ];
 
