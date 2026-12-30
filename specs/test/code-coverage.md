@@ -196,7 +196,8 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   an order. It sorts the groups and the classes in each group. At first the table is sorted by name, upwards (observed
   2026-12-30). The headings stay in view while the rows scroll (decision). Where nothing is coverable, the share is empty
   and not 0% and the bar is gray (decision; observed). Shares are cut to one decimal and not rounded, so 100% means every
-  line (observed; decision, 2026-12-30). Rows are 27 px high and bars 150 × 13 px (observed). The columns can be moved
+  line (observed; decision, 2026-12-30); a decimal that is zero is left out, as in "75%" (observed). The rows of groups are
+  bold (observed). Rows are 27 px high and bars 150 × 13 px (observed). The columns can be moved
   and made wider or narrower like those of the other lists (LISTCOL-010), which `code-coverage.columns` keeps. A row of a
   class whose file has changed since the run says so behind its name (COVERAGE-041).
 - **COVERAGE-054** (stage 2) — **Above the table** (public documentation: pictures): "Collapse All" and "Expand All"; a

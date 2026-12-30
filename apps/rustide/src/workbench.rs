@@ -181,7 +181,7 @@ impl Workbench {
         let memory_profiler = register_memory_profiler(app, &solution, &documents, start_profiler)?;
         let packages_options = PackagesOptions::new(host_options.clone());
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
-        register_code_coverage(app, &solution, &documents, code_coverage_options(app))?;
+        register_code_coverage(app, &solution, &documents, &docking, code_coverage_options(app))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         GoToAll::create(app, &solution, &documents)?;
         register_find_windows(&find_in_files, &docking, app)?;

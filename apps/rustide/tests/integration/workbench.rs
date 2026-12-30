@@ -55,6 +55,8 @@ const STATES: &[&str] = &[
     "call-stack.window",
     "code-coverage.file",
     "code-coverage.results",
+    "code-coverage.risk-hotspots",
+    "code-coverage.window",
     "comparison.active",
     "comparison.files",
     "containers.details",

@@ -565,6 +565,17 @@ status = "not_measured"
 reason = "The measurement harness has no results of that size yet."
 
 [[budget]]
+id = "code_coverage.table_100k_classes"
+description = "Sorting, grouping or filtering 100,000 classes in the window Code Coverage: from the command to the new rows."
+source = "COVERAGE-101"
+measurement = "code_coverage.table_100k_classes_ms"
+target = 200
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "The measurement harness has no results of that size yet."
+
+[[budget]]
 id = "code_coverage.memory_large_solution"
 description = "The memory that the results of a solution with 1,000 projects and 5,000,000 lines that can run take."
 source = "COVERAGE-101"

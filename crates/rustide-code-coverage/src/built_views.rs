@@ -2,6 +2,7 @@
 
 use std::{collections::HashSet, path::Path, sync::Arc};
 
+use rustide_commands::CommandOrigin;
 use rustide_platform::PathMap;
 
 use crate::{
@@ -56,6 +57,8 @@ pub(crate) struct AgentSource {
     pub(crate) changed: PathMap<()>,
     /// How many of them there are.
     pub(crate) changed_count: usize,
+    /// Who is told. Each agent has folders of its own that it may use.
+    pub(crate) origin: CommandOrigin,
 }
 
 /// The views without the classes in files whose text is closed to agents (COVERAGE-120).
@@ -93,6 +96,7 @@ impl AgentViews {
     /// Returns whether these are made of `source`.
     pub(crate) fn is_of(&self, source: &AgentSource) -> bool {
         Arc::ptr_eq(&self.source.run, &source.run)
+            && self.source.origin == source.origin
             && self.source.changed_count == source.changed_count
             && self.source.table == source.table
             && self.source.hotspots == source.hotspots

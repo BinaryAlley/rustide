@@ -375,6 +375,7 @@ impl CoverageView {
             hotspots: self.hotspot_choices.clone(),
             changed_count: changed.len(),
             changed: changed.clone(),
+            origin: CommandDispatcher::origin(app),
         })
     }
 
