@@ -319,8 +319,10 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   inside of more than 32 others is not remembered.
 - **EDITOR-153** — **Nobody lands inside of a collapsed block** (decision, 2026-12-30). A jump, such as Go To
   Definition, an error, a search result, a pause of the debugger, a bookmark or a line from the command line, expands
-  the blocks around its place, and so do the carets and selections that come back with a document (SOLSTATE-021). Blocks
-  that were expanded this way are not remembered: only what the user expanded is.
+  the blocks around its place, and so do the carets and selections that come back with a document (SOLSTATE-021) and the
+  commands that put the main caret or its selection somewhere: `editor.set-selection`, `edit.insert-caret` and
+  `editor.set-primary-selection`. Blocks that were expanded this way are not remembered: only what the user expanded is.
+  Collapsing a region around the caret still moves the caret to its first line (EDITOR-095).
 - **EDITOR-154** — **Comparisons, the peek view and previews start with everything expanded** (decision, 2026-12-30),
   since what they show has to be seen. What is collapsed or expanded there is not remembered.
 

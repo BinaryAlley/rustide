@@ -85,6 +85,8 @@ project, 2026-12-19).
     relative to it. A file that is renamed or moved in Rustide takes what is remembered along.
   - It is written after each change, and gone when nothing is remembered any more. A document that is opened waits until it was read, and is
     then right from the first drawing on. A document that was open before the solution stays as it is.
+  - What the user does while it is still being read goes before what it says: a block that is collapsed again by then is not
+    expanded because of it, and what it says about a file that is renamed meanwhile goes along to the new name.
   - Limits: 10,000 blocks in a file, 2,000 files and 8 MiB in all. When there is more, the files go whose blocks were changed the longest
     ago; of a file with more, the blocks further down are left out. What makes no sense in the file is left out, and the rest counts.
   - It holds names of blocks and no other text of a file.

@@ -117,6 +117,8 @@ documentation), **roslyn** (the behavior of Roslyn's inheritance margin), **oper
   recorded in the navigation history). A target whose declaration is not in the source files (one from a library, or a
   project-level global import) is shown dimmed and cannot be chosen (Rustide has no viewer for declarations outside the
   source).
+- **INHERIT-043** (decision, 2026-12-30) — A list that an agent opens leaves the keyboard where it is, as the list of references does
+  (REFHINT-056).
 - **INHERIT-014** (decision) — Esc and a press outside the list close it without moving anywhere; the editor gets the
   focus back. Up and Down move the highlight over the choosable target rows, Home and End to the first and last, Page
   Up and Page Down by a page and scroll the highlight into view, and Enter chooses the highlighted row. Other keys do

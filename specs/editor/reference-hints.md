@@ -28,10 +28,15 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   highlight of the caret's line does not cover it (observed).
 - **REFHINT-005** (stage 1) — A declaration that is hidden in a collapsed region has no hint. The header of a collapsed
   declaration keeps its own (decision).
-- **REFHINT-006** (stage 2) â€” **The text of the line is a button** (operator, 2026-12-30: a click did nothing). Over the text the
+- **REFHINT-006** (stage 2) — **The text of the line is a button** (operator, 2026-12-30: a click did nothing). Over the text the
   pointer is a hand and the text is underlined (decision); beside it the line stays without use, with the normal pointer. A
   click on it opens the list of the references (REFHINT-050). "- references" is no button and opens nothing, because nothing
-  is known to list (decision). "0 references" is one: the list says that there are none.
+  is known to list (decision). "0 references" is none either: the pointer stays an arrow, nothing is underlined, and a click
+  on the text puts the caret where it would stand without the hint, into the line of the declaration (observed 2026-12-30).
+  While the list is open, another click on its hint leaves it open (observed).
+- **REFHINT-063** (stage 2) — **Tooltip.** Resting on a hint that is a button shows how many references there are and the key
+  that lists them, REFHINT-058 (observed; the words are ours).
+
 ### When
 
 - **REFHINT-010** (stage 1) — The lines are there as soon as the syntax pass knows the declarations, with "- references", and
@@ -72,7 +77,9 @@ Each requirement names its source: **observed**, **operator**, **documentation**
 ### What counts
 
 - **REFHINT-020** (stage 1) — All places in the source files of the open solution where the symbol is used, the declaration itself
-  not counted. What is used through an interface or a base class counts as Roslyn relates them (decision). Each place
+  not counted. What is used through an interface or a base class counts as Roslyn relates them (decision). For a member that
+  implements one of an interface, the line that declares it in the interface counts too, once for each such interface member in
+  the files of the solution (observed 2026-12-30); for the interface member itself those that implement it do not (decision). Each place
   counts once, also when a file belongs to several projects or target frameworks. Places in generated code that is in no file
   do not count. A place where the symbol is used implicitly, such as a target-typed `new()`, counts too, and so does a
   reference in an XML documentation comment such as `<see cref="..."/>` (operator, 2026-12-22: the count matches the
@@ -101,56 +108,64 @@ Each requirement names its source: **observed**, **operator**, **documentation**
 
 ### The list of the references
 
-- **REFHINT-050** (stage 2) â€” **A click on the hint** opens a box with the places, grouped by file with the number for each,
+- **REFHINT-050** (stage 2) — **A click on the hint** opens a box with the places, grouped by file with the number for each,
   each with its line number and the line's text with the name marked; "Collapse All" below; a button at the top right that
   moves the list into a tool window; a double click goes to the place (observed, captures of 2026-12-20 and 2026-12-30).
-- **REFHINT-053** (stage 2) â€” **Look of the box.** It is 700 px wide, or as wide as the window leaves room for, and begins 18 px left of the
+- **REFHINT-053** (stage 2) — **Look of the box.** It is 700 px wide, or as wide as the window leaves room for, and begins 18 px left of the
   hint. It has a border and a small triangle that points at the middle of the hint's text (observed). It stands above the hint,
   and below it where there is no room above (decision). It is as high as its rows, of 19 px each, at most seven, and scrolls
   when there are more (observed).
-- **REFHINT-054** (stage 2) â€” **Rows.** The heading of a file has a triangle that folds it, its folder from the solution's folder on,
+- **REFHINT-054** (stage 2) — **Rows.** The heading of a file has a triangle that folds it, its folder from the solution's folder on,
   the file's name in bold and the number of its places in brackets. Outside the solution's folder the whole path stands there
   (decision). Below it stands each place: the icon of the symbol, the line number, a colon, and the line's text with the name
   marked, cut off with "..." where it does not fit (observed). Files are ordered by their paths and places by their lines
   (decision). A place in a file of several projects or target frameworks stands there once, as it counts once (REFHINT-020). All files are unfolded at first (observed). Resting on a place shows the lines around it (documentation), as in the
   results of Find All References (FINDREF-011).
-- **REFHINT-055** (stage 2) â€” **It opens at once and fills** while the language host searches, with the moving line of FINDREF-004
+- **REFHINT-055** (stage 2) — **It opens at once and fills** while the language host searches, with the moving line of FINDREF-004
   (decision). It asks the question of Find All References (FINDREF-025) at the name of the declaration, so it lists every place and
-  not only the 99 that the hint counts. Closing the box cancels the search. When none was found, the box says so.
+  not only the 99 that the hint counts. Closing the box cancels the search. When none was found, the box says so. Once it has
+  found everything, a hint that said "99+ references" says how many there are, also after the box is closed, until its
+  declaration is counted again (observed; the end of it is a decision).
   A search that failed says why, as FINDREF-005 has it.
-- **REFHINT-056** (stage 2) â€” **Keys.** The box has the keyboard while it is open. Up, Down, Page Up, Page Down, Home and End move the
+- **REFHINT-056** (stage 2) — **Keys.** The box has the keyboard while it is open. Up, Down, Page Up, Page Down, Home and End move the
   selection; Right unfolds a file, Left folds it, and Left on a place goes to the heading of its file; Enter goes to the
   selected place, or folds or unfolds the selected file (operator for arrows and Enter; the rest is a decision). Esc and a press
-  outside the box close it, and the keyboard goes back to the text.
-- **REFHINT-057** (stage 2) â€” A double click or Enter on a place closes the box and goes there, with the caret before the name. The jump
+  outside the box close it, and the keyboard goes back to the text. A press on the hint that it belongs to does not (REFHINT-006).
+  The wheel over the text does nothing while the box is open (observed). A box that an agent opens leaves the keyboard where it is, so that
+  a person who types goes on typing there; a click into it gives it the keyboard (decision).
+- **REFHINT-064** (stage 2) — **It comes back as it was.** When the list of the same member is opened again, the files that were folded are
+  folded again and the row that was chosen last is chosen, if it is still there (observed). That is remembered as long as the document is open,
+  and follows the member when it moves (decision).
+- **REFHINT-057** (stage 2) — A double click or Enter on a place closes the box and goes there, with the caret before the name. The jump
   is recorded, so Navigate Backward comes back (operator).
-- **REFHINT-058** (stage 2) â€” **The keyboard opens it too**: Alt+2 (documentation) opens the list of the declaration that the caret
-  is in, the innermost one with a hint. Without one, or when its number is not known, the status bar says why. In the merge
-  editor Alt+2 keeps its meaning.
-- **REFHINT-059** (stage 2) â€” It works in every editor that has hints: a split editor's panes, a comparison (COMPARE-036), a floating
+- **REFHINT-058** (stage 2) — **The keyboard opens it too**: Alt+3 (observed 2026-12-30) opens the list of the declaration that the caret
+  is in, the innermost one with a hint. Without one, when its number is not known, or when nothing uses it, the status bar says why.
+  In the merge editor Alt+3 keeps its meaning.
+- **REFHINT-059** (stage 2) — It works in every editor that has hints: a split editor's panes, a comparison (COMPARE-036), a floating
   document. An editor between the lines of another one has no hints, so the peek view has no such list. One list is open at a
   time, and it closes when its document goes from the screen (decision).
-- **REFHINT-052** (stage 2) â€” **The list in a tool window.** The button at the top right of the box closes it and shows the same
+- **REFHINT-052** (stage 2) — **The list in a tool window.** The button at the top right of the box closes it and shows the same
   list in a tool window below the documents, titled with what the list is and the member with its type in front, for
   example "References - Cart.Total" (observed, capture of 2026-12-20; the name is ours, AGENTS.md rule 19). The list is the same.
   At the lower edge stand "Collapse All" and, only here, "Refresh" (observed), which searches again. The window has no toolbar
   and no headings of columns (observed). It is one of the windows of FINDREF-018 whose results are kept, so the next Find All
   References uses another one (decision), and docks, hides and closes like any other. A search that still ran begins anew in the
   window (decision).
-- **REFHINT-060** (stage 2) â€” **Refresh** searches at the declaration, wherever edits have moved it. Its file has to be open, since a
+- **REFHINT-060** (stage 2) — **Refresh** searches at the declaration, wherever edits have moved it. Its file has to be open, since a
   search asks about the text as it is now; otherwise the status bar says so (decision). Folded files stay folded.
-- **REFHINT-061** (stage 2) â€” **Commands.** `editor.show-references` has `path` and `line`, a line with a declaration that has a hint; without
+- **REFHINT-061** (stage 2) — **Commands.** `editor.show-references` has `path` and `line`, a line with a declaration that has a hint; without
   a line the caret counts. `reference-list.move-to-window` and `reference-list.close` act on the open box. While it is open, the
   commands of the results, `symbol-results.select`, `open`, `toggle-group`, `collapse-all`, `refresh` and the steps to the next and
   previous location, act on it (decision: the box is one more place where results stand).
-- **REFHINT-062** (stage 2) â€” **State.** `reference-list` is null while no box is open. Otherwise it has the file and the line of the
+- **REFHINT-062** (stage 2) — **State.** `reference-list` is null while no box is open. Otherwise it has the file and the line of the
   declaration, the title, whether the search runs, the problem or message, the groups with their files, and the places as
   FINDREF-022 lists them. An agent is told only of places in files that it may read, and every number counts only these.
 
 ### Later
 
-- **REFHINT-051** (later) â€” Status of tests, "tested by", and hints for other languages. More hints can stand in the same line behind
+- **REFHINT-051** (later) — Status of tests, "tested by", and hints for other languages. More hints can stand in the same line behind
   a "|", each a button of its own.
+
 ## Open questions
 
 - Whether events, operators and fields should have hints too.
