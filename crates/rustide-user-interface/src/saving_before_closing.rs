@@ -122,6 +122,21 @@ const LOSE_BEFORE_EXIT: QuestionKind = QuestionKind {
     user_only: None,
 };
 
+/// The questions about documents and what is unsaved in them.
+const QUESTIONS: [QuestionKind; 11] = [
+    SAVE_CHANGES,
+    SAVE_CHANGES_BEFORE_CLOSING_SOLUTION,
+    SAVE_CHANGES_BEFORE_UNLOADING,
+    SAVE_CHANGES_BEFORE_EXIT,
+    CHANGED_ON_DISK,
+    SAVE_OVER_CHANGES,
+    SAVE_OVER_CHANGES_BEFORE_CLOSING_SOLUTION,
+    SAVE_OVER_CHANGES_BEFORE_EXIT,
+    LOSE_BEFORE_CLOSING,
+    LOSE_BEFORE_CLOSING_SOLUTION,
+    LOSE_BEFORE_EXIT,
+];
+
 /// What closes, once nothing would be lost by it.
 #[derive(Debug, Clone)]
 enum Left {
@@ -190,13 +205,18 @@ impl Unsaved {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandError> {
-    let of_unsaved_changes = [SAVE_CHANGES, SAVE_CHANGES_BEFORE_CLOSING_SOLUTION, SAVE_CHANGES_BEFORE_UNLOADING, SAVE_CHANGES_BEFORE_EXIT, CHANGED_ON_DISK];
-    let of_other_versions = [SAVE_OVER_CHANGES, SAVE_OVER_CHANGES_BEFORE_CLOSING_SOLUTION, SAVE_OVER_CHANGES_BEFORE_EXIT];
-    of_unsaved_changes
-        .into_iter()
-        .chain(of_other_versions)
-        .chain([LOSE_BEFORE_CLOSING, LOSE_BEFORE_CLOSING_SOLUTION, LOSE_BEFORE_EXIT])
-        .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
+    QUESTIONS.into_iter().try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
+}
+
+/// Checks that documents may close as far as the open question goes: while it is one about documents, or a dialog is in the way, none does. Behind another
+/// question, such as the one before a difference is undone (COMPARE-108), a document closes when that needs no question of its own (QUESTION-036).
+///
+/// # Errors
+///
+/// Returns which question is open.
+fn check_can_close(app: &mut App) -> Result<(), String> {
+    let is_behind_another = QuestionService::open(app).is_some_and(|open| QUESTIONS.iter().all(|kind| kind.id != open.kind.id));
+    if is_behind_another { Ok(()) } else { QuestionService::check_can_ask(app).map_err(|error| error.to_string()) }
 }
 
 /// Closes the document at `path` when it has no unsaved changes; otherwise asks first whether to save it.
@@ -205,7 +225,7 @@ pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandErro
 ///
 /// Returns why nothing happened: a question is open, or no document has this path.
 pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &mut App) -> Result<(), String> {
-    QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
+    check_can_close(app)?;
     let Some(entry) = documents.read(app).find(path).cloned() else {
         return Err(DocumentError::NotOpen { path: path.display().to_string() }.to_string());
     };
@@ -230,7 +250,7 @@ pub(crate) fn close_several_or_ask(documents: &Entity<DocumentWell>, closed: &[D
     if let [only] = closed {
         return close_or_ask(documents, only.path(), app);
     }
-    QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
+    check_can_close(app)?;
     let views = closed.iter().map(|entry| entry.view().entity_id()).collect();
     Leaving { documents: documents.clone(), left: Left::Documents(views), origin: CommandDispatcher::origin(app) }.leave_or_ask(app)
 }
