@@ -42,26 +42,28 @@ fn evaluated() -> Value {
 /// Returns `message` with `value` in the place of what is at `pointer`.
 fn with(message: &Value, pointer: &str, value: Value) -> Value {
     let mut changed = message.clone();
-    let place = changed.pointer_mut(pointer).expect("the message has the field");
-    *place = value;
+    let place = changed.pointer_mut(pointer);
+    assert!(place.is_some(), "the message has no {pointer}");
+    if let Some(found) = place {
+        *found = value;
+    }
     changed
 }
 
 /// Returns `message` once without each field of the object at `pointer`, and once for each value that the field cannot have. `may_be_null` names the fields
 /// that need not have a value.
 fn spoiled(message: &Value, pointer: &str, may_be_null: &[&str]) -> Vec<(String, Value)> {
-    let fields: Vec<String> = message.pointer(pointer).and_then(Value::as_object).expect("there is an object").keys().cloned().collect();
-    let mut cases = vec![(format!("{pointer} with a field that the protocol does not define"), {
-        let mut changed = message.clone();
-        changed.pointer_mut(pointer).expect("there is an object")["extra"] = json!(1);
-        changed
-    })];
-    for field in fields {
+    let fields = message.pointer(pointer).and_then(Value::as_object).cloned().unwrap_or_default();
+    assert!(!fields.is_empty(), "the message has no object with fields at {pointer}");
+    let mut with_another = fields.clone();
+    with_another.insert("extra".to_owned(), json!(1));
+    let mut cases = vec![(format!("{pointer} with a field that the protocol does not define"), with(message, pointer, Value::Object(with_another)))];
+    for field in fields.keys() {
         let place = format!("{pointer}/{field}");
         if !may_be_null.contains(&field.as_str()) {
-            let mut without = message.clone();
-            without.pointer_mut(pointer).and_then(Value::as_object_mut).expect("there is an object").remove(&field);
-            cases.push((format!("without {place}"), without));
+            let mut without = fields.clone();
+            without.remove(field);
+            cases.push((format!("without {place}"), with(message, pointer, Value::Object(without))));
             cases.push((format!("{place} is null"), with(message, &place, Value::Null)));
         }
         // No field of these messages is a boolean, a number with a fraction or an object.

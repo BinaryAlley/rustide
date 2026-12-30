@@ -2,6 +2,7 @@
 //! REFHINT-062): places that are closed to an agent, and an agent that uses the list while a person types.
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -60,7 +61,7 @@ impl Limits {
         let open_file = shell.fixture.file("Uses.cs", "Fill();\n")?;
         let outside = tempfile::tempdir().map_err(|error| error.to_string())?;
         for name in ["Vault.cs", "VaultToo.cs"] {
-            std::fs::write(outside.path().join(name), "Fill(); // Vault\nFill();\n").map_err(|error| error.to_string())?;
+            fs::write(outside.path().join(name), "Fill(); // Vault\nFill();\n").map_err(|error| error.to_string())?;
         }
         shell.fixture.open("Shelf.cs", SHELF)?;
         shell.fixture.wait_for_semantic_classifications();

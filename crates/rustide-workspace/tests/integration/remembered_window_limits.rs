@@ -22,6 +22,9 @@ const WINDOW_LIMIT: usize = 16 * 1_048_576;
 /// The most bytes that the file with the regions may have.
 const REGIONS_LIMIT: usize = 8 * 1_048_576;
 
+/// Makes another content of the content of a file.
+type Change = fn(&[u8]) -> Vec<u8>;
+
 /// Returns the place with `value`.
 fn place(value: Value) -> RememberedWindowPlace {
     RememberedWindowPlace { value: Some(value) }
@@ -30,17 +33,22 @@ fn place(value: Value) -> RememberedWindowPlace {
 /// Returns regions of which one block of `Order.cs` in `solution` is expanded.
 fn regions(solution: &SolutionOnDisk) -> RememberedRegions {
     let mut regions = RememberedRegions::default();
-    let block = RegionPlace::try_new(vec![RegionName::new("Fields", 1)]).expect("a place with one name makes sense");
-    assert!(regions.change(&solution.path("Shop/Order.cs"), |of_file| of_file.insert(block, RegionChoice::Expanded)));
+    let block = RegionPlace::try_new(vec![RegionName::new("Fields", 1)]);
+    assert!(regions.change(&solution.path("Shop/Order.cs"), |of_file| block.is_some_and(|expanded| of_file.insert(expanded, RegionChoice::Expanded))));
     regions
 }
 
 /// Writes both files of `solution` as a Rustide does, and returns what is on the disk then, the window first.
-fn write_both(solution: &SolutionOnDisk) -> [Vec<u8>; 2] {
+///
+/// # Errors
+///
+/// Returns why a file could not be written or read.
+fn write_both(solution: &SolutionOnDisk) -> Result<[Vec<u8>; 2], String> {
     let folder = solution.state_folder();
-    place(json!({ "expanded": ["a"] })).write(&folder, "tree").expect("the folder is writable");
-    regions(solution).write(&folder).expect("the folder is writable");
-    [WINDOW_FILE, REGIONS_FILE].map(|file| fs::read(solution.path(file)).expect("the file was written"))
+    place(json!({ "expanded": ["a"] })).write(&folder, "tree").map_err(|error| error.to_string())?;
+    regions(solution).write(&folder).map_err(|error| error.to_string())?;
+    let content = |file| fs::read(solution.path(file)).map_err(|error| error.to_string());
+    Ok([content(WINDOW_FILE)?, content(REGIONS_FILE)?])
 }
 
 /// Returns whether anything is remembered of the window and of the regions in `folder`.
@@ -53,7 +61,7 @@ fn are_remembered(folder: &SolutionStateFolder) -> [bool; 2] {
 #[test]
 fn read_when_a_file_was_changed_after_its_mark_should_count_as_not_there() {
     // Arrange
-    let changes: [(&str, fn(&[u8]) -> Vec<u8>); 8] = [
+    let changes: [(&str, Change); 8] = [
         ("empty", |_| Vec::new()),
         ("cut in half", |content| content.iter().take(content.len() / 2).copied().collect()),
         ("without its last byte", |content| content.iter().take(content.len().saturating_sub(1)).copied().collect()),
@@ -69,7 +77,7 @@ fn read_when_a_file_was_changed_after_its_mark_should_count_as_not_there() {
 
     for (case, change) in changes {
         let solution = SolutionOnDisk::new();
-        let [window, of_regions] = write_both(&solution);
+        let [window, of_regions] = write_both(&solution).expect("both files are written");
         solution.write(WINDOW_FILE, change(&window));
         solution.write(REGIONS_FILE, change(&of_regions));
 
@@ -79,7 +87,7 @@ fn read_when_a_file_was_changed_after_its_mark_should_count_as_not_there() {
         // Assert
         assert_ne!(change(&window), window, "case: {case}: nothing was changed");
         assert_eq!(read, [false, false], "case: {case}");
-        write_both(&solution);
+        write_both(&solution).expect("both files are written");
         assert_eq!(are_remembered(&solution.state_folder()), [true, true], "case: {case}: it is written anew");
     }
 }
@@ -89,7 +97,7 @@ fn read_when_a_file_was_changed_after_its_mark_should_count_as_not_there() {
 fn read_when_the_mark_is_copied_from_elsewhere_should_count_as_not_there() {
     // Arrange
     let solution = SolutionOnDisk::new();
-    let [window, of_regions] = write_both(&solution);
+    let [window, of_regions] = write_both(&solution).expect("both files are written");
     let mark_of = |content: &[u8]| content.iter().take_while(|byte| **byte != b'\n').copied().collect::<Vec<_>>();
     let with_mark_of = |mark: &[u8], content: &[u8]| mark_of(mark).into_iter().chain(content.iter().skip_while(|byte| **byte != b'\n').copied()).collect();
     let exchanged: [Vec<u8>; 2] = [with_mark_of(&of_regions, &window), with_mark_of(&window, &of_regions)];
@@ -112,7 +120,7 @@ fn read_when_the_mark_is_copied_from_elsewhere_should_count_as_not_there() {
 fn read_when_whole_files_are_exchanged_should_count_as_not_there() {
     // Arrange
     let solution = SolutionOnDisk::new();
-    let [window, of_regions] = write_both(&solution);
+    let [window, of_regions] = write_both(&solution).expect("both files are written");
     solution.write(WINDOW_FILE, &of_regions);
     solution.write(REGIONS_FILE, &window);
 
@@ -170,7 +178,7 @@ fn read_when_a_file_is_nested_deeply_should_not_fail() {
 
             // Assert
             assert!(!read[1], "depth: {depth}, content: {content:.60}");
-            write_both(&solution);
+            write_both(&solution).expect("both files are written");
             assert_eq!(are_remembered(&solution.state_folder()), [true, true], "depth: {depth}: it is written anew");
         }
     }
@@ -183,7 +191,7 @@ fn read_and_write_when_a_folder_is_a_link_should_leave_the_other_place_alone() {
     for (link, behind) in [("Shop/.rt", "Elsewhere/rt"), (FOLDER, "Elsewhere/own"), ("Shop/.rt/Shop.slnx/windows", "Elsewhere/windows")] {
         // Arrange
         let solution = SolutionOnDisk::new();
-        write_both(&solution);
+        write_both(&solution).expect("both files are written");
         fs::create_dir_all(solution.path("Elsewhere")).expect("the folder can be created");
         fs::rename(solution.path(link), solution.path(behind)).expect("the folder can be moved");
         solution.link_folder(link, behind);
@@ -209,7 +217,7 @@ fn read_and_write_when_a_folder_is_a_link_should_leave_the_other_place_alone() {
 fn read_and_write_when_a_file_is_a_link_should_leave_the_other_file_alone() {
     // Arrange
     let solution = SolutionOnDisk::new();
-    let contents = write_both(&solution);
+    let contents = write_both(&solution).expect("both files are written");
     for (file, content) in [WINDOW_FILE, REGIONS_FILE].into_iter().zip(&contents) {
         let target = format!("Elsewhere/{}", file.rsplit('/').next().unwrap_or(file));
         solution.write(&target, content);
@@ -236,7 +244,7 @@ fn read_and_write_when_a_file_is_a_link_should_leave_the_other_file_alone() {
 fn write_when_the_name_of_the_window_leads_elsewhere_should_be_refused() {
     // Arrange
     let solution = SolutionOnDisk::new();
-    write_both(&solution);
+    write_both(&solution).expect("both files are written");
     let before = solution.everything_below(".");
     let folder = solution.state_folder();
 

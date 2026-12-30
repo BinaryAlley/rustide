@@ -122,7 +122,7 @@ fn names_outside(files: &SolutionOnDisk) -> Vec<String> {
     let solution = files.solution_path().to_string_lossy().into_owned();
     let plain = [
         project.clone(),
-        file.clone(),
+        file,
         format!("project|{project}"),
         format!("project|{project}/Zebra.cs"),
         format!("{solution}/|folder|Zebra"),

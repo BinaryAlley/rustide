@@ -98,7 +98,7 @@ fn recover_runs_when_a_link_is_among_the_runs_should_delete_nothing_behind_it() 
     files.write("disk/mine/album/photo.txt", "my other photo");
     let before = files.everything_below("disk/mine");
     let run = RunFolder::create(&files.path("disk/runs")).expect("the run is created");
-    let folder = run.results().parent().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let folder = run.results().parent().and_then(|path| path.file_name()).map_or_default(|name| name.to_string_lossy().into_owned());
     files.link_folder(&format!("disk/runs/{folder}/kept"), "disk/mine");
     files.link_folder("disk/runs/link", "disk/mine");
     files.link_folder("disk/linked-runs", "disk/mine");
@@ -109,7 +109,7 @@ fn recover_runs_when_a_link_is_among_the_runs_should_delete_nothing_behind_it() 
     recover_runs(&files.path("disk/linked-runs"));
 
     // Assert
-    assert!(files.everything_below("disk/mine") == before);
+    assert_eq!(files.everything_below("disk/mine"), before);
 }
 
 /// Covers COVERAGE-081: only what Rustide wrote itself is deleted, so files and folders that somebody else has put beside the runs stay.
@@ -134,7 +134,7 @@ fn delete_when_a_link_is_among_the_results_should_delete_nothing_behind_it() {
     files.write("disk/mine/photo.txt", "my photo");
     let run = RunFolder::create(&files.path("disk/runs")).expect("the run is created");
     fs::create_dir_all(run.results()).expect("the folder for the results is created");
-    let folder = run.results().parent().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let folder = run.results().parent().and_then(|path| path.file_name()).map_or_default(|name| name.to_string_lossy().into_owned());
     files.link_folder(&format!("disk/runs/{folder}/files/more"), "disk/mine");
 
     // Act

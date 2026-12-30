@@ -56,7 +56,7 @@ fn read_run_when_no_file_is_there_should_say_so() {
 
     // Assert
     assert!(read.results.is_none());
-    assert!(!read.problems.is_empty());
+    assert_ne!(read.problems, Vec::<String>::new());
 }
 
 /// Covers COVERAGE-015: a file of more than 512 MB is refused for its size, and not for what is in it.

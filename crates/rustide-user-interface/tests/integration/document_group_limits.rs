@@ -74,12 +74,12 @@ fn shell_with_two_groups() -> (ReopeningShell, SolutionOnDisk, Vec<PathBuf>) {
     let shell = ReopeningShell::new(&files);
     shell.open_solution(&files);
     shell.open(&paths.iter().rev().map(PathBuf::as_path).collect::<Vec<_>>());
-    for (command, path) in
-        [("window.new-vertical-document-group", &paths[0]), ("window.move-to-next-document-group", &paths[2]), ("window.float-document", &paths[3])]
-    {
-        assert_eq!(shell.run(command, &[("path", &path.to_string_lossy())]), CommandOutcome::Completed, "{command}");
+    assert_eq!(paths.len(), NAMES.len(), "every document has its file");
+    for (command, index) in [("window.new-vertical-document-group", 0), ("window.move-to-next-document-group", 2), ("window.float-document", 3)] {
+        let path = paths.get(index).map_or_default(|path| path.to_string_lossy());
+        assert_eq!(shell.run(command, &[("path", &path)]), CommandOutcome::Completed, "{command}");
     }
-    shell.context.update(|app| AgentFolders::give(app, AGENT, vec![FolderPlace::new(&files.solution_folder()).follow()]));
+    shell.context.update(|app| AgentFolders::give(app, AGENT, vec![FolderPlace::new(files.solution_folder()).follow()]));
     (shell, files, paths)
 }
 

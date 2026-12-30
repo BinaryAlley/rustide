@@ -21,8 +21,8 @@ const HOTSPOTS: &str = "code-coverage.risk-hotspots";
 /// Plays the run `number`, whose collector leaves `text` and which ends as `ending` says.
 fn run_that_leaves(shell: &CoverageShell, number: u64, ending: TestRunEnding, text: &str) {
     let collectors = shell.begin_run(number);
-    let collector = collectors.first().expect("the collector takes part");
-    shell.end_run(number, ending, Some((collector, text)));
+    assert!(!collectors.is_empty(), "the collector takes part");
+    shell.end_run(number, ending, collectors.first().map(|collector| (collector, text)));
 }
 
 /// Returns results in which `classes`, each with its members, are written in the usual source file of `shell`.
@@ -110,10 +110,10 @@ fn run_when_the_numbers_are_out_of_range_should_keep_the_numbers_consistent() {
         json!({ "5": -1, "6": -9 }),
     ];
 
-    for (case, lines) in lines.into_iter().enumerate() {
+    for (case, hits_of_lines) in lines.into_iter().enumerate() {
         let shell = CoverageShell::new();
         let branches = [branch(5, i64::MIN, i64::MAX), branch(5, i64::MIN, i64::MIN), branch(i64::MAX, 0, 1), branch(-3, i64::MAX, 1), branch(6, -1, -1)];
-        let member = json!({ "Lines": lines, "Branches": branches });
+        let member = json!({ "Lines": hits_of_lines, "Branches": branches });
         let classes = json!({ "Shop.Tests.Cart": { "First()": member, "Second()": member }, "Shop.Tests.Other": { "Third()": member } });
 
         // Act

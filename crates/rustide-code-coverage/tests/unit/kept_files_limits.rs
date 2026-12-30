@@ -25,7 +25,7 @@ impl Disk {
         let disk = Self { files: SolutionOnDisk::new() };
         disk.files.write("disk/bin/Shop.dll", changed_assembly());
         disk.files.write("disk/bin/Shop.pdb", "changed symbols");
-        disk.keep("0", &disk.usual_list().to_string());
+        disk.keep("0", disk.usual_list().to_string());
         disk.files.write("disk/mine/Mine.dll", assembly(b"mine"));
         disk.files.write("disk/mine/Mine.pdb", "my symbols");
         disk.files.write("disk/mine/0/photo.txt", "my photo");
@@ -184,7 +184,7 @@ fn put_back_kept_files_when_the_file_is_gone_should_not_create_it() {
 
     // Assert
     assert!(outcome.restored.is_empty(), "{outcome:?}");
-    assert!(disk.content("mine") == before);
+    assert_eq!(disk.content("mine"), before);
     assert!(!disk.files.path("disk/new").exists());
 }
 
@@ -202,7 +202,7 @@ fn put_back_kept_files_when_a_link_is_among_the_originals_should_delete_nothing_
     disk.put_back();
 
     // Assert
-    assert!(disk.content("mine") == before);
+    assert_eq!(disk.content("mine"), before);
     assert_eq!(disk.built(), assembly(b"original"));
 }
 
@@ -219,7 +219,7 @@ fn put_back_kept_files_when_the_folder_itself_is_a_link_should_delete_nothing_be
 
     // Assert
     assert!(outcome.restored.is_empty(), "{outcome:?}");
-    assert!(disk.content("mine") == before);
+    assert_eq!(disk.content("mine"), before);
 }
 
 /// Covers COVERAGE-015: an original that is a link to a file elsewhere is none, and that is said.
@@ -240,7 +240,7 @@ fn put_back_kept_files_when_the_original_is_a_link_should_not_take_what_it_leads
     // Assert
     assert!(!outcome.failures.is_empty(), "{outcome:?}");
     assert_eq!(disk.built(), changed_assembly());
-    assert!(disk.content("mine") == before);
+    assert_eq!(disk.content("mine"), before);
 }
 
 /// Covers COVERAGE-015: when the place in the build output is a link by now, the file that it leads to is not written.
@@ -260,7 +260,7 @@ fn put_back_kept_files_when_the_place_is_a_link_should_not_write_what_it_leads_t
     disk.put_back();
 
     // Assert
-    assert!(disk.content("mine") == before);
+    assert_eq!(disk.content("mine"), before);
 }
 
 /// Covers COVERAGE-011: without its original an assembly stays as it is, that is said, and the rest of the originals is kept for the next time.

@@ -3,6 +3,7 @@
 //! nothing in it.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs,
     path::{Path, PathBuf},
@@ -143,12 +144,12 @@ impl CoverageSession {
     /// Panics when no collector takes part or its results cannot be written, which makes the test fail.
     #[expect(clippy::expect_used, reason = "a run without a collector must fail the test that plays it")]
     fn run_tests(&self, number: u64, classes: &[Measured<'_>]) {
-        let mut results = json!({});
+        let mut results = BTreeMap::<String, BTreeMap<String, BTreeMap<&str, BTreeMap<String, Value>>>>::new();
         for measured in classes {
             let branches: Vec<Value> = (0..80).map(|place| json!({ "Line": 3, "Offset": place / 2, "Hits": place % 2 })).collect();
             let file = self.files.path(measured.file).to_string_lossy().into_owned();
-            results[format!("{}.dll", measured.assembly)][file][measured.class][measured.method()] =
-                json!({ "Lines": { "1": 1, "3": 0 }, "Branches": branches });
+            let of_file = results.entry(format!("{}.dll", measured.assembly)).or_default().entry(file).or_default();
+            of_file.entry(measured.class).or_default().insert(measured.method(), json!({ "Lines": { "1": 1, "3": 0 }, "Branches": branches }));
         }
         let project = TestedProject { path: self.files.path(PROJECT), target_framework: None };
         let plan = TestRunPlan { number, build_number: None, projects: Some(vec![project]), test_count: Some(1) };
@@ -157,7 +158,7 @@ impl CoverageSession {
         let collectors: Vec<_> = asked.into_iter().flat_map(|(_, task)| self.context.foreground_executor().block_test(task)).collect();
         let collector = collectors.first().expect("the collector takes part, whose folder build/environment.ps1 names");
         let path = Path::new(&collector.files_folder).join("0-0-coverage.json");
-        fs::create_dir_all(&collector.files_folder).and_then(|()| fs::write(&path, results.to_string())).expect("the results are written");
+        fs::create_dir_all(&collector.files_folder).and_then(|()| fs::write(&path, json!(results).to_string())).expect("the results are written");
         let collected = TestsCollectedNotification {
             request_id: RequestId::new(1),
             collector_name: collector.name.clone(),
@@ -347,8 +348,8 @@ fn serve_mcp_when_a_command_names_something_closed_should_answer_as_if_it_did_no
     session.run_tests(1, &[OPEN, CLOSED, PARTS[0], PARTS[1], SHORTCUT]);
     session.run("code-coverage.expand-all", &[]);
     let documents = session.state(&agent, "state_shell_documents");
-    let class = |assembly: &str, class: &str| json!({ "assembly": assembly, "class": class });
-    let method = |assembly: &str, class: &str| json!({ "assembly": assembly, "class": class, "method": method_of(class) });
+    let class = |assembly: &str, name: &str| json!({ "assembly": assembly, "class": name });
+    let method = |assembly: &str, name: &str| json!({ "assembly": assembly, "class": name, "method": method_of(name) });
     let mut calls = Vec::new();
     for closed in [CLOSED, PARTS[0], SHORTCUT] {
         // The unknown one differs in the class alone where the assembly is open.
