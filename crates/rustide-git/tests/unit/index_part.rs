@@ -49,6 +49,39 @@ fn text_with_lines_when_the_index_has_changed_elsewhere_should_change_nothing_bu
     }
 }
 
+/// Covers GITLINK-046: lines of several differences are put in place together. Those that are there already are passed over, unless all are, and when one has
+/// no place, none is.
+#[test]
+fn text_with_all_lines_when_the_part_has_several_differences_should_put_all_or_none_in_place() {
+    // Arrange
+    let (left, right) = ("a\nb\nc\nd\ne\nf\n", "a\nB\nc\nd\nD\ne\n");
+    let comparison =
+        TextComparison::try_new(&snapshot(left), &snapshot(right), WhiteSpaceAtEnds::Counted, &AtomicBool::new(false)).expect("nobody stops the comparison");
+    let path = RepositoryPath::from_bytes(b"Program.cs".to_vec());
+    let part_of = |index: usize| {
+        let whole = comparison.difference(index)?;
+        IndexPart::new((path.clone(), path.clone()), &comparison, (index, &whole), ComparedSide::Left, EncodingDetection::default())
+    };
+    let joined = IndexPart::joined((0..comparison.difference_count()).filter_map(part_of)).expect("there are differences");
+    let cases = [
+        ("nothing is staged", left, Ok(right)),
+        ("the first is staged", "a\nB\nc\nd\ne\nf\n", Ok(right)),
+        ("a line above is staged since", "0\na\nb\nc\nd\ne\nf\n", Ok("0\na\nB\nc\nd\nD\ne\n")),
+        ("all are staged", right, Err(PartProblem::Done)),
+        ("one is another line now", "a\nother\nc\nd\ne\nf\n", Err(PartProblem::Changed)),
+    ];
+
+    for (case, now, expected) in cases {
+        // Act
+        let text = joined.text_with_all_lines(None, &snapshot(now));
+
+        // Assert
+        assert_eq!(text.as_deref().map_err(|problem| *problem), expected, "case: {case}");
+    }
+    assert_eq!(joined.further.len(), 2);
+    assert_eq!(IndexPart::joined([]), None);
+}
+
 /// Covers COMPARE-081: an unstaged line is that of the last commit again.
 #[test]
 fn text_with_lines_when_lines_are_unstaged_should_put_those_of_the_commit_in_place() {

@@ -90,6 +90,20 @@ impl TextInUse {
         self.is_document(app) && self.document(app).read(app).change_tracking.has_change_since_commit_in(lines)
     }
 
+    /// Returns whether the comparison that the text is a side of shows a difference in `lines` of the text, or right above or below them. It shows none before
+    /// it is worked out, and there is none without a comparison.
+    pub fn has_difference_in(&self, lines: &Range<LineIndex>, app: &App) -> bool {
+        let Some((view, side)) = &self.comparison else { return false };
+        let Some(compared) = view.read(app).comparison(app) else { return false };
+        (0..compared.difference_count()).filter_map(|index| compared.difference(index)).any(|difference| {
+            let changed = match side {
+                ComparedSide::Left => difference.left_lines,
+                ComparedSide::Right => difference.right_lines,
+            };
+            if changed.is_empty() { lines.start <= changed.start && changed.start <= lines.end } else { changed.start < lines.end && lines.start < changed.end }
+        })
+    }
+
     /// Makes `step` in the document, as one step that can be undone.
     ///
     /// # Errors

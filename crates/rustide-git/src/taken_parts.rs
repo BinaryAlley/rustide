@@ -35,11 +35,18 @@ impl TakenParts {
     /// when some of the lines were among those before, or white space meant something else then, so that it is not known which ones came now.
     pub(crate) fn new(top_folder: &Path, part: &IndexPart, before: Vec<MovedLines>, object: String) -> Option<Self> {
         let mut moved = before;
-        moved.retain(|lines| !(has_all(&part.replaced, &lines.gone) && has_all(&part.taken, &lines.come)));
-        if moved.iter().any(|lines| lines.white_space != part.white_space || lines.has_some_of(part)) {
-            return None;
+        for one in part.each() {
+            let own = MovedLines::of(&one);
+            if moved.contains(&own) {
+                // They were there already and were passed over.
+                continue;
+            }
+            moved.retain(|lines| !(has_all(&own.gone, &lines.gone) && has_all(&own.come, &lines.come)));
+            if moved.iter().any(|lines| lines.white_space != own.white_space || lines.has_some_of(&one)) {
+                return None;
+            }
+            moved.push(own);
         }
-        moved.push(MovedLines { gone: part.replaced.clone(), come: part.taken.clone(), white_space: part.white_space });
         Some(Self { top_folder: top_folder.to_owned(), path: part.path.clone(), seen: part.seen.clone(), source: part.source.clone(), object, moved })
     }
 
@@ -63,6 +70,11 @@ pub(crate) struct MovedLines {
 }
 
 impl MovedLines {
+    /// Returns the lines of `part`, without those of further differences.
+    pub(crate) fn of(part: &IndexPart) -> Self {
+        Self { gone: part.replaced.clone(), come: part.taken.clone(), white_space: part.white_space }
+    }
+
     /// Returns whether some of the lines are those of `part`.
     pub(crate) fn has_some_of(&self, part: &IndexPart) -> bool {
         have_common(&self.gone, &part.replaced) || have_common(&self.come, &part.taken)

@@ -38,12 +38,12 @@ const OPEN_FROM_MARGIN: Setting<String> = Setting { name: "comparison.open-from-
 const MARK: &str = "editor-change-mark-0";
 
 /// Returns the text that the last commit has of the file: forty numbered lines.
-fn committed() -> String {
+pub(crate) fn committed() -> String {
     (1..=40).map(|number| format!("line {number}")).chain([String::new()]).collect::<Vec<_>>().join("\n")
 }
 
 /// Returns the text of the file on disk: line 10 is changed, two lines are added after line 20, and line 30, which is line 32 there, is removed.
-fn changed() -> String {
+pub(crate) fn changed() -> String {
     let lines = (1..=40).filter(|number| *number != 30).map(|number| match number {
         10 => "line ten\n".to_owned(),
         20 => "line 20\nadded a\nadded b\n".to_owned(),

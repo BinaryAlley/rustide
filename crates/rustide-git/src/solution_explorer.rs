@@ -21,6 +21,8 @@ use crate::{
     ChangeKind, GitService, RepositoryPath, RepositorySnapshot,
     changes_commands::{COMMIT_OR_STASH, COMPARE_WITH_UNMODIFIED, IGNORE_AND_UNTRACK, STAGE, TOGGLE_ANNOTATE, UNDO_CHANGES, UNSTAGE, VIEW_FILE_HISTORY},
     changes_rows::absolute_path_text,
+    permalink::COPY_PERMALINK,
+    range_commands::{REVERT_SELECTED_RANGE, STAGE_SELECTED_RANGE},
     solution_explorer_status::SolutionExplorerStatus,
 };
 
@@ -162,11 +164,23 @@ pub(crate) fn register_editor_rows(app: &mut App, service: &Entity<GitService>) 
             Some(entry.path().to_path_buf())
         });
         let Some(path) = file.filter(|path| FileAccess::now(rows_app).check(path, None).is_ok()) else { return Vec::new() };
-        let has_file = text.is_none_or(|shown| shown.has_document(rows_app));
+        let has_file = text.as_ref().is_none_or(|shown| shown.has_document(rows_app));
+        let has_lines_of_file = text.is_some_and(|shown| shown.is_document(rows_app));
         let repository = MenuRepository::of(upgraded.read(rows_app)).filter(|repository| repository_path(repository.top_folder, &path).is_some());
-        repository.map_or_else(Vec::new, |repository| file_menu(repository, &path, has_file))
+        repository.map_or_else(Vec::new, |repository| editor_menu(file_menu(repository, &path, has_file), has_lines_of_file))
     });
     register_menu_group_rows(app, EDITOR_GIT_ROWS, rows)
+}
+
+/// Returns `file_rows`, those of the file, with the ones that act on lines of it (GITLINK-025). These are dimmed unless `has_lines_of_file` is set.
+fn editor_menu(file_rows: Vec<MenuItem>, has_lines_of_file: bool) -> Vec<MenuItem> {
+    let row = |command: CommandId| MenuItem::CommandRow(MenuCommandRow::new(command).available_when(has_lines_of_file));
+    let mut rows = file_rows;
+    let ignore = rows.pop();
+    rows.extend([row(STAGE_SELECTED_RANGE), row(REVERT_SELECTED_RANGE)]);
+    rows.extend(ignore);
+    rows.extend([MenuItem::Separator, row(COPY_PERMALINK)]);
+    rows
 }
 
 /// Returns the rows of the Git submenu of a file (GITLINK-025). When `has_file` is not set, only versions of it are shown and not the file itself, so what

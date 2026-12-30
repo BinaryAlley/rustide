@@ -86,6 +86,46 @@ const FILE_ROWS: [(&str, bool); 7] = [
     ("git.ignore-and-untrack", true),
 ];
 
+/// The rows that act on lines of the file.
+const LINE_ROWS: [&str; 3] = ["git.stage-selected-range", "git.revert-selected-range", "git.copy-permalink"];
+
+/// Covers GITLINK-025: the submenu has its rows in the order of the operator's capture.
+#[test]
+fn editor_git_rows_when_a_file_is_open_should_have_the_rows_for_lines_in_their_places() {
+    // Arrange
+    let window = editing("line 1\nother\n").expect("the file opens");
+
+    // Act
+    let rows = window.git.shell.context.read(|app| menu_group_rows(EDITOR_GIT_ROWS, app)).unwrap_or_default();
+
+    // Assert
+    let names: Vec<&str> = rows
+        .iter()
+        .map(|item| match item {
+            MenuItem::Command(id) | MenuItem::DisabledCommand(id) => id.as_str(),
+            MenuItem::CommandRow(row) => row.command.as_str(),
+            MenuItem::Submenu { label, .. } | MenuItem::EmptySubmenu { label } => label,
+            MenuItem::Separator => "---",
+        })
+        .collect();
+    let expected = [
+        "git.commit-or-stash",
+        "git.stage",
+        "git.undo-changes",
+        "---",
+        "git.view-file-history",
+        "git.compare-with-unmodified",
+        "git.toggle-annotate",
+        "---",
+        "git.stage-selected-range",
+        "git.revert-selected-range",
+        "git.ignore-and-untrack",
+        "---",
+        "git.copy-permalink",
+    ];
+    assert_eq!(names, expected);
+}
+
 /// Checks that the rows of the file are there, and that those that need the file itself can be used exactly when `has_file` is set.
 fn check_file_rows(window: &RepositoryWindow, has_file: bool, case: &str) {
     for (command, is_always) in FILE_ROWS {
@@ -102,11 +142,17 @@ fn editor_git_rows_when_the_file_is_compared_with_the_last_commit_should_be_thos
     window.run("git.compare-with-unmodified", &[("path", &path)]);
     wait_comparison(&mut window);
 
+    // Act
+    let mut sides = Vec::new();
     for case in ["the side that has the keyboard first", "the other side"] {
-        // Act & Assert
         check_file_rows(&window, true, case);
+        sides.push(LINE_ROWS.map(|command| is_available(&window, command)));
         window.run("comparison.switch-side", &[]);
     }
+
+    // Assert
+    sides.sort_unstable();
+    assert_eq!(sides, [[Some(false); 3], [Some(true); 3]], "only the lines at the right are those of the file");
 }
 
 /// Covers COMPARE-107: in a comparison of the staged version with the last commit the rows of the file are there, and those that need the file are dimmed.
@@ -144,6 +190,7 @@ fn editor_git_rows_when_two_commits_are_compared_should_dim_what_needs_the_file(
     // Assert
     assert!(shown["differences"].is_array(), "{outcome:?}");
     check_file_rows(&window, false, "two commits");
+    assert_eq!(LINE_ROWS.map(|command| is_available(&window, command)), [Some(false); 3]);
 }
 
 /// Covers COMPARE-087 and COMPARE-107: in the comparison that opens between the lines of a document the rows are those of the file, and none is dimmed.

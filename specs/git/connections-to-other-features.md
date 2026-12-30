@@ -161,13 +161,15 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   decision). `git.copy-permalink` puts on the clipboard the address of the lines of the selection, or of the caret's line,
   at the hosting service, for the commit that is checked out, so that the link shows the same lines for good. The service
   is that of the remote that the branch follows, or else of the only one, or of `origin`. The form is that of the service,
-  which the host of the address tells: `github`, `gitlab` or `bitbucket` in one of the names of the host, and Azure DevOps
-  at `dev.azure.com`, `ssh.dev.azure.com` and below `visualstudio.com`. The path is that in the commit, with everything
+  which the host of the address tells: `github` or `gitlab` in one of the names of the host, `bitbucket.org` (a Bitbucket
+  server of one's own has other addresses, so there is no link), and Azure DevOps at `dev.azure.com`, `ssh.dev.azure.com`
+  and below `visualstudio.com`. The path is that in the commit, with everything
   escaped that has a meaning in an address. Lines are counted as the commit has them: the ones that were added since are
   left out, and when all of them were, the link is that of the file. It is disabled without such a remote, without a
-  commit, for a file that the commit does not have, and where the changes since the commit are not known yet. No user name, password, query or
-  fragment of the remote's address comes into the link, and nothing is sent to any server. An agent needs no permission, as
-  for every other command that copies, and the file must be open to it.
+  commit, and for a file that the commit does not have. The version of the commit is read in the background, and an agent
+  gets the number of an operation for it as in GITLINK-046. No user name, password, query or fragment of the remote's
+  address comes into the link, and nothing is sent to any server. An agent needs no permission, as for every other command
+  that copies, and the file must be open to it.
 - **GITLINK-026** (L2) — A file renamed, moved or deleted in Solution Explorer is renamed, moved or deleted on disk as
   ever. It is not staged by itself (GITCHANGES-066) (inferred).
 

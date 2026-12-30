@@ -22,6 +22,13 @@ pub struct ReadyText {
     pub(crate) line_ending: Option<LineEnding>,
 }
 
+impl ReadyText {
+    /// Returns the text, for a feature that compares it itself.
+    pub const fn snapshot(&self) -> &TextSnapshot {
+        &self.snapshot
+    }
+}
+
 impl From<TextFile> for ReadyText {
     fn from(file: TextFile) -> Self {
         let TextFile { text, encoding, line_ending } = file;

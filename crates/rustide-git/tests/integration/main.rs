@@ -89,6 +89,7 @@ mod parts_of_any_file;
 mod peek_difference;
 mod promoted_comparison;
 mod questions_about_unsaved_files;
+mod range_commands;
 mod reading;
 mod reading_after_an_agent;
 mod remote_operations;

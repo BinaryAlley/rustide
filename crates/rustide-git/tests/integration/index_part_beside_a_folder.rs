@@ -35,6 +35,7 @@ fn unstage_part_when_a_folder_has_the_place_of_the_file_should_keep_what_is_stag
         taken: lines,
         white_space: WhiteSpaceAtEnds::Counted,
         detection: EncodingDetection::default(),
+        further: Vec::new(),
     };
 
     // Act

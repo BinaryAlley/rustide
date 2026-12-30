@@ -253,6 +253,11 @@ impl GitService {
         of_last_commit.or_else(|| self.followed_comparisons.iter().find(|known| known.is_in(view)).map(FollowedComparison::top_folder))
     }
 
+    /// Returns whether `view` compares the last commit or the staged version with the file.
+    pub(crate) fn compares_with_file(&self, view: &WeakEntity<ComparisonDocument>) -> bool {
+        self.compared_stages(view) == Some(ComparedStages::WithFile)
+    }
+
     /// Returns which versions `view` compares, or `None` when nothing can be staged in it.
     fn compared_stages(&self, view: &WeakEntity<ComparisonDocument>) -> Option<ComparedStages> {
         if self.open_comparisons.iter().any(|known| known.is_in(view)) {

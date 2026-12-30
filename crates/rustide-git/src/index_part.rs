@@ -1,6 +1,6 @@
 //! The [`IndexPart`] type: lines of a comparison that go into Git's index or out of it (COMPARE-080 to COMPARE-086).
 
-use std::{borrow::Cow, ops::Range, sync::atomic::AtomicBool};
+use std::{borrow::Cow, iter, ops::Range, sync::atomic::AtomicBool};
 
 use rustide_text::{
     ComparedSide, EncodingDetection, LineIndex, TextComparison, TextDifference, TextSnapshot, WhiteSpaceAtEnds, apply_edits, edit_with_lines_of,
@@ -30,6 +30,19 @@ pub struct IndexPart {
     pub white_space: WhiteSpaceAtEnds,
     /// How the encoding of the file is found.
     pub detection: EncodingDetection,
+    /// Lines of other differences of the same texts that are put in place together with these, all of them or none (GITLINK-046).
+    pub further: Vec<PartLines>,
+}
+
+/// Lines of one difference that go into the place of others, as [`IndexPart`] has them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartLines {
+    /// The lines that go, or an empty range before the line where the others come.
+    pub replaced: Range<LineIndex>,
+    /// The lines that come.
+    pub taken: Range<LineIndex>,
+    /// The lines of the text they are from that the whole difference has.
+    pub around: Range<LineIndex>,
 }
 
 /// Why lines cannot be put into the staged version as it is now.
@@ -60,7 +73,52 @@ impl IndexPart {
         };
         let (seen, source) = (comparison.text(into).clone(), comparison.text(into.other()).clone());
         let white_space = comparison.white_space();
-        Some(Self { path, committed_path, seen, source, replaced, taken, around, white_space, detection })
+        Some(Self { path, committed_path, seen, source, replaced, taken, around, white_space, detection, further: Vec::new() })
+    }
+
+    /// Returns the part with the lines of all `parts`, which are of the same comparison, or `None` when there are none.
+    pub(crate) fn joined(parts: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let mut rest = parts.into_iter();
+        let mut first = rest.next()?;
+        first.further.extend(rest.map(|part| PartLines { replaced: part.replaced, taken: part.taken, around: part.around }));
+        Some(first)
+    }
+
+    /// Returns the lines of each difference as a part of its own.
+    pub(crate) fn each(&self) -> impl Iterator<Item = Self> {
+        let own = PartLines { replaced: self.replaced.clone(), taken: self.taken.clone(), around: self.around.clone() };
+        iter::once(own).chain(self.further.iter().cloned()).map(|lines| {
+            let PartLines { replaced, taken, around } = lines;
+            Self { replaced, taken, around, further: Vec::new(), ..self.clone() }
+        })
+    }
+
+    /// Returns `now`, the staged text as it is, with the lines of every difference in their place. Those that are there already are passed over. `before` are
+    /// all lines of the same texts that were taken over until `now`, when that is known.
+    ///
+    /// # Errors
+    ///
+    /// Returns why some of the lines have no place there, or that all are there already.
+    pub(crate) fn text_with_all_lines(&self, before: Option<&[MovedLines]>, now: &TextSnapshot) -> Result<String, PartProblem> {
+        let mut moved = before.map(<[_]>::to_vec).or_else(|| has_same_lines(&self.seen, now).then(Vec::new));
+        let mut changed: Option<String> = None;
+        for part in self.each() {
+            let current = changed.as_ref().map_or_else(|| now.clone(), |text| TextSnapshot::new(text, now.version()));
+            let placed = moved.as_ref().map_or_else(|| part.text_with_lines(&current), |known| part.text_with_lines_after(known, &current));
+            match placed {
+                Ok(text) => {
+                    changed = Some(text);
+                    // Lines that are partly there already are noted in no simple way, so the next ones are looked for instead.
+                    moved = moved.filter(|known| !known.iter().any(|lines| lines.has_some_of(&part)));
+                    if let Some(known) = &mut moved {
+                        known.push(MovedLines::of(&part));
+                    }
+                }
+                Err(PartProblem::Done) => {}
+                Err(problem) => return Err(problem),
+            }
+        }
+        changed.ok_or(PartProblem::Done)
     }
 
     /// Returns `now`, the staged text as it is, with the lines in their place. Other lines of the same comparison can have been staged since, and lines can
