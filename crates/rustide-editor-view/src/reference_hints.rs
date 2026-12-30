@@ -125,9 +125,7 @@ impl EditorView {
         }
         let model = self.model()?;
         let is_next = |hint: &&ReferenceHint| {
-            hint.callers_found_at != Some(caller_state)
-                && hint.count.is_some_and(|known| known.count > 0)
-                && self.member_of_hint(model, hint).is_some()
+            hint.callers_found_at != Some(caller_state) && hint.count.is_some_and(|known| known.count > 0) && self.member_of_hint(model, hint).is_some()
         };
         let next_in = |view: ScrolledView<'_>| self.hints_in(rows_in_reach(&view, reach)).find(is_next);
         Some(self.scrolled_views().find_map(next_in)?.declaration.name.start)

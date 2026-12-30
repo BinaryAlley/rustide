@@ -60,9 +60,9 @@ pub use inheritance_place::InheritancePlace;
 pub use inheritance_relationship::InheritanceRelationship;
 pub use inheritance_target::InheritanceTarget;
 pub use language_document::{
-    LanguageDocument, PendingCallInformation, PendingCallers, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting, PendingHighlights,
-    PendingInformation, PendingInheritanceMargin, PendingOrganizedImports, PendingQuickActionChanges, PendingQuickActions, PendingReferenceCount,
-    PendingRename, PendingRenamePlaces, PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification,
+    LanguageDocument, PendingCallInformation, PendingCallers, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting,
+    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingOrganizedImports, PendingQuickActionChanges, PendingQuickActions,
+    PendingReferenceCount, PendingRename, PendingRenamePlaces, PendingSymbolLocations, PendingUnnecessaryCode, SemanticClassification,
 };
 pub use language_service::LanguageService;
 pub use language_service_error::LanguageServiceError;

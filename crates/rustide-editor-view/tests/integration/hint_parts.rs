@@ -5,14 +5,10 @@ use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{AppContext as _, Context, IntoElement, ParentElement as _, Render, Window, div, px};
 use rustide_commands::{Command, CommandId, CommandOutcome};
-use rustide_editor::{
-    DeclaredName, NavigationMember, NavigationOutline, NavigationType, StructureProvider, StructureRegion, fixtures::FakeStructureProvider,
-};
+use rustide_editor::{DeclaredName, NavigationMember, NavigationOutline, NavigationType, StructureProvider, StructureRegion, fixtures::FakeStructureProvider};
 use rustide_language::{Accessibility, CallingMethod, CompletionItemKind, fixtures::FakeLanguageService};
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
-use rustide_user_interface::{
-    CommandDispatcher, HintBox, HintPart, HintPartPlace, HintParts, RegistrationError, hint_parts_changed, register_hint_parts,
-};
+use rustide_user_interface::{CommandDispatcher, HintBox, HintPart, HintPartPlace, HintParts, RegistrationError, hint_parts_changed, register_hint_parts};
 use serde_json::{Value, json};
 
 use crate::{

@@ -13,8 +13,8 @@ use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, ChangedPlaces, TextEdit, TextSnapshot};
 
 use crate::{
-    CallInformation, CallingMethod, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger,
-    DescriptionPart, DocumentDiagnostics, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction,
+    CallInformation, CallingMethod, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList,
+    CompletionTrigger, DescriptionPart, DocumentDiagnostics, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction,
     InheritanceMarginItem, InheritanceRelationship, LanguageDocument, LanguageService, LanguageServiceError, OrganizedImports, QuickAction, QuickActionChanges,
     QuickActionId, QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearchStep, RenameChanges, RenamePlaces, RenameTarget, SymbolHighlight,
     SymbolHighlightKind, SymbolInformation, SymbolLocation, SymbolLocations, SymbolRelation,

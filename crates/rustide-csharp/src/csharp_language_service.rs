@@ -10,19 +10,19 @@ use std::{
 };
 
 use rustide_host_protocol::{
-    CallingMethod as ProtocolCallingMethod, ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
-    CompletionEntry, CompletionEntryKind, CompletionInput, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest,
-    DescribeSymbolOutcome, DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DiagnosticsOutcome, DiagnosticsRequest, DocumentChange,
-    EntryAccessibility, FindCallersOutcome, FindCallersRequest, FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange,
-    InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
-    InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
-    OrganizeUsingsRequest, ParameterInfoOutcome, ParameterInfoRequest, QuickActionChangesRequest, QuickActionsRequest, RenamePlacesRequest, RenameRequest,
-    SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation,
+    CallingMethod as ProtocolCallingMethod, ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome,
+    CompletionDescriptionRequest, CompletionEntry, CompletionEntryKind, CompletionInput, CompletionOutcome, CompletionRequest, CountReferencesOutcome,
+    CountReferencesRequest, DescribeSymbolOutcome, DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DiagnosticsOutcome, DiagnosticsRequest,
+    DocumentChange, EntryAccessibility, FindCallersOutcome, FindCallersRequest, FindReferencesRequest, FormatOutcome, FormatRequest, HighlightKind,
+    HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange, InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome,
+    InheritanceMarginRequest, InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost,
+    MessageToHost, OrganizeUsingsRequest, ParameterInfoOutcome, ParameterInfoRequest, QuickActionChangesRequest, QuickActionsRequest, RenamePlacesRequest,
+    RenameRequest, SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation,
     UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind, UnnecessaryCodeOutcome, UnnecessaryCodeRequest, UnnecessaryRange, Utf16Offset,
 };
 use rustide_language::{
-    Accessibility, CallingMethod, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
-    CompletionTrigger, DescriptionPart, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, InformationSection,
+    Accessibility, CallingMethod, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind,
+    CompletionList, CompletionTrigger, DescriptionPart, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, InformationSection,
     InformationSectionKind, InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService,
     LanguageServiceError, PendingCallInformation, PendingCallers, PendingCommit, PendingCompletion, PendingDescription, PendingDiagnostics, PendingFormatting,
     PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingOrganizedImports, PendingQuickActionChanges, PendingQuickActions,

@@ -3,8 +3,8 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Global, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, anchored, deferred, div, point, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Global, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, anchored, deferred, div, point, px,
 };
 use rustide_commands::{Command, CommandArguments, CommandError};
 use rustide_editor::{EditorModel, ReferenceHint};
@@ -125,7 +125,8 @@ impl EditorView {
 
     /// Returns the parts of `hint` for automation (REFHINT-041).
     pub(crate) fn hint_parts_state(&self, model: &EditorModel, hint: &ReferenceHint, app: &App) -> Vec<Value> {
-        let state_of = |part: HintPart| json!({ "id": part.id, "place": part.place.name(), "text": part.text, "tooltip": part.tooltip, "command": part.command.as_str() });
+        let state_of =
+            |part: HintPart| json!({ "id": part.id, "place": part.place.name(), "text": part.text, "tooltip": part.tooltip, "command": part.command.as_str() });
         self.parts_of_hint(model, hint, app).into_iter().map(state_of).collect()
     }
 
@@ -334,5 +335,3 @@ impl Render for HintBoxFrame {
             .child(self.render_content(&theme, window, context))
     }
 }
-
-

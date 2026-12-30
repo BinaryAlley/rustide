@@ -114,7 +114,8 @@ impl ReferenceCounting {
         }
         let first_in = |reach| {
             let to_count = editors.iter().find_map(|editor| Some((editor.clone(), editor.read(app).next_to_count(code_state, reach)?, Question::Count)));
-            let to_find = || editors.iter().find_map(|editor| Some((editor.clone(), editor.read(app).next_to_find_callers(caller_state, reach)?, Question::Callers)));
+            let to_find =
+                || editors.iter().find_map(|editor| Some((editor.clone(), editor.read(app).next_to_find_callers(caller_state, reach)?, Question::Callers)));
             to_count.or_else(|| has_projects.then(to_find).flatten())
         };
         let Some((editor, name, question)) = first_in(HintReach::InView).or_else(|| first_in(HintReach::BelowView)) else { return };

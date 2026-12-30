@@ -11,10 +11,10 @@ use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot};
 
 use crate::{
-    CallInformation, CallingMethod, CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, EndedReferenceSearch,
-    FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, InheritanceMarginItem, LanguageServiceError,
-    OrganizedImports, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearch, RenameChanges, RenamePlaces,
-    RenameTarget, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
+    CallInformation, CallingMethod, CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics,
+    EndedReferenceSearch, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, InheritanceMarginItem,
+    LanguageServiceError, OrganizedImports, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearch,
+    RenameChanges, RenamePlaces, RenameTarget, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the

@@ -21,9 +21,9 @@ use crate::{
     fixtures::{
         FakeReferenceSearch,
         fake_language_service::{
-            FakeCall, FakeCallKind, FakeCallRequest, FakeCallersRequest, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeFormatRequest,
-            FakeHighlightRequest, FakeInformationRequest, FakeInheritanceRequest, FakeInputCompletion, FakeLanguageServiceShared, FakeOrganizeRequest,
-            FakeQuickActionChangesRequest, FakeQuickActionsRequest, FakeRenamePlacesRequest, FakeRenameRequest, FakeSymbolLocationRequest,
+            FakeCall, FakeCallKind, FakeCallRequest, FakeCallersRequest, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest,
+            FakeFormatRequest, FakeHighlightRequest, FakeInformationRequest, FakeInheritanceRequest, FakeInputCompletion, FakeLanguageServiceShared,
+            FakeOrganizeRequest, FakeQuickActionChangesRequest, FakeQuickActionsRequest, FakeRenamePlacesRequest, FakeRenameRequest, FakeSymbolLocationRequest,
         },
     },
 };

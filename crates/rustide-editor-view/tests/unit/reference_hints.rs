@@ -289,8 +289,9 @@ fn set_setting_when_the_first_line_has_a_hint_should_show_it_at_the_top() {
     // Arrange
     let mut context = TestAppContext::single();
     let (editor, _folder, window) = show(&mut context, "class Shelf\n{\n}\n").expect("the file can be written");
-    let look =
-        |shown: &mut VisualTestContext| editor.read_with(shown, |view, app| (view.scroll_top, view.offset_of_row(DisplayRow::new(0)), view.hints_state(app).len()));
+    let look = |shown: &mut VisualTestContext| {
+        editor.read_with(shown, |view, app| (view.scroll_top, view.offset_of_row(DisplayRow::new(0)), view.hints_state(app).len()))
+    };
     let opened = look(window);
 
     // Act

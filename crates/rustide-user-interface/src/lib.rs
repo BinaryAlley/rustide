@@ -172,6 +172,7 @@ mod heading_tone;
 mod held_repeat;
 mod held_scroll_bar;
 mod hidden_values;
+mod hint_parts;
 mod icon;
 mod indicator_margin;
 mod items_deletion;
@@ -267,7 +268,6 @@ mod paused_call;
 mod paused_thread;
 mod pin;
 mod place_starter;
-mod hint_parts;
 mod pointed_values;
 mod pointer_capture;
 mod popup_layer;
@@ -631,6 +631,10 @@ pub use group_place::GroupPlace;
 pub use heading_tone::{HeadingTone, dim_headings_while_running};
 pub use held_repeat::HeldRepeat;
 pub use hidden_values::HiddenValues;
+pub use hint_parts::{
+    CLOSE_HINT_BOX, CallerProjects, HintBox, HintBoxHeight, HintBoxKeys, HintBoxMaker, HintPart, HintPartChanges, HintPartFinder, HintPartPlace, HintParts,
+    HintedDeclaration, hint_parts_changed, register_hint_parts,
+};
 pub use icon::{FAILED_PROJECT_ICON, UNLOADED_PROJECT_ICON, file_icon, icon, icon_asset_path, icon_of_size, project_icon, project_kind_picture, severity_icon};
 pub use indicator_margin::{IndicatorMargin, MarginBox, MarginBoxLines, MarginMenu, MarginPress, register_indicator_margin};
 pub use items_deletion::{DeletionConsent, DeletionOutcome, DeletionProgress, delete_items};
@@ -718,10 +722,6 @@ pub use pause_places::PausePlace;
 pub use paused_call::PausedCall;
 pub use paused_thread::PausedThread;
 pub use place_starter::{PlaceStart, PlaceStartCheck, PlaceStartEnablement, PlaceStarter, register_place_starter};
-pub use hint_parts::{
-    CLOSE_HINT_BOX, CallerProjects, HintBox, HintBoxHeight, HintBoxKeys, HintBoxMaker, HintPart, HintPartChanges, HintPartFinder, HintPartPlace, HintParts,
-    HintedDeclaration, hint_parts_changed, register_hint_parts,
-};
 pub use pointed_values::{
     PointedText, PointedValue, PointedValueFinder, PointedValuePresence, PointedValueSize, PointedValues, ValueEnding, ValueRequester, register_pointed_values,
 };
