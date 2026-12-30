@@ -347,6 +347,10 @@ pub(crate) fn list_link(id: &'static str, label: &'static str, command: CommandI
         .into_any_element()
 }
 
+#[cfg(test)]
+#[path = "../tests/unit/reference_list_box.rs"]
+mod tests;
+
 impl Render for ReferenceListBox {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);

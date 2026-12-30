@@ -52,8 +52,6 @@ pub(crate) fn register_reference_list(app: &mut App) -> Result<(), CommandError>
     let show = Command::new(SHOW_REFERENCES, "Show References").with_shortcut("Alt+2").with_shortcut_context(KEY_CONTEXT).with_parameters(SHOW_PARAMETERS);
     let run_show: CommandHandler = Rc::new(show_references);
     CommandDispatcher::register(app, show, Some(run_show))?;
-    let can_show = |enabled_app: &App| target_editor(None, enabled_app).is_ok_and(|editor| editor.read(enabled_app).shows_hints());
-    CommandDispatcher::set_enablement(app, SHOW_REFERENCES, Rc::new(can_show));
     let run_move: CommandHandler = Rc::new(|_, run_app| move_to_window(run_app));
     CommandDispatcher::register(app, Command::new(MOVE_TO_WINDOW, "Show References in a Window").with_icon("undock-to-window"), Some(run_move))?;
     let run_close: CommandHandler = Rc::new(|_, run_app| {
@@ -198,9 +196,16 @@ fn list_state(app: &App, part: StatePart) -> Value {
 }
 
 impl EditorView {
-    /// Returns whether the editor shows hints now.
-    fn shows_hints(&self) -> bool {
-        self.model().is_some_and(|model| model.outlining().shows_reference_hints())
+    /// Closes the list that this editor has opened, because the document is not on the screen any more. It runs after the current update.
+    pub(crate) fn close_own_reference_list(&self, context: &mut Context<'_, Self>) {
+        if self.reference_list.is_some() {
+            let this = context.entity();
+            context.defer(move |app| {
+                if open_list(app).is_ok_and(|(_, editor)| editor == this) {
+                    close_reference_list(app);
+                }
+            });
+        }
     }
 
     /// Returns the declaration whose hint is above `line`, or the innermost one with a hint that the caret is in (REFHINT-058).

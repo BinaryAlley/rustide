@@ -67,6 +67,7 @@ mod quick_find_over_mcp;
 #[cfg(windows)]
 mod real_debugged_console;
 mod real_host_shell;
+mod reference_list_over_mcp;
 mod rename_over_mcp;
 mod renaming_items_over_mcp;
 mod restoring_after_additions_over_mcp;

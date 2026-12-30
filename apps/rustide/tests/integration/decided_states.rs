@@ -94,6 +94,7 @@ const READABLE: &[&str] = &[
     "project-properties.pages",
     "quick-find.boxes",
     "quick-find.incremental-search",
+    "reference-list",
     "shell.docking",
     "shell.documents",
     "shell.menus",

@@ -129,7 +129,7 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   editor Alt+2 keeps its meaning.
 - **REFHINT-059** (stage 2) â€” It works in every editor that has hints: a split editor's panes, a comparison (COMPARE-036), a floating
   document. An editor between the lines of another one has no hints, so the peek view has no such list. One list is open at a
-  time (decision).
+  time, and it closes when its document goes from the screen (decision).
 - **REFHINT-052** (stage 2) â€” **The list in a tool window.** The button at the top right of the box closes it and shows the same
   list in a tool window below the documents, titled with what the list is and the member with its type in front, for
   example "References - Cart.Total" (observed, capture of 2026-12-20; the name is ours, AGENTS.md rule 19). The list is the same.

@@ -2512,6 +2512,7 @@ impl rustide_user_interface::DocumentView for EditorView {
             }
             DocumentVisibility::Hidden => {
                 self.pause_inheritance();
+                self.close_own_reference_list(context);
                 self.pause_symbol();
                 self.forget_quick_actions(context);
                 self.clipboard_list = None;

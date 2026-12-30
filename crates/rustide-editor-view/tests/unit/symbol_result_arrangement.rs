@@ -99,6 +99,24 @@ fn new_when_a_grouping_is_chosen_should_order_and_group_the_places() {
     }
 }
 
+/// Covers REFHINT-054: below files, which stand by their paths, places stand by line, and one that several projects have stands there once.
+#[test]
+fn new_when_places_are_listed_by_file_should_have_each_place_once() {
+    // Arrange
+    let mut twice = places();
+    let same: Vec<SymbolResultEntry> = places().iter_from(1).map(|(_, entry)| entry.clone()).collect();
+    twice.push(Arc::from(same));
+    let request = ArrangementRequest { grouping: SymbolResultGrouping::ByFile, ..ArrangementRequest::default() };
+
+    // Act
+    let arrangement = SymbolResultArrangement::new(&twice, &request);
+
+    // Assert
+    assert_eq!(arrangement.order(), [3, 4, 2, 1, 0]);
+    let group = |id: &str, first: usize, count: usize| (id.to_owned(), 0, first, count);
+    assert_eq!(groups(&arrangement), [group("app/Basket.cs", 0, 3), group("app/market.cs", 3, 1), group("web/Zebra.cs", 4, 1)]);
+}
+
 /// Covers FINDREF-017 and FINDREF-019: the scope and the text leave only the places that they fit, the text in any column and whatever its capitals.
 #[test]
 fn new_when_the_places_are_filtered_should_leave_those_that_fit() {
