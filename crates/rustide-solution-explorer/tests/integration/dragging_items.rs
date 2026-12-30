@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     deleting_items::{answer, question},
+    excluding_items::{EXCLUDE, is_excluded, shell_with_order},
     file_shell::FileShell,
     pasting_items::Desk,
     search_shell::{bounds_of, look_of, row_selector, wait},
@@ -50,12 +51,17 @@ impl DragDesk {
     ///
     /// Returns why the shell could not be set up.
     fn new() -> Result<Self, String> {
-        let mut desk = Desk::new(FileShell::new()?);
+        Ok(Self::with(FileShell::new()?))
+    }
+
+    /// Opens the solution of `files` in a window.
+    fn with(files: FileShell) -> Self {
+        let mut desk = Desk::new(files);
         for place in ["Sample.Library", MODELS, SERVICES, STANDARD] {
             desk.files.shell.run(EXPAND_NODE, &[("node", &desk.files.key(place))]);
         }
         let window = desk.files.shell.open_window();
-        Ok(Self { desk, window })
+        Self { desk, window }
     }
 
     /// Returns the index of the row of `place`, or one that no row has.
@@ -380,4 +386,37 @@ fn drop_when_a_file_has_the_name_already_should_ask() {
     assert_eq!((asked.get("title"), while_asking), (Some(&json!("Replace Files")), true));
     assert_eq!(drag.desk.files.text("Sample.Library/Services/Customer.cs").as_deref(), Some("old"));
     assert!(drag.desk.files.path_exists(CUSTOMER));
+}
+
+/// Covers SECTX-041, FILEOP-152 and FILEOP-223: rows that are not in the project are dragged as any other, and what they stand for is not in it afterwards
+/// either.
+#[test]
+fn drop_when_the_rows_are_not_in_the_project_should_keep_them_out() {
+    for (is_copied, effect) in [(false, "move"), (true, "copy")] {
+        // Arrange
+        let files = shell_with_order(true);
+        let nodes = [CUSTOMER, "Sample.Library/Models/Order.cs"].map(|place| files.key(place)).join(";");
+        files.shell.run(SELECT_NODES, &[("nodes", &nodes)]);
+        files.shell.run(EXCLUDE, &[]);
+        let mut drag = DragDesk::with(files);
+        drag.desk.files.shell.run(SELECT_NODES, &[("nodes", &nodes)]);
+        let keys = if is_copied { drag.copy_keys() } else { Modifiers::none() };
+
+        // Act
+        drag.drag(CUSTOMER, SERVICES, keys);
+        let state = drag.drag_state();
+        drag.release(SERVICES, keys);
+
+        // Assert
+        assert_eq!(state, json!({ "count": 2, "target": drag.desk.files.key(SERVICES), "effect": effect }));
+        assert_eq!([drag.desk.last("kind"), drag.desk.last("result")], [json!(format!("{effect}-to")), json!("succeeded")], "{effect}");
+        let text = drag.desk.files.text("Sample.Library/Sample.Library.csproj").unwrap_or_default();
+        for name in ["Customer.cs", "Order.cs"] {
+            assert_eq!(drag.desk.files.path_exists(&format!("{MODELS}/{name}")), is_copied, "{effect}: {name}");
+            assert!(drag.desk.files.path_exists(&format!("{SERVICES}/{name}")), "{effect}: {name}");
+            assert!(text.contains(&format!("<Compile Remove=\"Services\\{name}\" />")), "{effect}: {text}");
+            assert_eq!(text.contains(&format!("<Compile Remove=\"Models\\{name}\" />")), is_copied, "{effect}: {text}");
+            assert_eq!(is_excluded(&drag.desk.files, name), json!(true), "{effect}: {name}");
+        }
+    }
 }

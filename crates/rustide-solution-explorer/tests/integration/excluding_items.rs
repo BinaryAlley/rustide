@@ -5,7 +5,7 @@
 use std::fs;
 
 use rustide_commands::{CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, RENAME_AND_MOVE_FILES, fixtures::expect_other_threads};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, RENAME_AND_MOVE_FILES, fixtures::expect_other_threads, main_document_well};
 use serde_json::{Value, json};
 
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// The command that takes items out of their project.
-const EXCLUDE: &str = "solution-explorer.exclude-from-project";
+pub(crate) const EXCLUDE: &str = "solution-explorer.exclude-from-project";
 
 /// The command that brings them in again.
 const INCLUDE: &str = "solution-explorer.include-in-project";
@@ -48,7 +48,7 @@ const PLAIN: &str = "<Project Sdk=\"Microsoft.NET.Sdk\">\n\n  <PropertyGroup>\n 
 ///
 /// Panics when that is not possible, which makes the test fail.
 #[expect(clippy::expect_used, reason = "files that cannot be made must fail the test")]
-fn shell_with_order(shows_all_files: bool) -> FileShell {
+pub(crate) fn shell_with_order(shows_all_files: bool) -> FileShell {
     let files = FileShell::loading(0).expect("the shell can be set up");
     fs::write(files.files.path(ORDER), "class Order;\n").expect("the file can be written");
     fs::write(files.files.path(LIBRARY_FILE), PLAIN).expect("the file can be written");
@@ -76,7 +76,7 @@ fn last(files: &FileShell, name: &str) -> Value {
 }
 
 /// Returns whether the row whose text is `text` is outside its project, or `null` when there is no such row.
-fn is_excluded(files: &FileShell, text: &str) -> Value {
+pub(crate) fn is_excluded(files: &FileShell, text: &str) -> Value {
     files.shell.row(text).and_then(|row| row.get("isExcluded").cloned()).unwrap_or_default()
 }
 
@@ -338,4 +338,36 @@ fn paste_and_rename_when_items_were_excluded_should_keep_them_out() {
     }
     assert!(files.path_exists("Sample.Library/Customer.cs") && !text.contains("Services"), "{text}");
     assert_eq!([is_excluded(files, "Customer.cs"), is_excluded(files, "Work")], [json!(true), json!(true)]);
+}
+
+/// Covers FILEOP-222: the open document of a file stays open with its unsaved edits when the file is excluded, whether or not its row stays.
+#[test]
+fn exclude_when_the_file_is_open_should_keep_its_document() {
+    for shows_all_files in [true, false] {
+        // Arrange
+        let files = shell_with_order(shows_all_files);
+        let path = files.files.path(CUSTOMER).to_string_lossy().into_owned();
+        files.shell.run("file.open-file", &[("path", &path)]);
+        files.shell.edit(&path, "class Customer; // edited\n");
+        let before = open_documents(&files);
+
+        // Act
+        run_on(&files, EXCLUDE, &[CUSTOMER]);
+
+        // Assert
+        assert_eq!(last(&files, "result"), json!("succeeded"), "all files: {shows_all_files}");
+        assert_eq!(before, [("Customer.cs".to_owned(), true)], "all files: {shows_all_files}");
+        assert_eq!(open_documents(&files), before, "all files: {shows_all_files}");
+        assert_eq!(question(&files), Value::Null, "all files: {shows_all_files}");
+    }
+}
+
+/// Returns the names of the open documents, each with whether it has unsaved edits.
+fn open_documents(files: &FileShell) -> Vec<(String, bool)> {
+    let documents = files.shell.context.read(|app| {
+        let entries: Vec<DocumentEntry> = main_document_well(app)?.read(app).documents().into_iter().cloned().collect();
+        let named = |entry: &DocumentEntry| (entry.path().file_name().unwrap_or_default().to_string_lossy().into_owned(), entry.is_dirty(app));
+        Some(entries.iter().map(named).collect())
+    });
+    documents.unwrap_or_default()
 }
