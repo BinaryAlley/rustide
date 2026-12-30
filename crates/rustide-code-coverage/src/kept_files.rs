@@ -74,7 +74,7 @@ pub(crate) struct PutBack {
 
 /// What is to be done about an assembly.
 enum Judgment {
-    /// It is as it was, or it is gone.
+    /// It is as it was.
     Nothing,
     /// The collector has changed it, and its original is good.
     PutBack,
@@ -250,9 +250,9 @@ fn common_folder(assemblies: &[KeptAssembly]) -> PathBuf {
     })
 }
 
-/// Returns whether the file at `path` or a folder on the way to it from `output` is a link.
+/// Returns whether the file at `path`, a folder on the way to it from `output`, or `output` itself is a link.
 fn is_behind_link(path: &Path, output: &Path) -> bool {
-    path.ancestors().take_while(|part| *part != output).any(is_link)
+    is_link(output) || path.ancestors().take_while(|part| *part != output).any(is_link)
 }
 
 /// Puts `kept`, which belongs into the folder `output`, back when the collector has changed it, and notes in `outcome` what came of it.
@@ -294,7 +294,7 @@ fn judge(path: &Path, copy: &Path, output: &Path) -> Judgment {
     let now = match read_whole(path, MAXIMUM_FILE_SIZE) {
         Ok(now) => now,
         // Somebody has cleaned the build output: the next build makes the file again.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Judgment::Nothing,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Judgment::LeaveAlone("it is not there any more"),
         Err(error) => return Judgment::Fail(format!("it cannot be looked at: {error}.")),
     };
     let original = read_whole(copy, MAXIMUM_FILE_SIZE);

@@ -84,8 +84,8 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   measure puts the originals back before Rustide says that the run has ended. If that did not happen, because the
   computer or Rustide stopped, the next start, build or test run restores them first or builds them again. No later
   build, package or publish may contain a changed assembly (decision). A build that is started while they are being put
-  back is not refused: it waits, can be cancelled meanwhile, and goes on by itself (decision, 2026-12-30). What the next
-  start puts back follows the stricter rule of COVERAGE-015: a file that is not known to be the changed one of its
+  back is not refused: it waits, can be cancelled meanwhile, and goes on by itself (decision, 2026-12-30). What is put back,
+  after a run or at the next start, follows the stricter rule of COVERAGE-015: a file that is not known to be the changed one of its
   original stays as it is, and the output names it.
 - **COVERAGE-012** (stage 1) — **Marks belong to the sources that were tested**, that is, those that the tested
   assemblies were built from. Marks are never put on lines they do not belong to: a file whose text is another one now,
@@ -108,6 +108,10 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
     the same assembly name; and neither the file nor a folder on the way to it below the folder of the output is a link.
     Otherwise the file stays as it is, and the output names it: a changed file that is known is better than a wrong one
     that is not (decision, 2026-12-30). The folder of the output is the innermost one that has all files of the list in it.
+    When that folder is itself a link, nothing in it is put back either, and a collector gets nothing from it. The same
+    holds for what is put back right after a run.
+  - An assembly that is gone by the end of a run is not put back, since somebody has cleaned or built meanwhile. The output
+    names it, and it does not stand in the way of the next run (decision, 2026-12-30).
   - An assembly that was only partly written, because the program ended meanwhile, is put back when it begins like an
     assembly, or is empty, and cannot be read as one. A file that never was an assembly is left alone (decision,
     2026-12-30).

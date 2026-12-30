@@ -57,7 +57,7 @@ public sealed class TestCollectionTests
         using CollectedBuild build = new();
         TestCollection forFramework = new([build.Collector()], build.Target(isForDotNetFramework: true), 0);
         TestCollection withoutFile = new([build.Collector() with { AssemblyPath = Path.Combine(build.BuiltFolder, "missing.dll") }], build.Target(), 1);
-        TestCollection withoutProgram = new([build.Collector() with { AssemblyPath = build.AssemblyPath }], build.Target(), 2);
+        TestCollection withoutProgram = new([build.Collector() with { AssemblyPath = Path.Combine(build.BuiltFolder, "Other.dll") }], build.Target(), 2);
 
         foreach (TestCollection collection in (TestCollection[])[forFramework, withoutFile, withoutProgram])
         {

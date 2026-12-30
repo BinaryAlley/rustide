@@ -123,9 +123,9 @@ internal sealed class TestCollection(IReadOnlyList<TestCollector> collectors, Te
         {
             foreach (Participant participant in _participants)
             {
-                if (participant.Kept?.PutBack() is { } failure)
+                if (participant.Kept?.PutBack() is { } sentences)
                 {
-                    participant.Messages.Add(new TestOutput(TestOutputSeverity.Warning, $"The built files of {Name} could not be put back yet: {failure}"));
+                    participant.Messages.Add(new TestOutput(TestOutputSeverity.Warning, $"Not all built files of {Name} are as they were before the run. {sentences}"));
                 }
             }
             return

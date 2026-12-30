@@ -68,21 +68,64 @@ public sealed class KeptFilesTests
     public void PutBack_WhenTheAssemblyCannotBePutBack_ShouldHavePutBackTheSymbols()
     {
         // Arrange
+        if (!OperatingSystem.IsWindows())
+        {
+            // Other systems let a file be replaced while somebody reads it.
+            return;
+        }
         using CollectedBuild build = new();
         string symbols = Path.ChangeExtension(build.AssemblyPath, ".pdb");
         string original = File.ReadAllText(symbols);
         KeptFiles kept = KeptFiles.Keep(build.BuiltFolder, ["Shop.Core"], build.KeptFolder);
         build.ChangeAssembly();
         File.WriteAllText(symbols, original + " and more");
-        File.Delete(Path.Combine(build.KeptFolder, "0.dll"));
 
         // Act
-        string? failure = kept.PutBack();
+        string? failure;
+        using (new FileStream(build.AssemblyPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            failure = kept.PutBack();
+        }
 
         // Assert
         Assert.NotNull(failure);
         Assert.Equal(original, File.ReadAllText(symbols));
         Assert.NotEqual(CollectedBuild.Original, File.ReadAllBytes(build.AssemblyPath));
+    }
+
+    /// <summary>COVERAGE-015: when somebody has cleaned the output meanwhile, the assembly is named and not made again.</summary>
+    [Fact]
+    public void PutBack_WhenTheAssemblyIsGone_ShouldNameItAndDeleteTheCopies()
+    {
+        // Arrange
+        using CollectedBuild build = new();
+        KeptFiles kept = KeptFiles.Keep(build.BuiltFolder, ["Shop.Core"], build.KeptFolder);
+        File.Delete(build.AssemblyPath);
+
+        // Act
+        string? said = kept.PutBack();
+
+        // Assert
+        Assert.Contains("Shop.Core.dll", said ?? "", StringComparison.Ordinal);
+        Assert.False(File.Exists(build.AssemblyPath));
+        Assert.False(Directory.Exists(build.KeptFolder));
+    }
+
+    /// <summary>COVERAGE-015: a folder of built files that is itself a link gives nothing to a collector.</summary>
+    [Fact]
+    public void Keep_WhenTheFolderOfTheBuiltFilesIsALink_ShouldRefuseIt()
+    {
+        // Arrange
+        using CollectedBuild build = new();
+        string link = Path.Combine(Directory.CreateDirectory(Path.Combine(build.BuiltFolder, "more")).FullName, "link");
+        FolderLink.Make(link, build.BuiltFolder);
+
+        // Act
+        IOException exception = Assert.Throws<IOException>(() => KeptFiles.Keep(link, ["Shop.Core"], build.KeptFolder));
+
+        // Assert
+        Assert.Contains(link, exception.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(build.KeptFolder, KeptFiles.ListName)));
     }
 
     /// <summary>COVERAGE-015: a built file that is a link is not given to a collector, since what is behind it is no output of this build.</summary>

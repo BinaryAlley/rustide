@@ -201,6 +201,41 @@ fn put_back_kept_files_when_a_folder_of_the_output_is_a_link_should_leave_what_i
     assert!(fs::read(elsewhere).is_ok_and(|bytes| bytes == changed_assembly()));
 }
 
+/// Covers COVERAGE-015: when all files of a list lie in a folder that is itself a link, they are left too, and that is said.
+#[test]
+fn put_back_kept_files_when_the_folder_of_the_output_is_a_link_should_leave_what_is_behind_it() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let elsewhere = files.write("disk/mine/Shop.dll", changed_assembly());
+    files.link_folder("disk/bin", "disk/mine");
+    files.write("disk/kept/0/0.dll", assembly(b"original"));
+    files.write("disk/kept/0/kept.json", json!({ "files": [{ "path": files.path("disk/bin/Shop.dll"), "copy": "0.dll" }] }).to_string());
+
+    // Act
+    let outcome = put_back_kept_files(&files.path("disk/kept"));
+
+    // Assert
+    assert!(outcome.restored.is_empty(), "{outcome:?}");
+    assert!(outcome.failures.iter().any(|sentence| sentence.contains("Shop.dll")), "{outcome:?}");
+    assert!(fs::read(elsewhere).is_ok_and(|bytes| bytes == changed_assembly()));
+}
+
+/// Covers COVERAGE-015: an assembly that is gone, since somebody has cleaned the output, is named and is no obstacle for the next run.
+#[test]
+fn put_back_kept_files_when_the_assembly_is_gone_should_name_it_and_be_done() {
+    // Arrange
+    let output = Output::new(&changed_assembly());
+    fs::remove_file(output.path("Shop.dll")).expect("the assembly is deleted");
+
+    // Act
+    let outcome = put_back_kept_files(&output.kept());
+
+    // Assert
+    assert!(outcome.restored.is_empty() && outcome.failures.is_empty() && !outcome.has_changed_files, "{outcome:?}");
+    assert!(outcome.left_alone.iter().any(|sentence| sentence.contains("Shop.dll")), "{outcome:?}");
+    assert!(!output.path("Shop.dll").exists() && !output.is_kept());
+}
+
 /// Covers COVERAGE-081: only what the host wrote goes with a folder that is done, and folders that it did not make are not looked at.
 #[test]
 fn put_back_kept_files_when_something_else_is_among_the_originals_should_leave_it() {
