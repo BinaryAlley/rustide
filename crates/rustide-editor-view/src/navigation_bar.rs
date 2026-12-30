@@ -256,6 +256,8 @@ struct OpenNavigationList {
     highlight: RowHighlight,
     /// The first visible row.
     first_row: usize,
+    /// How many rows fit into the window, of which there can be fewer: as many as a list shows at most until it was drawn.
+    fitting_rows: usize,
     /// How wide the widest row's text is, measured when the list was first drawn.
     item_width: Option<f32>,
 }
@@ -943,15 +945,22 @@ impl EditorView {
             && self.model().is_some_and(|model| model.navigation_outline().is_some())
     }
 
+    /// Notes that `count` rows of the open list fit into the window. When that is new, the highlighted row stays in view (DOCWELL-046).
+    fn fit_navigation_list(&mut self, count: usize) {
+        if let Some(open) = self.navigation.open.as_mut().filter(|open| open.fitting_rows != count) {
+            open.fitting_rows = count;
+            open.first_row = first_row_showing(open.highlight.row(), open.first_row, count, open.entries.len());
+        }
+    }
+
     /// Builds the open list again when the text, the caret or the solution changed, and measures its widest row once.
     fn prepare_navigation_list(&mut self, theme: &Theme, window: &Window, app: &App) {
         let Some(kind) = self.navigation.open.as_ref().map(|open| open.box_kind) else { return };
         let key = self.navigation_list_key(app);
         if self.navigation.open.as_ref().is_some_and(|open| open.key != key) {
             let (entries, current) = self.built_navigation_list(kind, app);
-            let visible = max_visible_rows(theme);
             if let Some(open) = self.navigation.open.as_mut() {
-                let first_row = first_row_showing(current, open.first_row, visible, entries.len());
+                let first_row = first_row_showing(current, open.first_row, open.fitting_rows, entries.len());
                 open.entries = entries;
                 open.key = key;
                 open.highlight = RowHighlight::marking(current);
@@ -979,22 +988,23 @@ impl EditorView {
     /// Returns the open navigation list, its backdrop and its panel strung under its box (DOCWELL-044 to DOCWELL-046).
     pub(crate) fn render_navigation_popup(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Option<AnyElement> {
         self.prepare_navigation_list(theme, window, context);
-        let open = self.navigation.open.as_ref()?;
-        let bounds = self.navigation.bounds_of(open.box_kind).get()?;
+        let bounds = self.navigation.bounds_of(self.navigation.open.as_ref()?.box_kind).get()?;
         let metrics = &theme.metrics;
         let border = metrics.navigation_list_border_width.get();
         let padding = metrics.navigation_list_padding.get();
         let row_height = metrics.navigation_list_row_height.get();
-        let scroll_width = metrics.navigation_list_scroll_bar_width.get();
-        let row_box_width =
-            (metrics.navigation_list_text_left.get() - border - padding) + open.item_width.unwrap_or(0.0) + metrics.navigation_list_trailing_space.get();
         let top = f32::from(bounds.bottom());
         let room = (f32::from(window.viewport_size().height) - top).max(0.0);
         let room_rows = to_count(((room - 2.0 * border) / row_height).floor());
         if room_rows == 0 {
             return None;
         }
-        let visible_rows = open.entries.len().min(max_visible_rows(theme)).min(room_rows);
+        self.fit_navigation_list(room_rows.min(max_visible_rows(theme)));
+        let open = self.navigation.open.as_ref()?;
+        let scroll_width = metrics.navigation_list_scroll_bar_width.get();
+        let row_box_width =
+            (metrics.navigation_list_text_left.get() - border - padding) + open.item_width.unwrap_or(0.0) + metrics.navigation_list_trailing_space.get();
+        let visible_rows = open.entries.len().min(open.fitting_rows);
         let first_row = open.first_row.min(open.entries.len().saturating_sub(visible_rows));
         let has_scroll_bar = open.entries.len() > visible_rows;
         let panel_width = if has_scroll_bar { row_box_width + 2.0 * border + padding + scroll_width } else { row_box_width + 2.0 * border + 2.0 * padding };
@@ -1096,7 +1106,15 @@ impl EditorView {
         let visible = max_visible_rows(&ActiveTheme::of(context));
         let first_row = opening_first_row(current, visible, entries.len());
         self.navigation.open =
-            Some(OpenNavigationList { box_kind: kind, entries, key, highlight: RowHighlight::marking(current), first_row, item_width: None });
+            Some(OpenNavigationList {
+                box_kind: kind,
+                entries,
+                key,
+                highlight: RowHighlight::marking(current),
+                first_row,
+                fitting_rows: visible,
+                item_width: None,
+            });
         context.notify();
         Ok(())
     }
@@ -1132,8 +1150,7 @@ impl EditorView {
         if open.entries.is_empty() || !open.highlight.press(key, open.entries.len(), |_| true) {
             return Ok(());
         }
-        let visible = max_visible_rows(&ActiveTheme::of(context));
-        open.first_row = first_row_showing(open.highlight.row(), open.first_row, visible, open.entries.len());
+        open.first_row = first_row_showing(open.highlight.row(), open.first_row, open.fitting_rows, open.entries.len());
         context.notify();
         Ok(())
     }
@@ -1174,8 +1191,7 @@ impl EditorView {
     /// Scrolls the open list by `rows` rows, down when positive (DOCWELL-046).
     fn scroll_navigation_list(&mut self, rows: isize, context: &mut Context<'_, Self>) {
         let Some(open) = self.navigation.open.as_mut() else { return };
-        let visible = max_visible_rows(&ActiveTheme::of(context));
-        let max_first = open.entries.len().saturating_sub(visible);
+        let max_first = open.entries.len().saturating_sub(open.fitting_rows);
         let current = isize::try_from(open.first_row).unwrap_or(isize::MAX);
         let moved = current.saturating_add(rows).clamp(0, isize::try_from(max_first).unwrap_or(isize::MAX));
         open.first_row = usize::try_from(moved).unwrap_or(0);
@@ -1256,7 +1272,7 @@ impl EditorView {
         let entries = if is_fresh { open.entries.clone() } else { self.built_navigation_list(open.box_kind, app).0 };
         let highlighted = if is_fresh { open.highlight.row() } else { self.built_navigation_list(open.box_kind, app).1 };
         let highlighted = highlighted.filter(|index| *index < entries.len());
-        let visible = if is_fresh { max_visible_rows(&ActiveTheme::of(app)) } else { open.entries.len().max(1) };
+        let visible = if is_fresh { open.fitting_rows } else { open.entries.len().max(1) };
         let first_row = open.first_row.min(entries.len().saturating_sub(visible));
         Some(json!({
             "box": open.box_kind.name(),

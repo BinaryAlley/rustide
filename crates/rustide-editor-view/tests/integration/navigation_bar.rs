@@ -467,6 +467,37 @@ fn navigation_bar_when_many_members_are_listed_should_draw_17_rows_and_a_scroll_
     assert!(shell.bounds("navigation-list-row-19").is_some(), "the 20th row came into view");
 }
 
+/// Covers DOCWELL-046: in a window that is too low for 17 rows the list scrolls until its last row is there, and the keys keep the highlighted row in view.
+#[test]
+fn navigation_bar_when_the_window_is_low_should_scroll_to_the_last_row() {
+    for by_keys in [false, true] {
+        // Arrange
+        let mut shell = NavShell::new(many_members_outline, "Big.cs", "class Big { }\n");
+        shell.window.simulate_resize(size(px(1_600.0), px(400.0)));
+        shell.draw();
+        shell.run("editor.navigation-bar.open", &[("box", "member")]);
+        let count = navigation(&shell.fixture).pointer("/list/items").and_then(Value::as_array).map_or(0, Vec::len);
+        let is_last_drawn = |shown: &mut NavShell| {
+            let selector = format!("navigation-list-row-{}", count.saturating_sub(1));
+            shown.window.debug_bounds(Box::leak(selector.into_boxed_str())).is_some()
+        };
+        let at_first = (shell.bounds("navigation-list-row-16").is_some(), is_last_drawn(&mut shell));
+
+        // Act
+        if by_keys {
+            for _ in 0..count {
+                shell.run("editor.navigation-bar.select-next", &[]);
+            }
+        } else {
+            shell.run("editor.navigation-bar.scroll", &[("rows", "1000")]);
+        }
+
+        // Assert
+        assert_eq!(at_first, (false, false), "the window is too low for 17 rows");
+        assert!(is_last_drawn(&mut shell), "by keys: {by_keys}");
+    }
+}
+
 /// Covers DOCWELL-047: with the setting off the bar is gone and the text fills its height.
 #[test]
 fn navigation_bar_when_the_setting_is_off_should_move_the_text_up_to_the_tab_strip() {
