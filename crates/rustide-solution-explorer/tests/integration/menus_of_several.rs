@@ -84,7 +84,7 @@ Delete (Del)
 Rename (F2) [works] [dimmed]
 ---
 Copy Full Path [works]
-Open Folder in File Explorer
+Open Folder in File Explorer [works]
 ---
 Properties (Alt+Enter)";
 

@@ -21,6 +21,7 @@ mod new_item_place;
 mod node_icon;
 mod node_selection;
 mod open_children;
+mod opening_folders;
 mod project_references;
 mod reference_change;
 mod reference_choosing;

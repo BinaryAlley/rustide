@@ -144,6 +144,7 @@ mod floating_panels;
 mod floating_tool_window;
 mod focus_holder;
 mod folder_place;
+mod folder_programs;
 mod found_files;
 mod frame_destinations;
 mod global_action;
@@ -572,6 +573,7 @@ pub use floating_drag::FloatingMove;
 pub use floating_host::FloatingHost;
 pub use floating_tool_window::{FloatingToolWindow, floating_window_options};
 pub use folder_place::FolderPlace;
+pub use folder_programs::{FolderOpener, FolderProgram, FolderPrograms, SystemFolderOpener};
 #[cfg(any(test, feature = "fixtures"))]
 pub use found_files::silence_drive;
 pub use global_action::ChangedFile;

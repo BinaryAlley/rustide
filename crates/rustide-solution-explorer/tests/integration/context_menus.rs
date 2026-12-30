@@ -53,8 +53,8 @@ Paste (Ctrl+V) [dimmed]
 Rename (F2)
 ---
 Copy Full Path [works]
-Open Folder in File Explorer
-Open in Terminal
+Open Folder in File Explorer [works]
+Open in Terminal [works]
 Save As Solution Filter
 Hide Unloaded Projects
 ---
@@ -155,8 +155,8 @@ Load Direct Dependencies
 Load Entire Dependency Tree
 ---
 Copy Full Path [works]
-Open Folder in File Explorer
-Open in Terminal
+Open Folder in File Explorer [works]
+Open in Terminal [works]
 ---
 Properties (Alt+Enter)";
 
@@ -273,8 +273,8 @@ Delete (Del)
 Rename (F2) [works]
 ---
 Copy Full Path [works]
-Open Folder in File Explorer
-Open in Terminal
+Open Folder in File Explorer [works]
+Open in Terminal [works]
 ---
 Properties (Alt+Enter)";
 
@@ -324,7 +324,9 @@ pub(crate) fn lines_of(rows: &Value) -> Vec<String> {
                 let shortcut = if text("shortcut").is_empty() { String::new() } else { format!(" ({})", text("shortcut")) };
                 let works = if row["isImplemented"] == json!(true) { " [works]" } else { "" };
                 let dimmed = if row["isEnabled"] == json!(false) { " [dimmed]" } else { "" };
-                lines.push(format!("{}{shortcut}{works}{dimmed}", text("label")));
+                // The file manager is called otherwise on other systems than Windows (SECTX-047).
+                let label = text("label").replace("File Manager", "File Explorer");
+                lines.push(format!("{label}{shortcut}{works}{dimmed}"));
             }
         }
     }

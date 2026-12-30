@@ -3,7 +3,7 @@
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RENAME_AND_MOVE_FILES, RESTORE_PACKAGES, RUN_PROGRAMS};
 
-use crate::forwarded_commands::forwarded_commands;
+use crate::{forwarded_commands::forwarded_commands, opening_folders::folder_commands};
 
 /// Toolbar: Back, to the place before the current one in the search history (SETOOL-018).
 pub(crate) const BACK: CommandId = CommandId::new("solution-explorer.back");
@@ -62,6 +62,10 @@ pub(crate) const COLLAPSE_ALL_DESCENDANTS: CommandId = CommandId::new("solution-
 pub(crate) const COPY_FULL_PATH: CommandId = CommandId::new("solution-explorer.copy-full-path");
 /// Clicking a row: selects a node.
 pub(crate) const SELECT_NODE: CommandId = CommandId::new("solution-explorer.select-node");
+/// Shows the folder of a node in the file manager (SECTX-047).
+pub(crate) const OPEN_FOLDER: CommandId = CommandId::new("solution-explorer.open-folder-in-file-explorer");
+/// Opens a terminal in the folder of a node (SECTX-047).
+pub(crate) const OPEN_IN_TERMINAL: CommandId = CommandId::new("solution-explorer.open-in-terminal");
 /// Selects several nodes and no others (FILEOP-210).
 pub(crate) const SELECT_NODES: CommandId = CommandId::new("solution-explorer.select-nodes");
 /// Ctrl+A in the tree, and Edit > Select All: selects every row (FILEOP-140).
@@ -352,7 +356,7 @@ const FOCUSED_SHORTCUTS: [&str; 12] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 54] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 52] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -368,8 +372,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 54] = [
     ("solution-explorer.project-build-order", "Project Build Order...", None, None),
     ("solution-explorer.sync-namespaces", "Sync Namespaces", None, None),
     ("solution-explorer.paste", "Paste", Some("Ctrl+V"), Some("paste")),
-    ("solution-explorer.open-folder-in-file-explorer", "Open Folder in File Explorer", None, Some("go-to")),
-    ("solution-explorer.open-in-terminal", "Open in Terminal", None, Some("terminal")),
     ("solution-explorer.save-as-solution-filter", "Save As Solution Filter", None, None),
     ("solution-explorer.hide-unloaded-projects", "Hide Unloaded Projects", None, None),
     ("solution-explorer.scope-to-this", "Scope to This", None, None),
@@ -434,6 +436,8 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         COLLAPSE_ALL,
         COLLAPSE_ALL_DESCENDANTS,
         COPY_FULL_PATH,
+        OPEN_FOLDER,
+        OPEN_IN_TERMINAL,
         PENDING_CHANGES_FILTER,
         OPEN,
         EDIT_PROJECT_FILE,
@@ -509,6 +513,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(FORWARD, "Forward").with_icon("navigate-forward"),
         Command::new(HOME, "Home").with_icon("home"),
     ];
+    commands.extend(folder_commands());
     commands.extend(renaming_commands());
     commands.extend(item_commands());
     commands.extend(project_commands());
@@ -622,7 +627,7 @@ pub(crate) const fn restore_packages_placeholder() -> Command {
 /// Returns what agents need for the command `id` (ADR 0006).
 fn agent_access(id: &str) -> AgentAccess {
     match id {
-        "solution-explorer.batch-build" | "solution-explorer.debug-tests" | "solution-explorer.open-in-terminal" | "solution-explorer.view-in-browser" => {
+        "solution-explorer.batch-build" | "solution-explorer.debug-tests" | "solution-explorer.view-in-browser" => {
             AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)])
         }
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
@@ -653,7 +658,6 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.manage-client-side-libraries"
         | "solution-explorer.manage-user-secrets"
         | "solution-explorer.open-containing-folder"
-        | "solution-explorer.open-folder-in-file-explorer"
         | "solution-explorer.open-with"
         | "solution-explorer.refresh"
         | "solution-explorer.remove-unused-references"

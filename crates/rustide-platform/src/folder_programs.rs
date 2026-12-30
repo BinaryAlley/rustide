@@ -121,7 +121,8 @@ fn terminal_candidates() -> &'static [&'static str] {
 /// Returns the terminal programs to try, the one the desktop most likely installed first.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn terminal_candidates() -> &'static [&'static str] {
-    &["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal"]
+    // The first two start the terminal that the user or the system has chosen. The rest are tried where neither is installed, as on many Wayland desktops.
+    &["x-terminal-emulator", "xdg-terminal-exec", "gnome-terminal", "konsole", "foot", "alacritty", "kitty", "xfce4-terminal"]
 }
 
 /// Returns the command that starts `program` as a terminal in `folder`.

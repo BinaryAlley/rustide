@@ -70,6 +70,7 @@ mod floating_panel_commands;
 mod floating_panels;
 mod floating_tool_window;
 mod focus_after_closing;
+mod folder_programs;
 mod global_actions;
 mod global_shell;
 mod grouped_column_list;

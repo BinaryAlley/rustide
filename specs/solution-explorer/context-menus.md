@@ -473,6 +473,16 @@ text a semicolon stands for a separator.
     Properties, each while all have it, and without either there is no menu.
   - **Git ▸** has no items for several rows yet and is red (AGENTS.md rule 30).
 
+- **SECTX-047** — **Open Folder in File Explorer and Open in Terminal** (decision, 2026-12-30). They start the program that the
+  operating system has for it, away from the UI thread, as GITREMOTE-022 does for a repository:
+  - The folder is that of the solution file or project file, or the project's folder itself. Anything else is refused.
+  - On other systems than Windows the first label is "Open Folder in File Manager".
+  - With several folders selected each one is opened, at most ten at once. A terminal is for one.
+  - A folder that is not on the disk is not opened, and neither are those after it. The status bar says why something was not
+    opened.
+  - Only the desktop app starts programs. Rustide without a window says that folders cannot be opened there.
+  - An agent needs Run Programs for both.
+
 ### Commands
 
 - **SECTX-044** — **The commands that came with the revision of 2026-12-24.** Each acts on the selected node (decision for the
