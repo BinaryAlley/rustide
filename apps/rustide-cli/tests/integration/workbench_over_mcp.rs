@@ -67,11 +67,13 @@ pub(crate) fn tool_call(id: u32, name: &str, arguments: &Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": arguments } })
 }
 
-/// Returns the parsed text of the tool result in `response`, and whether it is an error.
+/// Returns the parsed text of the tool result in `response`, and whether it is an error. A text that is no JSON, such as the plain sentence of a refusal, is
+/// returned as a string, so that a test sees everything that the agent is told. Without a text it is null.
 pub(crate) fn tool_result(response: Option<&Value>) -> (Value, bool) {
     let result = response.and_then(|value| value.get("result"));
-    let text = result.and_then(|value| value.pointer("/content/0/text")).and_then(Value::as_str).unwrap_or_default();
-    (serde_json::from_str(text).unwrap_or(Value::Null), result.and_then(|value| value.get("isError")).and_then(Value::as_bool).unwrap_or(true))
+    let text = result.and_then(|value| value.pointer("/content/0/text")).and_then(Value::as_str);
+    let told = text.map_or(Value::Null, |sentence| serde_json::from_str(sentence).unwrap_or_else(|_| json!(sentence)));
+    (told, result.and_then(|value| value.get("isError")).and_then(Value::as_bool).unwrap_or(true))
 }
 
 /// Returns the key of the row whose text is `text` in the Solution Explorer state `tree`.

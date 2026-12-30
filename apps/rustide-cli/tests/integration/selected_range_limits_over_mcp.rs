@@ -2,7 +2,7 @@
 //! (specs/git/connections-to-other-features.md: GITLINK-046; specs/editor/comparison.md: COMPARE-086; specs/git/shared-behavior.md: GITBASE-050): with unsaved
 //! text, with a text or an index that changes meanwhile, and with line endings and encodings that Git converts.
 
-use std::fs;
+use std::{fs, io};
 
 use gpui::App;
 use serde_json::json;
@@ -57,8 +57,12 @@ const FORMS: [Form; 5] = [
 
 impl Form {
     /// Opens the file, which was committed with [`COMMITTED`] and has [`CURRENT`] now, in this form.
-    fn open(&self) -> LineSession {
-        LineSession::with_file(self.attributes, &(self.on_disk)(COMMITTED), &(self.on_disk)(CURRENT)).expect("the file opens")
+    ///
+    /// # Errors
+    ///
+    /// Returns why something could not be set up.
+    fn open(&self) -> Result<LineSession, String> {
+        LineSession::with_file(self.attributes, &(self.on_disk)(COMMITTED), &(self.on_disk)(CURRENT))
     }
 }
 
@@ -67,11 +71,14 @@ fn on_disk(session: &LineSession) -> Vec<u8> {
     fs::read(session.repository.path(FILE)).unwrap_or_default()
 }
 
-/// Puts `text` into the index as the file, as another program does, and returns the name that Git gives it.
-fn put_into_index(session: &LineSession, text: &str) -> String {
+/// Puts `text` into the index as the file, as another program does, under the name that Git gives it.
+///
+/// # Errors
+///
+/// Returns why the index could not be changed.
+fn put_into_index(session: &LineSession, text: &str) -> io::Result<()> {
     let name = session.name_of(text.as_bytes());
-    session.repository.git(["update-index", "--cacheinfo", &format!("100644,{name},{FILE}")]).expect("the index can be changed");
-    name
+    session.repository.git(["update-index", "--cacheinfo", &format!("100644,{name},{FILE}")]).map(drop)
 }
 
 /// Types at the start of the document, as a person does.
@@ -80,10 +87,9 @@ fn type_at_the_start(app: &mut App) {
     run("editor.insert-text", &[("text", "typed ")], app);
 }
 
-/// Types at the start of line 2, without saving, and lets the agent stage that line, so that it is asked about the unsaved text. Returns the session, the name
-/// of what was staged before, and the number of the question.
-fn asked_about_unsaved_text() -> (LineSession, String, String) {
-    let session = LineSession::new().expect("the file opens");
+/// Types at the start of line 2, without saving, and lets the agent stage that line, so that it is asked about the unsaved text. Returns the name of what
+/// was staged before, and the number of the question.
+fn ask_about_unsaved_text(session: &LineSession) -> (String, String) {
     session.go_to("2");
     session.person_runs("editor.insert-text", &[("text", "typed ")]);
     let staged = session.staged();
@@ -91,7 +97,7 @@ fn asked_about_unsaved_text() -> (LineSession, String, String) {
     session.wait_until("it asks about the unsaved text", |waiting| waiting.question_number().is_some());
     let question = session.question_number().unwrap_or_default();
     assert_eq!(session.staged(), staged, "nothing is staged before the answer: {answer:?}");
-    (session, staged, question)
+    (staged, question)
 }
 
 /// Covers GITLINK-046, GITBASE-050 and GITBASE-084: the agent lets the unsaved text be saved. The whole document is then on the disk, and only the line is
@@ -99,7 +105,8 @@ fn asked_about_unsaved_text() -> (LineSession, String, String) {
 #[test]
 fn stage_selected_range_when_unsaved_text_is_saved_first_should_stage_the_line_and_keep_the_text() {
     // Arrange
-    let (session, _, question) = asked_about_unsaved_text();
+    let session = LineSession::new().expect("the file opens");
+    let (_, question) = ask_about_unsaved_text(&session);
     let text = session.text();
     let count = session.git_operations().len();
 
@@ -119,7 +126,8 @@ fn stage_selected_range_when_unsaved_text_is_saved_first_should_stage_the_line_a
 #[test]
 fn stage_selected_range_when_the_question_about_unsaved_text_is_canceled_should_change_nothing() {
     // Arrange
-    let (session, staged, question) = asked_about_unsaved_text();
+    let session = LineSession::new().expect("the file opens");
+    let (staged, question) = ask_about_unsaved_text(&session);
     let text = session.text();
 
     // Act
@@ -192,13 +200,13 @@ fn stage_selected_range_when_one_of_several_differences_no_longer_fits_should_st
         session.person_runs("edit.select-all", &[]);
         let count = session.git_operations().len();
         if !is_meanwhile {
-            put_into_index(&session, &other);
+            put_into_index(&session, &other).expect("the index can be changed");
         }
 
         // Act
         let of_command = session.agent_runs_while(STAGE, |_| {
             if is_meanwhile {
-                put_into_index(&session, &other);
+                put_into_index(&session, &other).expect("the index can be changed");
             }
         });
         let ending = session.end_of_staging(count, of_command);
@@ -221,7 +229,7 @@ fn stage_selected_range_when_other_lines_are_staged_meanwhile_should_keep_them()
 
     // Act
     let of_command = session.agent_runs_while(STAGE, |_| {
-        put_into_index(&session, &with_other_line);
+        put_into_index(&session, &with_other_line).expect("the index can be changed");
     });
     let ending = session.end_of_staging(count, of_command);
 
@@ -235,7 +243,7 @@ fn stage_selected_range_when_other_lines_are_staged_meanwhile_should_keep_them()
 fn stage_selected_range_when_git_converts_the_file_should_change_only_the_line() {
     for form in FORMS {
         // Arrange
-        let session = form.open();
+        let session = form.open().expect("the file opens");
         session.go_to("2");
 
         // Act
@@ -280,7 +288,7 @@ fn stage_selected_range_when_everything_is_selected_should_give_the_bytes_of_git
 fn revert_selected_range_when_git_converts_the_file_should_change_only_the_line() {
     for form in FORMS {
         // Arrange
-        let session = form.open();
+        let session = form.open().expect("the file opens");
         session.allow_discarding();
         session.go_to("2");
 

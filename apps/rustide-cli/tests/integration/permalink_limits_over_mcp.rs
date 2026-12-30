@@ -2,7 +2,10 @@
 //! (specs/git/connections-to-other-features.md: GITLINK-047): never what is secret in the address of a remote, never an address at another service than that
 //! of the remote, and nothing to any server. The addresses are invented, and the repositories have settings of their own.
 
-use std::{io::ErrorKind, net::TcpListener};
+use std::{
+    io::{self, ErrorKind},
+    net::TcpListener,
+};
 
 use serde_json::json;
 
@@ -12,17 +15,42 @@ use crate::editor_menu_limits_over_mcp::LineSession;
 /// None of them can be part of the name of a commit.
 const SECRETS: [&str; 4] = ["zoe", "zo%", "s3cr", "S3CR"];
 
+/// How the names of Git's commands and of the programs that it starts begin when they talk to a server or ask for a password.
+const TALKING: [&str; 10] = ["fetch", "push", "pull", "clone", "ls-remote", "remote-", "send-pack", "http-", "credential", "ssh"];
+
 /// Gives the remote `origin` the address `address`, and waits until Rustide has read it.
-fn set_remote(session: &LineSession, address: &str) {
-    session.repository.git(["config", "remote.origin.url", address]).expect("the address can be written");
+///
+/// # Errors
+///
+/// Returns why the address could not be written.
+fn set_remote(session: &LineSession, address: &str) -> io::Result<()> {
+    session.repository.git(["config", "remote.origin.url", address])?;
     session.person_runs("git.refresh", &[]);
     session.wait_idle();
+    Ok(())
 }
 
 /// Returns the beginning of the addresses at GitHub of what is in the commit that is checked out.
-fn page_at_github(session: &LineSession) -> String {
-    let commit = session.repository.git(["rev-parse", "HEAD"]).expect("there is a commit");
-    format!("https://github.com/owner/shop/blob/{commit}/app/Cart.cs")
+///
+/// # Errors
+///
+/// Returns why Git does not name the commit.
+fn page_at_github(session: &LineSession) -> io::Result<String> {
+    let commit = session.repository.git(["rev-parse", "HEAD"])?;
+    Ok(format!("https://github.com/owner/shop/blob/{commit}/app/Cart.cs"))
+}
+
+/// Returns what Git ran according to `trace`: the name of each of its own commands, such as `config`, and of each program that it started, without `git-`
+/// before it. The arguments are left out, because they can name a setting such as `pushremote`.
+fn commands_in(trace: &str) -> Vec<&str> {
+    let command_of = |line| {
+        let (_, noted) = str::split_once(line, "trace: ")?;
+        let (_, command) = noted.split_once(": ").filter(|(kind, _)| !kind.starts_with("resolved"))?;
+        let mut words = command.split([' ', '\'']).filter(|word| !word.is_empty() && !word.contains('='));
+        let program = words.next()?.rsplit('/').next()?;
+        if program == "git" { words.next() } else { Some(program.trim_start_matches("git-")) }
+    };
+    trace.lines().filter_map(command_of).collect()
 }
 
 /// Covers GITLINK-047 and GITBASE-091: a user, a password or a token comes neither into the copied address nor into what the agent is told, however the address
@@ -32,7 +60,7 @@ fn copy_permalink_when_the_remote_has_credentials_should_copy_the_address_withou
     // Arrange
     let session = LineSession::new().expect("the file opens");
     session.go_to("1");
-    let expected = format!("{}#L1", page_at_github(&session));
+    let expected = format!("{}#L1", page_at_github(&session).expect("there is a commit"));
     let cases = [
         ("a user and a password", "https://zoe:s3cret@github.com/owner/shop.git"),
         ("a token as the user", "https://s3cret@github.com/owner/shop.git"),
@@ -44,7 +72,7 @@ fn copy_permalink_when_the_remote_has_credentials_should_copy_the_address_withou
     ];
 
     for (case, address) in cases {
-        set_remote(&session, address);
+        set_remote(&session, address).expect("the address can be written");
 
         // Act
         let (ending, copied) = session.copy_permalink();
@@ -74,7 +102,7 @@ fn copy_permalink_when_the_address_only_looks_like_a_known_service_should_copy_n
     ];
 
     for address in addresses {
-        set_remote(&session, address);
+        set_remote(&session, address).expect("the address can be written");
 
         // Act
         let (ending, copied) = session.copy_permalink();
@@ -108,7 +136,7 @@ fn copy_permalink_when_the_followed_remote_has_an_odd_name_should_copy_the_addre
     let (ending, copied) = session.copy_permalink();
 
     // Assert
-    assert_eq!(copied, Some(format!("{}#L1", page_at_github(&session))), "{ending:?}");
+    assert_eq!(copied, Some(format!("{}#L1", page_at_github(&session).expect("there is a commit"))), "{ending:?}");
 }
 
 /// Covers GITLINK-047: with `insteadOf` in Git's settings a short address stands for one with a password. Whichever of both the address comes from, the
@@ -119,8 +147,8 @@ fn copy_permalink_when_the_settings_put_a_password_into_the_address_should_not_c
     let session = LineSession::new().expect("the file opens");
     session.go_to("1");
     session.repository.git(["config", "url.https://zoe:s3cret@github.com/.insteadOf", "work:"]).expect("the setting can be written");
-    set_remote(&session, "work:owner/shop.git");
-    let expected = format!("{}#L1", page_at_github(&session));
+    set_remote(&session, "work:owner/shop.git").expect("the address can be written");
+    let expected = format!("{}#L1", page_at_github(&session).expect("there is a commit"));
 
     // Act
     let (ending, copied) = session.copy_permalink();
@@ -152,12 +180,11 @@ fn copy_permalink_when_called_should_send_nothing_to_a_server() {
 
     // Assert
     let trace = session.trace();
-    let asked = trace.get(before..).unwrap_or_default();
+    let commands = commands_in(trace.get(before..).unwrap_or_default());
+    let talking: Vec<&str> = commands.iter().copied().filter(|command| TALKING.iter().any(|name| command.starts_with(name))).collect();
     assert!(copied.is_some(), "{ending:?}");
-    assert!(!asked.is_empty(), "Git was asked for the text of the commit");
-    for word in ["fetch", "push", "pull", "ls-remote", "remote-http", "credential"] {
-        assert!(!asked.contains(word), "Git was asked for {word}: {asked}");
-    }
+    assert!(!commands.is_empty(), "Git was asked for the text of the commit");
+    assert_eq!(talking, Vec::<&str>::new(), "Git ran {commands:?}");
     let connection = server.accept().map(drop).map_err(|error| error.kind());
     assert_eq!(connection, Err(ErrorKind::WouldBlock), "somebody has connected: {ending_with_server:?}");
 }

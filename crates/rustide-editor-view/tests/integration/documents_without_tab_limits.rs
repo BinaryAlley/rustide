@@ -41,7 +41,7 @@ impl Obstacle {
         match self {
             Self::WriteProtected => protect(file, true),
             Self::FolderInItsPlace => {
-                fs::remove_file(file).and_then(|()| fs::create_dir(file)).expect("a folder can take the place");
+                fs::remove_file(file).and_then(|()| fs::create_dir_all(file)).expect("a folder can take the place");
             }
             Self::FolderGone => fs::remove_dir_all(file.with_file_name("")).expect("the folder can be removed"),
         }

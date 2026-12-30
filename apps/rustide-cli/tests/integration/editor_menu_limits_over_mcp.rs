@@ -66,6 +66,9 @@ const SECRET: &str = "treasure-7391";
 /// How long a test waits for something that has to happen: longer than the slowest computer needs.
 const WAIT_LIMIT: Duration = Duration::from_secs(120);
 
+/// Switches something off in the application, as the user does.
+type SwitchOff = fn(&mut App);
+
 /// How something that an agent started has ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ending {
@@ -151,7 +154,7 @@ impl LineSession {
         answering.detach();
         open_solution_as_a_person(&context, &workbench, &repository.path("app/Shop.slnx")).map_err(|outcome| format!("{outcome:?}"))?;
         let session = Self { context, _workbench: workbench, client, folders, repository };
-        session.wait_until("the repository was read", |waiting| waiting.is_idle() && waiting.state("git.repository")["status"] == json!("ready"));
+        session.wait_until("the repository was read", |waiting| waiting.is_idle() && waiting.state("git.repository").get("status") == Some(&json!("ready")));
         Ok(session)
     }
 
@@ -163,14 +166,14 @@ impl LineSession {
     fn open(&self, name: &str) -> Result<(), String> {
         let path = self.repository.path(name).to_string_lossy().into_owned();
         let outcome = self.person_runs("file.open-file", &[("path", &path)]);
-        self.wait_until("the document is open", |waiting| waiting.document()["state"]["text"].is_string());
+        self.wait_until("the document is open", |waiting| waiting.document().pointer("/state/text").is_some_and(Value::is_string));
         if outcome == CommandOutcome::Completed { Ok(()) } else { Err(format!("{outcome:?}")) }
     }
 
     /// Waits until the marks beside the lines of the document are those of the last commit, which the commands for lines need.
     fn wait_for_marks(&self) {
         self.wait_until("the marks are those of the last commit", |waiting| {
-            waiting.document()["state"]["changesComparedWith"] == json!("lastCommit") && waiting.is_idle()
+            waiting.document().pointer("/state/changesComparedWith") == Some(&json!("lastCommit")) && waiting.is_idle()
         });
     }
 
@@ -199,7 +202,7 @@ impl LineSession {
     /// Returns whether no operation of Git runs and the repository is not being read.
     fn is_idle(&self) -> bool {
         let state = self.state("git.repository");
-        state["isReading"] == json!(false) && state["runningOperation"].is_null()
+        state.get("isReading") == Some(&json!(false)) && state.get("runningOperation").is_none_or(Value::is_null)
     }
 
     /// Waits until no operation of Git runs and the repository is not being read.
@@ -219,7 +222,7 @@ impl LineSession {
 
     /// Returns the text of the active document, as a person sees it.
     pub(crate) fn text(&self) -> String {
-        self.document()["state"]["text"].as_str().unwrap_or_default().to_owned()
+        self.document().pointer("/state/text").and_then(Value::as_str).unwrap_or_default().to_owned()
     }
 
     /// Runs the command `id` with the arguments `pairs` as a person does, and lets what it started go on.
@@ -254,7 +257,8 @@ impl LineSession {
         let text = |name: &str| value.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         match value.get("operation").and_then(Value::as_u64) {
             Some(number) if !is_error => self.wait_for_end(number, |session| session.agent_calls("state_editor_agent-commands", &json!({})).0),
-            Some(_) | None if *is_error => Ending { status: "refused".to_owned(), message: text("message") },
+            // A refusal can be a plain sentence instead of an outcome with a message.
+            Some(_) | None if *is_error => Ending { status: "refused".to_owned(), message: value.as_str().map_or_else(|| text("message"), str::to_owned) },
             Some(_) | None => Ending { status: text("kind"), message: text("message") },
         }
     }
@@ -265,9 +269,11 @@ impl LineSession {
             let entries = read(waiting).get("operations").and_then(Value::as_array).cloned().unwrap_or_default();
             entries.into_iter().find(|entry| entry.get("operation") == Some(&json!(number))).unwrap_or_default()
         };
-        self.wait_until("the command of the agent is over", |waiting| entry(waiting)["status"].as_str().is_some_and(|status| status != "running"));
+        self.wait_until("the command of the agent is over", |waiting| {
+            entry(waiting).get("status").and_then(Value::as_str).is_some_and(|status| status != "running")
+        });
         let ended = entry(self);
-        let text = |name: &str| ended[name].as_str().unwrap_or_default().to_owned();
+        let text = |name: &str| ended.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         Ending { status: text("status"), message: text("message") }
     }
 
@@ -288,7 +294,7 @@ impl LineSession {
 
     /// Returns the operations of Git, the oldest first.
     pub(crate) fn git_operations(&self) -> Vec<Value> {
-        self.state("git.repository")["operations"].as_array().cloned().unwrap_or_default()
+        self.state("git.repository").get("operations").and_then(Value::as_array).cloned().unwrap_or_default()
     }
 
     /// Reverts the selected lines as the agent, and returns how that ended.
@@ -343,7 +349,9 @@ impl LineSession {
         match outcome {
             CommandOutcome::Started { operation } => self.wait_for_end(*operation, |session| session.state("editor.agent-commands")),
             CommandOutcome::Completed => Ending { status: "completed".to_owned(), message: String::new() },
-            other => Ending { status: "refused".to_owned(), message: format!("{other:?}") },
+            other @ (CommandOutcome::Asked { .. } | CommandOutcome::NotImplemented { .. } | CommandOutcome::Failed { .. } | CommandOutcome::Unknown) => {
+                Ending { status: "refused".to_owned(), message: format!("{other:?}") }
+            }
         }
     }
 
@@ -442,10 +450,9 @@ fn closed_session(name: &str, is_given_repository: bool) -> Result<LineSession, 
     Ok(session)
 }
 
-/// Runs the three commands as the agent on the closed file `name`, checks that none changes anything or tells the agent a word of the text that is closed to
-/// it, and returns the session with how each of them ended.
-fn check_closed_file(name: &str, is_given_repository: bool) -> (LineSession, [Ending; 3]) {
-    let session = closed_session(name, is_given_repository).expect("the closed file opens");
+/// Runs the three commands as the agent on the closed file `name`, which [`closed_session`] has opened in `session`, checks that none changes anything or tells
+/// the agent a word of the text that is closed to it, and returns how each of them ended.
+fn check_closed_file(session: &LineSession, name: &str) -> [Ending; 3] {
     let contents = || (session.index(), session.text(), fs::read_to_string(session.repository.path(name)).unwrap_or_default());
     let before = contents();
 
@@ -466,7 +473,7 @@ fn check_closed_file(name: &str, is_given_repository: bool) -> (LineSession, [En
         assert!(!told.to_string().contains(SECRET), "{name}: {state} tells the text: {told}");
     }
     assert!(answers.iter().all(|ending| !ending.is_success()), "{name}: {answers:?}");
-    (session, answers)
+    answers
 }
 
 /// Covers GITLINK-046, GITBASE-082 and AGENTS.md rule 62: an agent stages the line of the caret of a file in its folder without any permission, reads under the
@@ -533,8 +540,11 @@ fn copy_permalink_when_an_agent_may_use_the_file_should_copy_the_address_and_tel
 /// all three commands with the sentence of a file outside, and the person can still use them.
 #[test]
 fn range_commands_when_the_file_is_outside_the_folders_of_the_agent_should_change_and_tell_nothing() {
+    // Arrange
+    let session = closed_session("out/Vault.cs", false).expect("the closed file opens");
+
     // Act
-    let (session, endings) = check_closed_file("out/Vault.cs", false);
+    let endings = check_closed_file(&session, "out/Vault.cs");
 
     // Assert
     assert!(endings.iter().all(|ending| ending.message.contains(OUTSIDE)), "{endings:?}");
@@ -548,8 +558,11 @@ fn range_commands_when_the_file_is_outside_the_folders_of_the_agent_should_chang
 /// Covers GITLINK-046, GITLINK-047, COMPARE-105 and MCPOPTIONS-059: the name of the file lies in the folder of the agent, but a link leads out of it.
 #[test]
 fn range_commands_when_a_link_leads_the_file_outside_should_change_and_tell_nothing() {
+    // Arrange
+    let session = closed_session("app/link/Vault.cs", false).expect("the closed file opens");
+
     // Act
-    let (_, endings) = check_closed_file("app/link/Vault.cs", false);
+    let endings = check_closed_file(&session, "app/link/Vault.cs");
 
     // Assert
     assert!(endings.iter().all(|ending| !ending.message.is_empty()), "each says why: {endings:?}");
@@ -558,8 +571,11 @@ fn range_commands_when_a_link_leads_the_file_outside_should_change_and_tell_noth
 /// Covers GITLINK-046, GITLINK-047, GITBASE-098 and MCPOPTIONS-054: the agent may use the whole folder of the repository, but not what lies in `.git`.
 #[test]
 fn range_commands_when_the_file_is_in_gits_folder_should_change_and_tell_nothing() {
+    // Arrange
+    let session = closed_session(".git/Vault.cs", true).expect("the closed file opens");
+
     // Act
-    let (_, endings) = check_closed_file(".git/Vault.cs", true);
+    let endings = check_closed_file(&session, ".git/Vault.cs");
 
     // Assert
     assert!(endings.iter().all(|ending| !ending.message.is_empty()), "each says why: {endings:?}");
@@ -587,7 +603,7 @@ fn revert_selected_range_when_the_permission_is_off_should_refuse_and_name_it() 
 /// for it. Without that it goes on, so the first case shows that the others fail for this reason only.
 #[test]
 fn revert_selected_range_when_something_is_switched_off_while_it_waits_should_revert_nothing_and_say_why() {
-    let cases: [(&str, fn(&mut App), Option<&str>); 3] = [
+    let cases: [(&str, SwitchOff, Option<&str>); 3] = [
         ("nothing", |_| {}, None),
         (
             "the permission",
