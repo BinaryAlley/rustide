@@ -724,13 +724,18 @@ All keys below are the documented defaults of the General profile (public docume
 - **EDITOR-068** — Shift+Tab removes one level of indentation from the caret's line, or from every selected line
   (public documentation for the key; the multi-line behavior is inferred).
 - **EDITOR-069** — Ctrl+Z undoes the last edit; Alt+Backspace does the same. Ctrl+Y redoes; Ctrl+Shift+Z and
-  Shift+Alt+Backspace do the same. Typing a run of characters undoes as one step (inferred; question 13). Undo restores
-  the selection the edit started from (inferred). *Revised (operator, 2026-12-17):* one undo step takes back a piece
-  of typing that is sometimes one word and sometimes several words, so neither "one character", "one word" nor "the
-  whole run" describes the product. What ends a piece is still open (question 13). Until it is answered, Rustide
-  ends an undo step of typing when the caret moves other than by typing, when a command other than typing runs, and
-  when a word is followed by a space, punctuation or Enter, so that each step takes back one word with what follows
-  it (inferred: the simplest rule that matches the "one word" cases).
+  Shift+Alt+Backspace do the same. Undo restores the selection the edit started from (inferred). *Revised (observed
+  2026-12-30, question 13):* a run of typing is **one step**, however many words, spaces and signs it has and however
+  long the pauses in it are. It ends when something else than typing comes in between:
+  - Enter, which is a step of its own.
+  - Backspace, of which **each** is a step of its own, also several in a row. Delete is the same (inferred).
+  - A caret that is moved, also when it comes back to its place.
+  - A word that the completion list puts in, which is a step of its own. The character that commits it begins the next
+    run. That is why one Ctrl+Z sometimes takes back one word and sometimes several.
+  - Every other command that changes the text, and saving (decision). An opening character that gets its closer is a
+    step of its own too (EDITOR-128).
+
+  What is typed after any of these begins a new step.
 - **EDITOR-070** — Ctrl+X cuts and Ctrl+C copies the selection to the clipboard; Shift+Delete and Ctrl+Insert do the
   same. Ctrl+V pastes at the caret, replacing any selection; Shift+Insert does the same.
 - **EDITOR-071** — With nothing selected, Ctrl+X cuts and Ctrl+C copies the caret's whole line, including its line
@@ -1361,8 +1366,8 @@ captured item. Single-pixel samples as above.
     - **In C# code the completion list ends steps**, which explains the "sometimes one word": of `public int Count = 12 + 34;`
       the first Ctrl+Z took back all from `Count` on, and four more were needed for `public int`: probably the space, then
       the word that the space had completed, for each of the two (2026-12-30-04-40-06.png to 2026-12-30-04-40-12.png).
-    - *Differs from EDITOR-069*, by which a space, a sign or Enter after a word ends the step, so that one Ctrl+Z takes
-      back one word.
+    - EDITOR-069 says so since 2026-12-30; before, a space, a sign or Enter after a word ended the step, so that one
+      Ctrl+Z took back one word.
 14. After copying a whole line with nothing selected (EDITOR-071), where does Ctrl+V put it when the caret is in the
     middle of another line? *Answered (operator, 2026-12-17):* above the caret's line (EDITOR-071).
 15. After pressing Ctrl+M, is there any sign in the status bar that the editor waits for the second key? *Partly

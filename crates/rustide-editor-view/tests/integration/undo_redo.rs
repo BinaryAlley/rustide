@@ -1,7 +1,7 @@
 //! Integration tests for Undo and Redo in the text editor: what its steps are called, and what taking several of them leaves behind
 //! (specs/shell/undo-redo.md).
 
-use std::{fs, sync::Arc};
+use std::{fs, sync::Arc, time::Duration};
 
 use gpui::ClipboardItem;
 use rustide_commands::CommandOutcome;
@@ -191,6 +191,82 @@ fn state_when_an_entry_of_the_completion_list_was_chosen_should_name_its_step_co
     assert_eq!(outcome, CommandOutcome::Completed);
     assert!(fixture.text().starts_with("plot"), "{:?}", fixture.text());
     assert_eq!(steps(&fixture, UNDO_STATE), Some(named(&["Completion", "Typing"])));
+}
+
+/// Returns the text of the active document after each of `count` times Undo.
+fn texts_while_undoing(fixture: &EditorFixture, count: usize) -> Vec<String> {
+    let after_undo = |_| {
+        fixture.run("edit.undo", &[]);
+        fixture.text()
+    };
+    (0..count).map(after_undo).collect()
+}
+
+/// Covers EDITOR-069: a run of typing is one step whatever is typed and however long the pauses are, and Enter, each Backspace and a moved caret end it.
+#[test]
+fn undo_when_text_was_typed_should_take_back_the_run_up_to_what_came_in_between() {
+    // Arrange
+    let typing: fn(&'static str) -> [(&'static str, &'static str); 1] = |text| [("text", text)];
+    let (first, second) = (typing("a"), typing("b"));
+    let cases: [(&str, &[Run<'_>], &[&str]); 5] = [
+        ("enter", &[("editor.new-line", &[]), ("editor.insert-text", &first)], &["one, two\n\n", "one, two\n", "\n"]),
+        (
+            "backspace twice",
+            &[("editor.delete-backward", &[]), ("editor.delete-backward", &[]), ("editor.insert-text", &first), ("editor.insert-text", &second)],
+            &["one, t\n", "one, tw\n", "one, two\n", "\n"],
+        ),
+        ("a caret that comes back", &[("editor.caret-left", &[]), ("editor.caret-right", &[]), ("editor.insert-text", &first)], &["one, two\n", "\n"]),
+        ("a space and a sign", &[("editor.insert-text", &typing(" ")), ("editor.insert-text", &typing(";"))], &["\n"]),
+        ("nothing", &[], &["\n"]),
+    ];
+
+    for (case, runs, expected) in cases {
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        fixture.open("notes.txt", "\n").expect("the file opens");
+        // Time passes after each piece, as when a person pauses.
+        for piece in ["one", ", ", "two"] {
+            fixture.type_text(piece);
+            fixture.context.executor().advance_clock(Duration::from_secs(3));
+            fixture.context.run_until_parked();
+        }
+        for (id, arguments) in runs {
+            fixture.run(id, arguments);
+        }
+
+        // Act
+        let texts = texts_while_undoing(&fixture, expected.len());
+
+        // Assert
+        assert_eq!(texts, expected, "case: {case}");
+        assert_eq!(steps(&fixture, UNDO_STATE), Some(Vec::new()), "case: {case}: nothing is left to undo");
+    }
+}
+
+/// Covers EDITOR-069: a word that the completion list puts in is a step of its own, and the character that commits it begins the next run.
+#[test]
+fn undo_when_the_completion_list_put_a_word_in_should_take_it_back_by_itself() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let service = Arc::new(FakeLanguageService::default());
+    let item = CompletionItemFixture::default().create_with(CompletionItemOverrides {
+        display_text: Override::Fixed("plot".to_owned()),
+        kind: Override::Fixed(CompletionItemKind::LocalOrParameter),
+        ..CompletionItemOverrides::default()
+    });
+    service.offer_completions(vec![item]);
+    fixture.classify_csharp_semantically_with(&service);
+    fixture.open("Garden.cs", "\n").expect("the file opens");
+    fixture.type_text("pl");
+    fixture.type_text(" ");
+    fixture.type_text("= 1");
+    let typed = fixture.text();
+
+    // Act
+    let texts = texts_while_undoing(&fixture, 3);
+
+    // Assert
+    assert_eq!(typed, "plot = 1\n");
+    assert_eq!(texts, ["plot\n", "pl\n", "\n"]);
 }
 
 /// Covers UNDOREDO-016: what changes no text adds no step and leaves the steps to redo alone.
