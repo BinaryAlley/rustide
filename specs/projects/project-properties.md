@@ -26,8 +26,8 @@ library `River.Core`.
   a tab like a document's, with the project's name without an extension. Opening it again activates the tab. Each
   project has a page of its own, and several can be open (observed).
 - **PROJPROP-051** (stage 1) — **A container project has no page** (SETREE-046; decision, 2026-12-30). The rows of the page are
-  about .NET projects, and none of them would do anything there. The row of the Project menu is dimmed for it, and where the
-  command is run all the same, it says that the project file can be edited instead.
+  about .NET projects, and none of them would do anything there. The row of the Project menu and that of its own menu are
+  dimmed for it, and where the command is run all the same, it says that the project file can be edited instead.
 - **PROJPROP-002** (stage 1) — **Parts** (observed). Over the whole width a search box; below it at the left the
   navigation, at the right the settings. Only the settings scroll. There are no buttons for OK or Apply.
 - **PROJPROP-003** (stage 1) — **One long page** (observed). All categories stand below each other on the right, in the

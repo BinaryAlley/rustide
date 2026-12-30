@@ -12,7 +12,7 @@ use rustide_user_interface::{
     DocumentEntry, DocumentWell, DocumentWellEvent, FileAccess, OUTSIDE_PROJECT, ProjectUsedLast, RegistrationError, SelectedProject, SolutionService,
     StateRegistry,
 };
-use rustide_workspace::{NodeKey, ProjectState, SolutionSession};
+use rustide_workspace::{NodeKey, ProjectKind, ProjectState, SolutionSession};
 use serde_json::{Value, json};
 
 use crate::{
@@ -26,6 +26,19 @@ const PAGES_STATE: &str = "project-properties.pages";
 
 /// Why there is no page to act on.
 const NOT_OPEN: &str = "The properties of no project are open.";
+
+/// Checks that the project at `project` is no container project, for which no row of the page would do anything (PROJPROP-051).
+///
+/// # Errors
+///
+/// Returns, as a sentence, that it is one.
+pub(crate) fn check_has_page(project: &Path) -> Result<(), String> {
+    if ProjectKind::is_container_project(project) {
+        let name = project.file_stem().unwrap_or_default().to_string_lossy();
+        return Err(format!("{name} is a container project, whose properties Rustide cannot show. Edit the project file instead."));
+    }
+    Ok(())
+}
 
 /// The open pages with the properties of projects.
 pub struct ProjectPropertiesService {
@@ -146,7 +159,13 @@ impl ProjectPropertiesService {
         };
         FileAccess::now(app).check(&project, None)?;
         self.check_not_unloaded(&project, app)?;
+        check_has_page(&project)?;
         Ok(project)
+    }
+
+    /// Returns whether there is a current project and it has a page (PROJPROP-051).
+    pub(crate) fn can_open(&self, app: &App) -> bool {
+        self.current_project(app).is_some_and(|project| check_has_page(&project).is_ok())
     }
 
     /// Checks that the user has not unloaded the project at `project`, of which nothing can be shown then (SECTX-058).
@@ -201,6 +220,7 @@ impl ProjectPropertiesService {
         let project = projects.into_iter().find(is_meant).ok_or_else(not_a_project)?;
         FileAccess::now(app).check(&project, None)?;
         self.check_not_unloaded(&project, app)?;
+        check_has_page(&project)?;
         Ok(project)
     }
 

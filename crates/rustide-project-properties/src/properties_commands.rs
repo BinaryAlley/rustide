@@ -8,13 +8,14 @@ use std::{
 use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOutcome, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
 use rustide_user_interface::{
-    CommandDispatcher, FileAccess, GroupPlace, MenuGroup, OPEN_FILE, PathDialog, RUN_PROGRAMS, RegistrationError, StatusMessage, WebPages, register_menu_group,
+    CommandDispatcher, FileAccess, GroupPlace, MenuGroup, OPEN_FILE, PathDialog, RUN_PROGRAMS, RegistrationError, SelectedProject, StatusMessage, WebPages,
+    register_menu_group,
 };
 use rustide_workspace::GlobalUsing;
 
 use crate::{
     properties_page::PropertiesPage,
-    properties_service::ProjectPropertiesService,
+    properties_service::{ProjectPropertiesService, check_has_page},
     property_row::{BrowsedKind, RowControl, RowSource},
     property_table::find_row,
     using_change::checked_using,
@@ -253,7 +254,7 @@ fn register_opening(app: &mut App, service: &Entity<ProjectPropertiesService>) -
         })),
     )?;
     let asked = service.clone();
-    CommandDispatcher::set_enablement(app, OPEN, Rc::new(move |asking_app| asked.read(asking_app).current_project(asking_app).is_some()));
+    CommandDispatcher::set_enablement(app, OPEN, Rc::new(move |asking_app| asked.read(asking_app).can_open(asking_app)));
     let labelled = service.clone();
     CommandDispatcher::set_label(
         app,
@@ -273,6 +274,8 @@ fn register_opening(app: &mut App, service: &Entity<ProjectPropertiesService>) -
             selected.update(handler_app, |this, context| this.open(project, context))
         })),
     )?;
+    let has_page = |asking_app: &App| SelectedProject::now(asking_app).is_none_or(|project| check_has_page(project).is_ok());
+    CommandDispatcher::set_enablement(app, OPEN_SELECTED, Rc::new(has_page));
     // The last place: the row stands at the end of the menu.
     register_menu_group(app, MenuGroup { id: "project-properties.open", menu: &["Project"], place: GroupPlace::new(900), items: vec![MenuItem::Command(OPEN)] })
 }

@@ -140,8 +140,18 @@ impl SolutionOnDisk {
 
     /// Adds the project `name`, in a folder of its own, that holds `files`. The project file is written; the files are not.
     pub fn add_project(&mut self, name: &str, files: &[&str]) {
-        let project_path = self.write(&format!("{SOLUTION_FOLDER}/{name}/{name}.csproj"), "<Project />");
-        self.elements.push(format!("<Project Path=\"{name}/{name}.csproj\" />"));
+        self.add_project_file(name, "csproj", files);
+    }
+
+    /// Adds the container project `name` (SETREE-046) as [`Self::add_project`] adds another one.
+    pub fn add_container_project(&mut self, name: &str, files: &[&str]) {
+        self.add_project_file(name, "dcproj", files);
+    }
+
+    /// Adds the project `name`, whose file ends with `extension`.
+    fn add_project_file(&mut self, name: &str, extension: &str, files: &[&str]) {
+        let project_path = self.write(&format!("{SOLUTION_FOLDER}/{name}/{name}.{extension}"), "<Project />");
+        self.elements.push(format!("<Project Path=\"{name}/{name}.{extension}\" />"));
         self.projects.push((project_path, files.iter().map(|file| self.path(file)).collect()));
     }
 

@@ -41,6 +41,29 @@ fn open_when_the_project_is_unloaded_should_close_its_page_and_say_why_there_is_
     assert_eq!(shell.titles(), ["River.Core"]);
 }
 
+/// Covers PROJPROP-051 and SETREE-047: a container project has no page, neither by its name nor when it is selected, and both rows are dimmed for it.
+#[test]
+fn open_when_the_project_is_a_container_project_should_say_that_it_has_no_page() {
+    // Arrange
+    let (shell, container) = PropertiesShell::with_container_project(GATE).expect("the shell starts");
+    let commands = ["project-properties.open", "solution-explorer.properties"].map(CommandId::new);
+    let is_enabled = |shell: &PropertiesShell| commands.map(|command| shell.context.read(|app| CommandDispatcher::is_enabled(app, command)));
+    let other = shell.project("River.Core");
+    shell.context.update(|app| SelectedProject::select(app, Some(other)));
+    let before = is_enabled(&shell);
+    shell.context.update(|app| SelectedProject::select(app, Some(container)));
+
+    // Act
+    let outcomes = [shell.run("project-properties.open", &[("project", "River.Stack")]), shell.run("solution-explorer.properties", &[])];
+
+    // Assert
+    for outcome in outcomes {
+        assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("River.Stack is a container project")), "{outcome:?}");
+    }
+    assert_eq!((before, is_enabled(&shell)), ([true, true], [false, false]));
+    assert!(shell.titles().is_empty());
+}
+
 /// Covers PROJPROP-001: Alt+Enter in the Solution Explorer opens the page of the selected project, and nothing for another row.
 #[test]
 fn open_selected_when_a_project_is_selected_should_open_its_page() {

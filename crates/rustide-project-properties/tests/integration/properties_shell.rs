@@ -45,7 +45,27 @@ impl PropertiesShell {
     ///
     /// Returns why the shell could not be set up.
     pub(crate) fn new(gate: &str) -> Result<Self, String> {
+        Self::with_files(SolutionOnDisk::new(), gate)
+    }
+
+    /// Sets up the shell as [`Self::new`] does, with the container project River.Stack in the solution too, whose path is returned.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    pub(crate) fn with_container_project(gate: &str) -> Result<(Self, PathBuf), String> {
         let mut files = SolutionOnDisk::new();
+        files.add_container_project("River.Stack", &[]);
+        let project = files.solution_folder().join("River.Stack").join("River.Stack.dcproj");
+        Ok((Self::with_files(files, gate)?, project))
+    }
+
+    /// Sets up the shell and opens the solution in `files`, to which the two projects are added.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    fn with_files(mut files: SolutionOnDisk, gate: &str) -> Result<Self, String> {
         files.add_project("River.Gate", &[]);
         files.add_project("River.Core", &[]);
         let context = TestAppContext::single();
