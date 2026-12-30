@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use rustide_language::{DocumentDiagnostics, ReferenceCount, UnnecessaryCode};
+use rustide_language::{CallingMethod, DocumentDiagnostics, ReferenceCount, UnnecessaryCode};
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{
     Bias, ByteOffset, ChangedPlaces, EditedText, LineEnding, LineIndex, ReversibleEdits, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion,
@@ -1403,6 +1403,15 @@ impl EditorModel {
     /// than were counted shows this number until the next count (REFHINT-055); any other one stays as it is.
     pub fn complete_reference_count(&mut self, name: ByteOffset, count: u32) {
         if self.followers.outlining.complete_reference_count(name, count) {
+            self.note_finding();
+        }
+    }
+
+    /// Notes that the callers of the declaration with the name at `name`, an offset in the text at a version, were looked for in the state `found_at` of the
+    /// code. The hint has `callers` from now on, or those it had before when that is `None` (REFHINT-034). A declaration that is gone changes nothing.
+    pub fn set_hint_callers(&mut self, name: (ByteOffset, TextVersion), callers: Option<Arc<[CallingMethod]>>, found_at: u64) {
+        if let Ok(now) = self.buffer.map_offset(name.0, name.1, Bias::Right) {
+            self.followers.outlining.set_hint_callers(now, callers, found_at);
             self.note_finding();
         }
     }

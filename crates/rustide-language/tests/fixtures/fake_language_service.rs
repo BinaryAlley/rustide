@@ -13,8 +13,8 @@ use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, ChangedPlaces, TextEdit, TextSnapshot};
 
 use crate::{
-    CallInformation, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger,
-    DescriptionPart, DocumentDiagnostics, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction,
+    CallInformation, CallingMethod, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList,
+    CompletionTrigger, DescriptionPart, DocumentDiagnostics, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction,
     InheritanceMarginItem, InheritanceRelationship, LanguageDocument, LanguageService, LanguageServiceError, OrganizedImports, QuickAction, QuickActionChanges,
     QuickActionId, QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearchStep, RenameChanges, RenamePlaces, RenameTarget, SymbolHighlight,
     SymbolHighlightKind, SymbolInformation, SymbolLocation, SymbolLocations, SymbolRelation,
@@ -503,6 +503,33 @@ impl FakeLanguageService {
         wake(waker);
     }
 
+    /// Makes every later search for callers answer `callers` for a name that is `name`. Names without chosen callers have none.
+    pub fn call_name(&self, name: &str, callers: Vec<CallingMethod>) {
+        self.shared.lock().callers.push((name.to_owned(), callers));
+    }
+
+    /// Makes every later search for callers wait until the test answers it.
+    pub fn hold_callers(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::Callers);
+    }
+
+    /// Returns every search for callers, oldest first, as the name it asked about and the projects it named.
+    pub fn caller_calls(&self) -> Vec<(String, Vec<PathBuf>)> {
+        let shared = self.shared.lock();
+        shared.caller_calls.iter().map(|call| (name_at(&call.request.snapshot, call.request.name), call.request.projects.clone())).collect()
+    }
+
+    /// Returns whether the future of the search for callers numbered `call` was dropped before it gave its answer, which cancels the search.
+    pub fn is_caller_search_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().caller_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the search for callers numbered `call` with `answer`. One whose future was dropped never gives it.
+    pub fn answer_callers_with(&self, call: usize, answer: Result<Vec<CallingMethod>, LanguageServiceError>) {
+        let waker = self.shared.lock().caller_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
+    }
+
     /// Returns the path and the text of every document opened, oldest first.
     pub fn opened_documents(&self) -> Vec<(PathBuf, TextSnapshot)> {
         self.shared.lock().documents.iter().map(|document| (document.path.clone(), document.opened.clone())).collect()
@@ -771,6 +798,10 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) counts: Vec<(String, ReferenceCount)>,
     /// Every count call, oldest first.
     pub(crate) count_calls: Vec<FakeCall<FakeCountRequest, Option<ReferenceCount>>>,
+    /// The callers chosen for names, oldest first; the last ones chosen for a name win.
+    pub(crate) callers: Vec<(String, Vec<CallingMethod>)>,
+    /// Every search for callers, oldest first.
+    pub(crate) caller_calls: Vec<FakeCall<FakeCallersRequest, Vec<CallingMethod>>>,
     /// The items inheritance margin calls answer with.
     pub(crate) inheritance_items: Vec<InheritanceMarginItem>,
     /// Every inheritance margin call, oldest first.
@@ -846,6 +877,11 @@ impl FakeLanguageServiceShared {
     /// Returns the classify calls, for the future of one of them.
     pub(crate) const fn classify_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeClassifyRequest, ClassificationUpdate>> {
         &mut self.classify_calls
+    }
+
+    /// Returns the searches for callers, for the future of one of them.
+    pub(crate) const fn caller_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeCallersRequest, Vec<CallingMethod>>> {
+        &mut self.caller_calls
     }
 
     /// Returns the count calls, for the future of one of them.
@@ -986,6 +1022,12 @@ impl FakeLanguageServiceShared {
         let kinds = once(SymbolHighlightKind::Definition).chain(repeat(SymbolHighlightKind::Reference));
         let range_at = |start: usize| ByteOffset::new(start)..ByteOffset::new(start.saturating_add(name.len()));
         starts.zip(kinds).map(|(start, kind)| SymbolHighlight { range: range_at(start), kind }).collect()
+    }
+
+    /// Returns the callers chosen for the name at `name` in `snapshot`.
+    pub(crate) fn callers_of(&self, snapshot: &TextSnapshot, name: ByteOffset) -> Vec<CallingMethod> {
+        let asked = name_at(snapshot, name);
+        self.callers.iter().rev().find(|(called, _)| *called == asked).map(|(_, callers)| callers.clone()).unwrap_or_default()
     }
 
     /// Returns the count chosen for the name at `name` in `snapshot`, if there is one.
@@ -1134,6 +1176,8 @@ pub(crate) enum FakeCallKind {
     Classify,
     /// [`LanguageDocument::count_references`].
     Count,
+    /// [`LanguageDocument::find_callers`].
+    Callers,
     /// [`LanguageDocument::highlight_symbol`].
     Highlight,
     /// [`LanguageDocument::inheritance_margin`].
@@ -1167,6 +1211,17 @@ pub(crate) struct FakeCountRequest {
     pub(crate) name: ByteOffset,
     /// The number after which counting may stop.
     pub(crate) limit: u32,
+}
+
+/// What a search for callers asked.
+#[derive(Debug)]
+pub(crate) struct FakeCallersRequest {
+    /// The text it was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// Where the name begins.
+    pub(crate) name: ByteOffset,
+    /// The projects to search.
+    pub(crate) projects: Vec<PathBuf>,
 }
 
 /// What an inheritance margin call asked.

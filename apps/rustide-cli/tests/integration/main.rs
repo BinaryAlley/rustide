@@ -87,6 +87,7 @@ mod symbol_navigation_limits_over_mcp;
 mod symbol_results_limits_over_mcp;
 mod task_list_over_mcp;
 mod test_places_over_mcp;
+mod tests_above_methods_over_mcp;
 mod tests_over_mcp;
 mod undo_redo_over_mcp;
 mod unsaved_work_after_a_crash;

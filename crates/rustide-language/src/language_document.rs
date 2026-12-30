@@ -3,6 +3,7 @@
 use std::{
     future::{Future, ready},
     ops::Range,
+    path::PathBuf,
     pin::Pin,
 };
 
@@ -10,10 +11,10 @@ use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, ChangedPlaces, TextSnapshot};
 
 use crate::{
-    CallInformation, CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics, EndedReferenceSearch,
-    FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, InheritanceMarginItem, LanguageServiceError,
-    OrganizedImports, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearch, RenameChanges, RenamePlaces,
-    RenameTarget, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
+    CallInformation, CallingMethod, CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, DocumentDiagnostics,
+    EndedReferenceSearch, FormattedCode, FormattingScope, FormattingStyle, FormattingTrigger, GlobalImports, ImportsAction, InheritanceMarginItem,
+    LanguageServiceError, OrganizedImports, QuickActionChanges, QuickActionId, QuickActionList, QuickActionListId, ReferenceCount, ReferenceSearch,
+    RenameChanges, RenamePlaces, RenameTarget, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation, UnnecessaryCode,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -33,6 +34,9 @@ pub type PendingCommit = Pin<Box<dyn Future<Output = Result<CompletionCommit, La
 /// The answer to [`LanguageDocument::count_references`]: the number, or `None` when nothing is declared at the place. Dropping it before it is ready cancels
 /// the request.
 pub type PendingReferenceCount = Pin<Box<dyn Future<Output = Result<Option<ReferenceCount>, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::find_callers`]. Dropping it before it is ready cancels the request.
+pub type PendingCallers = Pin<Box<dyn Future<Output = Result<Vec<CallingMethod>, LanguageServiceError>> + Send>>;
 
 /// The answer to [`LanguageDocument::highlight_symbol`], in the order of the text and without overlaps. Dropping it before it is ready cancels the request.
 pub type PendingHighlights = Pin<Box<dyn Future<Output = Result<Vec<SymbolHighlight>, LanguageServiceError>> + Send>>;
@@ -135,6 +139,15 @@ pub trait LanguageDocument: Send {
     fn count_references(&mut self, snapshot: &TextSnapshot, name: ByteOffset, limit: u32) -> PendingReferenceCount {
         _ = (snapshot, name, limit);
         Box::pin(ready(Ok(None)))
+    }
+
+    /// Finds the methods of the projects whose files are `projects` that use the member declared with the name at `name` in `snapshot`, the version last given,
+    /// in their own body and can be tests, each once for a project (REFHINT-033). It can take long, so it must not hold up the other requests.
+    ///
+    /// A language that finds none leaves the default, which answers an empty list.
+    fn find_callers(&mut self, snapshot: &TextSnapshot, name: ByteOffset, projects: &[PathBuf]) -> PendingCallers {
+        _ = (snapshot, name, projects);
+        Box::pin(ready(Ok(Vec::new())))
     }
 
     /// Finds every place in `snapshot`, the version last given, that means the same as the name at `position`, which is in the name or directly behind it

@@ -97,6 +97,8 @@ pub(crate) struct EditorPaint {
     pub(crate) scroll_caret_mark: f32,
     /// The font of the reference hints and its size at the zoom.
     pub(crate) hint_font: (Font, Pixels),
+    /// How wide and high the glyphs in the line of a hint are at the zoom.
+    pub(crate) hint_glyph: f32,
     /// How many rows high everything is that can be scrolled, with the hints between the rows.
     pub(crate) scrolled_height: usize,
     /// How many heights of a row the view is scrolled down, and how far down the caret's row is, with the hints above it.
@@ -401,10 +403,12 @@ pub(crate) fn paint_line_number(row: &FrameRow, at: &impl Fn(f32, f32) -> gpui::
 fn paint_hints(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window, app: &mut App) {
     let color = to_color(paint.colors.reference_hint_text);
     for hint in &paint.frame.hints {
-        let run = TextRun { len: hint.text.len(), font: paint.hint_font.0.clone(), color, background_color: None, underline: None, strikethrough: None };
-        let line = window.text_system().shape_line(SharedString::from(hint.text.clone()), paint.hint_font.1, &[run], None);
-        if let Err(error) = line.paint(at(hint.left, hint.top), px(paint.geometry.hint_height), TextAlign::Left, None, window, app) {
-            tracing::warn!(%error, "a reference hint could not be painted");
+        for (left, text) in hint.layout(paint, window).texts {
+            let run = TextRun { len: text.len(), font: paint.hint_font.0.clone(), color, background_color: None, underline: None, strikethrough: None };
+            let line = window.text_system().shape_line(SharedString::from(text), paint.hint_font.1, &[run], None);
+            if let Err(error) = line.paint(at(hint.left + left, hint.top), px(paint.geometry.hint_height), TextAlign::Left, None, window, app) {
+                tracing::warn!(%error, "a reference hint could not be painted");
+            }
         }
     }
 }

@@ -50,6 +50,7 @@ mod file_rename;
 mod find_all_references;
 mod followed_settings;
 mod go_to_line;
+mod hint_parts;
 mod horizontal_scroll_bar;
 mod hosted_completion_list;
 mod hostile_input;

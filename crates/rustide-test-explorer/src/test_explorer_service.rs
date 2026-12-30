@@ -66,6 +66,8 @@ pub struct TestExplorerService {
     rows: TestRows,
     /// Which of the rows are selected.
     selection: ListSelection<TestRows>,
+    /// The row to select as soon as it is shown, and then to scroll to.
+    revealed: Option<u64>,
     /// Makes the changes and shows the rows. It owns the tests and their tree.
     _changing: Task<()>,
     /// Hears of the builds of the solution, which make results outdated (TESTEXP-025).
@@ -86,6 +88,7 @@ impl TestExplorerService {
                 changes,
                 rows: TestRows::default(),
                 selection: ListSelection::default(),
+                revealed: None,
                 _changing: Self::make_changes(waiting, context),
                 _following_builds: following_builds,
             }
@@ -186,12 +189,26 @@ impl TestExplorerService {
         answer
     }
 
+    /// Selects the test with the row key `key`, whose groups are unfolded for that (TESTEXP-083).
+    pub(crate) fn reveal(&mut self, key: u64) {
+        self.revealed = Some(key);
+        self.change(move |model| model.unfold_around(key));
+    }
+
+    /// Returns the row that was to be selected and is by now, once.
+    pub(crate) fn take_revealed(&mut self) -> Option<u64> {
+        self.revealed.take_if(|key| self.selection.contains(*key))
+    }
+
     /// Shows `rows`, unless later ones are shown already (AGENTS.md rule 25).
     fn show(&mut self, rows: TestRows, context: &mut Context<'_, Self>) {
         if rows.sequence() <= self.rows.sequence() {
             return;
         }
         drop_in_background(mem::replace(&mut self.rows, rows), context);
+        if let Some(key) = self.revealed.filter(|key| self.rows.row(*key).is_some()) {
+            self.select(key, SelectionChange::Only, context);
+        }
         context.notify();
     }
 

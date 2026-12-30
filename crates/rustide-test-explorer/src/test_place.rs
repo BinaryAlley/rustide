@@ -62,7 +62,7 @@ impl CaretPlace {
 }
 
 /// Returns `name` without the type parameters in it: `Shop.Box<T>.Lid<K, V>` is `Shop.Box.Lid`. The tests are not named with them.
-fn without_type_parameters(name: &str) -> String {
+pub(crate) fn without_type_parameters(name: &str) -> String {
     let mut depth = 0_usize;
     let mut plain = String::with_capacity(name.len());
     for character in name.chars() {

@@ -6,18 +6,20 @@ use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, Font, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement as _, MouseMoveEvent, ParentElement as _,
     Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window, black, div, fill, point, px, size,
 };
-use rustide_commands::CommandArguments;
+use rustide_commands::{CommandArguments, CommandId};
 use rustide_editor::{ReferenceHint, ZoomLevel};
 use rustide_language::ReferenceCount;
 use rustide_text::LineIndex;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, TooltipView, to_color};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, HintPart, TooltipView, to_color};
 
 use crate::{
     EditorView,
     editor_geometry::to_float,
     editor_painter::EditorPaint,
+    hint_layout::{HintLayout, HintTarget},
     reference_list::{SHOW_REFERENCES, SHOW_REFERENCES_KEY},
+    reference_list_box::HintPlace,
 };
 
 /// How thick the line below the text under the pointer is.
@@ -26,6 +28,11 @@ const UNDERLINE: f32 = 1.0;
 /// Returns the font of the hints with its size at `zoom`.
 pub(crate) fn hint_font(theme: &Theme, zoom: ZoomLevel) -> (Font, Pixels) {
     (gpui::font(theme.fonts.user_interface_family), px(theme.fonts.reference_hint_size.get() * zoom.factor()))
+}
+
+/// Returns how wide and high the glyphs in the line of a hint are at `zoom` (REFHINT-070).
+pub(crate) fn hint_glyph(theme: &Theme, zoom: ZoomLevel) -> f32 {
+    theme.metrics.reference_hint_glyph_size.get() * zoom.factor()
 }
 
 /// Returns how wide `text` is as a hint in `font`.
@@ -51,10 +58,11 @@ impl HintHitboxes {
             let top = text_part.top() + px(hint.top);
             let line = Bounds::new(point(text_part.left(), top), size(text_part.size.width, height));
             places.lines.push(window.insert_hitbox(line.intersect(&text_part), HitboxBehavior::Normal));
-            if hint.listed.is_some() {
-                let width = hint_width(&hint.text, &paint.hint_font, window);
-                let button = Bounds::new(point(left + px(hint.left), top), size(width, height));
-                places.buttons.push(window.insert_hitbox(button.intersect(&text_part), HitboxBehavior::Normal));
+            for (target, place) in hint.layout(paint, window).buttons {
+                if target != HintTarget::Count || hint.listed.is_some() {
+                    let button = Bounds::new(point(left + px(hint.left + place.start), top), size(px(place.end - place.start), height));
+                    places.buttons.push(window.insert_hitbox(button.intersect(&text_part), HitboxBehavior::Normal));
+                }
             }
         }
         places
@@ -88,25 +96,26 @@ impl HintHitboxes {
 }
 
 impl EditorView {
-    /// Opens the list of the hint whose text is at `position`, if there is one that is a button, by the command for it (AGENTS.md rule 22). It runs after the
-    /// current update.
+    /// Opens the list of the hint or the box of the part at `position`, if there is one that is a button, by the command for it (AGENTS.md rule 22). It runs
+    /// after the current update.
     pub(crate) fn press_hint(&self, position: Point<Pixels>, window: &Window, context: &mut Context<'_, Self>) {
-        let Some(line) = self.hint_button_at(position, window, context) else { return };
+        let Some((line, command)) = self.hint_button_at(position, window, context) else { return };
         // As for an inheritance icon, a path names only the editor of a document.
         let named = CommandArguments::default().with("line", line.get().saturating_add(1).to_string());
         let named = if self.embedding.is_inside() { named } else { named.with("path", self.file_path().to_string_lossy().into_owned()) };
         context.defer(move |app| {
-            let outcome = CommandDispatcher::run(SHOW_REFERENCES, &named, app);
+            let outcome = CommandDispatcher::run(command, &named, app);
             tracing::debug!(?outcome, "a reference hint was pressed");
         });
     }
 
-    /// Returns whether the text of a hint is at `position` that says that nothing uses the declaration. A press there is one beside it (REFHINT-006).
+    /// Returns whether the number of a hint is at `position` that says that nothing uses the declaration. A press there is one beside it (REFHINT-006).
     pub(crate) fn is_on_unused_hint(&self, position: Point<Pixels>, window: &Window, app: &App) -> bool {
-        self.hint_text_at(position, window, app).is_some_and(|hint| hint.count.is_some() && !hint.has_references())
+        self.hint_target_at(position, window, app)
+            .is_some_and(|(hint, target, _)| target == HintTarget::Count && hint.count.is_some() && !hint.has_references())
     }
 
-    /// Returns what a person reads when the pointer rests on a hint, over the text canvas and cut off where the text is (REFHINT-063).
+    /// Returns what a person reads when the pointer rests on the number of a hint, over the text canvas and cut off where the text is (REFHINT-063).
     pub(crate) fn render_hint_tooltips(paint: &EditorPaint, window: &Window) -> Option<AnyElement> {
         let geometry = &paint.geometry;
         let buttons: Vec<AnyElement> = paint
@@ -116,13 +125,14 @@ impl EditorView {
             .enumerate()
             .filter_map(|(index, hint)| {
                 let tooltip = hint_tooltip(hint.listed?);
+                let place = hint.layout(paint, window).place_of(HintTarget::Count)?;
                 let element = div()
                     .id(("editor-reference-hint", index))
                     .debug_selector(move || format!("editor-reference-hint-{index}"))
                     .absolute()
-                    .left(px(hint.left - geometry.text_left))
+                    .left(px(hint.left + place.start - geometry.text_left))
                     .top(px(hint.top))
-                    .w(hint_width(&hint.text, &paint.hint_font, window))
+                    .w(px(place.end - place.start))
                     .h(px(geometry.hint_height))
                     .tooltip(TooltipView::builder(tooltip));
                 Some(element.into_any_element())
@@ -132,21 +142,42 @@ impl EditorView {
         (!buttons.is_empty()).then(|| area.children(buttons).into_any_element())
     }
 
-    /// Returns the line of the hint whose text is at `position`, when there are references to list.
-    fn hint_button_at(&self, position: Point<Pixels>, window: &Window, app: &App) -> Option<LineIndex> {
-        self.hint_text_at(position, window, app).filter(|hint| hint.has_references()).map(|hint| hint.line)
+    /// Returns the line of the hint at `position` with the command of the button there. The number is none while there are no references to list.
+    fn hint_button_at(&self, position: Point<Pixels>, window: &Window, app: &App) -> Option<(LineIndex, CommandId)> {
+        let (hint, target, parts) = self.hint_target_at(position, window, app)?;
+        let command = match target {
+            HintTarget::Count => hint.has_references().then_some(SHOW_REFERENCES),
+            HintTarget::Part(id) => parts.iter().find(|part| part.id == id).map(|part| part.command),
+        };
+        Some((hint.line, command?))
     }
 
-    /// Returns the hint whose text is at `position`.
-    fn hint_text_at(&self, position: Point<Pixels>, window: &Window, app: &App) -> Option<&ReferenceHint> {
+    /// Returns the hint at `position` with what of its line is there, and the parts that features have for it.
+    fn hint_target_at(&self, position: Point<Pixels>, window: &Window, app: &App) -> Option<(&ReferenceHint, HintTarget, Vec<HintPart>)> {
         let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
         let display = model.outlining().display_map();
         let place = geometry.place_at(display, f32::from(position.y - bounds.origin.y), self.scroll_top);
         let line = display.line_of_row(place.row);
         let hint = model.outlining().reference_hints().at_line(line).filter(|_| place.is_in_hint)?;
         let left = geometry.x_of_column(to_float(model.visual_column(hint.declaration.start)), self.scroll_left);
-        let right = left + f32::from(hint_width(&hint.text(), &hint_font(&ActiveTheme::of(app), model.zoom()), window));
-        (left..right).contains(&f32::from(position.x - bounds.origin.x)).then_some(hint)
+        let (parts, theme) = (self.parts_of_hint(model, hint, app), ActiveTheme::of(app));
+        let layout = HintLayout::new(&hint.text(), &parts, &hint_font(&theme, model.zoom()), hint_glyph(&theme, model.zoom()), window);
+        let target = layout.target_at(f32::from(position.x - bounds.origin.x) - left)?;
+        Some((hint, target, parts))
+    }
+
+    /// Returns where in the window `target` of the line of `hint` is, or `None` before the text was drawn and when the line does not have it.
+    pub(crate) fn hint_place(&self, hint: &ReferenceHint, target: HintTarget, window: &Window, app: &App) -> Option<HintPlace> {
+        let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
+        let (display, theme) = (model.outlining().display_map(), ActiveTheme::of(app));
+        let parts = self.parts_of_hint(model, hint, app);
+        let layout = HintLayout::new(&hint.text(), &parts, &hint_font(&theme, model.zoom()), hint_glyph(&theme, model.zoom()), window);
+        let place = layout.place_of(target).or_else(|| layout.place_of(HintTarget::Count))?;
+        let left = geometry.x_of_column(to_float(model.visual_column(hint.declaration.start)), self.scroll_left);
+        let top = geometry.y_of_shown_row(display, display.row_of_line(hint.line), self.scroll_top) - geometry.hint_height;
+        let origin = bounds.origin + point(px(left + place.start), px(top));
+        let middle = origin.x + px((place.end - place.start) / 2.0);
+        Some(HintPlace { left: origin.x, middle, top: origin.y, bottom: origin.y + px(geometry.hint_height) })
     }
 }
 

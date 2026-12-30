@@ -67,6 +67,12 @@ pub(crate) fn box_place(hint: HintPlace, row_count: usize, room: gpui::Size<Pixe
     let metrics = &theme.metrics;
     let rows = metrics.reference_list_row_height.get() * to_float(row_count.clamp(1, MOST_ROWS));
     let height = px(rows + metrics.reference_list_padding.get() + metrics.reference_list_footer_height.get() + 2.0 * BORDER);
+    box_place_of_height(hint, height, room, theme)
+}
+
+/// Returns where a box that is `height` high goes at `hint`, as [`box_place`] says.
+pub(crate) fn box_place_of_height(hint: HintPlace, height: Pixels, room: gpui::Size<Pixels>, theme: &Theme) -> BoxPlace {
+    let metrics = &theme.metrics;
     let width = to_pixels(metrics.reference_list_width).min(room.width);
     let tip = to_pixels(metrics.reference_list_pointer_height);
     let left = (hint.left - to_pixels(metrics.reference_list_offset)).min(room.width - width).max(px(0.0));
@@ -314,7 +320,7 @@ impl ReferenceListBox {
 }
 
 /// Returns the triangle that points from the box at `place` to the hint. It covers the border of the box where it begins.
-fn render_pointer(place: BoxPlace, theme: &Theme) -> impl IntoElement {
+pub(crate) fn render_pointer(place: BoxPlace, theme: &Theme) -> impl IntoElement {
     let tip = to_pixels(theme.metrics.reference_list_pointer_height);
     let (inside, edge) = (to_color(theme.colors.reference_list_fill), to_color(theme.colors.reference_list_border));
     let element = canvas(

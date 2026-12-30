@@ -115,6 +115,7 @@ const READABLE: &[&str] = &[
     "symbol-results.windows",
     "task-list.entries",
     "task-list.window",
+    "test-box",
     "test-explorer.run",
     "test-explorer.tests",
     "test-explorer.window",

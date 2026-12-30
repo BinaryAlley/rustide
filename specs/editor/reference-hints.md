@@ -98,13 +98,28 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   the text fail as they do for `classify`.
 - **REFHINT-032** (stage 1) — The request runs beside others: a `classify` or a completion that comes while it runs is answered
   without waiting for it.
+- **REFHINT-033** (stage 2) — The request `findCallers` has `requestId`, `path`, `version`, `position` (where the name begins) and
+  `projectPaths`, the files of the projects whose methods are of interest. The answer `findCallers` has `requestId` and an outcome:
+  completed with `callers`, cancelled, or failed with a message, as for `countReferences`. A caller has `projectPath`, `typeName`,
+  the full name of the type it is in with dots and without type parameters, and `methodName`. Listed is each method, once for a
+  project, that bears an attribute and uses the member in its own body, lambdas and local functions in it included; the framework
+  of a test marks it with an attribute, so nothing else can be a test (decision). What a type is called by, a file that belongs to
+  no project, and a position where no member is declared have none.
+- **REFHINT-034** (stage 2) — Callers are asked for by themselves and not with the count (decision): the count ends early for a
+  member that is used a lot, and most solutions have few projects with tests, so that only these are searched. All that
+  REFHINT-012 to REFHINT-014, REFHINT-017, REFHINT-031 and REFHINT-032 say of counting holds for it too. It is asked after the
+  numbers in view, only for members that something uses, and not at all while no feature names a project. When it fails, the last
+  answer stays.
 
 ### Option and agents
 
 - **REFHINT-040** (stage 1) — **Text Editor > Reference Hints > Enable reference hints** (OPTEDITOR-006), on by default,
   shows or hides all lines at once in all open editors. While it is off nothing is counted.
 - **REFHINT-041** (stage 1) — The state of the active document has `referenceHints`: for each hint in view its `line`, its `text`
-  and its `count` (null while it is not known), so an agent reads what a person sees (AGENTS.md rule 61).
+  and its `count` (null while it is not known), so an agent reads what a person sees (AGENTS.md rule 61). `parts` lists the
+  parts of features in that line (REFHINT-070), from left to right, each with its `id`, its `place` (`before` or `after` the
+  number), its `text` (null for a glyph alone), its `tooltip`, which says what the glyph means, and the `command` that a click
+  runs. `text` stays the number of references alone.
 
 ### The list of the references
 
@@ -161,10 +176,20 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   declaration, the title, whether the search runs, the problem or message, the groups with their files, and the places as
   FINDREF-022 lists them. An agent is told only of places in files that it may read, and every number counts only these.
 
+### Parts of other features
+
+- **REFHINT-070** (stage 2) — **More parts in the line** (observed; operator, 2026-12-30). A feature can put parts before and behind
+  the number of references, with "|" between them. A part is a glyph, about 9 px at 100%, or a glyph with a text. Each part is a
+  button of its own, with the pointer, the underline and the tooltip of REFHINT-006 and REFHINT-063. A part does not wait for the
+  number, so it also stands beside "- references". Without such a feature the line has the number alone. While reference hints are
+  off there are no parts (decision).
+- **REFHINT-071** (stage 2) — **The box of a part** opens above the part that was clicked, with the look, the place and the pointer of
+  REFHINT-053, and closes as REFHINT-056 and REFHINT-059 say. One box is open at a time, that of the references included
+  (decision). `editor.close-hint-box` closes it, for a person and for an agent.
+
 ### Later
 
-- **REFHINT-051** (later) — Status of tests, "tested by", and hints for other languages. More hints can stand in the same line behind
-  a "|", each a button of its own.
+- **REFHINT-051** (later) — Hints for other languages. (The status of tests, once here, is REFHINT-070 with TESTEXP-080.)
 
 ## Open questions
 

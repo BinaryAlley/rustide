@@ -4,8 +4,8 @@ use std::{ops::Range, sync::Arc};
 
 use gpui::{Context, Entity, Window};
 use rustide_editor::{EditorModel, Selection, StructureProvider, TextMarks, ZoomLevel};
-use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
-use rustide_user_interface::{CornerBox, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TypingReceiver};
+use rustide_text::{Bias, ByteOffset, LineIndex, TextSnapshot, TextVersion};
+use rustide_user_interface::{CornerBox, HintedDeclaration, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TypingReceiver};
 
 use crate::{
     EditorView,
@@ -133,6 +133,14 @@ impl TextSurface for EditorView {
     fn set_typing_receiver(&mut self, receiver: Option<Entity<TypingReceiver>>, context: &mut Context<'_, Self>) {
         self.typing_receiver = receiver;
         context.notify();
+    }
+
+    fn hinted_declaration(&self, line: Option<LineIndex>) -> Result<HintedDeclaration, String> {
+        self.member_with_hint(line)
+    }
+
+    fn open_hint_box(&mut self, line: LineIndex, part: &'static str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.want_hint_box(line, part, context)
     }
 
     fn focus(&mut self, target: TextSurfaceFocus, context: &mut Context<'_, Self>) {

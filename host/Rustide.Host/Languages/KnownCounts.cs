@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Rustide.Host.Evaluation;
+using Rustide.Host.Protocol;
 
 namespace Rustide.Host.Languages;
 
@@ -19,6 +20,7 @@ internal sealed class KnownCounts
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<CountedName, KnownPlaces> _places = [];
+    private readonly Dictionary<CallersName, FoundCallers> _callers = [];
     // The documents that were edited since the first of the places was counted.
     private readonly Dictionary<DocumentId, EditedDocument> _edited = [];
     // The state of the code that the places are of, once the edited documents are searched again.
@@ -55,6 +57,20 @@ internal sealed class KnownCounts
             .Count();
         return new CountedName(document.Id, ordinal, limit);
     }
+
+    /// <summary>
+    /// Returns the name of a member that begins at <paramref name="position"/>, for a search in the projects at <paramref name="projectPaths"/>, or
+    /// <see langword="null"/> when it is not that of a type or a member.
+    /// </summary>
+    /// <param name="document">The document.</param>
+    /// <param name="position">Where the name begins, in UTF-16 code units.</param>
+    /// <param name="projectPaths">The files of the projects.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    /// <returns>The name.</returns>
+    public static async Task<CallersName?> CallersNameAtAsync(Document document, int position, IReadOnlyList<string> projectPaths, CancellationToken cancellationToken) =>
+        await NameAtAsync(document, position, limit: 0, cancellationToken).ConfigureAwait(false) is { } name
+            ? new CallersName(name, string.Join('\n', projectPaths.Order(StringComparer.Ordinal)))
+            : null;
 
     /// <summary>Notes that the text of a document was replaced, which made <paramref name="after"/> from <paramref name="before"/>.</summary>
     /// <param name="before">The solution before.</param>
@@ -99,8 +115,50 @@ internal sealed class KnownCounts
     /// <returns>The places outside of the documents that have to be searched again, and those documents.</returns>
     public async Task<KnownPart?> FindAsync(Solution solution, CountedName name, CancellationToken cancellationToken)
     {
+        (KeyValuePair<DocumentId, EditedDocument>[] Edited, KnownPlaces Known)? found =
+            await FindKeptAsync(solution, () => _places.GetValueOrDefault(name), cancellationToken).ConfigureAwait(false);
+        if (found is not var (edited, known))
+        {
+            return null;
+        }
+        ImmutableHashSet<Document> outdated = OutdatedSince(solution, edited, known.Edition);
+        ImmutableDictionary<string, int> others = known.CountByPath.RemoveRange(outdated.Select(document => document.FilePath).OfType<string>());
+        // Where the search was stopped early, only what it had found by then is known. More than the limit stay more, fewer say nothing.
+        return known.HasMore && others.Values.Sum() <= name.Limit ? null : new KnownPart(others, known.HasMore, outdated);
+    }
+
+    /// <summary>
+    /// Returns what is known of the methods that use <paramref name="name"/> in <paramref name="solution"/>, or <see langword="null"/> when they have to
+    /// be found anew.
+    /// </summary>
+    /// <param name="solution">The solution to search in.</param>
+    /// <param name="name">The name with the projects searched.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    /// <returns>The methods outside of the documents that have to be searched again, and those documents.</returns>
+    public async Task<KnownCallers?> FindCallersAsync(Solution solution, CallersName name, CancellationToken cancellationToken)
+    {
+        (KeyValuePair<DocumentId, EditedDocument>[] Edited, FoundCallers Known)? found =
+            await FindKeptAsync(solution, () => _callers.GetValueOrDefault(name), cancellationToken).ConfigureAwait(false);
+        if (found is not var (edited, known))
+        {
+            return null;
+        }
+        ImmutableHashSet<Document> outdated = OutdatedSince(solution, edited, known.Edition);
+        return new KnownCallers(known.CallersByPath.RemoveRange(outdated.Select(document => document.FilePath).OfType<string>()), outdated);
+    }
+
+    /// <summary>
+    /// Returns what <paramref name="keptOf"/> finds under the lock with the documents that were edited, once all their edits are known to be inside of
+    /// bodies; or <see langword="null"/> when nothing is kept for <paramref name="solution"/>.
+    /// </summary>
+    private async Task<(KeyValuePair<DocumentId, EditedDocument>[] Edited, TKept Kept)?> FindKeptAsync<TKept>(
+        Solution solution,
+        Func<TKept?> keptOf,
+        CancellationToken cancellationToken)
+        where TKept : class
+    {
         KeyValuePair<DocumentId, EditedDocument>[] edited;
-        KnownPlaces? known;
+        TKept? known;
         lock (_lock)
         {
             if (!ReferenceEquals(_solution, solution))
@@ -108,7 +166,7 @@ internal sealed class KnownCounts
                 return null;
             }
             edited = [.. _edited];
-            known = _places.GetValueOrDefault(name);
+            known = keptOf();
         }
         foreach ((DocumentId documentId, EditedDocument document) in edited)
         {
@@ -132,16 +190,11 @@ internal sealed class KnownCounts
                 _edited[documentId] = document with { CheckedEdition = document.Edition };
             }
         }
-        if (known is null)
-        {
-            return null;
-        }
-        ImmutableHashSet<Document> outdated =
-            [.. edited.Where(item => item.Value.Edition > known.Edition).Select(item => solution.GetDocument(item.Key)).OfType<Document>()];
-        ImmutableDictionary<string, int> others = known.CountByPath.RemoveRange(outdated.Select(document => document.FilePath).OfType<string>());
-        // Where the search was stopped early, only what it had found by then is known. More than the limit stay more, fewer say nothing.
-        return known.HasMore && others.Values.Sum() <= name.Limit ? null : new KnownPart(others, known.HasMore, outdated);
+        return known is null ? null : (edited, known);
     }
+
+    private static ImmutableHashSet<Document> OutdatedSince(Solution solution, KeyValuePair<DocumentId, EditedDocument>[] edited, int edition) =>
+        [.. edited.Where(item => item.Value.Edition > edition).Select(item => solution.GetDocument(item.Key)).OfType<Document>()];
 
     /// <summary>Keeps what was counted for <paramref name="name"/> in <paramref name="solution"/>, after <see cref="FindAsync"/> was asked about it there.</summary>
     /// <param name="solution">The solution that was searched, which is still the current one.</param>
@@ -152,12 +205,21 @@ internal sealed class KnownCounts
     {
         lock (_lock)
         {
-            if (!ReferenceEquals(_solution, solution))
-            {
-                ClearLocked();
-                _solution = solution;
-            }
+            BeginLocked(solution);
             _places[name] = new KnownPlaces(countByPath, hasMore, _edition);
+        }
+    }
+
+    /// <summary>Keeps the methods found for <paramref name="name"/> in <paramref name="solution"/>, after <see cref="FindCallersAsync"/> was asked about it there.</summary>
+    /// <param name="solution">The solution that was searched, which is still the current one.</param>
+    /// <param name="name">The name with the projects searched.</param>
+    /// <param name="callersByPath">The methods in each file.</param>
+    public void KeepCallers(Solution solution, CallersName name, ImmutableDictionary<string, ImmutableArray<CallingMethod>> callersByPath)
+    {
+        lock (_lock)
+        {
+            BeginLocked(solution);
+            _callers[name] = new FoundCallers(callersByPath, _edition);
         }
     }
 
@@ -170,9 +232,19 @@ internal sealed class KnownCounts
         }
     }
 
+    private void BeginLocked(Solution solution)
+    {
+        if (!ReferenceEquals(_solution, solution))
+        {
+            ClearLocked();
+            _solution = solution;
+        }
+    }
+
     private void ClearLocked()
     {
         _places.Clear();
+        _callers.Clear();
         _edited.Clear();
         _solution = null;
     }
@@ -183,11 +255,24 @@ internal sealed class KnownCounts
     /// <param name="Limit">The largest number of interest.</param>
     internal sealed record CountedName(DocumentId DocumentId, int Ordinal, uint Limit);
 
+    /// <summary>The name of a member whose callers were looked for in some projects.</summary>
+    /// <param name="Name">The name.</param>
+    /// <param name="Projects">The files of the projects, in order, one in a line.</param>
+    internal sealed record CallersName(CountedName Name, string Projects);
+
+    /// <summary>What is still known of the methods that use a member after edits.</summary>
+    /// <param name="CallersByPath">The methods in each file, without those of the outdated documents.</param>
+    /// <param name="Outdated">The documents that have to be searched again.</param>
+    internal sealed record KnownCallers(ImmutableDictionary<string, ImmutableArray<CallingMethod>> CallersByPath, ImmutableHashSet<Document> Outdated);
+
     /// <summary>What is still known of a name after edits.</summary>
     /// <param name="CountByPath">How many places each file has, without those of the outdated documents.</param>
     /// <param name="HasMore">Whether there are more places than the limit, whatever the outdated documents have.</param>
     /// <param name="Outdated">The documents that have to be searched again.</param>
     internal sealed record KnownPart(ImmutableDictionary<string, int> CountByPath, bool HasMore, ImmutableHashSet<Document> Outdated);
+
+    /// <summary>The methods that used a member when they were looked for.</summary>
+    private sealed record FoundCallers(ImmutableDictionary<string, ImmutableArray<CallingMethod>> CallersByPath, int Edition);
 
     /// <summary>The places of a name when it was counted.</summary>
     private sealed record KnownPlaces(ImmutableDictionary<string, int> CountByPath, bool HasMore, int Edition);

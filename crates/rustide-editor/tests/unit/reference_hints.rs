@@ -1,7 +1,9 @@
 //! Unit tests for [`ReferenceHints`].
 
-use rustide_language::ReferenceCount;
-use rustide_text::{ByteOffset, LineEnding, TextVersion};
+use std::sync::Arc;
+
+use rustide_language::{CallingMethod, ReferenceCount};
+use rustide_text::{ByteOffset, LineEnding, LineIndex, TextVersion};
 
 use crate::{DisplayRow, EditorModel, EditorSettings, ReferenceHints, Selection, StructureProvider, fixtures::FakeStructureProvider};
 
@@ -63,6 +65,37 @@ fn hint_rows(model: &EditorModel) -> Vec<usize> {
 fn count(model: &mut EditorModel, name: &str, count: u32) {
     let offset = model.snapshot().to_text().find(name).expect("the text has the name");
     model.set_reference_count((ByteOffset::new(offset), model.version()), Some(ReferenceCount { count, has_more: false }), 1);
+}
+
+/// Returns the names of the callers that the hint of `model` above the line with the index `line` has.
+fn callers_above(model: &EditorModel, line: usize) -> Vec<String> {
+    let hint = model.outlining().reference_hints().at_line(LineIndex::new(line)).expect("the line has a hint");
+    hint.callers.iter().map(|caller| caller.method_name.clone()).collect()
+}
+
+/// Covers REFHINT-034: callers move along with an edit and stay when the declarations are found again or a search fails, and go with the last use.
+#[test]
+fn set_hint_callers_when_the_text_changes_afterwards_should_keep_them() {
+    // Arrange
+    let mut model = model("class A\n{\n    void Fill();\n}\n");
+    let name = |shown: &EditorModel| (ByteOffset::new(shown.snapshot().to_text().find("Fill").expect("the text has the name")), shown.version());
+    let caller = CallingMethod { project_path: "Tests.csproj".into(), type_name: "ATests".to_owned(), method_name: "Fills".to_owned() };
+    let at = name(&model);
+    model.set_hint_callers(at, Some(Arc::from([caller])), 1);
+
+    // Act
+    model.set_selection(Selection::caret(ByteOffset::new(0)));
+    model.insert_text("\n").expect("the text can be edited");
+    let moved = callers_above(&model, 3);
+    find(&mut model);
+    let at = name(&model);
+    model.set_hint_callers(at, None, 2);
+    let after_failure = callers_above(&model, 3);
+    count(&mut model, "Fill", 0);
+
+    // Assert
+    assert_eq!((moved, after_failure), (vec!["Fills".to_owned()], vec!["Fills".to_owned()]));
+    assert!(callers_above(&model, 3).is_empty(), "what nothing uses has no callers");
 }
 
 /// Covers REFHINT-001: where several begin in one line, the line has one hint, that of the first.
@@ -181,7 +214,7 @@ fn hint_rows_when_regions_collapse_or_hints_are_hidden_should_follow() {
     let before = hint_rows(&editor);
 
     // Act
-    editor.toggle_outlining_at_line(rustide_text::LineIndex::new(0));
+    editor.toggle_outlining_at_line(LineIndex::new(0));
 
     // Assert
     assert_eq!((before, hint_rows(&editor)), (vec![0, 1, 3], vec![0, 1]));

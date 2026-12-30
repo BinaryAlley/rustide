@@ -9,7 +9,7 @@ use std::{
 use gpui::{App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
 use rustide_editor::{StructureProvider, TextMarks};
 use rustide_text::{Bias, ByteOffset, LineIndex, TextPosition, TextSnapshot, TextVersion};
-use rustide_user_interface::{CornerBox, DocumentView, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TextSurfaceHandle};
+use rustide_user_interface::{CornerBox, DocumentView, HintedDeclaration, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TextSurfaceHandle};
 use serde_json::Value;
 
 /// A document view for any file, which shows nothing and remembers where its caret was put.
@@ -20,6 +20,8 @@ pub(crate) struct SampleDocument {
     pub(crate) focus_handle: FocusHandle,
     /// Where its caret is.
     pub(crate) caret: TextPosition,
+    /// The member that its caret is in and whose line has a reference hint, when a test has given it one.
+    pub(crate) hinted: Option<HintedDeclaration>,
     /// Its text, once a test has given it one. Until then it is like a document whose file is still being read.
     text: Option<TextSnapshot>,
     /// What knows the declarations of its text, when a test has given it that.
@@ -29,7 +31,8 @@ pub(crate) struct SampleDocument {
 impl SampleDocument {
     /// Creates the view of the file at `path`, with the caret at its start and no text.
     pub(crate) fn new(path: PathBuf, context: &Context<'_, Self>) -> Self {
-        Self { path, focus_handle: context.focus_handle(), caret: TextPosition::new(LineIndex::new(0), ByteOffset::new(0)), text: None, structure: None }
+        let caret = TextPosition::new(LineIndex::new(0), ByteOffset::new(0));
+        Self { path, focus_handle: context.focus_handle(), caret, hinted: None, text: None, structure: None }
     }
 
     /// Gives the document `text`, whose declarations `structure` knows.
@@ -133,6 +136,14 @@ impl TextSurface for SampleDocument {
     fn set_marks(&mut self, _kind: &'static TextMarkKind, _marks: Option<TextMarks>, _context: &mut Context<'_, Self>) {}
 
     fn set_corner_box(&mut self, _corner_box: Option<CornerBox>, _context: &mut Context<'_, Self>) {}
+
+    fn hinted_declaration(&self, _line: Option<LineIndex>) -> Result<HintedDeclaration, String> {
+        self.hinted.clone().ok_or_else(|| "no hint".to_owned())
+    }
+
+    fn open_hint_box(&mut self, _line: LineIndex, _part: &'static str, _context: &mut Context<'_, Self>) -> Result<(), String> {
+        Ok(())
+    }
 
     fn focus(&mut self, _target: TextSurfaceFocus, _context: &mut Context<'_, Self>) {}
 }

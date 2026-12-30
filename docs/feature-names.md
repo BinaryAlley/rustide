@@ -6,6 +6,7 @@ Solution Explorer, Error List or Output are used as they are and are not listed.
 | Our name | What it is |
 | --- | --- |
 | Reference hints | The small line above a type or member that says how often it is used. |
+| Tests above methods | The state of a test, and how many of the tests that use a member pass, in the line of the reference hints. |
 | Completion list | The list of suggestions that appears in the text editor while typing code, with its description box and filter bar. |
 | Repeated Edit Suggestions | The submenu and feature that notice an edit the user repeats and offer it at the other places. |
 | Linked Browsers | The connection that refreshes the browsers showing a running web project when its files change. |

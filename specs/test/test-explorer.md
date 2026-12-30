@@ -523,13 +523,40 @@ Each stage is useful alone, after the ones before it.
 
 - **TESTEXP-080** (stage 3) — **Above a test method**, in the line of the reference hints, stands the glyph of its state
   before the number of references, with "|" between them (observed). For a method with several cases it is the state of
-  the worst (observed).
+  the worst (observed): failed, skipped, passed, not run. Before the tests are found nothing stands there, and a class has no
+  glyph (observed). An edit or a build changes nothing: the glyph has no look for "outdated" (observed). While a run goes on the last
+  result stays and changes with each result that comes in (observed). A test is found by the full name of its type and its method; where
+  tests of several projects have the same, those whose source is this file count alone, if there are any (decision). Overloads have the
+  same tests (decision).
 - **TESTEXP-081** (stage 3) — **Above a method that tests call**, after the number of references, stand a glyph and the
-  number of its passing tests, such as "1/2 passing" (observed).
+  number of its passing tests, such as "1/2 passing" (observed). That is for methods, constructors, properties and indexers. The tests
+  are those that use the member in their own body (observed), as REFHINT-033 finds them; each case counts, and so does a skipped one
+  (observed). The glyph is the state of the worst (observed). A member that no test uses itself has no such part (observed). For the rest
+  TESTEXP-080 holds.
 - **TESTEXP-082** (stage 3) — **A click on the glyph** opens a small window above it (observed). For a test: state, full
   name, duration and the message, with the links Run, Debug and Show in Test Explorer. For a tested method: a list of
   its tests with state, name and duration, failed ones first, with the links Run All and Debug All, and Run and Debug
-  for the row chosen in it. Esc closes it.
+  for the row chosen in it. Esc closes it. The box is that of REFHINT-071.
+  - **One test:** the glyph with the full name, the duration as TESTEXP-022 writes it, and under "Message:" the message of a failed test or
+    the reason of a skipped one; what does not fit scrolls (observed).
+  - **Several tests,** also the cases of one test method (decision: the list says more than the summary that was observed): a table with a
+    glyph, "Test" and "Duration", sorted failed, skipped, passed, not run, and by name in each (observed; the names are a decision). At
+    most seven rows show. A test that was not run has no duration (observed). Up, Down, Page Up, Page Down, Home and End move the
+    selection. A double click or Enter on a row goes to the test and closes the box.
+  - **While tests run** the box stays open with what it showed, and what starts something is dimmed. At the end it shows the new results, sorted
+    again (observed). Tests that are gone by then are gone from it, and a box without tests closes (decision).
+  - Debug and Debug All are drawn in the not-implemented red until tests can be debugged (AGENTS.md rule 30). There is no button that moves the
+    box into a window, and no link to an AI service (decision of the coordinator, 2026-12-30).
+- **TESTEXP-083** (stage 3) — **Commands and keys.** `test.show-test-at-hint` (Alt+1, observed) opens the box of the test method that the caret
+  is in, `test.show-tests-of-member` (Alt+5, observed) that of the tests of the member with the caret. With `path` and `line`, a line with a
+  hint, they do so there. Where there is nothing to show the status bar says why. In the merge editor Alt+1 keeps its meaning. For the box:
+  `test-box.select` with `row`, `test-box.go-to-test`, `test-box.run-all`, `test-box.run`, `test-box.debug-all`, `test-box.debug` and
+  `test-box.show-in-test-explorer`, which unfolds the groups around the test and selects it. Running needs the permission of TESTEXP-111. Each acts
+  on the open box. The tooltip of a part says the state and the key (observed; the words are ours).
+- **TESTEXP-084** (stage 3) — **State.** `test-box` is null while no box is open. Otherwise it has the file and the line of the member, whether it is
+  about one test, whether tests run, and the rows, each with name, state, duration, message, whether it is selected, and the file and line of the
+  test. An agent is told only of tests whose project and source it may read, here and in the parts of the hints, and every number counts only
+  these (decision).
 
 ### Playlists
 
@@ -591,6 +618,9 @@ Each stage is useful alone, after the ones before it.
   |---|---|
   | `test.run-all`, `test.run-all-in-view`, `test.run`, `test.run-failed`, `test.run-not-run`, `test.run-passed`, `test.repeat-last-run`, `test.run-until-failure` | Run Programs |
   | `test.debug`, `test.debug-all`, `test.debug-all-in-view`, `test.debug-last-run` | Run Programs |
+  | `test-box.run-all`, `test-box.run`, `test-box.debug-all`, `test-box.debug` | Run Programs |
+  | `test.show-test-at-hint`, `test.show-tests-of-member`, `test-box.select`, `test-box.show-in-test-explorer` | harmless |
+  | `test-box.go-to-test` | harmless; refused for a file an agent may not open (TESTEXP-115) |
   | `editor.run-tests`, `editor.debug-tests`, `solution-explorer.run-tests`, `solution-explorer.debug-tests` | Run Programs, as before |
   | `test.cancel` | harmless |
   | `test.clear-results`, `test.clear-all-results-in-view`, `test.clear-all-results` | harmless: the tests can be run again |
@@ -931,3 +961,54 @@ to THEMEDARK-307).
 19. What exactly does the product leave out of a stack trace (TESTEXP-052)? Default: only the entries whose method is
     in a namespace of a test framework or of the test platform. What the runtime wrote of how the test was called,
     below the test's own method, stays as plain text.
+20. What do the hints above tests and tested methods show in each state, and what is in the box behind them (TESTEXP-080
+    to TESTEXP-082)?
+    **Observed 2026-12-30** (Visual Studio 2022, main window of 1920 × 1040 px at 100% display scale, dark theme, editor
+    zoom 99%; a sample of our own with an xunit project of ten tests; captures in
+    `plan/inspiration/observer-2026-12-30-afternoon/`):
+    - **Before the Test Explorer has found the tests** nothing stands there but the references, although the solution
+      was built (2026-12-30-14-28-29.png). After the first run the glyphs came late: they were missing about 25 s after
+      its end and were there half a minute later.
+    - **Above a test** stands only the glyph, about 9 px, then "|" and the references. A green disc with a tick is
+      passed, a red disc with a cross failed, a yellow triangle skipped, a blue disc with an exclamation mark not run
+      (2026-12-30-14-30-13.png, 2026-12-30-14-33-01.png, 2026-12-30-14-34-17.png). A `[Theory]` with one failed case of
+      three has the red one. The class has no glyph.
+    - **Under the pointer:** the hand, and a tooltip with the state in two or three words and the keys Alt+1
+      (2026-12-30-14-30-40.png). Alt+1 opens the box of the test with the caret.
+    - **Above a method or property that tests call** stand the references, "|", the glyph and, for example, "1/3
+      passing" (2026-12-30-14-34-02.png). The words "0/3 passing" stand there too when no test has run, with the blue
+      glyph. The keys named in the tooltip are Alt+5 there. The glyph is that of the worst result: red with one failed,
+      one skipped and one passed.
+    - **Which tests count:** only those that call the member in their own body, a skipped one too. Each case of a theory
+      counts: "0/3 passing" above `Size`, which one theory with three cases calls. `Total` is also used by other tests
+      through `Size` and through a class of another library; those did not count. A method that only other methods call
+      has no part for tests.
+    - **An edit changes nothing:** after a changed line in a test, a new line and saving, the glyph stayed as it was,
+      and the tooltip still said that the test passed (2026-12-30-14-32-19.png). There is no look for "out of date".
+    - **While a run goes on** the hint has no look of its own: it keeps the last result until the new one arrives, seen
+      every four seconds through a run (2026-12-30-14-32-27.png). Above a method it changes with each result that comes
+      in, before the run is over (2026-12-30-14-33-45.png: the triangle of the skipped test while the slow one still
+      ran).
+    - **The box of a test** is 700 px wide and 158 px high, with the colors and the triangle of the list of references
+      (REFHINT-050). At the top stand the glyph and the full name, then the duration, and for a failed one a section
+      "Message", which can be folded, with the text; for a skipped one the reason stands there. What does not fit
+      scrolls. Below stand the links "Run", "Debug" and "Show in Test Explorer" with lines between them; a failed one
+      has one more for an AI service. At the top right is the button that moves the box into a window
+      (2026-12-30-14-30-43.png, 2026-12-30-14-30-47.png, 2026-12-30-14-34-20.png).
+    - **The box of a theory** has no list of its cases but a summary: the name, the number of tests, the total duration
+      and the number of each result, and more below that has to be scrolled to (2026-12-30-14-30-58.png).
+    - **The box of a tested method** is a table with a glyph, "Test" and "Duration", 19 px a row and as high as its
+      rows, sorted failed, skipped, passed. Not run ones have no duration. Durations stand in ms, 9040 ms for 9 s, while
+      the box of the test says 9 sec. The links are "Run All" and "Debug All", and "Run" and "Debug", which are dimmed
+      until a row is chosen (2026-12-30-14-33-22.png, 2026-12-30-14-34-03.png). A double click on a row opens the test
+      with the caret at the beginning of the line of its declaration (2026-12-30-14-34-06.png).
+    - **Esc**, or a click into the text, closes the box. A click also sets the caret.
+    - **Run and Run All** leave the box open. The links that start something are dimmed until the run is over, the rows
+      keep their old state, and all rows change and are sorted again at the end (2026-12-30-14-33-41.png,
+      2026-12-30-14-34-02.png). The box of a single test keeps its old content meanwhile. Run brought the Test Explorer
+      to the front, which had been closed before (2026-12-30-14-31-08.png).
+    - **Show in Test Explorer** did not choose the test here: the Test Explorer, whose list was folded, showed an error
+      of the product in its status line (2026-12-30-14-34-27.png). Not a model.
+    - Not tried: the two links that debug, because a debugging session rearranges the windows.
+    Differs from TESTEXP-082: it lists for a test the links but no summary for a theory, and it says nothing of skipped
+    tests, which stand between failed and passed ones.

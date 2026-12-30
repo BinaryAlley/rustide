@@ -103,6 +103,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case CompletionCommitRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerCompletionCommitAsync(request, cancellationToken), readsDocuments: true);
                 break;
+            case FindCallersRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerFindCallersAsync(request, cancellationToken), readsDocuments: true);
+                break;
             case CountReferencesRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerCountReferencesAsync(request, cancellationToken), readsDocuments: true);
                 break;
@@ -282,6 +285,20 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new CountReferencesOutcome.Failed(exception.Message);
         }
         output.Write(new CountReferencesResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerFindCallersAsync(FindCallersRequest request, CancellationToken cancellationToken)
+    {
+        FindCallersOutcome outcome;
+        try
+        {
+            outcome = await _workspace.FindCallersAsync(request.Path, request.Version, request.Position, request.ProjectPaths, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new FindCallersOutcome.Failed(exception.Message);
+        }
+        output.Write(new FindCallersResponse(request.RequestId, outcome));
     }
 
     private async Task AnswerHighlightSymbolAsync(HighlightSymbolRequest request, CancellationToken cancellationToken)

@@ -2,6 +2,7 @@
 
 use std::{iter, ops::Range};
 
+use gpui::Window;
 use rustide_editor::{
     ColumnLayout, DisplayRow, EditorModel, LineLayout, Outlining, Selection, ShownCharacter, StructureKind, StructureRegion, VirtualSpace, next_column,
     region_directive_name, shown_characters, text_columns, visual_column,
@@ -9,9 +10,12 @@ use rustide_editor::{
 use rustide_language::ReferenceCount;
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, FoldedLines, LineIndex, TextSnapshot};
+use rustide_user_interface::HintPart;
 
 use crate::{
     editor_geometry::{EditorGeometry, to_count, to_float},
+    editor_painter::EditorPaint,
+    hint_layout::HintLayout,
     overwrite_mode::columns_of_wide_caret,
     placeholder_marks::with_codes,
 };
@@ -39,6 +43,13 @@ pub(crate) struct EditorFrame {
     pub(crate) hints: Vec<FrameHint>,
 }
 
+impl FrameHint {
+    /// Returns where the parts of the line stand as `paint` paints them.
+    pub(crate) fn layout(&self, paint: &EditorPaint, window: &Window) -> HintLayout {
+        HintLayout::new(&self.text, &self.parts, &paint.hint_font, paint.hint_glyph, window)
+    }
+}
+
 /// A reference hint.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FrameHint {
@@ -46,6 +57,10 @@ pub(crate) struct FrameHint {
     pub(crate) left: f32,
     /// The top edge.
     pub(crate) top: f32,
+    /// The line of the declaration below it.
+    pub(crate) line: LineIndex,
+    /// The parts that a feature has put around the text (REFHINT-070).
+    pub(crate) parts: Vec<HintPart>,
     /// What it says.
     pub(crate) text: String,
     /// How many references there are when a press on the text opens the list of them: not while that is not known, and not when there are none (REFHINT-006).
@@ -204,6 +219,8 @@ impl EditorFrame {
         self.hints.push(FrameHint {
             left: geometry.x_of_column(to_float(column), viewport.scroll_left),
             top: geometry.y_of_shown_row(outlining.display_map(), row, viewport.scroll_top) - geometry.hint_height,
+            line,
+            parts: Vec::new(),
             text: hint.text(),
             listed: hint.count.filter(|_| hint.has_references()),
         });

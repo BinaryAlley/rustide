@@ -15,6 +15,7 @@ use crate::{
     TestItem, TestReport, TestState,
     folded_groups::{FoldedGroups, GroupPath, project_identity, row_key},
     left_out_tests::LeftOutTests,
+    method_tests::{MethodPlaces, MethodTest, MethodTests},
     result_text::ResultTexts,
     run_selection::{RunScope, RunSelection, TestName},
     run_tally::RunTally,
@@ -180,6 +181,8 @@ pub(crate) struct TestModel {
     places: HashMap<TestName, usize>,
     /// The rows of the whole tree, each group before what is in it.
     nodes: Vec<TreeNode>,
+    /// Where the tests of each method are in `entries`, as they were when the rows of the tree were made.
+    methods: MethodPlaces,
     /// Whether tests came or went since the rows of the tree were made.
     is_tree_outdated: bool,
     /// The groups that are folded.
@@ -293,6 +296,36 @@ impl TestModel {
             entries.into_iter().map(|entry| (groups_of(&entry.item, &several_frameworks, &case_counts), entry)).collect();
         placed.sort_by_cached_key(|(groups, entry)| sort_key(groups, &entry.item));
         self.build_tree(placed);
+        self.methods = MethodPlaces::new(self.entries.iter().map(|entry| (entry.item.as_ref(), type_name_of(&entry.item))));
+    }
+
+    /// Returns the tests of each method with their results as they are now. The rows of the tree are up to date.
+    fn method_tests(&self) -> MethodTests {
+        // The tests stand in the tree in their own order.
+        let tests = self.nodes.iter().filter_map(|node| {
+            let entry = self.entries.get(node.entry?)?;
+            let result = entry.result.as_ref();
+            Some(MethodTest {
+                item: Arc::clone(&entry.item),
+                key: node.key,
+                state: result.map_or(TestState::NotRun, |known| known.state),
+                duration_microseconds: result.map(|known| known.duration_microseconds),
+                texts: result.map(|known| Arc::clone(&known.texts)),
+            })
+        });
+        MethodTests::new(self.methods.clone(), tests.collect())
+    }
+
+    /// Unfolds the groups that the row `key` is in, so that the list shows it (TESTEXP-083).
+    pub(crate) fn unfold_around(&mut self, key: u64) {
+        self.refresh_tree();
+        let mut above = self.nodes.iter().find(|node| node.key == key).and_then(|node| node.parent);
+        let mut groups = Vec::new();
+        while let Some(group) = above.and_then(|position| self.nodes.get(position)) {
+            groups.push(group.key);
+            above = group.parent;
+        }
+        self.folded.unfold(&groups);
     }
 
     /// Makes the rows of the whole tree from the tests `placed`, which are sorted, each with the groups it is in.
@@ -637,7 +670,7 @@ impl TestModel {
         }
         let found_count = self.found.values().map(HashSet::len).sum();
         let shown = TestRows::new(self.sequence, rows, all.counts, self.tally).with_folded(self.folded.clone());
-        shown.with_left_out(self.left_out).with_found(self.finding_serial, found_count)
+        shown.with_left_out(self.left_out).with_found(self.finding_serial, found_count).with_methods(self.method_tests())
     }
 
     /// Returns the row of the list for the row `node` of the tree, which knows `totals` of its tests.
@@ -668,7 +701,7 @@ impl TestModel {
 }
 
 /// Returns what names `test` among all tests.
-fn test_name(test: &TestItem) -> TestName {
+pub(crate) fn test_name(test: &TestItem) -> TestName {
     (test.project_path.clone(), test.target_framework.clone(), test.identifier.clone())
 }
 
@@ -676,15 +709,7 @@ fn test_name(test: &TestItem) -> TestName {
 /// framework writes a class inside a class after a plus sign, and a class with type parameters with a backtick and their number: `Box`1+Lid`2` in the
 /// namespace `Shop` is the type `Shop.Box.Lid`. Nothing is copied to compare the two, since every test is asked.
 fn type_relation(test: &TestItem, type_name: &str) -> TypeRelation {
-    let Some(class_name) = test.class_name.as_deref() else { return TypeRelation::Other };
-    let namespace = test.namespace_name.as_deref().filter(|name| !name.is_empty());
-    let mut is_in_number = false;
-    let class = class_name.chars().filter_map(|character| {
-        let is_skipped = character == '`' || (is_in_number && character.is_ascii_digit());
-        is_in_number = is_skipped;
-        (!is_skipped).then_some(if character == '+' { '.' } else { character })
-    });
-    let mut written = namespace.into_iter().flat_map(|name| name.chars().chain(iter::once('.'))).chain(class);
+    let Some(mut written) = written_type(test) else { return TypeRelation::Other };
     let mut wanted = type_name.chars();
     loop {
         match (wanted.next(), written.next()) {
@@ -694,6 +719,24 @@ fn type_relation(test: &TestItem, type_name: &str) -> TypeRelation {
             (None | Some(_), _) => return TypeRelation::Other,
         }
     }
+}
+
+/// Returns the characters of the full name of the class of `test`, written as [`type_relation`] says, or `None` for a test in no class.
+fn written_type(test: &TestItem) -> Option<impl Iterator<Item = char>> {
+    let class_name = test.class_name.as_deref()?;
+    let namespace = test.namespace_name.as_deref().filter(|name| !name.is_empty());
+    let mut is_in_number = false;
+    let class = class_name.chars().filter_map(move |character| {
+        let is_skipped = character == '`' || (is_in_number && character.is_ascii_digit());
+        is_in_number = is_skipped;
+        (!is_skipped).then_some(if character == '+' { '.' } else { character })
+    });
+    Some(namespace.into_iter().flat_map(|name| name.chars().chain(iter::once('.'))).chain(class))
+}
+
+/// Returns the full name of the class of `test` with dots and without type parameters, or `None` for a test in no class.
+fn type_name_of(test: &TestItem) -> Option<String> {
+    written_type(test).map(Iterator::collect)
 }
 
 /// Returns the test that a host named as `test` for the project and framework `pair`.

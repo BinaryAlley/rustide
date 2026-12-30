@@ -588,6 +588,7 @@ const fn answered_request(message: &MessageFromHost) -> Option<RequestId> {
         MessageFromHost::CompletionDescriptionResponse(response) => Some(response.request_id),
         MessageFromHost::CompletionCommitResponse(response) => Some(response.request_id),
         MessageFromHost::CountReferencesResponse(response) => Some(response.request_id),
+        MessageFromHost::FindCallersResponse(response) => Some(response.request_id),
         MessageFromHost::HighlightSymbolResponse(response) => Some(response.request_id),
         MessageFromHost::DescribeSymbolResponse(response) => Some(response.request_id),
         MessageFromHost::ParameterInfoResponse(response) => Some(response.request_id),
@@ -696,6 +697,7 @@ const fn has_projects_evaluated(message: &MessageToHost) -> bool {
         | MessageToHost::CompletionDescriptionRequest(_)
         | MessageToHost::CompletionCommitRequest(_)
         | MessageToHost::CountReferencesRequest(_)
+        | MessageToHost::FindCallersRequest(_)
         | MessageToHost::FindReferencesRequest(_)
         | MessageToHost::ReferencesTakenNotification(_)
         | MessageToHost::ListDeclarationsRequest(_)
@@ -749,6 +751,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::CompletionDescriptionRequest(request) => request.request_id,
         MessageToHost::CompletionCommitRequest(request) => request.request_id,
         MessageToHost::CountReferencesRequest(request) => request.request_id,
+        MessageToHost::FindCallersRequest(request) => request.request_id,
         MessageToHost::HighlightSymbolRequest(request) => request.request_id,
         MessageToHost::DescribeSymbolRequest(request) => request.request_id,
         MessageToHost::ParameterInfoRequest(request) => request.request_id,

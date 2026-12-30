@@ -4,12 +4,12 @@ use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, CheckPackagesRequest, ClassifyRequest, CompletionCommitRequest,
     CompletionDescriptionRequest, CompletionRequest, CountReferencesRequest, CreateProjectRequest, DeclarationsTakenNotification, DescribePackageRequest,
     DescribeSymbolRequest, DiagnosticsRequest, DiscoverTestsRequest, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
-    EvaluateProjectsRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest, InheritanceMarginRequest, ListDeclarationsRequest,
-    ListInstalledPackagesRequest, ListPackageFilesRequest, ListPackageSourcesRequest, ListPackageVersionsRequest, ListProjectKindsRequest,
-    OpenWorkspaceRequest, OrganizeUsingsRequest, ParameterInfoRequest, PreparePackageChangeRequest, ProjectPropertiesRequest, QuickActionChangesRequest,
-    QuickActionsRequest, ReadDumpRequest, ReadExpressionRequest, ReadPackageIconRequest, ReadPackageTextRequest, ReferencesTakenNotification,
-    RenamePlacesRequest, RenameRequest, RunTestsRequest, SearchPackagesRequest, SourceFilesAddedNotification, SourceFilesChangedNotification,
-    SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
+    EvaluateProjectsRequest, FindCallersRequest, FindReferencesRequest, FormatRequest, HighlightSymbolRequest, InheritanceMarginRequest,
+    ListDeclarationsRequest, ListInstalledPackagesRequest, ListPackageFilesRequest, ListPackageSourcesRequest, ListPackageVersionsRequest,
+    ListProjectKindsRequest, OpenWorkspaceRequest, OrganizeUsingsRequest, ParameterInfoRequest, PreparePackageChangeRequest, ProjectPropertiesRequest,
+    QuickActionChangesRequest, QuickActionsRequest, ReadDumpRequest, ReadExpressionRequest, ReadPackageIconRequest, ReadPackageTextRequest,
+    ReferencesTakenNotification, RenamePlacesRequest, RenameRequest, RunTestsRequest, SearchPackagesRequest, SourceFilesAddedNotification,
+    SourceFilesChangedNotification, SymbolLocationRequest, UnnecessaryCodeRequest, WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.
@@ -46,6 +46,8 @@ pub enum MessageToHost {
     CompletionCommitRequest(CompletionCommitRequest),
     /// See [`CountReferencesRequest`].
     CountReferencesRequest(CountReferencesRequest),
+    /// See [`FindCallersRequest`].
+    FindCallersRequest(FindCallersRequest),
     /// See [`HighlightSymbolRequest`].
     HighlightSymbolRequest(HighlightSymbolRequest),
     /// See [`DescribeSymbolRequest`].

@@ -1,8 +1,8 @@
 //! The [`Outlining`] type.
 
-use std::{mem, ops::Range};
+use std::{mem, ops::Range, sync::Arc};
 
-use rustide_language::ReferenceCount;
+use rustide_language::{CallingMethod, ReferenceCount};
 use rustide_text::{Bias, ByteOffset, LineIndex, TextBuffer, TextSnapshot, TextVersion};
 
 use crate::{ComparedRows, DisplayMap, ReferenceHint, ReferenceHints, RegionIndex, RowRooms, StructureKind, StructureRegion};
@@ -247,6 +247,11 @@ impl Outlining {
     /// Takes over all uses of the declaration with the name at `name`, as [`ReferenceHints::complete_count`] does, and returns whether that changed its hint.
     pub(crate) fn complete_reference_count(&mut self, name: ByteOffset, count: u32) -> bool {
         self.hints.complete_count(name, count)
+    }
+
+    /// Notes the callers of the declaration with the name at `name`, as [`ReferenceHints::set_callers`] does.
+    pub(crate) fn set_hint_callers(&mut self, name: ByteOffset, callers: Option<Arc<[CallingMethod]>>, found_at: u64) {
+        self.hints.set_callers(name, callers, found_at);
     }
 
     /// Shows the hints above the rows of `snapshot`.

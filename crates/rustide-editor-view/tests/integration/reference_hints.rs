@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use gpui::TestAppContext;
 use rustide_commands::CommandOutcome;
-use rustide_editor::fixtures::FakeStructureProvider;
+use rustide_editor::{StructureProvider, fixtures::FakeStructureProvider};
 use rustide_editor_view::{LanguageSupport, register_language};
 use rustide_language::{LanguageService, LanguageServiceError, ReferenceCount, fixtures::FakeLanguageService};
 use rustide_user_interface::LanguageKnowledge;
@@ -31,6 +31,11 @@ fn editor_that_counts() -> Result<(EditorFixture, Arc<FakeLanguageService>), Str
 
 /// Gives `fixture` a language for C# files that knows declarations and how often `Shelf` and `Fill` are used.
 pub(crate) fn count_in(fixture: &EditorFixture) -> Arc<FakeLanguageService> {
+    count_with(fixture, Arc::new(FakeStructureProvider))
+}
+
+/// Gives `fixture` the language of [`count_in`] with `provider`, which knows the declarations.
+pub(crate) fn count_with(fixture: &EditorFixture, provider: Arc<dyn StructureProvider>) -> Arc<FakeLanguageService> {
     let service = Arc::new(FakeLanguageService::default());
     service.count_name("Shelf", ReferenceCount { count: 1, has_more: false });
     service.count_name("Fill", ReferenceCount { count: 65, has_more: false });
@@ -40,7 +45,7 @@ pub(crate) fn count_in(fixture: &EditorFixture) -> Arc<FakeLanguageService> {
             app,
             LanguageSupport {
                 can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
-                structure_provider: Some(Arc::new(FakeStructureProvider)),
+                structure_provider: Some(provider),
                 line_comment: None,
                 classifier: None,
                 language_service: Some(registered),
@@ -102,9 +107,9 @@ fn open_file_when_declarations_are_known_should_show_the_numbers_after_the_color
     assert_eq!(service.count_calls(), [(0, "Shelf".to_owned(), 99), (0, "Fill".to_owned(), 99), (0, "Clear".to_owned(), 99)]);
     let read = fixture.state().get("referenceHints").cloned().unwrap_or_default();
     let all = json!([
-        { "line": 1, "text": "1 reference", "count": 1 },
-        { "line": 3, "text": "65 references", "count": 65 },
-        { "line": 4, "text": "- references", "count": null },
+        { "line": 1, "text": "1 reference", "count": 1, "parts": [] },
+        { "line": 3, "text": "65 references", "count": 65, "parts": [] },
+        { "line": 4, "text": "- references", "count": null, "parts": [] },
     ]);
     assert_eq!(read, all);
     fixture.wait_for_semantic_classifications();

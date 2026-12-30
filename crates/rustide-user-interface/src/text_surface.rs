@@ -4,9 +4,9 @@ use std::{ops::Range, sync::Arc};
 
 use gpui::{Context, Entity, Focusable, Render};
 use rustide_editor::{StructureProvider, TextMarks, ZoomLevel};
-use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, LineIndex, TextSnapshot, TextVersion};
 
-use crate::{CornerBox, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurfaceFocus, TypingReceiver};
+use crate::{CornerBox, HintedDeclaration, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurfaceFocus, TypingReceiver};
 
 /// A view that shows a text which features can mark, select in and put a box over, such as the text editor.
 ///
@@ -122,6 +122,24 @@ pub trait TextSurface: Render + Focusable {
     /// Gives what is typed while the text has the focus to `receiver` from the next drawing on, or to the text again without one. Commands and keys without a
     /// character go on as before. A view that does not do this has no incremental search (QUICKFIND-037).
     fn set_typing_receiver(&mut self, _receiver: Option<Entity<TypingReceiver>>, _context: &mut Context<'_, Self>) {}
+
+    /// Returns the member whose reference hint is above `line`, or the innermost one with a hint that the caret is in ([`crate::HintParts`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none, as in a view without hints.
+    fn hinted_declaration(&self, _line: Option<LineIndex>) -> Result<HintedDeclaration, String> {
+        Err("This text has no reference hints.".to_owned())
+    }
+
+    /// Opens the box of the part `part` at the hint above `line` with the next drawing, in place of any other box of a hint ([`crate::HintParts`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such hint, as in a view without hints.
+    fn open_hint_box(&mut self, _line: LineIndex, _part: &'static str, _context: &mut Context<'_, Self>) -> Result<(), String> {
+        Err("This text has no reference hints.".to_owned())
+    }
 
     /// Gives the keyboard focus to `target` with the next drawing.
     fn focus(&mut self, target: TextSurfaceFocus, context: &mut Context<'_, Self>);

@@ -753,6 +753,7 @@ const fn dark_metrics() -> ThemeMetrics {
         reference_list_padding: LogicalPixels::new(8.0),
         reference_list_footer_height: LogicalPixels::new(26.0),
         reference_list_offset: LogicalPixels::new(18.0),
+        reference_hint_glyph_size: LogicalPixels::new(9.0),
         reference_list_pointer_height: LogicalPixels::new(11.0),
         editor_line_note_gap: LogicalPixels::new(18.0),            // THEMEDARK-620
         mark_note_gap: LogicalPixels::new(14.0),                   // THEMEDARK-761

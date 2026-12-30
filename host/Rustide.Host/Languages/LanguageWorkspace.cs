@@ -711,6 +711,89 @@ internal sealed class LanguageWorkspace : IDisposable
     }
 
     /// <summary>
+    /// Finds the methods of the projects at <paramref name="projectPaths"/> that use the member whose declared name begins at
+    /// <paramref name="position"/> of the open document at <paramref name="path"/> in their own body and bear an attribute, as every test does
+    /// (REFHINT-033). It reads the texts as they are when it is called, holds no lock while it searches, and gives way to other work
+    /// (<see cref="BackgroundWork"/>).
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text the position refers to.</param>
+    /// <param name="position">Where the name begins, in UTF-16 code units.</param>
+    /// <param name="projectPaths">The files of the projects to search.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// The methods, none for what is no member and for a loose file; or cancelled when the document is not open at that version or the request was
+    /// cancelled; or failed when the position is outside the text.
+    /// </returns>
+    public async Task<FindCallersOutcome> FindCallersAsync(
+        string path,
+        ulong version,
+        uint position,
+        IReadOnlyList<string> projectPaths,
+        CancellationToken cancellationToken)
+    {
+        using IDisposable waiting = _nameReadingWork.GiveWay();
+        Document? document;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? mirrored) || mirrored.Version != version)
+            {
+                return new FindCallersOutcome.Cancelled();
+            }
+            if (position > mirrored.Text.Length)
+            {
+                return new FindCallersOutcome.Failed($"the position {position} is outside the text, which is {mirrored.Text.Length} code units long");
+            }
+            if (mirrored.IsLoose || projectPaths.Count == 0)
+            {
+                return new FindCallersOutcome.Completed([]);
+            }
+            document = _solution?.GetDocument(mirrored.Id);
+        }
+        if (document is null)
+        {
+            return new FindCallersOutcome.Cancelled();
+        }
+        // The documents are read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            Solution solution = document.Project.Solution;
+            KnownCounts.CallersName? name = await KnownCounts.CallersNameAtAsync(document, (int)position, projectPaths, cancellationToken).ConfigureAwait(false);
+            if (name is null)
+            {
+                return new FindCallersOutcome.Completed([]);
+            }
+            KnownCounts.KnownCallers? known = await _knownCounts.FindCallersAsync(solution, name, cancellationToken).ConfigureAwait(false);
+            ImmutableDictionary<string, ImmutableArray<CallingMethod>> callers =
+                known?.CallersByPath ?? ImmutableDictionary.Create<string, ImmutableArray<CallingMethod>>(ProjectPath.Comparer);
+            if (known is null || !known.Outdated.IsEmpty)
+            {
+                HashSet<string> wanted = new(projectPaths, ProjectPath.Comparer);
+                IEnumerable<Document> ofProjects = solution.Projects
+                    .Where(project => project.FilePath is { } projectPath && wanted.Contains(projectPath))
+                    .SelectMany(project => project.Documents);
+                ImmutableHashSet<Document> searched = [.. ofProjects.Where(candidate => known is null || known.Outdated.Contains(candidate))];
+                callers = callers.SetItems(await _backgroundWork
+                    .RunAsync(stopToken => CallersInAsync(document, (int)position, searched, stopToken), cancellationToken)
+                    .ConfigureAwait(false));
+                lock (_lock)
+                {
+                    if (ReferenceEquals(_solution, solution) && _comparedSolutions is null)
+                    {
+                        _knownCounts.KeepCallers(solution, name, callers);
+                    }
+                }
+            }
+            return new FindCallersOutcome.Completed([.. callers.OrderBy(file => file.Key, StringComparer.Ordinal).SelectMany(file => file.Value).Distinct()]);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new FindCallersOutcome.Cancelled();
+        }
+    }
+
+    /// <summary>
     /// Finds the places in the open document at <paramref name="path"/> that mean the same as the name that
     /// <paramref name="position"/> is in or directly behind (SYMHIGH-030), in the texts as they are when it is called.
     /// </summary>
@@ -1594,6 +1677,27 @@ internal sealed class LanguageWorkspace : IDisposable
         }
         uint total = (uint)countByPath.Values.Sum();
         return (new CountReferencesOutcome.Completed(Math.Min(total, limit), places.HasMore || total > limit), countByPath);
+    }
+
+    /// <summary>
+    /// Returns the methods in <paramref name="searched"/> that use the member whose name begins at <paramref name="position"/>, by the file they are in.
+    /// </summary>
+    private static async Task<IReadOnlyDictionary<string, ImmutableArray<CallingMethod>>> CallersInAsync(
+        Document document,
+        int position,
+        ImmutableHashSet<Document> searched,
+        CancellationToken cancellationToken)
+    {
+        if (searched.IsEmpty
+            || await DeclaredSymbolAsync(document, position, cancellationToken).ConfigureAwait(false) is not { Kind: SymbolKind.Method or SymbolKind.Property } symbol)
+        {
+            return ImmutableDictionary<string, ImmutableArray<CallingMethod>>.Empty;
+        }
+        // Nothing ends this search early, but what takes in the places can.
+        using CancellationTokenSource enough = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        CallingMethods callers = new(enough);
+        await SymbolFinder.FindReferencesAsync(symbol, document.Project.Solution, callers, searched, enough.Token).ConfigureAwait(false);
+        return callers.ByPath();
     }
 
     /// <summary>
