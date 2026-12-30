@@ -24,7 +24,7 @@ fn place(caret_count: usize) -> DocumentPlace {
 
 /// Returns the document at `relative` in `files`, not pinned, which was used after `recency` others.
 fn document(files: &SolutionOnDisk, relative: &str, recency: usize) -> RememberedDocument {
-    RememberedDocument { path: files.path(relative), is_pinned: false, recency, place: None }
+    RememberedDocument { path: files.path(relative), is_pinned: false, recency, place: None, floating: None }
 }
 
 /// Covers SOLSTATE-020, SOLSTATE-021, SOLSTATE-027 and SOLSTATE-028: order, pins, order of use and places come back, of documents inside and outside the

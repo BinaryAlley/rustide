@@ -5,7 +5,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::{
-    SolutionStateError, SolutionStateFolder, TabWords,
+    RememberedFloatingPlace, SolutionStateError, SolutionStateFolder, TabWords,
+    remembered_document::FLOATING,
     remembered_list::{read_list, write_list},
 };
 
@@ -47,6 +48,8 @@ pub struct RememberedTab {
     pub is_pinned: bool,
     /// How many of the documents and tabs were used after it: 0 for the active one (SOLSTATE-028).
     pub recency: usize,
+    /// Where it floated, or `None` when it was in the document well (SOLSTATE-036).
+    pub floating: Option<RememberedFloatingPlace>,
 }
 
 impl RememberedTabs {
@@ -74,7 +77,13 @@ impl RememberedTabs {
 impl RememberedTab {
     /// Returns the tab as it is remembered for the solution in `solution_folder`, or `None` when its words cannot be.
     fn to_json(&self, solution_folder: &Path) -> Option<Value> {
-        Some(json!({ WORDS: self.words.to_json(solution_folder)?, INDEX: self.index, IS_PINNED: self.is_pinned, RECENCY: self.recency }))
+        Some(json!({
+            WORDS: self.words.to_json(solution_folder)?,
+            INDEX: self.index,
+            IS_PINNED: self.is_pinned,
+            RECENCY: self.recency,
+            FLOATING: self.floating.as_ref().map(RememberedFloatingPlace::to_json),
+        }))
     }
 
     /// Returns the tab that `value` holds for the solution in `solution_folder`, or `None` when its words make no sense. Everything else can be missing.
@@ -85,6 +94,7 @@ impl RememberedTab {
             index: number(INDEX),
             is_pinned: value.get(IS_PINNED).and_then(Value::as_bool).unwrap_or_default(),
             recency: number(RECENCY),
+            floating: value.get(FLOATING).and_then(RememberedFloatingPlace::from_json),
         })
     }
 }

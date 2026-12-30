@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use gpui::{App, Entity};
 use rustide_workspace::RememberedDocument;
 
-use crate::{DocumentEntry, DocumentWell, document_editors::editor_for};
+use crate::{DocumentEntry, DocumentWell, document_editors::editor_for, floating_document::FloatingDocumentPlace};
 
 /// A document that comes back with its solution, as the document well takes it.
 #[derive(Debug)]
@@ -16,6 +16,8 @@ pub(crate) struct ReturningDocument {
     pub(crate) is_pinned: bool,
     /// How many of the others were used after it.
     pub(crate) recency: usize,
+    /// Where it floats, or `None` for a tab in the well (SOLSTATE-036). It counts for a document that was not open already.
+    pub(crate) floating: Option<FloatingDocumentPlace>,
     /// The document, or `None` when it was open already.
     pub(crate) entry: Option<DocumentEntry>,
 }
@@ -40,15 +42,16 @@ impl ReturningDocument {
 
     /// Opens `remembered` at its place unless it is open in `well`, or returns its path when no editor does.
     fn open(remembered: RememberedDocument, well: &Entity<DocumentWell>, app: &mut App) -> Result<Self, PathBuf> {
-        let RememberedDocument { path, is_pinned, recency, place } = remembered;
+        let RememberedDocument { path, is_pinned, recency, place, floating } = remembered;
+        let floating = floating.as_ref().map(FloatingDocumentPlace::from_remembered);
         if let Some(open) = well.read(app).find(&path) {
-            return Ok(Self { path: open.path().to_path_buf(), is_pinned, recency, entry: None });
+            return Ok(Self { path: open.path().to_path_buf(), is_pinned, recency, floating, entry: None });
         }
         let Some(editor) = editor_for(app, &path) else { return Err(path) };
         let entry = (editor.open)(path.clone(), app);
         if let Some(place) = place {
             entry.put_place(place, app);
         }
-        Ok(Self { path, is_pinned, recency, entry: Some(entry) })
+        Ok(Self { path, is_pinned, recency, floating, entry: Some(entry) })
     }
 }

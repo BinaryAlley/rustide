@@ -14,7 +14,7 @@ const AGENT: CommandOrigin = CommandOrigin::Agent(Some(AgentConnectionId::new(7)
 
 /// Returns what of the documents at `paths`, remembered for `files`, comes back for `origin`, when the agent has the folder of the solution.
 fn coming_back(files: &SolutionOnDisk, paths: &[PathBuf], origin: CommandOrigin) -> Vec<PathBuf> {
-    let document = |(recency, path): (usize, &PathBuf)| RememberedDocument { path: path.clone(), is_pinned: false, recency, place: None };
+    let document = |(recency, path): (usize, &PathBuf)| RememberedDocument { path: path.clone(), is_pinned: false, recency, place: None, floating: None };
     let remembered = RememberedDocuments { documents: paths.iter().enumerate().map(document).collect() };
     remembered.write(&files.state_folder()).expect("the folder is writable");
     let context = TestAppContext::single();

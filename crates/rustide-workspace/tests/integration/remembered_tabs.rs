@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 /// Returns a tab with `words` at `index`, which was used after as many others.
 fn tab(words: TabWords, index: usize) -> RememberedTab {
-    RememberedTab { words, index, is_pinned: index == 0, recency: index }
+    RememberedTab { words, index, is_pinned: index == 0, recency: index, floating: None }
 }
 
 /// Returns the content of a file of remembered tabs with the words in `words`, as JSON.
@@ -71,7 +71,7 @@ fn read_when_words_make_no_sense_should_leave_out_that_tab() {
 
     // Assert
     let good = TabWords::new("good").with_name("commit", "ü");
-    assert_eq!(read, vec![RememberedTab { words: good, index: usize::MAX, is_pinned: false, recency: usize::MAX }]);
+    assert_eq!(read, vec![RememberedTab { words: good, index: usize::MAX, is_pinned: false, recency: usize::MAX, floating: None }]);
 }
 
 /// Covers SOLSTATE-005 and SOLSTATE-035: what is no list of tabs counts as not there.

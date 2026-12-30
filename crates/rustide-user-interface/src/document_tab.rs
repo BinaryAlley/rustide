@@ -16,7 +16,8 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 
 use crate::{
-    CLOSE_DOCUMENT, CommandDispatcher, KEEP_TAB_OPEN, PIN_TAB, TooltipMemory, icon, pin::Pin, tab_color::TabColor, tab_measurer::TabMeasure, to_color,
+    CLOSE_DOCUMENT, CommandDispatcher, DOCK_DOCUMENT, FLOAT_DOCUMENT, KEEP_TAB_OPEN, PIN_TAB, TooltipMemory, icon, pin::Pin, tab_color::TabColor,
+    tab_measurer::TabMeasure, to_color,
 };
 
 /// How a tab is placed in its row, and what follows it there.
@@ -29,6 +30,8 @@ pub(crate) struct TabPlace<'a> {
     pub(crate) drawn: &'a TabBounds,
     /// Whether the user works in a tool window: the active tab shows no buttons then (DOCWELL-010).
     pub(crate) is_tool_window_in_use: bool,
+    /// Whether the row is that of a floating document (DOCWELL-058).
+    pub(crate) is_floating: bool,
 }
 
 /// What pressing a tab does: it gets the tab's path and where the pointer is.
@@ -96,7 +99,7 @@ impl DocumentTab {
         let tab_selector = format!("document-tab-{}", self.title);
         let press_path = self.path.clone();
         let press = Rc::clone(place.on_press);
-        let is_preview = self.state.is_preview;
+        let (is_preview, is_floating) = (self.state.is_preview, place.is_floating);
         let middle_path = path_text.clone();
         let recorded_path = self.path.clone();
         let bounds_by_path = Rc::clone(place.drawn);
@@ -115,8 +118,10 @@ impl DocumentTab {
             .child(recorder)
             .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, pressed_window, press_app| {
                 press(&press_path, event.position, pressed_window, press_app);
-                if is_preview && event.click_count == 2 {
-                    run_with_path(KEEP_TAB_OPEN, &press_path.to_string_lossy(), press_app);
+                if event.click_count == 2
+                    && let Some(command) = double_click_command(is_preview, is_floating, event.modifiers.control)
+                {
+                    run_with_path(command, &press_path.to_string_lossy(), press_app);
                 }
             })
             .on_mouse_up(MouseButton::Middle, move |_, _, release_app| run_with_path(CLOSE_DOCUMENT, &middle_path, release_app));
@@ -225,6 +230,17 @@ impl DocumentTab {
             )
             .children(self.measure.has_pin_button.then_some(first))
             .child(close)
+    }
+}
+
+/// Returns what a double click on a tab does, with Ctrl when `is_control_held`: it floats the document, with Ctrl it also docks a floating one, and it keeps
+/// the preview (DOCWELL-051, DOCWELL-061).
+const fn double_click_command(is_preview: bool, is_floating: bool, is_control_held: bool) -> Option<CommandId> {
+    match (is_floating, is_control_held) {
+        (true, true) => Some(DOCK_DOCUMENT),
+        (true, false) => None,
+        (false, false) if is_preview => Some(KEEP_TAB_OPEN),
+        (false, _) => Some(FLOAT_DOCUMENT),
     }
 }
 

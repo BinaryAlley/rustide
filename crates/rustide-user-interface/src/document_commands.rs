@@ -17,6 +17,8 @@ use crate::{
     changed_files::{changed_files, save_changed_files_by_file, show_saved},
     document_editors::{editor_for, open_document, set_main_document_well},
     failed_save::FailedSave,
+    floating_document::DocumentArea,
+    floating_document_commands::register_floating_document_commands,
     options_window::OptionsWindow,
     register_exit_work,
     save_service::{SaveService, changed_documents},
@@ -124,6 +126,14 @@ const MOVE_TAB_PARAMETERS: &[CommandParameter] = &[
         is_required: true,
     },
 ];
+
+/// The input of the command that opens the tab list.
+const TAB_LIST_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "path",
+    description: "The path of a floating document, whose window opens its list; the document well opens its own when left out.",
+    kind: ParameterKind::Path,
+    is_required: false,
+}];
 
 /// The input of the command that lays the tabs out.
 const TAB_LAYOUT_PARAMETERS: &[CommandParameter] =
@@ -242,12 +252,13 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     CommandDispatcher::register(app, Command::new(PIN_TAB, "Pin Tab").with_icon("pin").with_parameters(OPTIONAL_DOCUMENT_PARAMETERS), Some(pin))?;
     register_keep_tab_open(app, documents)?;
     register_tab_strip_commands(app, documents)?;
+    register_floating_document_commands(app, documents)?;
     register_saving_questions(app)?;
     let state_documents = documents.clone();
     StateRegistry::register(
         app,
         "shell.documents",
-        "The open documents in tab order: each one's path, title, whether it has unsaved changes, how its file on disk stands to it, whether it is pinned, the preview, active or hidden, the name of its tab's color or null when it has none, and its editor's own state, which for a document from a folder that is closed to agents has only the path and withheld, the reason; the pinned tabs in pin order; the tab layout, the rows of tabs as drawn and the hidden ones; whether the overflow hint shows; and the tab list, open or not, with its entries.",
+        "The open documents in tab order, those that float in windows of their own after those with a tab in the document well: each one's path, title, whether it has unsaved changes, how its file on disk stands to it, whether it is pinned, the preview, active or hidden, the name of its tab's color or null when it has none, and its editor's own state, which for a document from a folder that is closed to agents has only the path and withheld, the reason; the pinned tabs in pin order; the tab layout, the rows of tabs as drawn and the hidden ones; whether the overflow hint shows; and the tab list, open or not, with its entries.",
         Rc::new(move |reader_app| state_documents.read(reader_app).to_json(reader_app)),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.documents") })
@@ -283,9 +294,17 @@ fn register_tab_strip_commands(app: &mut App, documents: &Entity<DocumentWell>) 
     });
     CommandDispatcher::register(app, Command::new(MOVE_TAB, "Move Tab").with_parameters(MOVE_TAB_PARAMETERS), Some(move_tab))?;
     let list_documents = documents.clone();
-    let tab_list: CommandHandler =
-        Rc::new(move |_, handler_app| list_documents.update(handler_app, DocumentWell::toggle_tab_list).map_err(|error| error.to_string()));
-    CommandDispatcher::register(app, Command::new(TAB_LIST, "Tab List").with_shortcut("Ctrl+Alt+Down Arrow").with_icon("dropdown-arrow"), Some(tab_list))?;
+    let tab_list: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let Some(path) = arguments.get("path") else {
+            return list_documents.update(handler_app, DocumentWell::toggle_tab_list).map_err(|error| error.to_string());
+        };
+        with_plain_path(&list_documents, Path::new(path), handler_app, |well, plain, list_app| {
+            let area = well.read(list_app).area_of(plain).unwrap_or(DocumentArea::Well);
+            well.update(list_app, |opened, context| opened.toggle_tab_list_of(area, context)).map_err(|error| error.to_string())
+        })
+    });
+    let command = Command::new(TAB_LIST, "Tab List").with_shortcut("Ctrl+Alt+Down Arrow").with_icon("dropdown-arrow").with_parameters(TAB_LIST_PARAMETERS);
+    CommandDispatcher::register(app, command, Some(tab_list))?;
     let close_documents = documents.clone();
     let close_list: CommandHandler = Rc::new(move |_, handler_app| {
         close_documents.update(handler_app, DocumentWell::close_tab_list);
@@ -581,7 +600,7 @@ fn argument_path(arguments: &CommandArguments) -> &Path {
 }
 
 /// Returns the path the `path` argument names, or the active document's when it is left out.
-fn document_path(documents: &Entity<DocumentWell>, arguments: &CommandArguments, app: &App) -> Result<PathBuf, String> {
+pub(crate) fn document_path(documents: &Entity<DocumentWell>, arguments: &CommandArguments, app: &App) -> Result<PathBuf, String> {
     match arguments.get("path") {
         Some(path) => Ok(PathBuf::from(path)),
         None => documents.read(app).active().map(|entry| entry.path().to_path_buf()).ok_or_else(|| DocumentError::NoDocument.to_string()),

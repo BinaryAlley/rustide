@@ -9,9 +9,16 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use crate::{
     CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingEvent, DockingService, FloatingBounds, FloatingHost, ModalDialog, Monitor, MonitorId,
     NavigationService, RegisteredToolWindow, SelectedKind, Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry,
-    ToolWindowHistory, ToolWindowId, ToolWindowText, WindowActivation, dock_layout::LEAST_PANE_SHARE, dock_node::FLOATING_ORIGIN,
-    document_commands::activating, document_editors::activate_again, save_service::SaveService, shown_toolbars::ShownToolbars,
-    splitter_share::share_argument_from, tool_window_in_use::ToolWindowInUse, window_menu::register_window_menu,
+    ToolWindowHistory, ToolWindowId, ToolWindowText, WindowActivation,
+    dock_layout::LEAST_PANE_SHARE,
+    dock_node::FLOATING_ORIGIN,
+    document_commands::activating,
+    document_editors::{activate_again, main_document_well},
+    save_service::SaveService,
+    shown_toolbars::ShownToolbars,
+    splitter_share::share_argument_from,
+    tool_window_in_use::ToolWindowInUse,
+    window_menu::register_window_menu,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -475,7 +482,9 @@ pub fn show_tool_window(docking: &Entity<DockingService>, id: ToolWindowId, app:
 /// Returns that no document is open.
 fn go_to_active_document(docking: &Entity<DockingService>, app: &mut App) -> Result<(), String> {
     activating(app, activate_again)?;
-    if WindowActivation::is_any_active(app) && !ModalDialog::is_any_open(app) {
+    // The window of a floating document comes forward with the focus (DOCWELL-062).
+    let is_floating = main_document_well(app).is_some_and(|well| well.read(app).active().is_some_and(|active| well.read(app).is_floating(active.path())));
+    if !is_floating && WindowActivation::is_any_active(app) && !ModalDialog::is_any_open(app) {
         docking.update(app, |_, context| context.emit(DockingEvent::WorkGoesOnInMainWindow));
     }
     Ok(())
@@ -514,7 +523,7 @@ fn slide_in_without_focus(app: &mut App, docking: &Entity<DockingService>) {
 }
 
 /// Returns the monitor that the `monitor` argument names, or `None` when it is left out.
-fn named_monitor(arguments: &CommandArguments, app: &App) -> Result<Option<Monitor>, String> {
+pub(crate) fn named_monitor(arguments: &CommandArguments, app: &App) -> Result<Option<Monitor>, String> {
     let Some(name) = arguments.get("monitor") else { return Ok(None) };
     let monitors = Monitor::all(app);
     let names = monitors.iter().map(|monitor| monitor.id.as_str()).collect::<Vec<_>>().join(", ");
@@ -533,7 +542,7 @@ fn floating_bounds(arguments: &CommandArguments) -> Result<FloatingBounds, Strin
 /// # Errors
 ///
 /// Returns what is wrong when one is no number, or a size is not above zero.
-fn bounds_from(arguments: &CommandArguments, otherwise: FloatingBounds) -> Result<FloatingBounds, String> {
+pub(crate) fn bounds_from(arguments: &CommandArguments, otherwise: FloatingBounds) -> Result<FloatingBounds, String> {
     let read = |name: &str, default: f32| match arguments.get(name) {
         None => Ok(default),
         Some(text) => text.parse::<f32>().ok().filter(|value| value.is_finite()).ok_or_else(|| format!("{name} must be a number")),

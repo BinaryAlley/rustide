@@ -76,6 +76,9 @@ fn window_menu_when_the_user_works_somewhere_should_have_the_rows_for_that_place
     let nowhere = rows(&shell);
     shell.open("first.txt");
     let in_a_document = rows(&shell);
+    shell.run("window.float-document", &[]);
+    let in_a_floating_document = rows(&shell);
+    shell.run("window.dock-document", &[]);
     shell.show(EXPLORER);
     let in_a_docked_window = rows(&shell);
     shell.run(FLOAT.as_str(), &[("toolWindow", EXPLORER.as_str())]);
@@ -85,7 +88,9 @@ fn window_menu_when_the_user_works_somewhere_should_have_the_rows_for_that_place
     // Assert
     let documents = ["[x] 1 first.txt"];
     assert_eq!(nowhere, expected(&["Float (gray)", "Dock (gray)", "Auto Hide (gray)", "Close (gray)", SEPARATOR, "Pin Tab (gray)"], &[]));
-    assert_eq!(in_a_document, expected(&["Float (red)", "Dock (gray)", "Auto Hide (gray)", SEPARATOR, "Pin Tab", "Set Tab Color > (red)"], &documents));
+    assert_eq!(in_a_document, expected(&["Float", "Dock (gray)", "Auto Hide (gray)", SEPARATOR, "Pin Tab", "Set Tab Color > (red)"], &documents));
+    let floating_document = ["Float", "Dock", "Auto Hide (gray)", SEPARATOR, "Pin Tab", "Set Tab Color > (red)"];
+    assert_eq!(in_a_floating_document, expected(&floating_document, &documents));
     let docked = ["Float", "Dock (gray)", "Dock as Tabbed Document (red)", "Auto Hide", "Close", SEPARATOR, "Pin Tab (gray)"];
     assert_eq!(in_a_docked_window, expected(&docked, &documents));
     let floating = ["Float (gray)", "Dock", "Dock as Tabbed Document (red)", "Auto Hide (gray)", "Close", SEPARATOR, "Pin Tab (gray)"];
@@ -176,7 +181,6 @@ fn run_when_a_row_of_the_window_menu_is_not_built_should_say_so() {
     // Arrange
     let shell = FileCommandShell::new().expect("the shell can be set up");
     let ids = [
-        "window.float-document",
         "window.save-window-layout",
         "window.manage-window-layouts",
         "window.show-sidebar-tabs",

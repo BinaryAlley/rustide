@@ -119,7 +119,7 @@ fn solution() -> SolutionOnDisk {
 ///
 /// Returns why they could not be written.
 fn remember(files: &SolutionOnDisk, names: &[&str]) -> Result<(), Box<dyn Error>> {
-    let document = |(recency, name): (usize, &&str)| RememberedDocument { path: files.path(name), is_pinned: false, recency, place: None };
+    let document = |(recency, name): (usize, &&str)| RememberedDocument { path: files.path(name), is_pinned: false, recency, place: None, floating: None };
     let remembered = RememberedDocuments { documents: names.iter().enumerate().map(document).collect() };
     Ok(remembered.write(&files.state_folder())?)
 }

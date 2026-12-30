@@ -1737,9 +1737,9 @@ fn render_when_tabs_are_left_out_should_show_a_bar_over_the_triangle_of_the_tab_
     assert_eq!(in_several_rows, None, "every tab shows in rows");
 }
 
-/// Covers DOCWELL-014 while documents cannot float: a double-click on a tab does what its first click does and nothing more.
+/// Covers DOCWELL-014 and DOCWELL-061: a double-click on a tab, also with Ctrl, lets its document float, and the document stays the active one.
 #[test]
-fn render_when_a_tab_is_double_clicked_should_only_activate_its_document() {
+fn render_when_a_tab_is_double_clicked_should_let_its_document_float() {
     for modifiers in [Modifiers::none(), Modifiers::control()] {
         // Arrange
         let mut context = TestAppContext::single();
@@ -1747,7 +1747,6 @@ fn render_when_a_tab_is_double_clicked_should_only_activate_its_document() {
         open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
         let mut window = open_window(&mut context, &documents);
         let position = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn").center();
-        let status = context.read(StatusMessage::text);
 
         // Act
         for click_count in [1, 2] {
@@ -1758,9 +1757,9 @@ fn render_when_a_tab_is_double_clicked_should_only_activate_its_document() {
 
         // Assert
         let case = format!("with {modifiers:?}");
-        assert_eq!(tabs(&context, &documents), (vec![file("a.txt"), file("b.txt"), file("c.txt")], Some(file("a.txt"))), "{case}");
-        assert_eq!(context.windows().len(), 1, "{case}: no other window");
-        assert_eq!(context.read(StatusMessage::text), status, "{case}: no message");
+        assert_eq!(tabs(&context, &documents), (vec![file("b.txt"), file("c.txt"), file("a.txt")], Some(file("a.txt"))), "{case}");
+        assert_eq!(tab_bounds(&mut window, "a.txt"), None, "{case}: the tab is gone from the strip");
+        assert!(tab_bounds(&mut window, "b.txt").is_some(), "{case}: the others stay");
     }
 }
 

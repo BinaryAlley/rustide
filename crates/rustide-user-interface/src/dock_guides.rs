@@ -181,6 +181,16 @@ pub fn cross_guides(pane: DockPane, bounds: Bounds<Pixels>, metrics: &ThemeMetri
     DockCross { plate, guides }
 }
 
+/// Returns the cross of five targets centered over the document area at `bounds` while a document is dragged: the center and the four inner ones (DOCWELL-061).
+pub(crate) fn document_cross(bounds: Bounds<Pixels>, metrics: &ThemeMetrics) -> DockCross {
+    let DockCross { plate, guides } = cross_guides(DockPane::Documents, bounds, metrics);
+    let guides = guides.into_iter().filter(|guide| !matches!(guide.target, DockTarget::Documents(GroupPosition::Outside(_)))).collect();
+    // The outer targets leave a ring free that is as wide as one of them with its gap.
+    let ring = metrics.dock_target_size.get() + metrics.dock_target_gap.get();
+    let side = 2.0_f32.mul_add(-ring, plate.size.width.into());
+    DockCross { plate: square(f32::from(plate.left()) + ring, f32::from(plate.top()) + ring, side), guides }
+}
+
 /// Returns what is drawn on the target of `guide` (DOCK-014).
 pub fn target_glyph(guide: DockGuide, metrics: &ThemeMetrics) -> TargetGlyph {
     let inset = px(metrics.dock_glyph_inset.get());

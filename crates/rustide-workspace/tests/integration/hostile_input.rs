@@ -1242,7 +1242,7 @@ fn read_when_a_remembered_place_makes_no_sense_should_keep_the_document_without_
         let read = RememberedDocuments::read(&files.state_folder());
 
         // Assert
-        let expected = RememberedDocument { path: files.path("Shop/a.txt"), is_pinned: false, recency: usize::MAX, place: None };
+        let expected = RememberedDocument { path: files.path("Shop/a.txt"), is_pinned: false, recency: usize::MAX, place: None, floating: None };
         assert_eq!(read, Some(RememberedDocuments { documents: vec![expected] }), "place: {place}");
     }
 }

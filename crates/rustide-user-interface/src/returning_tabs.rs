@@ -11,7 +11,9 @@ use gpui::{App, AppContext as _, Entity, Global, SharedString, Task};
 use rustide_commands::Guarded;
 use rustide_workspace::{RememberedTab, TabWords};
 
-use crate::{DocumentEntry, DocumentWell, main_document_well, returning_document::ReturningDocument, waiting_tab::WaitingTab};
+use crate::{
+    DocumentEntry, DocumentWell, floating_document::FloatingDocumentPlace, main_document_well, returning_document::ReturningDocument, waiting_tab::WaitingTab,
+};
 
 /// A tab that is no file and comes back with its solution, as its feature knows it from its words alone (SOLSTATE-035).
 ///
@@ -85,7 +87,7 @@ pub fn keep_waiting_tab_as(before: &Path, identifier: &Path, app: &mut App) {
 #[cfg(any(test, feature = "fixtures"))]
 pub fn show_returning_tab(words: TabWords, app: &mut App) -> bool {
     let Some(well) = main_document_well(app) else { return false };
-    let remembered = RememberedTab { words, index: 0, is_pinned: false, recency: 0 };
+    let remembered = RememberedTab { words, index: 0, is_pinned: false, recency: 0, floating: None };
     let Some(entry) = bring_tab_back(remembered, &well, app).and_then(|tab| tab.entry) else { return false };
     well.update(app, |documents, context| documents.open(entry, context));
     true
@@ -93,16 +95,17 @@ pub fn show_returning_tab(words: TabWords, app: &mut App) -> bool {
 
 /// Returns `remembered` as a document that comes back into `well`, or `None` when its feature is not there or makes nothing of its words.
 pub(crate) fn bring_tab_back(remembered: RememberedTab, well: &Entity<DocumentWell>, app: &mut App) -> Option<ReturningDocument> {
-    let RememberedTab { words, is_pinned, recency, .. } = remembered;
+    let RememberedTab { words, is_pinned, recency, floating, .. } = remembered;
+    let floating = floating.as_ref().map(FloatingDocumentPlace::from_remembered);
     let restore = app.try_global::<TabRestorers>().and_then(|restorers| restorers.0.get(words.kind.as_str()).cloned());
     let Some(tab) = restore.and_then(|restore| restore(&words, app)) else {
         tracing::info!(kind = words.kind, "a tab that was open with the solution does not come back, because nothing makes a tab of its words");
         return None;
     };
     if let Some(open) = well.read(app).find(&tab.identifier) {
-        return Some(ReturningDocument { path: open.path().to_path_buf(), is_pinned, recency, entry: None });
+        return Some(ReturningDocument { path: open.path().to_path_buf(), is_pinned, recency, floating, entry: None });
     }
     let path = tab.identifier.clone();
     let view = app.new(|context| WaitingTab::new(tab, words, context));
-    Some(ReturningDocument { path, is_pinned, recency, entry: Some(DocumentEntry::new(&view, app)) })
+    Some(ReturningDocument { path, is_pinned, recency, floating, entry: Some(DocumentEntry::new(&view, app)) })
 }
