@@ -97,6 +97,9 @@ impl PackagesShell {
     pub(crate) fn with_window(answers: ShopHost) -> Result<Self, String> {
         let shell = Self::new(answers)?;
         shell.run("packages.manage", &[("project", APP)]);
+        if shell.titles().is_empty() {
+            return Err("no window has opened".to_owned());
+        }
         shell.settle();
         Ok(shell)
     }

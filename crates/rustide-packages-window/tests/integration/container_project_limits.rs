@@ -2,11 +2,14 @@
 //! it in every way.
 
 use rustide_commands::{CommandOrigin, CommandOutcome};
-use rustide_host_protocol::PackageReference;
+use rustide_host_protocol::{PackageReference, RestoreFiles};
 use rustide_user_interface::{CHANGE_CLOSED_FILES, OPEN_SOLUTIONS, RUN_PROGRAMS};
 use rustide_workspace::fixtures::SampleSolutionLoad;
 
-use crate::{packages_shell::PackagesShell, shop_host::ShopHost};
+use crate::{
+    packages_shell::{APP, PackagesShell},
+    shop_host::ShopHost,
+};
 
 /// The container project.
 const CONTAINER: &str = SampleSolutionLoad::CONTAINER_PROJECT;
@@ -14,8 +17,9 @@ const CONTAINER: &str = SampleSolutionLoad::CONTAINER_PROJECT;
 /// Every state that could tell something of the project.
 const STATES: [&str; 6] = ["packages.window", "packages.rows", "packages.installed", "packages.versions", "packages.projects", "packages.text"];
 
-/// Returns the shell with a solution whose container project has a package, as a file gives it that MSBuild includes in every project of a folder, and agents
-/// that may do everything which a change of packages needs.
+/// Returns the shell with a solution whose container project has a package and was restored, as a file makes it that MSBuild includes in every project of a
+/// folder, and agents that may do everything which a change of packages needs. Sample.App was restored too, so a host is asked about each project that has a
+/// window.
 ///
 /// # Errors
 ///
@@ -24,8 +28,10 @@ fn shell_with_packages_in_the_container_project() -> Result<PackagesShell, Strin
     let sample = SampleSolutionLoad::with_container_project();
     let shell = PackagesShell::with_load(ShopHost::default(), sample.load(), || {
         sample.finish_everything();
+        sample.evaluate_restored_project("Sample.App", "C:/notes");
         sample.evaluate_changed_project(CONTAINER, &["compose.yml"], |project| {
             project.package_references = vec![PackageReference { name: "Alpha".to_owned(), version: Some("0.0.1".to_owned()) }];
+            project.restore = Some(RestoreFiles { folder: format!("C:/notes/{CONTAINER}"), inputs: Vec::new(), central_versions_file: None });
         });
     })?;
     shell.allow_agents(&[CHANGE_CLOSED_FILES.name, OPEN_SOLUTIONS.name, RUN_PROGRAMS.name]);
@@ -51,6 +57,10 @@ fn manage_when_a_container_project_with_packages_is_named_should_open_nothing() 
             assert_eq!(shell.titles(), Vec::<String>::new(), "{origin:?}, project: {name}");
         }
     }
+    // Without a window no host has to run, and what one was asked is seen only when it runs: another project makes it run, and then all of it is there.
+    assert_eq!(shell.run("packages.manage", &[("project", APP)]), CommandOutcome::Completed);
+    shell.settle();
+    assert_ne!(shell.asked(|_| Some(())).len(), 0, "a host is asked about the other project");
     assert_eq!(shell.asked(|message| format!("{message:?}").contains(CONTAINER).then(|| message.clone())).len(), 0);
 }
 
@@ -72,5 +82,6 @@ fn manage_solution_when_a_container_project_has_packages_should_leave_it_out() {
             assert!(!told.contains(CONTAINER) && !told.contains("0.0.1"), "{origin:?}, {state}: {told}");
         }
     }
+    assert_ne!(shell.asked(|_| Some(())).len(), 0, "a host is asked about the other projects");
     assert_eq!(shell.asked(|message| format!("{message:?}").contains(CONTAINER).then(|| message.clone())).len(), 0);
 }
