@@ -7,7 +7,8 @@ use gpui::{Modifiers, Pixels, Point, point, px};
 use rustide_commands::CommandOutcome;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    AUTO_HIDE, CLOSE_TOOL_WINDOW, DOCK, DockSide, DockTarget, FLOAT, GroupPosition, POSITION_MENU, RESET_WINDOW_LAYOUT, SHOW_TOOL_WINDOW, ToolWindowArrangement,
+    AUTO_HIDE, CLOSE_TOOL_WINDOW, DOCK, DOCK_TOOL_WINDOW, DockSide, DockTarget, FLOAT, GroupPosition, POSITION_MENU, RESET_WINDOW_LAYOUT, SHOW_TOOL_WINDOW,
+    ToolWindowArrangement,
 };
 use serde_json::json;
 
@@ -122,6 +123,35 @@ fn render_when_the_panel_is_dropped_over_tool_windows_should_join_or_split_their
         // Assert
         let joined = shell.shell.context.read(|app| shell.shell.docking.read(app).layout().group_of(PAD).map(|found| found.id)) == Some(group);
         assert_eq!((shell.is_floating(PAD), joined), (false, position == GroupPosition::Center), "{position:?}");
+    }
+}
+
+/// Covers DOCK-074 and DOCK-075 for a panel inside the main window: it docks onto the title bar of a pane with one window and onto a row of tabs.
+#[test]
+fn render_when_the_panel_is_dropped_on_the_tabs_of_a_pane_should_join_it_there() {
+    for has_tabs in [false, true] {
+        // Arrange
+        let mut shell = PanelShell::new().expect("the main window can be opened");
+        shell.float(PAD, ("400", "200"));
+        let group = shell.shell.context.read(|app| shell.shell.docking.read(app).layout().group_of(EXPLORER).map(|found| found.id)).expect("it is docked");
+        let target = format!("group:{}:{}", group.0, if has_tabs { "center" } else { "outside:bottom" });
+        shell.run(DOCK_TOOL_WINDOW, OUTPUT, &[("target", target.as_str())]);
+        shell.window.run_until_parked();
+        let goal = if has_tabs { "tool-window-tab-explorer" } else { "tool-window-title-explorer" };
+        let goal = shell.drawn(goal).expect("the target is drawn");
+        let position = if has_tabs { point(goal.left() + px(1.0), goal.center().y) } else { goal.center() };
+        let title = shell.title(PAD);
+        shell.press(title);
+
+        // Act
+        shell.move_to(position, Modifiers::none());
+        let has_preview = shell.drawn("drop-preview-tab").is_some();
+        shell.release(position, Modifiers::none());
+
+        // Assert
+        let tabs = shell.shell.context.read(|app| shell.shell.docking.read(app).layout().group(group).map(|found| found.windows.clone()));
+        let expected = if has_tabs { vec![PAD, EXPLORER, OUTPUT] } else { vec![EXPLORER, PAD] };
+        assert_eq!((has_preview, tabs, shell.is_floating(PAD)), (true, Some(expected), false), "with tabs: {has_tabs}");
     }
 }
 

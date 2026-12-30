@@ -21,10 +21,10 @@ use rustide_theme::{Theme, ThemeColor, ThemeMetrics};
 use crate::{
     ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockCross, DockLayout, DockNode, DockPane, DockSide, DockTarget, DockingEvent, DockingService,
     DocumentWell, DocumentWellView, FLOAT, FloatingBounds, FloatingGroup, FloatingHost, FloatingMove, FloatingToolWindow, GroupId, MainWindow, MenuPopup,
-    MenuPopupEvent, Monitor, RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId, WindowActivation,
-    cross_guides,
-    dock_guides::DockGuides,
-    dock_overlay::{ShownGuides, render_dock_overlay},
+    MenuPopupEvent, Monitor, PageWithTab, RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId,
+    WindowActivation, cross_guides,
+    dock_guides::{DockGuides, place_among_tabs, tool_window_with_tab},
+    dock_overlay::{DropPreview, ShownGuides, render_dock_overlay},
     docking_commands::{FLOATING_SIZE, SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER},
     drop_preview, edge_guides,
     floating_drag::FloatingDragWatch,
@@ -34,11 +34,12 @@ use crate::{
     guide_window::GuideWindow,
     place_on_monitor,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
+    shown_drag::ShownDrag,
     slid_out_place::SlidOutPlace,
     splitter_drag::{SizeLimits, SplitterDrag},
     text_field_in_use::TextFieldInUse,
-    to_color,
-    tool_window_frame::{DragHandle, FramePlace, HandlePress, position_menu_items, render_group_frame, run_for, shown_mark},
+    text_width, to_color,
+    tool_window_frame::{DragHandle, FrameHooks, FramePlace, HandlePress, TabsDrawn, position_menu_items, render_group_frame, run_for, shown_mark},
     tool_window_in_use::{ToolWindowFocusWatch, ToolWindowInUse},
     vertical_label::{LabelTurn, VerticalLabel},
     window_placing::{put_at, to_bounds, to_place},
@@ -53,12 +54,37 @@ struct DrawnBounds {
     nodes: HashMap<Vec<usize>, Bounds<Pixels>>,
     /// Each pane, with its path.
     panes: HashMap<DockPane, (Vec<usize>, Bounds<Pixels>)>,
+    /// The tabs of each docked group that has a row of them, in their order.
+    tabs: HashMap<GroupId, Vec<(ToolWindowId, Bounds<Pixels>)>>,
+    /// How wide the tab of each open tool window is in a row of tabs, wherever the window is now.
+    tab_widths: HashMap<ToolWindowId, Pixels>,
 }
 
 impl DrawnBounds {
+    /// Forgets where the parts were, because they are drawn anew, with tabs that are as wide as `tab_widths` say.
+    fn begin_frame(&mut self, tab_widths: HashMap<ToolWindowId, Pixels>) {
+        self.nodes.clear();
+        self.panes.clear();
+        self.tabs.clear();
+        self.tab_widths = tab_widths;
+    }
+
     /// Returns where the pane of `group` is, if it is docked and takes space.
     fn group(&self, group: GroupId) -> Option<Bounds<Pixels>> {
         self.panes.get(&DockPane::Group(group)).map(|(_, bounds)| *bounds)
+    }
+
+    /// Returns the docked group whose pane is at `position`, with where that is.
+    fn group_at(&self, position: Point<Pixels>) -> Option<(GroupId, Bounds<Pixels>)> {
+        self.panes.iter().find_map(|(pane, (_, bounds))| match pane {
+            DockPane::Group(group) if bounds.contains(&position) => Some((*group, *bounds)),
+            DockPane::Group(_) | DockPane::Documents => None,
+        })
+    }
+
+    /// Returns how wide the tabs of `windows` are together.
+    fn tabs_width<'windows>(&self, windows: impl IntoIterator<Item = &'windows ToolWindowId>) -> Pixels {
+        windows.into_iter().filter_map(|id| self.tab_widths.get(id)).fold(px(0.0), |sum, width| sum + *width)
     }
 
     /// Returns the cross over `pane`.
@@ -425,6 +451,7 @@ impl DockArea {
         let aim = Aim::default().moved(Some(position), is_control_held, &drawn, &metrics);
         drop(drawn);
         self.drag = Some(Drag::Window { id, grab, pane_size: pane.map(|bounds| bounds.size), aim });
+        self.tell_drag(context);
         context.notify();
     }
 
@@ -526,7 +553,7 @@ impl DockArea {
             FloatingMove::Moved { position, is_control_held } => self.aim_floating(group, position, is_control_held, context),
             FloatingMove::Ended { position, is_control_held } if is_dragged => {
                 self.aim_floating(group, position, is_control_held, context);
-                let target = self.target(&ActiveTheme::of(context).metrics);
+                let target = self.target(&ActiveTheme::of(context).metrics, context);
                 self.end_floating_drag(context);
                 self.drop_floating(group, target, context);
             }
@@ -552,9 +579,10 @@ impl DockArea {
         };
         let aim = aim.moved(position, is_control_held, &self.drawn.borrow(), &metrics);
         self.drag = Some(Drag::Floating { group, aim, guides: guides.clone() });
+        self.tell_drag(context);
         match guides {
             Some(window) => {
-                let shown = self.shown_guides(&metrics);
+                let shown = self.shown_guides(&metrics, context);
                 window.update(context, |guide_window, window_context| guide_window.show(shown, window_context));
             }
             None => context.notify(),
@@ -574,6 +602,7 @@ impl DockArea {
     /// Ends the drag of a floating window, if there is one, and closes the window of the guides.
     fn end_floating_drag(&mut self, context: &mut Context<'_, Self>) {
         if let Some(Drag::Floating { guides, .. }) = self.drag.take_if(|drag| matches!(drag, Drag::Floating { .. })) {
+            self.tell_drag(context);
             match guides {
                 Some(window) => window.update(context, GuideWindow::close),
                 None => context.notify(),
@@ -603,6 +632,7 @@ impl DockArea {
             Some(Drag::Window { id, grab, pane_size, aim: last }) => {
                 let aim = last.moved(Some(position), is_control_held, &self.drawn.borrow(), &ActiveTheme::of(context).metrics);
                 self.drag = Some(Drag::Window { id, grab, pane_size, aim });
+                self.tell_drag(context);
                 context.notify();
             }
             // The system or the panel has the pointer, and tells of each step.
@@ -621,12 +651,13 @@ impl DockArea {
         }
     }
 
-    /// Ends a drag: a window dropped on a guide docks there (DOCK-026); dropped anywhere else, or with Ctrl held, it
+    /// Ends a drag: a window dropped on a guide or on the tabs of a pane docks there (DOCK-026, DOCK-074); dropped anywhere else, or with Ctrl held, it
     /// floats where it was dropped, keeping its size (DOCK-027, DOCK-043). What a splitter resizes gets the size at which the line is
     /// (DOCK-019, DOCK-060). `window` is the main window.
     fn drag_ended(&mut self, window: &Window, context: &mut Context<'_, Self>) {
-        let target = self.target(&ActiveTheme::of(context).metrics);
+        let target = self.target(&ActiveTheme::of(context).metrics, context);
         let drag = self.drag.take();
+        self.tell_drag(context);
         context.notify();
         if let Some(Drag::Splitter { resized, drag: splitter }) = &drag {
             self.resize_dropped(resized, splitter, context);
@@ -652,7 +683,31 @@ impl DockArea {
     /// Ends a drag that Esc was pressed in: the tool window stays where and as large as it was, and so does what a splitter resizes (DOCK-059).
     fn drag_cancelled(&mut self, context: &mut Context<'_, Self>) {
         self.drag = None;
+        self.tell_drag(context);
         context.notify();
+    }
+
+    /// Tells the service what shows of the drag now, for automation (DOCK-076).
+    fn tell_drag(&self, context: &mut Context<'_, Self>) {
+        let windows = self.dragged_windows(context);
+        let drag = (!windows.is_empty()).then(|| {
+            let metrics = ActiveTheme::of(context).metrics;
+            let preview = self.shown_guides(&metrics, context).and_then(|shown| shown.preview);
+            ShownDrag { windows, target: self.target(&metrics, context), preview }
+        });
+        self.docking.update(context, |service, _| service.set_drag(drag));
+    }
+
+    /// Returns the windows that are dragged, in the order of their tabs: a docked one alone, or all open ones of a floating group.
+    fn dragged_windows(&self, app: &App) -> Vec<ToolWindowId> {
+        match &self.drag {
+            Some(Drag::Window { id, .. }) => vec![*id],
+            Some(Drag::Floating { group, .. }) => {
+                let layout = self.docking.read(app).layout();
+                layout.group(*group).map(|found| layout.open_windows(found)).unwrap_or_default()
+            }
+            Some(Drag::Splitter { .. } | Drag::Pressed { .. }) | None => Vec::new(),
+        }
     }
 
     /// Returns where the pointer is while a window is dragged, docked or floating.
@@ -672,23 +727,57 @@ impl DockArea {
         Some((DockGuides { edges: edge_guides(drawn.area?, metrics), cross }, position))
     }
 
-    /// Returns the target that the pointer is on while a window is dragged.
-    fn target(&self, metrics: &ThemeMetrics) -> Option<DockTarget> {
-        self.guides(metrics).and_then(|(guides, position)| guides.at(position, metrics)).map(|guide| guide.target)
+    /// Returns the target that the pointer is on while a window is dragged: one of the guides, or the tabs of a pane where no guide covers them.
+    fn target(&self, metrics: &ThemeMetrics, app: &App) -> Option<DockTarget> {
+        let (guides, position) = self.guides(metrics)?;
+        guides.at(position, metrics).map(|guide| guide.target).or_else(|| self.tab_target(position, metrics, app))
     }
 
-    /// Returns what is shown of the guides while a window is dragged (DOCK-013 to DOCK-016). A target that is not implemented has no preview (DOCK-056).
-    fn shown_guides(&self, metrics: &ThemeMetrics) -> Option<ShownGuides> {
+    /// Returns the place among the tabs of a docked pane that a window dropped at `position` takes, when that is on the row of tabs (DOCK-074) or, where a pane
+    /// has none, on its title bar (DOCK-075). The tab of a window that is dragged out of the same pane does not count.
+    fn tab_target(&self, position: Point<Pixels>, metrics: &ThemeMetrics, app: &App) -> Option<DockTarget> {
+        let drawn = self.drawn.borrow();
+        let (group, pane) = drawn.group_at(position)?;
+        let dragged = self.dragged_windows(app);
+        if let Some(tabs) = drawn.tabs.get(&group) {
+            let others = tabs.iter().filter(|(id, _)| !dragged.contains(id)).map(|(_, bounds)| *bounds);
+            let is_on_row = distance_from_tabs(pane, position, metrics) <= 0.0;
+            return is_on_row.then(|| DockTarget::Tab { group, place: place_among_tabs(others, position) });
+        }
+        let title_height = px(metrics.pane_border_width.get() + metrics.tool_window_title_height.get());
+        let is_own = self.docking.read(app).layout().group(group).is_some_and(|found| found.windows.iter().any(|id| dragged.contains(id)));
+        (position.y < pane.top() + title_height && !is_own).then_some(DockTarget::Tab { group, place: 1 })
+    }
+
+    /// Returns the preview of becoming the tab at `place` of `group`, whose pane is at `pane`: a page with its tab, as wide as the tabs of all dragged windows.
+    fn tab_preview(&self, (group, place): (GroupId, usize), pane: Bounds<Pixels>, metrics: &ThemeMetrics, app: &App) -> PageWithTab {
+        let drawn = self.drawn.borrow();
+        let dragged = self.dragged_windows(app);
+        let before = if let Some(tabs) = drawn.tabs.get(&group) {
+            tabs.iter().filter(|(id, _)| !dragged.contains(id)).take(place).fold(px(0.0), |sum, (_, bounds)| sum + bounds.size.width)
+        } else {
+            let layout = self.docking.read(app).layout();
+            drawn.tabs_width(&layout.group(group).map(|found| layout.open_windows(found)).unwrap_or_default())
+        };
+        tool_window_with_tab(pane, before, drawn.tabs_width(&dragged), metrics)
+    }
+
+    /// Returns what is shown of the guides while a window is dragged (DOCK-013 to DOCK-016, DOCK-074). A target that is not implemented has no preview
+    /// (DOCK-056).
+    fn shown_guides(&self, metrics: &ThemeMetrics, app: &App) -> Option<ShownGuides> {
         let pane_under = self.aim()?.pane;
-        let (guides, position) = self.guides(metrics)?;
+        let (guides, _) = self.guides(metrics)?;
         let drawn = self.drawn.borrow();
         let area = drawn.area?;
-        let preview = guides.at(position, metrics).filter(|guide| guide.target.is_implemented()).map(|guide| {
+        let preview = self.target(metrics, app).filter(|target| target.is_implemented()).map(|target| {
+            if let DockTarget::Tab { group, place } = target {
+                return DropPreview::PageWithTab(self.tab_preview((group, place), drawn.group(group).unwrap_or(area), metrics, app));
+            }
             let (pane, outer) = pane_under.and_then(|pane| drawn.panes.get(&pane)).map_or((area, area), |(path, pane)| {
                 let outer = path.split_last().and_then(|(_, parent)| drawn.nodes.get(parent).copied()).unwrap_or(area);
                 (*pane, outer)
             });
-            drop_preview(guide.target, area, pane, outer, metrics.side_pane_width_fraction)
+            DropPreview::Area(drop_preview(target, area, pane, outer, metrics.side_pane_width_fraction))
         });
         Some(ShownGuides { guides, preview, origin: area.origin })
     }
@@ -730,7 +819,12 @@ impl DockArea {
                 });
                 let group = group.clone();
                 let docking = self.docking.clone();
-                let frame = render_group_frame(&group, &docking, FramePlace::Docked, Some(&on_press), window, context)?;
+                let (drawn, number) = (Rc::clone(&self.drawn), group.id);
+                let on_tabs_drawn: TabsDrawn = Rc::new(move |tabs| {
+                    drawn.borrow_mut().tabs.insert(number, tabs);
+                });
+                let hooks = FrameHooks { on_press, on_tabs_drawn: Some(on_tabs_drawn) };
+                let frame = render_group_frame(&group, &docking, FramePlace::Docked, Some(&hooks), window, context)?;
                 Some(div().relative().size_full().child(frame).child(self.pane_recorder(DockPane::Group(group.id), path)).into_any_element())
             }
             DockNode::Split(split) => Some(self.render_split(split, path, &theme, window, context)),
@@ -914,11 +1008,11 @@ impl DockArea {
 
     /// Returns the guides and the drop preview while a docked window or a panel is dragged. Those for a floating window of the desktop have a window of their
     /// own (DOCK-055).
-    fn render_drag_overlay(&self, theme: &Theme) -> Option<AnyElement> {
+    fn render_drag_overlay(&self, theme: &Theme, app: &App) -> Option<AnyElement> {
         if !matches!(self.drag, Some(Drag::Window { .. } | Drag::Floating { guides: None, .. })) {
             return None;
         }
-        let shown = self.shown_guides(&theme.metrics)?;
+        let shown = self.shown_guides(&theme.metrics, app)?;
         Some(deferred(render_dock_overlay(&shown, theme)).with_priority(3).into_any_element())
     }
 }
@@ -939,10 +1033,9 @@ impl Render for DockArea {
         let bottom = side(DockSide::Bottom).unwrap_or_else(|| div().h(margin).flex_none().into_any_element());
         let top = side(DockSide::Top);
         let slid_out = self.render_slid_out(&strips, &theme, window, context);
-        let overlay = self.render_drag_overlay(&theme);
+        let overlay = self.render_drag_overlay(&theme, context);
         let line = self.render_pane_splitter_line(&theme);
-        self.drawn.borrow_mut().nodes.clear();
-        self.drawn.borrow_mut().panes.clear();
+        self.drawn.borrow_mut().begin_frame(tab_widths(self.docking.read(context), &theme, window));
         let has_pointer = matches!(self.drag, Some(Drag::Splitter { .. } | Drag::Pressed { .. } | Drag::Window { .. }));
         let listener = has_pointer.then(|| drag_listener(context.entity().downgrade()));
         let pressed_docking = self.docking.clone();
@@ -980,6 +1073,13 @@ impl Render for DockArea {
             .children(listener)
             .children(menu)
     }
+}
+
+/// Returns how wide the tab of each open tool window of `service` is in a row of tabs: its name with the room beside it (DOCK-005).
+fn tab_widths(service: &DockingService, theme: &Theme, window: &Window) -> HashMap<ToolWindowId, Pixels> {
+    let open = service.tool_window_ids().into_iter().filter(|id| service.layout().is_open(*id));
+    let titles = open.filter_map(|id| service.tool_window(id).map(|registered| (id, registered.entry.tab_title().clone())));
+    titles.map(|(id, title)| (id, text_width(window, theme, &title) + px(2.0 * theme.metrics.tab_padding.get()))).collect()
 }
 
 /// Returns how far `position` is from the row of tabs at the bottom of the pane at `pane`, across or along it, or 0 on the row.

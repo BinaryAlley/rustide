@@ -167,3 +167,48 @@ fn simulate_mouse_up_when_a_tab_in_the_back_is_dropped_on_a_target_should_dock_i
     assert_eq!(in_view(&mut shell), [FIRST, last], "the window in front stays in front");
     assert_eq!(shell.docking_state().pointer("/layout/floating"), Some(&json!([])));
 }
+
+/// Covers DOCK-074 with DOCK-063: a tab that was pulled out can be dropped on its own row again, which changes its place among the others.
+#[test]
+fn simulate_mouse_up_when_a_tab_is_dropped_on_its_own_row_should_move_it_there() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (mut shell, tab) = docked_group(&mut context, FIRST).expect("the windows can be docked");
+    let [_, second, third] = TOOL_WINDOWS.map(|(id, ..)| id);
+    let behind = tab_of(&mut shell, third).expect("the last tab is drawn");
+    let end = point(behind.right() + px(5.0), behind.center().y);
+    let away = point(tab.center().x, tab.top() - px(40.0));
+
+    // Act
+    shell.press(tab.center());
+    shell.drag_to(away);
+    shell.drag_to(end);
+    let has_preview = shell.window.debug_bounds("drop-preview-tab").is_some();
+    shell.release(end);
+
+    // Assert
+    let tabs = shell.window.read(|app| shell.docking.read(app).layout().group_of(FIRST).map(|group| group.windows.clone()));
+    assert!(has_preview, "the place of the tab does not show");
+    assert_eq!((tabs, in_view(&mut shell)), (Some(vec![second, third, FIRST]), vec![FIRST]));
+}
+
+/// Covers DOCK-075: the title bar of the dragged window is no target, so a short pull on it still floats a window that is alone in its pane.
+#[test]
+fn simulate_mouse_up_when_a_window_is_let_go_on_its_own_title_bar_should_float_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shell = GroupShell::new(&mut context, DockSide::Bottom, 1).expect("the window can be docked");
+    let title = shell.window.debug_bounds("tool-window-title-text").expect("the title bar is drawn").center();
+    let pulled = title + point(px(12.0), px(0.0));
+
+    // Act
+    shell.press(title);
+    shell.drag_to(pulled);
+    shell.drag_to(pulled);
+    let has_preview = shell.window.debug_bounds("drop-preview").is_some();
+    shell.release(pulled);
+
+    // Assert
+    assert!(!has_preview, "the title bar of the window is a target for itself");
+    assert_eq!(floating(&shell).0, [vec![FIRST]]);
+}

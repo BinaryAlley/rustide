@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _,
+    AnyElement, App, Bounds, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
     StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
@@ -28,6 +28,17 @@ const TITLE_BUTTON_WIDTH: f32 = 16.0;
 /// What a press on a title bar or on a tab does beyond the shell's own handling: the dock area and the floating panels start a drag from it. Without it, the
 /// title bar of a floating group moves the window of the desktop that the group has.
 pub(crate) type HandlePress = Rc<dyn Fn(ToolWindowId, DragHandle, &MouseDownEvent, &mut Window, &mut App)>;
+
+/// Hears where the tabs of a group were drawn, in their order and in window coordinates.
+pub(crate) type TabsDrawn = Rc<dyn Fn(Vec<(ToolWindowId, Bounds<Pixels>)>)>;
+
+/// What whoever has a group frame drawn wants to hear of it.
+pub(crate) struct FrameHooks {
+    /// What a press on the title bar or on a tab does.
+    pub(crate) on_press: HandlePress,
+    /// Hears where the tabs are, each time that they are drawn. It hears nothing of a group without a row of tabs.
+    pub(crate) on_tabs_drawn: Option<TabsDrawn>,
+}
 
 /// What a tool window is dragged by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +109,7 @@ pub(crate) fn render_group_frame(
     group: &ToolWindowGroup,
     docking: &Entity<DockingService>,
     place: FramePlace,
-    on_press: Option<&HandlePress>,
+    hooks: Option<&FrameHooks>,
     window: &mut Window,
     app: &mut App,
 ) -> Option<AnyElement> {
@@ -130,7 +141,13 @@ pub(crate) fn render_group_frame(
         .when(!border_around_strip, |content| {
             content.border(border_width).border_color(border_color).when(has_tabs && place == FramePlace::Docked, gpui::Styled::border_b_0)
         })
-        .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_press.cloned(), &theme, window, app))
+        .child(render_title_bar(
+            TitleBar { id: shown, title: entry.title().clone(), is_active, place },
+            hooks.map(|hooks| Rc::clone(&hooks.on_press)),
+            &theme,
+            window,
+            app,
+        ))
         .child(
             div()
                 .debug_selector(|| format!("tool-window-content-{shown}"))
@@ -160,7 +177,7 @@ pub(crate) fn render_group_frame(
         .on_mouse_down(MouseButton::Right, |_, mouse_window, _| mouse_window.prevent_default())
         .on_key_down(|event, _, key_app| press_key(event, key_app))
         .child(content)
-        .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, on_press, &theme)));
+        .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, hooks, &theme)));
     Some(frame.into_any_element())
 }
 
@@ -347,8 +364,8 @@ pub(crate) fn shown_mark(id: ToolWindowId) -> String {
 }
 
 /// Returns the tab strip of a group showing `titles`, with `selected` selected (DOCK-005 to DOCK-007) and marked (DOCK-073). A press on a tab also does what
-/// `on_press` says.
-fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: ToolWindowId, on_press: Option<&HandlePress>, theme: &Theme) -> AnyElement {
+/// `hooks` say.
+fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: ToolWindowId, hooks: Option<&FrameHooks>, theme: &Theme) -> AnyElement {
     let colors = &theme.colors;
     let metrics = &theme.metrics;
     let line = to_color(colors.pane_border);
@@ -380,12 +397,17 @@ fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: Too
             .when(!is_selected, |tab| tab.child(div().absolute().top_0().left_0().right_0().h(px(1.0)).bg(line)))
             .text_color(to_color(if is_selected { colors.text_primary } else { colors.text_dim }))
             .child(title.clone())
-            .when_some(on_press.cloned(), |tab, press| {
+            .when_some(hooks.map(|hooks| Rc::clone(&hooks.on_press)), |tab, press| {
                 tab.on_mouse_down(MouseButton::Left, move |event, press_window, app| press(id, DragHandle::Tab, event, press_window, app))
             })
             .on_click(move |_, _, app| run_for(SHOW_TOOL_WINDOW, id, app))
     });
+    let ids: Vec<ToolWindowId> = titles.iter().map(|(id, _)| *id).collect();
     div()
+        .when_some(hooks.and_then(|hooks| hooks.on_tabs_drawn.clone()), |strip, on_tabs_drawn| {
+            // The last child is the line behind the tabs, which has no window.
+            strip.on_children_prepainted(move |children, _, _| on_tabs_drawn(ids.iter().copied().zip(children).collect()))
+        })
         .flex()
         .flex_row()
         .h(px(metrics.tab_strip_height.get()))

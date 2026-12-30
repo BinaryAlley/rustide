@@ -10,6 +10,8 @@ fn parse_when_text_was_written_by_display_should_give_the_same_target() {
         DockTarget::Group { group: GroupId(3), position: GroupPosition::Center },
         DockTarget::Group { group: GroupId(12), position: GroupPosition::Inside(DockSide::Left) },
         DockTarget::Group { group: GroupId(1), position: GroupPosition::Outside(DockSide::Top) },
+        DockTarget::Tab { group: GroupId(3), place: 0 },
+        DockTarget::Tab { group: GroupId(12), place: 7 },
         DockTarget::Documents(GroupPosition::Center),
         DockTarget::Documents(GroupPosition::Inside(DockSide::Right)),
         DockTarget::Documents(GroupPosition::Outside(DockSide::Bottom)),
@@ -36,6 +38,13 @@ fn parse_when_text_is_not_a_target_should_fail() {
         "group:1:inside",
         "group:1:inside:up",
         "group:1:center:left",
+        "group:1:tab",
+        "group:1:tab:",
+        "group:1:tab:-1",
+        "group:1:tab:last",
+        "group:1:tab:0:1",
+        "group:x:tab:0",
+        "documents:tab:0",
         "window:1:center",
         "group:-1:center",
         "documents",
@@ -88,5 +97,29 @@ fn is_implemented_when_the_targets_differ_should_be_false_only_for_tabs_among_an
         // Assert
         assert_eq!(over_documents, [false, false, true], "{side:?}");
         assert_eq!((over_group, DockTarget::MainWindowEdge(side).is_implemented()), ([true; 3], true), "{side:?}");
+    }
+}
+
+/// Covers DOCK-074 and DOCK-076: a window becomes a tab on the center, as the last one, and on a place among the tabs, which works already.
+#[test]
+fn tab_place_when_the_target_differs_should_be_there_only_where_the_window_becomes_a_tab() {
+    // Arrange
+    let group = GroupId(4);
+    let cases = [
+        (DockTarget::Tab { group, place: 2 }, Some((group, 2))),
+        (DockTarget::Group { group, position: GroupPosition::Center }, Some((group, usize::MAX))),
+        (DockTarget::Group { group, position: GroupPosition::Inside(DockSide::Left) }, None),
+        (DockTarget::Group { group, position: GroupPosition::Outside(DockSide::Left) }, None),
+        (DockTarget::MainWindowEdge(DockSide::Left), None),
+        (DockTarget::Documents(GroupPosition::Center), None),
+    ];
+
+    for (target, expected) in cases {
+        // Act
+        let place = target.tab_place();
+
+        // Assert
+        assert_eq!(place, expected, "{target}");
+        assert!(expected.is_none() || (target.is_implemented() && target.group() == Some(group)), "{target}");
     }
 }

@@ -218,6 +218,41 @@ questions.
   - When the window was in view, the one whose tab was after its tab is in view in the group now, or the one before it when
     it was the last (decision). The same holds when a window leaves its group in another way: by its title bar, by Float or
     by docking elsewhere (decision).
+- **DOCK-074** — **Docking onto the tabs of a pane** (asked for by the operator, 2026-12-30: an undocked panel could not be
+  brought back among the tabs it came from except by Dock or Reset Window Layout, while in the product the place that it
+  would take shows as soon as the pointer is where the tabs are). While a tool window or a floating group is dragged, the
+  row of tabs of a docked pane is a target too, over its whole width. What follows are decisions, except where marked.
+  - **What shows** (operator capture 2026-12-30-10-48-30.PNG). With the pointer on the row the drop preview has the shape of a
+    page with its tab: the page covers the pane from its title bar down to the row of tabs, and a piece of the size of a
+    tab hangs from it in the row, at the place that the tab would take. Both are one area with one outline, in the colors
+    of DOCK-016; there is no line between them. The border is about 5 px wide and runs inside the outline, and the piece is as
+    high as the row, 19 to 20 px. The preview lies over the dock targets, which can be seen through it. The piece is as
+    wide as the tab would be; for a floating group, as wide as all its open tabs together (decision). Once the pointer
+    leaves the row, the preview goes. Among documents, whose tabs are at the top, the shape is the other way up
+    (operator capture 2026-12-30-10-47-30.PNG).
+  - **Which place.** The tab goes before the first tab whose middle is right of the pointer, and behind the last one where
+    there is none. The tabs do not move aside during the drag.
+  - **Dropped** there, the window joins the pane at that place and is in view. A floating group joins with all its windows, in
+    their order and with the same one in view (DOCK-028); closed ones stay closed.
+  - **A window that is dragged out of the same pane** can be dropped on the row again. That changes the place of its tab, and
+    its own tab does not count when the place is looked for.
+  - **Where the row is covered** by a dock target, the target gets the drop, because it is what the user sees. The bare
+    plate of the cross covers nothing in this sense.
+  - Ctrl and Esc do what they do at the other targets (DOCK-027, DOCK-055), and what covers the main window under the
+    pointer keeps the row from being a target, too. It is the same for a floating window of the desktop, for a panel inside
+    the main window (DOCK-070) and for a docked window that is dragged by its title bar or its tab (DOCK-026, DOCK-063). A
+    window of the desktop that was a panel does not dock by dragging (DOCK-071).
+- **DOCK-075** — **A pane without a row of tabs** (decision, 2026-12-30). Where only one window of a pane is open, its title bar
+  is the target instead, with the same result: the preview has the same shape, with the row of tabs along the bottom of the
+  pane that comes with the second window, and the piece in it behind the tab that the window there would get. The new window becomes the last tab and is in view. The title bar of the window
+  that is dragged is no target: a short pull on it floats the window, as before. The title bar of a pane that has a row
+  of tabs is none either.
+- **DOCK-076** — **Docking onto the tabs by command** (decision, 2026-12-30). `window.dock-tool-window` takes the target
+  `group:<number>:tab:<place>`, alone or with `wholeGroup`. The place is the one that the tab has afterwards among the open
+  tabs of the group, counted from 0; one beyond them means the last. The state `shell.docking` says as `drag` what a person
+  sees while a tool window is dragged: the windows that are dragged (`toolWindows`), the `target` that a drop would go to,
+  written as the command takes it, and as `preview` the areas `page` and `tab` in logical pixels of the main window. Each of
+  them is `null` where there is none, and so is `drag` while nothing is dragged.
 - **DOCK-027** — Holding Ctrl while dragging moves the window without docking it at a guide (public documentation).
 - **DOCK-043** — A tool window dropped away from every dock target floats where it was dropped, in its own window, at
   the size its pane had (operator, 2026-12-17).
@@ -242,7 +277,7 @@ questions.
     in the usual ways. Rustide follows that move. The guides and the drop preview show as soon as the pointer is over the
     main window, they can be seen although the dragged window lies over it, and they go with the end of the drag.
   - Releasing over a guide docks all windows of the floating window there, in their order and with the same one in view
-    (DOCK-028). Anywhere else the window stays where it was dropped.
+    (DOCK-028), and so does releasing over the tabs of a pane (DOCK-074, DOCK-075). Anywhere else the window stays where it was dropped.
   - While Ctrl is held there are no guides, and nothing docks (DOCK-027), also when it is pressed or released on the way.
     Esc ends the drag: the window goes back to where it was, and nothing docks.
   - While another window covers the main window under the pointer, no guides show and nothing docks. A tab that was closed
@@ -1056,3 +1091,8 @@ scale (100%, MAINWIN measurements; inferred).
     a click into the editor below it (2026-12-29-13-22-16.png), went away when the main window was minimized, and was
     back at its place and size when the main window was. This confirms DOCK-031. Whether it has a button in the taskbar
     was not looked at, because the taskbar is outside the window that may be captured.
+32. Partly answered by the operator's captures of 2026-12-30: the look of the preview over a row of tabs (DOCK-074). Still
+    open: drag a floating tool window slowly along the row of tabs of a docked group. Which place does the tab get at
+    which place of the pointer, do the other tabs move aside, and where does it go when the pointer is right of the last
+    one? Then do the same over the title bar of a pane with a single window, and over the title bar of a pane with tabs
+    (DOCK-075): is one of the two a target?

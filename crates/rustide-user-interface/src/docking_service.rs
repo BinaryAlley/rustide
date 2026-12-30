@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     ActiveTheme, DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, FloatingGroup, FloatingHost, FloatingWindowSize, GroupId, ModalDialog,
     MonitorId, SavableCheck, SelectedKindReader, ToolWindowArrangement, ToolWindowEntry, ToolWindowHistory, ToolWindowId, ToolWindowNavigation,
-    ToolWindowSaving, ToolWindowText, WindowActivation, dock_node::SlidOutSize, docking_commands::USUAL_FLOATING_BOUNDS, share_number,
+    ToolWindowSaving, ToolWindowText, WindowActivation, dock_node::SlidOutSize, docking_commands::USUAL_FLOATING_BOUNDS, share_number, shown_drag::ShownDrag,
     text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
@@ -216,6 +216,8 @@ pub struct DockingService {
     slid_out: Option<ToolWindowId>,
     /// How often the windows of the usual arrangement were put back at their default places.
     reset_count: usize,
+    /// What shows of the drag of a tool window that goes on, for automation (DOCK-076).
+    drag: Option<ShownDrag>,
 }
 
 impl EventEmitter<DockingEvent> for DockingService {}
@@ -236,7 +238,13 @@ impl DockingService {
             active: None,
             slid_out: None,
             reset_count: 0,
+            drag: None,
         }
+    }
+
+    /// Takes note of what shows of the drag of a tool window, or that there is none. Whoever shows the drag draws it, so nobody else has to be told.
+    pub(crate) fn set_drag(&mut self, drag: Option<ShownDrag>) {
+        self.drag = drag;
     }
 
     /// Returns the service with floating tool windows in `host`, for one that nothing was registered with yet (DOCK-070).
@@ -1000,6 +1008,7 @@ impl DockingService {
             "slidOut": self.slid_out.map(ToolWindowId::as_str),
             "slidOutSize": self.slid_out_size().map(share_number),
             "floatingIn": self.floating_host.name(),
+            "drag": self.drag.as_ref().map(ShownDrag::to_json),
         })
     }
 

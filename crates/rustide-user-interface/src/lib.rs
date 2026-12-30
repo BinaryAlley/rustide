@@ -324,6 +324,7 @@ mod several_files_change;
 mod shared_search;
 mod shell_commands;
 mod shell_states;
+mod shown_drag;
 mod shown_line;
 mod shown_text;
 mod shown_toolbars;
@@ -518,9 +519,12 @@ pub use dialog_key::{DialogKey, move_focus};
 pub use dialog_place::DialogPlace;
 pub use dialog_text_box::{dialog_text_box, dialog_text_field_style};
 pub use dock_area::DockArea;
-pub use dock_guides::{DockCross, DockGuide, DockPane, EdgeGuide, TargetArrow, TargetGlyph, cross_guides, drop_preview, edge_guides, guide_at, target_glyph};
+pub use dock_guides::{
+    DockCross, DockGuide, DockPane, EdgeGuide, PageWithTab, TargetArrow, TargetGlyph, cross_guides, drop_preview, edge_guides, guide_at, target_glyph,
+};
 pub use dock_layout::DockLayout;
 pub use dock_node::{DockNode, DockSplit, FloatingBounds, FloatingGroup, FloatingWindowSize, GroupId, SplitChild, ToolWindowGroup};
+pub use dock_overlay::render_page_with_tab;
 pub use dock_side::{DockSide, SplitAxis};
 pub use dock_target::{DockTarget, GroupPosition};
 pub use docking_commands::{

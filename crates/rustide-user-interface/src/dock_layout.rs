@@ -413,10 +413,8 @@ impl DockLayout {
     /// Returns [`DockingError::UnknownGroup`] when the target group does not exist, and [`DockingError::TargetNotImplemented`] when docking to the target does
     /// not exist yet. The layout stays as it is then.
     pub fn dock(&mut self, id: ToolWindowId, target: DockTarget) -> Result<(), DockingError> {
-        if let DockTarget::Group { group, position } = target
-            && self.group(group).is_some_and(|found| self.present_windows(found).eq([id]))
-        {
-            if position == GroupPosition::Center {
+        if target.group().and_then(|group| self.group(group)).is_some_and(|found| self.present_windows(found).eq([id])) {
+            if target.tab_place().is_some() {
                 self.closed.remove(&id);
             }
             return Ok(());
@@ -424,8 +422,8 @@ impl DockLayout {
         self.check_target(target)?;
         self.tabs_after.remove(&id);
         self.leave_place(id, target.group());
-        if let DockTarget::Group { group, position: GroupPosition::Center } = target {
-            self.insert_as_tab(id, group);
+        if let Some((group, place)) = target.tab_place() {
+            self.insert_tab_at(id, group, self.tab_position(group, place));
             return Ok(());
         }
         let new_group = self.new_group(id);
@@ -452,12 +450,13 @@ impl DockLayout {
             self.detach(*id);
         }
         self.prune_empty_groups(target.group());
-        let DockTarget::Group { group: joined, position: GroupPosition::Center } = target else {
+        let Some((joined, place)) = target.tab_place() else {
             return self.insert_group(ToolWindowGroup { is_auto_hidden: false, ..moved }, target);
         };
         let shown_before = self.group(joined).and_then(|found| self.shown_window(found));
-        for id in moved.windows {
-            self.insert_as_tab(id, joined);
+        let first = self.tab_position(joined, place);
+        for (offset, id) in moved.windows.into_iter().enumerate() {
+            self.insert_tab_at(id, joined, first.saturating_add(offset));
         }
         // Closed tabs have come, too, and none of them is in view.
         if let Some(in_view) = shown.or(shown_before) {
@@ -471,8 +470,8 @@ impl DockLayout {
         if !target.is_implemented() {
             return Err(DockingError::TargetNotImplemented { target });
         }
-        let DockTarget::Group { group, position } = target else { return Ok(()) };
-        let is_there = if position == GroupPosition::Center { self.group(group).is_some() } else { self.group_path(group).is_some() };
+        let Some(group) = target.group() else { return Ok(()) };
+        let is_there = if target.tab_place().is_some() { self.group(group).is_some() } else { self.group_path(group).is_some() };
         if is_there { Ok(()) } else { Err(DockingError::UnknownGroup { group: group.0 }) }
     }
 
@@ -733,7 +732,9 @@ impl DockLayout {
                 path.pop();
                 self.insert_beside(&path, side, new_group, BESIDE_SHARE);
             }
-            DockTarget::Documents(GroupPosition::Center | GroupPosition::Inside(_)) | DockTarget::Group { position: GroupPosition::Center, .. } => {
+            DockTarget::Documents(GroupPosition::Center | GroupPosition::Inside(_))
+            | DockTarget::Group { position: GroupPosition::Center, .. }
+            | DockTarget::Tab { .. } => {
                 return Err(DockingError::TargetNotImplemented { target });
             }
         }
@@ -742,18 +743,33 @@ impl DockLayout {
 
     /// Adds `id` as the last tab of `group` and selects it.
     fn insert_as_tab(&mut self, id: ToolWindowId, group: GroupId) {
+        self.insert_tab_at(id, group, usize::MAX);
+    }
+
+    /// Adds `id` to the windows of `group`, open and closed, at `position`, or as the last one when there are fewer, and selects it.
+    fn insert_tab_at(&mut self, id: ToolWindowId, group: GroupId, position: usize) {
+        let insert = |target: &mut ToolWindowGroup| {
+            target.windows.insert(position.min(target.windows.len()), id);
+            target.selected = Some(id);
+        };
         let target = self.floating.iter_mut().map(|floating| &mut floating.group).find(|candidate| candidate.id == group);
         if let Some(target) = target {
-            target.windows.push(id);
-            target.selected = Some(id);
+            insert(target);
             return;
         }
         if let Some(path) = self.group_path(group)
             && let Some(DockNode::Group(docked)) = self.root.at_mut(&path)
         {
-            docked.windows.push(id);
-            docked.selected = Some(id);
+            insert(docked);
         }
+    }
+
+    /// Returns where among all windows of `group` a new tab goes that is to have `place` among the open ones: before the one that is there now, or behind all.
+    fn tab_position(&self, group: GroupId, place: usize) -> usize {
+        self.group(group).map_or(0, |found| {
+            let next = self.open_windows(found).get(place).copied();
+            next.and_then(|id| found.windows.iter().position(|window| *window == id)).unwrap_or(found.windows.len())
+        })
     }
 
     /// Adds `id` as the last tab of the docked group that holds `neighbor`, which goes on showing what it shows (DOCK-046). When `neighbor` is docked nowhere,

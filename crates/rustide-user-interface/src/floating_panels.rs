@@ -15,7 +15,7 @@ use crate::{
     floating_panel_place::FloatingPanelPlace,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
     resize_edges::edge_strips,
-    tool_window_frame::{DragHandle, FramePlace, HandlePress, render_group_frame},
+    tool_window_frame::{DragHandle, FrameHooks, FramePlace, HandlePress, render_group_frame},
 };
 
 /// What the user does to a panel with the button down.
@@ -147,7 +147,8 @@ impl FloatingPanels {
             // A tab cannot be pulled out of a floating group yet, as in a window of its own.
             DragHandle::Tab => {}
         });
-        let frame = render_group_frame(&floating.group, &self.docking, FramePlace::Panel, Some(&on_press), window, context)?;
+        let hooks = FrameHooks { on_press, on_tabs_drawn: None };
+        let frame = render_group_frame(&floating.group, &self.docking, FramePlace::Panel, Some(&hooks), window, context)?;
         let raised_docking = self.docking.clone();
         let edge_docking = self.docking.clone();
         let edges = edge_strips(&theme, move |edge, event, press_window, app| {

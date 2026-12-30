@@ -16,6 +16,13 @@ pub enum DockTarget {
         /// Where relative to it.
         position: GroupPosition,
     },
+    /// Among the tabs of a tab group (its row of tabs, DOCK-074).
+    Tab {
+        /// The group.
+        group: GroupId,
+        /// The place that the tab has afterwards among the open ones, counted from 0. One beyond them is the last.
+        place: usize,
+    },
     /// Relative to the document area (a target of the cross over it, DOCK-056).
     Documents(GroupPosition),
 }
@@ -36,7 +43,7 @@ impl DockTarget {
     /// refuses them.
     pub const fn is_implemented(self) -> bool {
         match self {
-            Self::MainWindowEdge(_) | Self::Group { .. } | Self::Documents(GroupPosition::Outside(_)) => true,
+            Self::MainWindowEdge(_) | Self::Group { .. } | Self::Tab { .. } | Self::Documents(GroupPosition::Outside(_)) => true,
             Self::Documents(GroupPosition::Center | GroupPosition::Inside(_)) => false,
         }
     }
@@ -44,8 +51,17 @@ impl DockTarget {
     /// Returns the tab group that the target is at, if it is at one.
     pub(crate) const fn group(self) -> Option<GroupId> {
         match self {
-            Self::Group { group, .. } => Some(group),
+            Self::Group { group, .. } | Self::Tab { group, .. } => Some(group),
             Self::MainWindowEdge(_) | Self::Documents(_) => None,
+        }
+    }
+
+    /// Returns the tab group whose tab a window becomes on the target, if it does, and the place of the tab among the open ones, which can be beyond the last.
+    pub(crate) const fn tab_place(self) -> Option<(GroupId, usize)> {
+        match self {
+            Self::Group { group, position: GroupPosition::Center } => Some((group, usize::MAX)),
+            Self::Tab { group, place } => Some((group, place)),
+            Self::MainWindowEdge(_) | Self::Group { position: GroupPosition::Inside(_) | GroupPosition::Outside(_), .. } | Self::Documents(_) => None,
         }
     }
 
@@ -54,12 +70,12 @@ impl DockTarget {
         match self {
             Self::Documents(GroupPosition::Center) => "Docking as a tab among the documents",
             Self::Documents(GroupPosition::Inside(_)) => "Splitting the documents",
-            Self::MainWindowEdge(_) | Self::Group { .. } | Self::Documents(GroupPosition::Outside(_)) => "Docking there",
+            Self::MainWindowEdge(_) | Self::Group { .. } | Self::Tab { .. } | Self::Documents(GroupPosition::Outside(_)) => "Docking there",
         }
     }
 
-    /// Reads a target written as automation writes it: `edge:<side>`, `group:<number>:<position>` or `documents:<position>`, where the position is `center`,
-    /// `inside:<side>` or `outside:<side>`.
+    /// Reads a target written as automation writes it: `edge:<side>`, `group:<number>:<position>`, `group:<number>:tab:<place>` or `documents:<position>`,
+    /// where the position is `center`, `inside:<side>` or `outside:<side>`.
     ///
     /// # Errors
     ///
@@ -69,6 +85,7 @@ impl DockTarget {
         let parts: Vec<&str> = text.split(':').collect();
         let target = match parts.as_slice() {
             ["edge", name] => DockSide::from_name(name).map(Self::MainWindowEdge),
+            ["group", number, "tab", place] => number.parse().ok().zip(place.parse().ok()).map(|(number, place)| Self::Tab { group: GroupId(number), place }),
             ["group", number, rest @ ..] => {
                 number.parse().ok().zip(GroupPosition::parse(rest)).map(|(number, position)| Self::Group { group: GroupId(number), position })
             }
@@ -119,6 +136,7 @@ impl fmt::Display for DockTarget {
         match self {
             Self::MainWindowEdge(side) => write!(formatter, "edge:{}", side.name()),
             Self::Group { group, position } => write!(formatter, "group:{}:{position}", group.0),
+            Self::Tab { group, place } => write!(formatter, "group:{}:tab:{place}", group.0),
             Self::Documents(position) => write!(formatter, "documents:{position}"),
         }
     }

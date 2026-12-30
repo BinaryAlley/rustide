@@ -30,6 +30,14 @@ fn documents_in(node: &Value) -> Option<(Value, Option<Value>)> {
     )
 }
 
+/// Returns the group with the open window `id` in `node`, a node of the docked layout.
+fn group_with(node: &Value, id: &str) -> Option<Value> {
+    if at(node, "/openWindows").as_array().is_some_and(|windows| windows.contains(&json!(id))) {
+        return Some(node.clone());
+    }
+    node.get("children")?.as_array()?.iter().find_map(|child| group_with(&at(child, "/node"), id))
+}
+
 /// Covers DOCK-026 and DOCK-056: an agent docks a window beside the documents without a permission. What is not implemented is listed as such, and is refused
 /// with a reason while everything stays where it is.
 #[test]
@@ -132,4 +140,29 @@ fn serve_mcp_when_an_agent_undocks_or_returns_a_window_of_the_desktop_should_be_
     let floating = at(&after, "/layout/floating").as_array().cloned().unwrap_or_default();
     assert!(!floating.is_empty() && floating.iter().all(|entry| at(entry, "/shownIn") == "own-window"), "{after}");
     assert_eq!(at(&after, "/layout"), at(&before, "/layout"));
+}
+
+/// Covers DOCK-076: an agent puts a tool window at a place among the tabs of a group, as a person does who drops it on them, and reads that nothing is dragged.
+#[test]
+fn serve_mcp_when_an_agent_docks_a_window_at_a_place_among_tabs_should_put_its_tab_there() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/App/Cart.cs", "class Cart;\n");
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    let dock = |id: &str, target: &str| shared.agent_call(DOCK_TOOL_WINDOW, json!({ "toolWindow": id, "target": target }));
+    let beside = dock("solution-explorer", "documents:outside:left");
+    let (state, _) = shared.agent_call(DOCKING, json!({}));
+    let group = group_with(&at(&state, "/layout/docked"), "solution-explorer").map(|found| at(&found, "/id")).expect("the Solution Explorer is docked");
+
+    // Act
+    let joined = dock("output", &format!("group:{group}:tab:0"));
+    let refused = dock("output", &format!("group:{group}:tab:first"));
+
+    // Assert
+    let (after, _) = shared.agent_call(DOCKING, json!({}));
+    assert_eq!((beside.1, joined.1, refused.1), (false, false, true), "{beside:?}, {joined:?}, {refused:?}");
+    let tabs = group_with(&at(&after, "/layout/docked"), "output").map(|found| (at(&found, "/openWindows"), at(&found, "/shownWindow")));
+    assert_eq!(tabs, Some((json!(["output", "solution-explorer"]), json!("output"))), "{after}");
+    assert_eq!(after.get("drag"), Some(&Value::Null));
 }

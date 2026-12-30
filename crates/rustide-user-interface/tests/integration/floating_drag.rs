@@ -12,7 +12,7 @@ use rustide_user_interface::{
     OPEN_FILE, POSITION_MENU, SHOW_TOOL_WINDOW, StateRegistry, StatusMessage, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, register_tool_window,
     tool_window,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     dock_guides::refusal_of,
@@ -32,6 +32,9 @@ const CROSS_PLATE: &str = "dock-cross-plate";
 
 /// The area that the dragged window would take.
 const PREVIEW: &str = "drop-preview";
+
+/// The piece of the preview that shows the place of the tab.
+const PREVIEW_TAB: &str = "drop-preview-tab";
 
 /// A plate that shows with every guide.
 const EDGE_PLATE: &str = "dock-edge-plate-left";
@@ -186,6 +189,17 @@ impl FloatingShell {
     /// Returns the number of the group of the properties.
     fn neighbor(&self) -> GroupId {
         self.main.read(|app| self.docking.read(app).layout().group_of(PROPERTIES).map_or(GroupId(0), |group| group.id))
+    }
+
+    /// Returns where the tab of `id` is drawn in the main window.
+    fn docked_tab(&mut self, id: ToolWindowId) -> Option<Bounds<Pixels>> {
+        bounds_of(&mut self.main, format!("tool-window-tab-{id}"))
+    }
+
+    /// Returns the part `drag` of the state `shell.docking`.
+    fn drag_state(&self) -> Value {
+        let state = self.main.read(|app| StateRegistry::read(app, "shell.docking")).unwrap_or_default();
+        state.get("drag").cloned().unwrap_or_default()
     }
 
     /// Returns the text of the status bar.
@@ -723,4 +737,113 @@ fn register_docking_commands_when_called_should_describe_the_argument_for_the_wh
     // Assert
     let is_required = command.parameters.iter().find(|parameter| parameter.name == "wholeGroup").map(|parameter| parameter.is_required);
     assert_eq!(is_required, Some(false));
+}
+
+/// Covers DOCK-074 and DOCK-076: over the row of tabs of a docked pane the preview shows the page and the place of the tab, and the window docks at that place.
+/// Agents read the same, and nothing of it is left afterwards.
+#[test]
+fn floating_window_moved_when_it_ends_on_the_tabs_of_a_pane_should_join_it_at_the_place_shown() {
+    let cases = [(0, [EXPLORER, PROPERTIES, OUTPUT]), (1, [PROPERTIES, EXPLORER, OUTPUT]), (2, [PROPERTIES, OUTPUT, EXPLORER])];
+    for (place, expected) in cases {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let mut floating_shell = FloatingShell::new(&mut context).expect("the windows can be opened");
+        let neighbor = floating_shell.neighbor().0;
+        dock(&mut floating_shell.main, OUTPUT, &format!("group:{neighbor}:center"), None);
+        let first = floating_shell.docked_tab(PROPERTIES).expect("the first tab is drawn");
+        let last = floating_shell.docked_tab(OUTPUT).expect("the last tab is drawn");
+        let (x, left) = match place {
+            0 => (first.left() + px(1.0), first.left()),
+            1 => (first.right() - px(1.0), first.right()),
+            _ => (last.right() + px(20.0), last.right()),
+        };
+
+        // Act
+        floating_shell.move_to(Some(point(x, first.center().y)));
+        let (page, tab) = (floating_shell.guide(PREVIEW), floating_shell.guide(PREVIEW_TAB));
+        let has_cross = floating_shell.guide(CROSS_PLATE).is_some();
+        let during = floating_shell.drag_state();
+        floating_shell.release(Some(point(x, first.center().y)));
+
+        // Assert
+        let (page, tab) = page.zip(tab).unwrap_or_else(|| panic!("{place}: there is no preview"));
+        assert!(is_near(tab.left(), left) && is_near(tab.top(), first.top()) && is_near(tab.bottom(), first.bottom()), "{place}: {tab:?}, {first:?}");
+        assert!(is_near(page.bottom(), tab.top()) && page.top() < tab.top() - px(100.0) && has_cross, "{place}: {page:?}, {tab:?}");
+        assert_eq!(during.get("toolWindows"), Some(&json!(["explorer"])), "{place}");
+        assert_eq!(during.get("target"), Some(&json!(format!("group:{neighbor}:tab:{place}"))), "{place}");
+        assert!(during.pointer("/preview/tab/width").is_some_and(Value::is_number), "{place}: {during}");
+        assert_eq!(floating_shell.tabs_with(EXPLORER), (expected.to_vec(), Some(EXPLORER), false), "{place}");
+        assert_eq!((floating_shell.is_anything_drawn(), floating_shell.drag_state()), (false, Value::Null), "{place}");
+    }
+}
+
+/// Covers DOCK-075 with DOCK-028: the title bar of a pane with a single window is the target there, and a floating group joins it with all its tabs.
+#[test]
+fn floating_window_moved_when_it_ends_on_the_title_bar_of_a_single_window_should_become_its_last_tabs() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut floating_shell = FloatingShell::new(&mut context).expect("the windows can be opened");
+    let title = bounds_of(&mut floating_shell.main, "tool-window-title-properties".to_owned()).expect("the title bar is drawn");
+    let over_title = Some(title.center());
+    let below_title = floating_shell.over_properties();
+
+    // Act
+    floating_shell.move_to(over_title);
+    let tab = floating_shell.guide(PREVIEW_TAB);
+    floating_shell.move_to(Some(below_title));
+    let after_leaving = (floating_shell.guide(PREVIEW), floating_shell.guide(PREVIEW_TAB));
+    floating_shell.release(over_title);
+
+    // Assert
+    assert!(tab.is_some_and(|drawn| drawn.left() > title.left() && drawn.top() > title.bottom()), "{tab:?}, {title:?}");
+    assert_eq!(after_leaving, (None, None), "the preview stayed");
+    assert_eq!(floating_shell.tabs_with(EXPLORER), (vec![PROPERTIES, EXPLORER, OUTPUT], Some(EXPLORER), false));
+}
+
+/// Covers DOCK-074 with DOCK-027 and DOCK-055: with Ctrl the tabs are no target, Esc ends the drag on them, and nothing docks.
+#[test]
+fn floating_window_moved_when_control_or_escape_is_pressed_on_the_tabs_should_dock_nothing() {
+    for is_escape in [true, false] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let mut floating_shell = FloatingShell::new(&mut context).expect("the windows can be opened");
+        let title = bounds_of(&mut floating_shell.main, "tool-window-title-properties".to_owned()).expect("the title bar is drawn").center();
+        let before = floating_shell.layout();
+        floating_shell.move_to(Some(title));
+        let was_drawn = floating_shell.guide(PREVIEW_TAB).is_some();
+
+        // Act
+        if is_escape {
+            floating_shell.tell(FloatingMove::Cancelled);
+        } else {
+            floating_shell.hold_control(title, true);
+        }
+        floating_shell.main.run_until_parked();
+        let is_drawn = floating_shell.is_anything_drawn();
+        floating_shell.tell(FloatingMove::Ended { position: Some(title), is_control_held: !is_escape });
+        floating_shell.main.run_until_parked();
+
+        // Assert
+        assert_eq!((was_drawn, is_drawn), (true, false), "Esc: {is_escape}");
+        assert_eq!((floating_shell.layout(), floating_shell.drag_state()), (before, Value::Null), "Esc: {is_escape}");
+    }
+}
+
+/// Covers DOCK-076: the command puts one window or the whole group at the place, as a drop does.
+#[test]
+fn dock_tool_window_when_the_target_is_a_place_among_tabs_should_do_what_a_drop_does() {
+    let cases = [(None, vec![EXPLORER, PROPERTIES]), (Some("true"), vec![EXPLORER, OUTPUT, PROPERTIES])];
+    for (whole_group, expected) in cases {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let mut floating_shell = FloatingShell::new(&mut context).expect("the windows can be opened");
+        let target = format!("group:{}:tab:0", floating_shell.neighbor().0);
+
+        // Act
+        let outcome = dock(&mut floating_shell.main, EXPLORER, &target, whole_group);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "{whole_group:?}");
+        assert_eq!(floating_shell.tabs_with(EXPLORER), (expected, Some(EXPLORER), false), "{whole_group:?}");
+    }
 }

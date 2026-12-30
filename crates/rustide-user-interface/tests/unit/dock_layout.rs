@@ -1207,3 +1207,96 @@ fn dock_group_when_a_window_of_it_does_not_exist_should_take_its_place_along() {
     assert_eq!(shown_before, Some(vec![EXPLORER]));
     assert_eq!(restored.group_of(OUTPUT).map(|found| (found.windows.clone(), restored.shown_window(found))), Some((vec![EXPLORER, OUTPUT], Some(OUTPUT))));
 }
+
+/// Covers DOCK-074 and DOCK-076: the window gets the place among the open tabs and is in view. Closed ones keep their places and do not count.
+#[test]
+fn dock_when_the_target_is_a_place_among_tabs_should_put_the_window_there() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    let group = group_number(&layout, EXPLORER).expect("the explorer is docked");
+    layout.dock(OUTPUT, DockTarget::Group { group, position: GroupPosition::Center }).expect("the group exists");
+    layout.show(PROPERTIES, DockSide::Left);
+    let mut with_closed = layout.clone();
+    with_closed.close(EXPLORER).expect("the explorer is there");
+    let cases = [
+        (&layout, 0, [PROPERTIES, EXPLORER, OUTPUT]),
+        (&layout, 1, [EXPLORER, PROPERTIES, OUTPUT]),
+        (&layout, 2, [EXPLORER, OUTPUT, PROPERTIES]),
+        (&layout, 99, [EXPLORER, OUTPUT, PROPERTIES]),
+        (&with_closed, 0, [EXPLORER, PROPERTIES, OUTPUT]),
+        (&with_closed, 1, [EXPLORER, OUTPUT, PROPERTIES]),
+    ];
+
+    for (before, place, expected) in cases {
+        let mut docked = before.clone();
+
+        // Act
+        let result = docked.dock(PROPERTIES, DockTarget::Tab { group, place });
+
+        // Assert
+        assert_eq!((result, fault(&docked)), (Ok(()), None), "{place}");
+        assert_eq!(tabs_with(&docked, PROPERTIES), Some((expected.to_vec(), Some(PROPERTIES))), "{place}");
+        assert_eq!(docked.is_open(EXPLORER), before.is_open(EXPLORER), "{place}");
+    }
+}
+
+/// Covers DOCK-074: a window that is dropped on the tabs it came from changes its place among them, and the place counts without its own tab.
+#[test]
+fn dock_when_the_target_is_a_place_in_the_group_of_the_window_should_move_its_tab() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    let group = group_number(&layout, EXPLORER).expect("the explorer is docked");
+    for id in [OUTPUT, PROPERTIES] {
+        layout.dock(id, DockTarget::Group { group, position: GroupPosition::Center }).expect("the group exists");
+    }
+    let cases = [(0, [EXPLORER, OUTPUT, PROPERTIES]), (1, [OUTPUT, EXPLORER, PROPERTIES]), (2, [OUTPUT, PROPERTIES, EXPLORER])];
+
+    for (place, expected) in cases {
+        let mut moved = layout.clone();
+
+        // Act
+        let result = moved.dock(EXPLORER, DockTarget::Tab { group, place });
+
+        // Assert
+        assert_eq!((result, fault(&moved)), (Ok(()), None), "{place}");
+        assert_eq!(tabs_with(&moved, EXPLORER), Some((expected.to_vec(), Some(EXPLORER))), "{place}");
+    }
+}
+
+/// Covers DOCK-074 with DOCK-028: a floating group joins at the place with all its tabs in their order and the same one in view.
+#[test]
+fn dock_group_when_the_target_is_a_place_among_tabs_should_put_all_its_tabs_there() {
+    // Arrange
+    let (layout, group) = layout_with_a_floating_group().expect("the windows are in the layout");
+    let neighbor = group_number(&layout, PROPERTIES).expect("the properties are docked");
+    let cases = [(0, vec![EXPLORER, OUTPUT, SEARCH, PROPERTIES]), (1, vec![PROPERTIES, EXPLORER, OUTPUT, SEARCH])];
+
+    for (place, expected) in cases {
+        let mut docked = layout.clone();
+
+        // Act
+        let result = docked.dock_group(group, DockTarget::Tab { group: neighbor, place });
+
+        // Assert
+        assert_eq!((result, fault(&docked), docked.floating().len()), (Ok(()), None, 0), "{place}");
+        assert_eq!(tabs_with(&docked, PROPERTIES), Some((expected, Some(OUTPUT))), "{place}");
+    }
+}
+
+/// Covers DOCK-076: a group that is not there is refused, and nothing changes.
+#[test]
+fn dock_when_the_group_of_the_place_is_unknown_should_fail_and_change_nothing() {
+    // Arrange
+    let (layout, group) = layout_with_a_floating_group().expect("the windows are in the layout");
+    let target = DockTarget::Tab { group: GroupId(99), place: 0 };
+    let (mut of_one, mut of_all) = (layout.clone(), layout.clone());
+
+    // Act
+    let results = [of_one.dock(EXPLORER, target), of_all.dock_group(group, target)];
+
+    // Assert
+    assert_eq!(results, [Err(DockingError::UnknownGroup { group: 99 }), Err(DockingError::UnknownGroup { group: 99 })]);
+    assert_eq!((&of_one, &of_all), (&layout, &layout));
+}
