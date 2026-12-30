@@ -200,7 +200,7 @@ impl PasteDesk {
 }
 
 /// Adds the texts of all files below `folder` to `texts`.
-fn add_texts_in(folder: &Path, texts: &mut BTreeMap<PathBuf, String>) {
+pub(crate) fn add_texts_in(folder: &Path, texts: &mut BTreeMap<PathBuf, String>) {
     for path in fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok).map(|entry| entry.path()) {
         if path.is_dir() {
             add_texts_in(&path, texts);
