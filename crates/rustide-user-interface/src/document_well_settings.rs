@@ -33,6 +33,20 @@ pub(crate) const PINNED_TABS_HAVE_THEIR_OWN_ROW: Setting<bool> = Setting {
     description: "Whether the pinned document tabs stand in a row of their own, above the other tabs.",
 };
 
+/// Whether the document tabs are in several rows when one is too short for them (DOCWELL-062).
+pub(crate) const TABS_IN_MULTIPLE_ROWS: Setting<bool> = Setting {
+    name: "document-well.show-tabs-in-multiple-rows",
+    default: false,
+    description: "Whether the document tabs are shown in as many rows as they need; if not, they are in one row, and those that do not fit are only in the tab list.",
+};
+
+/// Whether the mouse wheel over the document tabs switches between one row and several (DOCWELL-062).
+pub(crate) const MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS: Setting<bool> = Setting {
+    name: "document-well.toggle-multiple-rows-with-mouse-wheel",
+    default: true,
+    description: "Whether turning the mouse wheel over the document tabs switches between one row and several.",
+};
+
 /// Whether the tab of a newly opened document goes after all others, not to the first place after the pinned ones (DOCWELL-004).
 pub(crate) const INSERT_NEW_TABS_TO_THE_RIGHT: Setting<bool> = Setting {
     name: "document-well.insert-new-tabs-to-the-right",
@@ -65,6 +79,8 @@ pub(crate) fn register_document_well_settings(app: &mut App) -> Result<(), Comma
     SettingsRegistry::register(app, &MAXIMUM_TAB_WIDTH).map_err(duplicate)?;
     SettingsRegistry::register(app, &COLOR_TABS_BY).map_err(duplicate)?;
     SettingsRegistry::register(app, &PINNED_TABS_HAVE_THEIR_OWN_ROW).map_err(duplicate)?;
+    SettingsRegistry::register(app, &TABS_IN_MULTIPLE_ROWS).map_err(duplicate)?;
+    SettingsRegistry::register(app, &MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS).map_err(duplicate)?;
     SettingsRegistry::register(app, &INSERT_NEW_TABS_TO_THE_RIGHT).map_err(duplicate)?;
     SettingsRegistry::register(app, &OPEN_NEW_FILES_AS_PREVIEW).map_err(duplicate)?;
     SettingsRegistry::register(app, &PREVIEW_FILES_IN_FIND_RESULTS).map_err(duplicate)

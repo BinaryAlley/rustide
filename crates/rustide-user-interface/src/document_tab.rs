@@ -25,6 +25,8 @@ pub(crate) struct TabPlace<'a> {
     pub(crate) height: f32,
     /// What pressing it does.
     pub(crate) on_press: &'a TabPress,
+    /// What pressing it with the right button does: its context menu opens (DOCWELL-057).
+    pub(crate) on_menu: &'a TabPress,
     /// Where it is drawn goes in here.
     pub(crate) drawn: &'a TabBounds,
     /// Whether the user works in a tool window: the active tab shows no buttons then (DOCWELL-010).
@@ -96,6 +98,8 @@ impl DocumentTab {
         let tab_selector = format!("document-tab-{}", self.title);
         let press_path = self.path.clone();
         let press = Rc::clone(place.on_press);
+        let menu_path = self.path.clone();
+        let open_menu = Rc::clone(place.on_menu);
         let is_preview = self.state.is_preview;
         let middle_path = path_text.clone();
         let recorded_path = self.path.clone();
@@ -118,6 +122,9 @@ impl DocumentTab {
                 if is_preview && event.click_count == 2 {
                     run_with_path(KEEP_TAB_OPEN, &press_path.to_string_lossy(), press_app);
                 }
+            })
+            .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, pressed_window, press_app| {
+                open_menu(&menu_path, event.position, pressed_window, press_app);
             })
             .on_mouse_up(MouseButton::Middle, move |_, _, release_app| run_with_path(CLOSE_DOCUMENT, &middle_path, release_app));
         let content = self.render_content(&path_text, place, theme, window, app);

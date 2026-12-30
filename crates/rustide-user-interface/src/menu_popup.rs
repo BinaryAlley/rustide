@@ -1035,7 +1035,11 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
                 action,
                 is_implemented,
                 label: row.shown_label().map_or(plain.label, |label| label.to_owned().into()),
-                icon: if row.is_checked.is_some() { row.is_checked.and_then(|is_checked| is_checked.then_some(CHECK_ICON)) } else { plain.icon },
+                icon: if row.is_checked.is_some() {
+                    row.is_checked.and_then(|is_checked| is_checked.then_some(CHECK_ICON))
+                } else {
+                    plain.icon.filter(|_| row.shows_icon)
+                },
                 shortcut: plain.shortcut.filter(|_| row.shows_shortcut),
                 tooltip: row.tooltip.clone().map(SharedString::from),
             }

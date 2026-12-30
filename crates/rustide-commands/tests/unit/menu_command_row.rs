@@ -55,6 +55,16 @@ fn without_shortcut_when_called_should_hide_the_shortcut() {
     assert_eq!((row.shows_shortcut, row.without_shortcut().shows_shortcut), (true, false));
 }
 
+/// Covers DOCWELL-057: a row shows the icon of its command unless it was made without.
+#[test]
+fn without_icon_when_called_should_hide_the_icon() {
+    // Act
+    let row = MenuCommandRow::new(CommandId::new("window.close-document"));
+
+    // Assert
+    assert_eq!((row.shows_icon, row.without_icon().shows_icon), (true, false));
+}
+
 #[test]
 fn shown_label_when_the_row_has_labels_should_prefer_the_one_made_while_running() {
     // Arrange

@@ -7,14 +7,19 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{App, Context, Entity, EventEmitter, Pixels, Point, Subscription};
+use gpui::{App, Context, Entity, EntityId, EventEmitter, Pixels, Point, Subscription};
 use rustide_platform::{is_same_path, plain_path};
 use serde_json::{Value, json};
 
 use crate::{
     DocumentEntry, DocumentError, DocumentFocus, DocumentVisibility, OpenedAs, ReadingTurns, SettingsRegistry, SolutionService, TabLayout,
+    closed_tabs::{ClosedTab, ClosedTabs},
     document_tab::TabBounds,
-    document_well_settings::{INSERT_NEW_TABS_TO_THE_RIGHT, OPEN_NEW_FILES_AS_PREVIEW, PINNED_TABS_HAVE_THEIR_OWN_ROW},
+    document_tab_menu::document_tab_menu,
+    document_well_settings::{
+        INSERT_NEW_TABS_TO_THE_RIGHT, MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS, OPEN_NEW_FILES_AS_PREVIEW, PINNED_TABS_HAVE_THEIR_OWN_ROW, TABS_IN_MULTIPLE_ROWS,
+    },
+    menu_rows_state,
     returning_document::ReturningDocument,
     tab_color::TabColor,
     tab_coloring::{ColorsByPath, TabColoring},
@@ -109,8 +114,8 @@ pub struct DocumentWell {
     uses: u64,
     /// How often the documents, their order, the pinned ones or the active one have changed.
     arrangement: u64,
-    /// How the tab strip lays out the tabs.
-    tab_layout: TabLayout,
+    /// The files whose tabs the user or an agent closed (DOCWELL-060).
+    closed_tabs: ClosedTabs,
     /// The tabs as the tab strip last drew them.
     drawn: DrawnTabs,
     /// Where the tab strip drew each tab in the last frame.
@@ -504,6 +509,33 @@ impl DocumentWell {
         Ok(())
     }
 
+    /// Closes the documents that the views `closed` show, as the user or an agent wanted, and remembers those that are files, the one used last as the one
+    /// closed last (DOCWELL-059, DOCWELL-060).
+    pub(crate) fn close_tabs(&mut self, closed: &[EntityId], context: &mut Context<'_, Self>) {
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            mem::take(&mut self.documents).into_iter().partition(|document| closed.contains(&document.entry.view().entity_id()));
+        self.documents = kept;
+        for path in self.recent.iter().rev() {
+            if let Some(OpenDocument { entry, .. }) = gone.iter().find(|document| document.entry.path() == path && document.entry.is_file_document()) {
+                self.closed_tabs.remember(ClosedTab { path: path.clone(), place: entry.place(context) });
+            }
+        }
+        if !gone.is_empty() {
+            self.forget(&gone, context);
+        }
+    }
+
+    /// Returns the file whose tab was closed last and that is not open again (DOCWELL-060).
+    pub(crate) fn closed_tab(&self) -> Option<&ClosedTab> {
+        self.closed_tabs.last(|tab| self.find(&tab.path).is_some())
+    }
+
+    /// Returns what [`Self::closed_tab`] does, and forgets it, for whoever opens it now.
+    pub(crate) fn take_closed_tab(&mut self) -> Option<ClosedTab> {
+        let documents = &self.documents;
+        self.closed_tabs.take_last(|tab| documents.iter().any(|document| is_same_path(document.entry.path(), &tab.path)))
+    }
+
     /// Closes every document that [closes with the solution](DocumentEntry::closes_with_solution), whatever is unsaved in it (RECENTSLN-008). The other tabs
     /// stay; the one of them that was active last becomes the active one.
     pub(crate) fn close_files(&mut self, context: &mut Context<'_, Self>) {
@@ -597,14 +629,14 @@ impl DocumentWell {
         Ok(())
     }
 
-    /// Returns how the tab strip lays out the tabs.
-    pub const fn tab_layout(&self) -> TabLayout {
-        self.tab_layout
+    /// Returns how the tab strip lays out the tabs, which is a setting (DOCWELL-062).
+    pub fn tab_layout(app: &App) -> TabLayout {
+        if SettingsRegistry::get(app, &TABS_IN_MULTIPLE_ROWS) { TabLayout::MultipleRows } else { TabLayout::SingleRow }
     }
 
     /// Lays the tabs out as `layout` says (DOCWELL-034); the hint about the mouse wheel has done its job then.
     pub fn set_tab_layout(&mut self, layout: TabLayout, context: &mut Context<'_, Self>) {
-        self.tab_layout = layout;
+        SettingsRegistry::set(context, &TABS_IN_MULTIPLE_ROWS, layout == TabLayout::MultipleRows);
         self.dismiss_overflow_hint(context);
         context.notify();
     }
@@ -695,7 +727,8 @@ impl DocumentWell {
             })).collect::<Vec<_>>(),
             "active": active.map(|path| path.to_string_lossy()),
             "pinned": self.documents.iter().filter(|document| document.is_pinned).map(|document| document.entry.path().to_string_lossy()).collect::<Vec<_>>(),
-            "tabLayout": self.tab_layout.name(),
+            "tabMenu": active.map(|path| menu_rows_state(&document_tab_menu(self, path, app), app)),
+            "tabLayout": Self::tab_layout(app).name(),
             "rows": self.drawn.rows.iter().map(|row| path_texts(row)).collect::<Vec<_>>(),
             "hidden": path_texts(&self.drawn.hidden),
             "isOverflowHintShown": self.is_overflow_hint_shown(),
@@ -713,13 +746,13 @@ impl DocumentWell {
 
     /// Records how the tab strip drew the tabs: its `rows` of paths and the `hidden` ones. The first time the tabs
     /// do not fit in one row, the hint about the mouse wheel shows (DOCWELL-037). A second row is no sign of that: the pinned tabs can have a row of their own,
-    /// and whoever chose several rows knows about the wheel.
+    /// and whoever chose several rows knows about the wheel. While the wheel does not do that, there is nothing to hint at (DOCWELL-062).
     pub(crate) fn set_drawn_tabs(&mut self, rows: Vec<Vec<PathBuf>>, hidden: Vec<PathBuf>, context: &mut Context<'_, Self>) {
         let drawn = DrawnTabs { rows, hidden };
         if drawn == self.drawn {
             return;
         }
-        if !drawn.hidden.is_empty() && self.overflow_hint == OverflowHint::NotShown {
+        if !drawn.hidden.is_empty() && self.overflow_hint == OverflowHint::NotShown && SettingsRegistry::get(context, &MOUSE_WHEEL_TOGGLES_MULTIPLE_ROWS) {
             self.overflow_hint = OverflowHint::Showing;
         }
         self.drawn = drawn;

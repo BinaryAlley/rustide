@@ -156,14 +156,20 @@ impl FileCommandShell {
 
     /// Opens a changed document called `name` with a text that has no file, as one that comes back after a crash, and returns its identifier.
     pub(crate) fn open_new(&self, name: &str) -> PathBuf {
+        let text = Some(TextSnapshot::new("new", TextVersion::default()));
+        self.open_without_file(name, |view| FakeDocumentView { is_dirty: true, text, ..view })
+    }
+
+    /// Opens a tab called `name` that shows a window, not a document, and returns its identifier.
+    pub(crate) fn open_window_document(&self, name: &str) -> PathBuf {
+        self.open_without_file(name, |view| view)
+    }
+
+    /// Opens a tab called `name` that shows no file, with the view that `with` makes of a clean one, and returns its identifier.
+    fn open_without_file(&self, name: &str, with: impl FnOnce(FakeDocumentView) -> FakeDocumentView) -> PathBuf {
         let identifier = env::temp_dir().join("new-documents").join(name);
         self.context.update(|app| {
-            let view = app.new(|view_context| FakeDocumentView {
-                is_file: false,
-                is_dirty: true,
-                text: Some(TextSnapshot::new("new", TextVersion::default())),
-                ..FakeDocumentView::new(&identifier, view_context)
-            });
+            let view = app.new(|view_context| with(FakeDocumentView { is_file: false, ..FakeDocumentView::new(&identifier, view_context) }));
             self.created.borrow_mut().push(view.clone());
             let entry = DocumentEntry::new(&view, app);
             self.documents.update(app, |well, context| well.open(entry, context));
