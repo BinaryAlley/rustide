@@ -764,7 +764,7 @@ Also out of scope: three menus seen on node kinds outside the milestone (see `tr
       the Output window (2026-12-28-01-39-19.png).
 13. What happens when a project is unloaded and loaded again?
     **Observed 2026-12-30** (dark theme, 100%; captures in `plan/inspiration/observer-2026-12-30/`; a program at the root that
-    references two libraries in a solution folder, one of which references the other): SECTX-056 to SECTX-055.
+    references two libraries in a solution folder, one of which references the other): SECTX-048 to SECTX-057.
     - The question about unsaved edits (2026-12-30-04-20-18.png). After Cancel the tree was collapsed to its first level with
       the startup project selected, although nothing was unloaded (2026-12-30-04-20-19.png): not worth copying.
     - The row, collapsed and expanded (2026-12-30-04-21-05.png, 2026-12-30-04-21-08.png). *Differs from SETREE-042:* the row
