@@ -47,7 +47,6 @@ public sealed class LanguageWorkspaceSymbolLocationTests(CompletionSolution solu
     [Theory]
     [InlineData("an extension method, called on a value", "static class Labels { public static string «ToLabel»(this int value) => \"\"; }\nclass Use { string _label = 1.$$ToLabel(); }")]
     [InlineData("an extension method, called on its class", "static class Labels { public static string «ToLabel»(this int value) => \"\"; }\nclass Use { string _label = Labels.$$ToLabel(1); }")]
-    [InlineData("a generic extension method, its type inferred", "static class Labels { public static T «Same»<T>(this T value) => value; }\nclass Use { int _same = 1.$$Same(); }")]
     [InlineData("a generic extension method, its type given", "static class Labels { public static T «Same»<T>(this T value) => value; }\nclass Use { int _same = 1.$$Same<int>(); }")]
     [InlineData("a static method", "class Shelf { static void «Add»() { } void Fill() { Shelf.$$Add(); } }")]
     [InlineData("a constructor, which stands for its type", "class «Shelf» { public Shelf(int size) { } }\nclass Use { Shelf s = new $$Shelf(1); }")]
@@ -74,6 +73,27 @@ public sealed class LanguageWorkspaceSymbolLocationTests(CompletionSolution solu
         LocatedText.AssertLocations([], implementations, $"GODEF-004 {symbol}");
         Assert.NotEmpty(Assert.IsType<SymbolLocationOutcome.Completed>(implementations).Symbol);
         LocatedText.AssertLocations(expected, definitions, $"GODEF-004 {symbol}");
+    }
+
+    /// <summary>Covers GODEF-004: the same for a generic extension method whose type is inferred, which only works where the basic types are known.</summary>
+    [Fact]
+    public async Task FindSymbolLocationsAsync_WhenTheTypeOfAnExtensionMethodIsInferred_ShouldNameItAndFindItsDeclaration()
+    {
+        // Arrange
+        const string marked = "static class Labels { public static T «Same»<T>(this T value) => value; }\nclass Use { int _same = 1.$$Same(); }";
+        (_, uint position, IReadOnlyList<SymbolLocation> expected) = LocatedText.Parse(solution.DocumentPath, marked);
+        OpenedText opened = solution.Open(marked.Replace("«", "", StringComparison.Ordinal).Replace("»", "", StringComparison.Ordinal));
+
+        // Act
+        SymbolLocationOutcome implementations = await solution.Workspace.FindSymbolLocationsAsync(
+            solution.DocumentPath, opened.Version, position, SymbolRelation.Implementation, TestContext.Current.CancellationToken);
+        SymbolLocationOutcome definitions = await solution.Workspace.FindSymbolLocationsAsync(
+            solution.DocumentPath, opened.Version, position, SymbolRelation.Definition, TestContext.Current.CancellationToken);
+
+        // Assert
+        LocatedText.AssertLocations([], implementations, "GODEF-004 implementations");
+        Assert.Equal("Same", Assert.IsType<SymbolLocationOutcome.Completed>(implementations).Symbol);
+        LocatedText.AssertLocations(expected, definitions, "GODEF-004 definitions");
     }
 
     /// <summary>Covers GODEF-004: the part of a partial member with the body implements it.</summary>
