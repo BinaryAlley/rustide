@@ -25,49 +25,49 @@ use crate::{
 const DELETE: &str = "solution-explorer.delete";
 
 /// The command that answers a question.
-const ANSWER_QUESTION: &str = "window.answer-question";
+pub(crate) const ANSWER_QUESTION: &str = "window.answer-question";
 
 /// The name of the project outside of the agent's folders. No sentence of Rustide has this word in it.
-const SECRET: &str = "Zanzibar";
+pub(crate) const SECRET: &str = "Zanzibar";
 
 /// The beginning of the names of the file and the folder in that project. No sentence of Rustide has this word in it either.
 const ITEM: &str = "Quagga";
 
 /// The file in the project outside.
-const SECRET_FILE: &str = "Zanzibar/Quagga.cs";
+pub(crate) const SECRET_FILE: &str = "Zanzibar/Quagga.cs";
 
 /// The folder in the project outside, with one file in it.
-const SECRET_FOLDER: &str = "Zanzibar/Quaggas";
+pub(crate) const SECRET_FOLDER: &str = "Zanzibar/Quaggas";
 
 /// A file in the folder of the solution.
-const CUSTOMER: &str = "Sample.Library/Models/Customer.cs";
+pub(crate) const CUSTOMER: &str = "Sample.Library/Models/Customer.cs";
 
 /// A folder in the folder of the solution, which leads to another one by a link.
-const LINKED: &str = "Sample.Library/Linked";
+pub(crate) const LINKED: &str = "Sample.Library/Linked";
 
 /// The file that is reached through [`LINKED`].
-const LINKED_FILE: &str = "Sample.Library/Linked/Behind.cs";
+pub(crate) const LINKED_FILE: &str = "Sample.Library/Linked/Behind.cs";
 
 /// A folder that has the data of Git somewhere below it.
 const WITH_GIT: &str = "Sample.Library/Services";
 
 /// A project in the folder of the solution that lists its files.
-const LISTING: &str = "Sample.Listing";
+pub(crate) const LISTING: &str = "Sample.Listing";
 
 /// Both permissions that deleting can need.
 const ALL_PERMISSIONS: [&str; 2] = [DELETE_FILES.name, DISCARD_UNSAVED_WORK.name];
 
 /// The states that tell of an operation when it is over.
-const STATES: [&str; 2] = ["solution-explorer.file-operations", "shell.status-bar"];
+pub(crate) const STATES: [&str; 2] = ["solution-explorer.file-operations", "shell.status-bar"];
 
 /// The solution on the disk with the project [`SECRET`] outside of its folder, a link that leads outside, and a recycle bin of its own.
-struct Desk {
+pub(crate) struct Desk {
     /// The shell with the files.
-    shell: ReferenceShell,
+    pub(crate) shell: ReferenceShell,
     /// The folder with what lies outside of the solution's folder.
-    elsewhere: TempDir,
+    pub(crate) elsewhere: TempDir,
     /// The folder with the recycle bin.
-    bin_folder: TempDir,
+    pub(crate) bin_folder: TempDir,
 }
 
 impl Desk {
@@ -76,7 +76,7 @@ impl Desk {
     /// # Errors
     ///
     /// Returns why the shell or the files could not be set up.
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let files = FileShell::loading(0)?;
         let elsewhere = TempDir::new().map_err(|error| error.to_string())?;
         let bin_folder = TempDir::new().map_err(|error| error.to_string())?;
@@ -146,7 +146,7 @@ impl Desk {
     }
 
     /// Returns the keys of the nodes of `places`, as the commands take them.
-    fn keys(&self, places: &[&str]) -> String {
+    pub(crate) fn keys(&self, places: &[&str]) -> String {
         let project = format!("project|{}", self.secret_project().to_string_lossy());
         let key = |place: &&str| place.strip_prefix(SECRET).map_or_else(|| self.shell.files.key(place), |below| format!("{project}{below}"));
         places.iter().map(key).collect::<Vec<_>>().join(";")
@@ -168,12 +168,12 @@ impl Desk {
     }
 
     /// Returns the number of the open question, or an empty text when there is none.
-    fn number(&self) -> String {
+    pub(crate) fn number(&self) -> String {
         question(&self.shell.files).get("id").and_then(Value::as_u64).map_or_default(|number| number.to_string())
     }
 
     /// Opens the file at `place` in the folder of the solution, and gives it an edit that is not saved.
-    fn edit(&self, place: &str) {
+    pub(crate) fn edit(&self, place: &str) {
         let path = self.shell.files.files.path(place).to_string_lossy().into_owned();
         self.shell.run("file.open-file", &[("path", &path)]);
         self.shell.files.shell.edit(&path, "edited");
@@ -188,13 +188,13 @@ impl Desk {
     }
 
     /// Returns the state `name` as a person reads it.
-    fn state(&self, name: &str) -> Value {
+    pub(crate) fn state(&self, name: &str) -> Value {
         self.shell.files.shell.context.read(|app| StateRegistry::read(app, name)).unwrap_or_default()
     }
 }
 
 /// Returns whether `state` names anything of the project outside.
-fn tells_a_secret(state: &Value) -> bool {
+pub(crate) fn tells_a_secret(state: &Value) -> bool {
     let text = state.to_string();
     text.contains(SECRET) || text.contains(ITEM)
 }
