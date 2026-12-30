@@ -446,7 +446,8 @@ impl<R: ListRows> ColumnList<R> {
         self
     }
 
-    /// Returns the list with a column `id` that the user cannot drag to less than `width`, in place of what every column can have.
+    /// Returns the list with a column `id` that never gets narrower than `width`, in place of what every column can have. That also holds when the columns are
+    /// not for the user to arrange: one that has what the others leave then keeps `width`, and the list scrolls to the side (LISTCOL-001).
     #[must_use]
     pub fn with_minimum_width(mut self, id: &'static str, width: LogicalPixels) -> Self {
         self.own_minimum_widths.insert(id, width);
@@ -789,9 +790,10 @@ impl<R: ListRows> ColumnList<R> {
         }
     }
 
-    /// Returns how narrow the user can make the column `id`.
+    /// Returns how narrow the column `id` can get: as narrow as its room when nobody arranges the columns and it has no narrowest width of its own.
     fn narrowest(&self, id: &str, theme: &Theme) -> f32 {
-        self.own_minimum_widths.get(id).copied().unwrap_or(theme.metrics.column_minimum_width).get()
+        let of_all = if self.arrangement.is_some() { theme.metrics.column_minimum_width.get() } else { 0.0 };
+        self.own_minimum_widths.get(id).map_or(of_all, |width| width.get())
     }
 
     /// Returns an empty box as wide as `column`.
@@ -799,7 +801,6 @@ impl<R: ListRows> ColumnList<R> {
         let place = div().h_full().flex().items_center();
         match self.width_of(column, theme) {
             Some(width) => place.w(px(width)).flex_none(),
-            None if self.arrangement.is_none() => place.flex_1().min_w_0(),
             None => place.flex_1().min_w(px(self.narrowest(column.id, theme))),
         }
     }
@@ -817,7 +818,7 @@ impl<R: ListRows> ColumnList<R> {
             };
             return widest_text.map_or(px(0.0), |text| width_of(text) + inset);
         }
-        if self.arrangement.is_none() {
+        if self.arrangement.is_none() && self.own_minimum_widths.is_empty() {
             return px(0.0);
         }
         let width_of = |column: &ListColumn| self.width_of(column, theme).unwrap_or_else(|| self.narrowest(column.id, theme));
