@@ -122,9 +122,14 @@ impl Compared {
             .map_or_default(|entry| entry.path().to_path_buf())
     }
 
-    /// Returns the text of the file's own tab and whether it has unsaved changes, or `None` when it has no tab.
+    /// Returns the text of the file's document and whether it has unsaved changes, or `None` when it is not open other than in comparisons.
     fn in_tab(&self) -> Option<(String, bool)> {
         open_document(&self.fixture, "Sample.cs")
+    }
+
+    /// Returns whether the file has a tab of its own.
+    fn has_tab(&self) -> bool {
+        self.fixture.context.read(|app| self.fixture.documents.read(app).has_tab(&self.file))
     }
 }
 
@@ -180,10 +185,10 @@ fn menu_when_the_document_was_edited_before_it_was_compared_should_show_its_prev
     assert!(shell.window.debug_bounds("quick-action-preview").is_some(), "the menu has no preview");
 }
 
-/// Covers QUICKACT-028 with COMPARE-049: after an action that did not go through, the document has no tab, and the first text typed in the comparison gives it
-/// one, so that the text can be saved.
+/// Covers QUICKACT-028 with COMPARE-049: after an action that did not go through, nothing is unsaved, and the first text typed in the comparison is found
+/// as an unsaved document, so that it can be saved, without a tab.
 #[test]
-fn type_when_an_action_in_a_comparison_failed_before_should_give_the_document_a_tab() {
+fn type_when_an_action_in_a_comparison_failed_before_should_keep_the_unsaved_text() {
     // Arrange
     let mut shell = Compared::new().expect("the comparison opens");
     let edits = vec![ChangedPlace { range: Utf16Place::new(900)..Utf16Place::new(901), text: String::new() }];
@@ -200,10 +205,11 @@ fn type_when_an_action_in_a_comparison_failed_before_should_give_the_document_a_
     let text = shell.text_in(&shell.comparison);
     assert_eq!(after_failure, None);
     assert_ne!(text, NOW);
-    assert_eq!(shell.in_tab(), Some((text, true)), "the unsaved text has no tab");
+    assert_eq!(shell.in_tab(), Some((text, true)), "the unsaved text is not found");
+    assert!(!shell.has_tab());
 }
 
-/// Covers QUICKACT-012 and COMPARE-049: a file that two comparisons show is changed once, in both and in its tab, and closing both comparisons leaves the
+/// Covers QUICKACT-012 and COMPARE-049: a file that two comparisons show is changed once, in both, and when both close unasked it gets a tab with the
 /// unsaved text and its undo.
 #[test]
 fn apply_when_two_comparisons_show_the_file_should_change_it_once_and_keep_it() {
@@ -223,10 +229,12 @@ fn apply_when_two_comparisons_show_the_file_should_change_it_once_and_keep_it() 
     shell.fixture.settle();
     let changed = format!("{ADDED}{NOW}");
     assert_eq!([shell.text_in(&first), shell.text_in(&second)], [changed.clone(), changed.clone()], "{}", status_bar(&shell.fixture));
+    assert!(!shell.has_tab());
     for comparison in [&first, &second] {
         assert_eq!(shell.close(&shell.tab_of(comparison)), Ok(()));
     }
     assert_eq!(shell.in_tab(), Some((changed, true)), "the unsaved text is gone");
+    assert!(shell.has_tab(), "nothing shows the unsaved text");
     shell.fixture.open("Sample.cs", NOW).expect("the tab is shown");
     shell.fixture.run("edit.undo", &[]);
     shell.fixture.settle();

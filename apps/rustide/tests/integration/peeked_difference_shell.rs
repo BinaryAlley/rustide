@@ -117,11 +117,12 @@ impl PeekedDifferenceShell {
         self.parts.run_as_an_agent(id, &arguments(pairs))
     }
 
-    /// Returns what a command for the view could change: the view, the comparison in it, the text of the document, the tabs and what is staged.
-    pub(crate) fn facts(&self) -> [String; 4] {
+    /// Returns what a command for the view could change: the view, the comparison in it, the text of the document, the tabs, what is staged and the open
+    /// question.
+    pub(crate) fn facts(&self) -> [String; 5] {
         let shell = self.parts.versions.compared.shell();
         let staged = self.parts.versions.compared.repository.git(["ls-files", "--stage"]).unwrap_or_default();
-        [self.view().to_string(), self.parts.versions.seen().to_string(), shell.state(DOCUMENTS).to_string(), staged]
+        [self.view().to_string(), self.parts.versions.seen().to_string(), shell.state(DOCUMENTS).to_string(), staged, self.parts.question().to_string()]
     }
 
     /// Leads the folder of the file `App/Lane/Tapir.cs` out of the repository, where the file has the same text.

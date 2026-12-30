@@ -1,4 +1,5 @@
-//! The questions before undoing changes (GITCHANGES-062, GITBASE-060, GITBASE-061) and before amending a commit that is on the server (GITCHANGES-074).
+//! The questions before undoing changes (GITCHANGES-062, COMPARE-108, GITBASE-060, GITBASE-061) and before amending a commit that is on the server
+//! (GITCHANGES-074).
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,9 @@ use crate::{COMMIT, ChangeSection, RepositoryPath, RepositorySnapshot};
 
 /// The identifier of the undo confirmation question (GITCHANGES-062).
 pub(crate) const UNDO_CHANGES_KIND: &str = "git.undo-changes";
+
+/// The identifier of the question before undoing one difference of a comparison (COMPARE-108).
+const UNDO_DIFFERENCE_KIND: &str = "git.undo-difference";
 
 /// The identifier of the question before staging files in conflict that still hold conflict markers (GITCONFLICT-021).
 pub(crate) const STAGE_WITH_MARKERS_KIND: &str = "git.stage-with-markers";
@@ -50,6 +54,14 @@ const UNDO_CHANGES: QuestionKind = QuestionKind {
     user_only: None,
 };
 
+/// The question before undoing one difference of a comparison, or some of its lines (COMPARE-108).
+const UNDO_DIFFERENCE: QuestionKind = QuestionKind {
+    id: UNDO_DIFFERENCE_KIND,
+    description: "Whether one change that a comparison shows, or some of its lines, is undone in the open document.",
+    answers: &[UNDO, CANCEL],
+    user_only: None,
+};
+
 /// The question before amending a commit that is already on a server (GITCHANGES-074).
 const AMEND_ON_SERVER: QuestionKind = QuestionKind {
     id: AMEND_ON_SERVER_KIND,
@@ -72,7 +84,7 @@ const STAGE_WITH_MARKERS: QuestionKind = QuestionKind {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_change_questions(app: &mut App) -> Result<(), CommandError> {
-    [UNDO_CHANGES, AMEND_ON_SERVER, STAGE_WITH_MARKERS]
+    [UNDO_CHANGES, UNDO_DIFFERENCE, AMEND_ON_SERVER, STAGE_WITH_MARKERS]
         .into_iter()
         .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
 }
@@ -129,6 +141,29 @@ pub(crate) fn undo_question(snapshot: &RepositorySnapshot, facts: &UndoFacts, or
         items: undo_items(snapshot, facts),
         note: Some(notes.join(" ").into()),
         labels: vec![(UNDO_ANSWER, "Undo Changes".into()), (CANCEL_ANSWER, "Cancel".into())],
+    }
+}
+
+/// Returns the question before undoing a difference of the file at `file`, or `lines` of it, which are called as in "Line 10" (COMPARE-108).
+pub(crate) fn undo_difference_question(file: &Path, lines: Option<&str>, origin: CommandOrigin) -> Question {
+    let name = file.file_name().map_or_else(|| file.display().to_string(), |name| name.to_string_lossy().into_owned());
+    let text = lines.map_or_else(
+        || format!("This change to {name} will be undone."),
+        |called| format!("The change to {} of {name} will be undone.", called.to_lowercase()),
+    );
+    let item = QuestionItem::new(SharedString::from(name)).with_path(file.to_path_buf());
+    let item = match file.parent() {
+        Some(folder) => item.with_detail(folder.display().to_string()),
+        None => item,
+    };
+    Question {
+        kind: UNDO_DIFFERENCE_KIND,
+        origin,
+        title: "Undo Change".into(),
+        text: text.into(),
+        items: vec![item],
+        note: Some("While the file is open, Undo brings the text back.".into()),
+        labels: vec![(UNDO_ANSWER, format!("Undo {}", lines.unwrap_or("Change")).into()), (CANCEL_ANSWER, "Cancel".into())],
     }
 }
 

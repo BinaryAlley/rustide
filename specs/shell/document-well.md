@@ -589,7 +589,8 @@ drop-downs".
     off, turning the wheel over the strip does nothing, and the hint of DOCWELL-037 does not show (decision).
 - **DOCWELL-063** — **Automation.** The state `shell.documents` has the rows of the active document's tab as `tabMenu`.
   All commands of the menu run headless and through MCP. `file.save` takes `path`, the path of an open document to save
-  in the place of what it applies to otherwise (FILECMD-020); it is enabled as without it (decision).
+  in the place of what it applies to otherwise (FILECMD-020); it is enabled as without it (decision). Documents with
+  unsaved changes that only a comparison shows are in `withoutTab` (COMPARE-109).
 
 ### Floating documents
 

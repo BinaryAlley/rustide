@@ -9,7 +9,10 @@ use rustide_platform::is_same_path;
 use rustide_text::{ChosenLines, ComparedSide, LineIndex, TextComparison, TextDifference, TextSnapshot, edit_with_lines_of, edits_with_lines_of};
 use rustide_user_interface::{FileAccess, TextStep};
 
-use crate::{ComparisonDocument, comparison_document::file_name, comparison_state::lines_on, earlier_text::EarlierSide, editor_view::WrittenAs};
+use crate::{
+    ComparisonDocument, comparison_document::file_name, comparison_state::lines_on, difference_actions::name_of_lines, earlier_text::EarlierSide,
+    editor_view::WrittenAs,
+};
 
 /// The input of a command that acts on a difference of the active comparison (COMPARE-103). Without any, it acts on the difference with the caret, and on the
 /// selected lines when some are selected there.
@@ -45,6 +48,13 @@ pub struct ChosenDifference {
     pub index: usize,
     /// The lines, which are all of the difference or some.
     pub part: TextDifference,
+}
+
+impl ChosenDifference {
+    /// Returns what the lines are called when they are only some of the difference, as in the names of the actions: "Line 10" or "Lines 12-13" (COMPARE-083).
+    pub fn name_of_lines(&self) -> Option<String> {
+        (self.comparison.difference(self.index).as_ref() != Some(&self.part)).then(|| name_of_lines(&self.part))
+    }
 }
 
 impl ComparisonDocument {

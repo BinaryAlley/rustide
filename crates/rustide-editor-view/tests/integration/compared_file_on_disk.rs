@@ -56,8 +56,9 @@ fn state(fixture: &EditorFixture, name: &'static str) -> Value {
 /// Returns the paths of the tabs that show files.
 fn file_tabs(fixture: &EditorFixture) -> Vec<PathBuf> {
     fixture.context.read(|app| {
-        let entries = fixture.documents.read(app).documents();
-        entries.into_iter().filter(|entry| entry.is_file_document()).map(|entry| entry.path().to_path_buf()).collect()
+        let well = fixture.documents.read(app);
+        let entries = well.documents().into_iter().filter(|entry| entry.is_file_document() && well.has_tab(entry.path()));
+        entries.map(|entry| entry.path().to_path_buf()).collect()
     })
 }
 
@@ -84,10 +85,10 @@ fn follow_changed_files_when_the_file_is_only_compared_should_show_the_new_text(
     assert_eq!(right_texts(&fixture), ["one\ntwo\n"]);
 }
 
-/// Covers COMPARE-049 and OUTSIDE-030: when a file that is only compared is gone, its text stays and counts as changed, so it gets a tab of its own that says
-/// that the file is missing.
+/// Covers COMPARE-049, COMPARE-109 and OUTSIDE-030: when a file that is only compared is gone, its text stays and counts as changed, without a tab of its own,
+/// and it is said that the file is missing.
 #[test]
-fn follow_changed_files_when_the_compared_file_is_gone_should_keep_its_text_in_a_tab() {
+fn follow_changed_files_when_the_compared_file_is_gone_should_keep_its_text_without_a_tab() {
     // Arrange
     let fixture = EditorFixture::new().expect("the shell can be set up");
     let file = fixture.file("Sample.cs", "one\n").expect("the file can be written");
@@ -100,7 +101,8 @@ fn follow_changed_files_when_the_compared_file_is_gone_should_keep_its_text_in_a
     // Assert
     let documents = state(&fixture, "shell.documents");
     assert_eq!(right_texts(&fixture), ["one\n"]);
-    assert_eq!(file_tabs(&fixture), slice::from_ref(&file));
+    assert_eq!(file_tabs(&fixture), Vec::<PathBuf>::new());
+    assert_eq!(documents["withoutTab"][0]["path"], json!(file.to_string_lossy()));
     assert!(documents.to_string().contains(r#""diskState":"missing""#), "{documents}");
 }
 

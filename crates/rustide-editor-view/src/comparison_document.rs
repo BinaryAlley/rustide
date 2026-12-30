@@ -47,7 +47,7 @@ use crate::{
     earlier_text::{EarlierSide, EarlierText, HiddenDifference, empty_text},
     editor_view::PlaceToShow,
     file_action::FileActions,
-    held_documents::{document_to_compare, give_tab, hold_document},
+    held_documents::{document_to_compare, hold_document, keep_changed},
     joined_selection::JoinedSelection,
     prepared_left_text::LeftTextPreparation,
     whole_versions::WholeVersions,
@@ -282,6 +282,8 @@ pub struct ComparisonDocument {
     returns_to: Option<DocumentPlace>,
     /// Whether the document has or shows changes that are not saved.
     changes: DocumentChanges,
+    /// The version of the document's text that was given up when its tab or its solution closed, until the text of the file is there (COMPARE-109).
+    given_up: Option<TextVersion>,
     /// Follow both editors, the document and the open tabs.
     _subscriptions: Vec<Subscription>,
 }
@@ -442,6 +444,7 @@ impl ComparisonDocument {
             words: None,
             returns_to: None,
             changes: DocumentChanges::of(document.read(context)),
+            given_up: None,
             document,
             right_text,
             earlier,
@@ -673,8 +676,8 @@ impl ComparisonDocument {
         context.notify();
     }
 
-    /// Takes in whether the document has unsaved changes. One that has gets a tab of its own, so that everything that asks about unsaved changes, saves or
-    /// recovers them finds it there (COMPARE-049).
+    /// Takes in whether the document has unsaved changes. The document well hears of one that has, so that everything that asks about unsaved changes, saves or
+    /// recovers them finds it there, also without a tab of its own (COMPARE-049, COMPARE-109).
     fn follow_document(&mut self, context: &mut Context<'_, Self>) {
         self.prepare_left_text(context);
         if !self.followed.are_of(&self.paths(context)) {
@@ -682,15 +685,21 @@ impl ComparisonDocument {
             self.follow_paths(context);
         }
         self.look_at_whole_versions(context);
-        let changes = DocumentChanges::of(self.document.read(context));
-        if changes == self.changes {
+        let document = self.document.read(context);
+        let changes = DocumentChanges::of(document);
+        if self.given_up.is_some() && self.given_up == document.model().map(EditorModel::version) {
+            // The file is being read again, and nobody wants the text that is still there.
+            return;
+        }
+        let was_given_up = self.given_up.take().is_some();
+        if changes == self.changes && !was_given_up {
             return;
         }
         self.changes = changes;
         context.notify();
         if changes == DocumentChanges::Unsaved {
-            let (document, identifier) = (self.document.clone(), self.identifier.clone());
-            context.defer(move |app| give_tab(&document, &identifier, app));
+            let document = self.document.clone();
+            context.defer(move |app| keep_changed(&document, app));
         }
     }
 
@@ -721,6 +730,7 @@ impl ComparisonDocument {
         match event {
             DocumentWellEvent::ChangesDiscarded(path) if is_same_path(path, self.document.read(context).file_path()) => {
                 self.comparing = None;
+                self.given_up = self.document.read(context).model().map(EditorModel::version);
                 self.document.update(context, EditorView::load);
             }
             DocumentWellEvent::ChangedOnDisk(paths) => self.follow_file_without_text(paths, context),
@@ -1281,7 +1291,7 @@ impl Focusable for ComparisonDocument {
 
 impl DocumentView for ComparisonDocument {
     fn title(&self) -> SharedString {
-        // The document's own tab is asked about its changes, so this one only shows that there are some (COMPARE-011).
+        // Saving and closing ask the document about its changes, so this only shows that there are some (COMPARE-011).
         let title = if self.is_of_two_files() {
             format!("Compare - {}", self.name(ComparedSide::Right)).into()
         } else {

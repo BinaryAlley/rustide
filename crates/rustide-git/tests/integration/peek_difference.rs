@@ -620,7 +620,8 @@ fn next_difference_when_the_view_is_open_should_name_its_lines_in_the_upper_line
     assert!(window.is_drawn("comparison-line-actions"));
 }
 
-/// Covers COMPARE-087: the button "Undo Line 10" puts the lines of the last commit back, in the document, and the next difference is named then.
+/// Covers COMPARE-087 and COMPARE-108: the button "Undo Line 10" asks and then puts the lines of the last commit back, in the document, and the next difference
+/// is named then.
 #[test]
 fn undo_difference_when_run_in_the_view_should_change_the_document_and_name_the_next_lines() {
     // Arrange
@@ -629,8 +630,11 @@ fn undo_difference_when_run_in_the_view_should_change_the_document_and_name_the_
 
     // Act
     window.run("git.undo-difference", &[]);
+    let label = window.question()["answers"][0]["label"].clone();
+    window.answer("undo");
 
     // Assert
+    assert_eq!(label, json!("Undo Line 10"));
     window.wait_state("comparison.active", |state| state["differenceCount"] == json!(2));
     let state = document(&mut window);
     assert!(!state["text"].as_str().unwrap_or_default().contains("line ten"));

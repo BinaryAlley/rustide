@@ -15,6 +15,7 @@ use crate::{
     file_shell::FileShell,
     reference_shell::{REMOVE, ReferenceShell},
     selecting_several::SELECT_NODE,
+    unloading_projects::show_beside,
 };
 
 /// The command that deletes.
@@ -212,6 +213,39 @@ fn delete_when_the_file_has_unsaved_edits_should_say_so() {
     assert_eq!(note, "Unsaved edits are lost for good.");
     assert!(refusal(&without).is_some() && is_there, "the question has no such answer: {without:?}");
     assert_eq!((desk.files.path_exists(CUSTOMER), question(&desk.files)), (false, Value::Null));
+}
+
+/// Covers COMPARE-109 with FILEOP-051 and FILEOP-054: the unsaved edits of a document without a tab, which only a tab of something else shows, are listed too.
+/// Cancel keeps them and the file, and only the answer that names them gives them up.
+#[test]
+fn delete_when_the_unsaved_document_has_no_tab_should_say_so_and_keep_it_on_cancel() {
+    // Arrange
+    let desk = Desk::new(None);
+    let shell = &desk.files.shell;
+    let path = desk.files.files.path(CUSTOMER).to_string_lossy().into_owned();
+    shell.run("file.open-file", &[("path", &path)]);
+    assert!(shell.context.update(|app| show_beside(&path, app)), "the document is not open");
+    shell.edit(&path, "edited");
+    let closed = shell.run("window.close-document", &[("path", &path)]);
+    let unsaved = || {
+        let state = shell.context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
+        state.get("withoutTab").and_then(Value::as_array).into_iter().flatten().filter(|document| document.get("isDirty") == Some(&json!(true))).count()
+    };
+    let before = unsaved();
+
+    // Act
+    desk.delete(&[CUSTOMER]);
+    let items = listed(&desk.files);
+    answer(&desk.files, "cancel");
+    let after_cancel = (unsaved(), desk.files.path_exists(CUSTOMER));
+    desk.delete(&[CUSTOMER]);
+    answer(&desk.files, "delete-unsaved");
+
+    // Assert
+    assert_eq!((closed, before), (CommandOutcome::Completed, 1));
+    assert_eq!(items, [("Customer.cs".to_owned(), "Sample.Library/Models, unsaved edits".to_owned())]);
+    assert_eq!(after_cancel, (1, true));
+    assert_eq!((unsaved(), desk.files.path_exists(CUSTOMER)), (0, false));
 }
 
 /// Covers FILEOP-057: what changes while the question is open is asked about again, and stays until then.

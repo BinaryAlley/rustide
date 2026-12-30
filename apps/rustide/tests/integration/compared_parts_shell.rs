@@ -13,7 +13,7 @@ use rustide_user_interface::{
 use serde_json::{Value, json};
 
 use crate::{
-    compared_commits_shell::DifferingFile,
+    compared_commits_shell::{DifferingFile, field},
     compared_versions_shell::{COMPARE_IN_SECTION, ComparedVersionsShell, failure},
 };
 
@@ -25,6 +25,9 @@ pub(crate) const UNSTAGE: &str = "git.unstage-difference";
 
 /// The command that puts the left lines of one difference in the place of the right ones.
 pub(crate) const UNDO: &str = "git.undo-difference";
+
+/// The command that answers the open question.
+const ANSWER: &str = "window.answer-question";
 
 /// The three commands.
 pub(crate) const COMMANDS: [&str; 3] = [STAGE, UNSTAGE, UNDO];
@@ -58,6 +61,8 @@ pub(crate) struct Facts {
     right_text: Option<String>,
     /// The open documents, with whether they have unsaved changes.
     documents: String,
+    /// The kind of the open question, or null without one.
+    question: Value,
 }
 
 /// The workbench with the repository. The solution lies in `App`.
@@ -171,6 +176,45 @@ impl ComparedPartsShell {
         outcome
     }
 
+    /// Returns the open question as a person reads it. Its fields are null without one.
+    pub(crate) fn question(&self) -> Value {
+        self.versions.compared.shell().state("shell.question")
+    }
+
+    /// Returns whether the open question is the one before a difference is undone (COMPARE-108).
+    pub(crate) fn is_asked_before_undoing(&self) -> bool {
+        field(&self.question(), "kind") == UNDO
+    }
+
+    /// Returns the arguments that give the open question `answer`.
+    pub(crate) fn answering(&self, answer: &str) -> BTreeMap<String, String> {
+        [("question", field(&self.question(), "id").to_string()), ("answer", answer.to_owned())].map(|(name, value)| (name.to_owned(), value)).into()
+    }
+
+    /// Gives the open question `answer` as an agent, waits until what that started has ended, and returns everything that was said of it.
+    pub(crate) fn answer_as_an_agent(&self, answer: &str) -> String {
+        self.run_as_an_agent(ANSWER, &self.answering(answer))
+    }
+
+    /// Gives the open question `answer` as a person, and returns what came of that.
+    pub(crate) fn answer_as_a_person(&self, answer: &str) -> CommandOutcome {
+        self.run_as_a_person(ANSWER, &self.answering(answer))
+    }
+
+    /// Does what [`ComparedPartsShell::run_as_an_agent`] does and answers the question before a difference is undone with `undo`, as an agent as well
+    /// (COMPARE-108).
+    pub(crate) fn carry_out_as_an_agent(&self, id: &str, arguments: &BTreeMap<String, String>) -> String {
+        let told = self.run_as_an_agent(id, arguments);
+        if self.is_asked_before_undoing() { format!("{told}; the answer: {}", self.answer_as_an_agent("undo")) } else { told }
+    }
+
+    /// Does what [`ComparedPartsShell::run_as_a_person`] does and answers the question before a difference is undone with `undo`, as a person as well
+    /// (COMPARE-108). Returns what came of the answer then.
+    pub(crate) fn carry_out_as_a_person(&self, id: &'static str, arguments: &BTreeMap<String, String>) -> CommandOutcome {
+        let outcome = self.run_as_a_person(id, arguments);
+        if self.is_asked_before_undoing() { self.answer_as_a_person("undo") } else { outcome }
+    }
+
     /// Waits until the operation `started` of Git has ended, if there is one, and lets everything else come to its end.
     fn wait_for_the_end(&self, started: Option<u64>) {
         self.versions.compared.wait_until("the operation has ended", |waiting| {
@@ -224,6 +268,7 @@ impl ComparedPartsShell {
             disk: self.disk_text(file),
             right_text: self.right_text(),
             documents: self.versions.compared.shell().state("shell.documents").to_string(),
+            question: field(&self.question(), "kind"),
         }
     }
 

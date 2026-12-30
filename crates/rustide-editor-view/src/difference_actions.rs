@@ -240,7 +240,7 @@ fn versions_of(comparison: &TextComparison) -> [TextVersion; 2] {
 }
 
 /// Returns what the lines of `part` are called: "Line 10" or "Lines 12-13", as the right text counts them, or the left one when it has none there.
-fn name_of_lines(part: &TextDifference) -> String {
+pub(crate) fn name_of_lines(part: &TextDifference) -> String {
     let lines = if part.right_lines.is_empty() { &part.left_lines } else { &part.right_lines };
     let (first, last) = (lines.start.get().saturating_add(1), lines.end.get());
     if last <= first { format!("Line {first}") } else { format!("Lines {first}-{last}") }

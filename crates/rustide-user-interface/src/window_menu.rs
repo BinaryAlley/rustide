@@ -144,7 +144,7 @@ fn document_rows(app: &App) -> Vec<MenuItem> {
     if let Some(well) = main_document_well(app) {
         let well = well.read(app);
         let active = well.active().map(DocumentEntry::path);
-        for (number, entry) in (1_u32..).zip(well.documents().into_iter().take(count)) {
+        for (number, entry) in (1_u32..).zip(well.tabs().map(|tab| tab.entry).take(count)) {
             let row = MenuCommandRow::new(ACTIVATE_DOCUMENT)
                 .with_argument("path", &entry.path().to_string_lossy())
                 .with_own_label(format!("{number} {}", entry.label(app)))

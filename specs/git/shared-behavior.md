@@ -253,6 +253,7 @@ commit details reuse it.
   | Action | What the question names | Spec |
   |---|---|---|
   | Undo changes | the file, or the number of files; how many of them are new and will be deleted | GITCHANGES-062 |
+  | Undo one difference in a comparison, or some of its lines | this change, or the lines, and the file | COMPARE-108 |
   | Amend a commit that is already on the server | the branch, and that others may have the old commit | GITCHANGES-074 |
   | Delete a branch, local or on the server | the branch; the commits that are on no other branch | GITBRANCH-052 |
   | Delete a tag | the tag | GITHISTORY-064 |

@@ -134,7 +134,7 @@ fn answer_request_when_a_person_compares_a_closed_file_should_do_nothing_to_a_pa
                 }
             }
             if file != WOMBAT {
-                let outcome = parts.run_as_a_person(id, &arguments);
+                let outcome = parts.carry_out_as_a_person(id, &arguments);
                 assert_eq!(parts.changed_text(id, file), text_after(id, file, ADDED), "{id}, {}: the person: {outcome:?}", file.path);
             }
         }
@@ -221,7 +221,7 @@ fn answer_request_when_the_named_versions_are_gone_should_do_nothing_and_say_tha
         // Act
         let told = parts.run_as_an_agent(id, &earlier);
         let after = parts.facts(HERON);
-        let told_now = parts.run_as_an_agent(id, &now);
+        let told_now = parts.carry_out_as_an_agent(id, &now);
 
         // Assert
         assert_ne!(earlier, now, "{id}: the versions are other ones");
@@ -374,7 +374,7 @@ fn answer_request_when_an_agent_names_another_file_than_the_compared_one_should_
         // Act
         let told = parts.run_as_an_agent(id, &of_the_other);
         let after = [HERON, IBIS].map(|file| parts.facts(file));
-        let told_of_the_compared = parts.run_as_an_agent(id, &arguments);
+        let told_of_the_compared = parts.carry_out_as_an_agent(id, &arguments);
 
         // Assert
         assert_eq!(after, before, "{id}: {told}");
@@ -404,7 +404,7 @@ fn answer_request_when_an_agent_names_no_part_of_the_difference_should_fail_and_
             }
             assert_eq!(parts.facts(HERON), before, "{id}, {case}: {told}");
         }
-        let told = parts.run_as_an_agent(id, &arguments);
+        let told = parts.carry_out_as_an_agent(id, &arguments);
         assert_eq!(parts.changed_text(id, HERON), text_after(id, HERON, ADDED), "{id}, the right arguments: {told}");
     }
     assert_eq!(wrong, Vec::<String>::new());

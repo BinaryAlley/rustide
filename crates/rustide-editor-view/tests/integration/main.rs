@@ -33,6 +33,8 @@ mod corner_box;
 mod csharp_options;
 mod diagnostic_help;
 mod difference_actions;
+mod documents_without_tab;
+mod documents_without_tab_limits;
 mod earlier_text;
 mod editing_context;
 mod editing_settings;

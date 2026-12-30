@@ -44,18 +44,9 @@ pub(crate) fn document_to_compare(path: &Path, app: &mut App) -> Result<Entity<E
     Ok(held_document(path, app).unwrap_or_else(|| EditorView::open(path.to_path_buf(), app)))
 }
 
-/// Gives `document` a tab of its own, if it has none, and leaves the tab kept as `active` the active one.
-pub(crate) fn give_tab(document: &Entity<EditorView>, active: &Path, app: &mut App) {
-    if open_document(app, document.read(app).file_path()).is_some() {
-        return;
-    }
+/// Lets everything that looks for documents with unsaved changes find `document`, which has some, without giving it a tab of its own (COMPARE-109).
+pub(crate) fn keep_changed(document: &Entity<EditorView>, app: &mut App) {
     let Some(well) = main_document_well(app) else { return };
     let entry = DocumentEntry::new(document, app);
-    let was_active = well.read(app).active().is_some_and(|shown| shown.path() == active);
-    well.update(app, |open, context| {
-        open.open(entry, context);
-        if was_active && let Err(error) = open.activate(active, context) {
-            tracing::debug!(%error, "a comparison closed before its document got a tab");
-        }
-    });
+    well.update(app, |open, context| open.keep_without_tab(entry, context));
 }

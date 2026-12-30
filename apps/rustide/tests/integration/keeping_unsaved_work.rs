@@ -1,9 +1,11 @@
 //! Integration tests for the copies of unsaved changes that the real program keeps while it runs (specs/shell/recovering-unsaved-work.md, RECOVER-001 to
 //! RECOVER-015).
 
-#[cfg(windows)]
-use std::path::PathBuf;
-use std::{fs, path::Path};
+use std::{
+    error::Error,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
@@ -11,7 +13,10 @@ use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, KEEP_
 use rustide_workspace::{RecoveryStore, fixtures::SolutionOnDisk};
 use serde_json::Value;
 
-use crate::crash_shell::{CrashShell, after_a_crash};
+use crate::{
+    crash_shell::{CrashShell, after_a_crash},
+    recovering_unsaved_work::{leave, settle},
+};
 
 /// Returns the names and texts that a crash would leave.
 ///
@@ -52,6 +57,103 @@ fn keeping_when_typing_stops_should_copy_the_unsaved_documents() {
     assert_eq!(paths, [Some(other), Some(changed.clone())]);
     assert!(documents.iter().all(|(document, _)| document.base.is_some() && document.line_ending.is_some() && document.solution.is_none()));
     assert_eq!(fs::read_to_string(changed).ok().as_deref(), Some("a line\n"), "the file itself stays as it is");
+}
+
+/// Starts the desktop app, compares a file with another one and types in the text at its right, which has no tab then. Returns the app and the file.
+///
+/// # Errors
+///
+/// Returns why the app could not be started.
+fn typing_in_a_comparison(files: &SolutionOnDisk) -> Result<(CrashShell, PathBuf), Box<dyn Error>> {
+    let [left, right] = [("left.txt", "one old\n"), ("right.txt", "one new\n")].map(|(name, text)| files.write(name, text));
+    let shell = CrashShell::start(files)?;
+    shell.run("comparison.compare-files", &[("leftPath", &left.to_string_lossy()), ("rightPath", &right.to_string_lossy())]);
+    shell.pass(1);
+    shell.run("editor.insert-text", &[("text", "mine ")]);
+    Ok((shell, right))
+}
+
+/// Covers COMPARE-109 with RECOVER-001: the unsaved text of a document that only a comparison shows is copied, with the file that it belongs to.
+#[test]
+fn keeping_when_only_a_comparison_shows_the_document_should_copy_it() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let (shell, right) = typing_in_a_comparison(&files).expect("the desktop starts");
+
+    // Act
+    shell.pass(4);
+
+    // Assert
+    let documents = shell.state("shell.documents");
+    assert_eq!(kept(&files), expected(&[("right.txt", "mine one new\n")]), "{documents}");
+    let copied = after_a_crash(&files).expect("the copies can be read");
+    assert_eq!(copied.first().and_then(|(document, _)| document.path.clone()), Some(right));
+    assert_eq!(documents.pointer("/withoutTab").and_then(Value::as_array).map(Vec::len), Some(1), "{documents}");
+}
+
+/// Covers COMPARE-109 with RECOVER-042: after a crash with only a comparison open, the document comes back in a tab of its own with the unsaved text. A
+/// comparison that opens then shows the same document, and closing it asks nothing, because the tab still has the text.
+#[test]
+fn recover_when_only_a_comparison_showed_the_document_should_open_it_in_a_tab_of_its_own() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let (crashed, right) = typing_in_a_comparison(&files).expect("the desktop starts");
+    crashed.pass(4);
+    let left_behind = after_a_crash(&files).expect("the copies can be read");
+    let next = SolutionOnDisk::new();
+    leave(&next, &left_behind.iter().map(|(document, text)| (document.clone(), text.as_str())).collect::<Vec<_>>());
+    let shell = CrashShell::start(&next).expect("the desktop starts");
+
+    // Act
+    shell.run("recovery.recover", &[]);
+    settle(&shell);
+    let recovered = shell.state("shell.documents");
+    let left = right.with_file_name("left.txt");
+    shell.run("comparison.compare-files", &[("leftPath", &left.to_string_lossy()), ("rightPath", &right.to_string_lossy())]);
+    shell.pass(1);
+    let compared = shell.state("comparison.active").to_string();
+    let closed = shell.run("window.close-document", &[]);
+
+    // Assert
+    let tab = |state: &Value, name: &str| state.pointer(name).cloned().unwrap_or_default();
+    assert_eq!(tab(&recovered, "/documents/0/path"), right.to_string_lossy().as_ref(), "{recovered}");
+    assert_eq!((tab(&recovered, "/documents/0/state/text"), tab(&recovered, "/documents/0/isDirty")), ("mine one new\n".into(), true.into()), "{recovered}");
+    assert_eq!(tab(&recovered, "/withoutTab").as_array().map(Vec::len), Some(0), "{recovered}");
+    assert!(compared.contains("mine one new"), "{compared}");
+    let left_open = shell.state("shell.documents");
+    assert_eq!((closed, tab(&left_open, "/documents/0/state/text")), (CommandOutcome::Completed, "mine one new\n".into()), "{left_open}");
+    assert_eq!(fs::read_to_string(&right).ok().as_deref(), Some("one new\n"));
+}
+
+/// Covers COMPARE-109 with RECENTSLN-009: closing the solution, and opening another one, asks about a document that only a comparison shows. Cancel keeps its
+/// text, Don't Save gives it up, and Save writes it.
+#[test]
+fn close_solution_when_only_a_comparison_shows_an_unsaved_document_should_ask_about_it() {
+    for way in ["file.close-solution", "file.open-project-solution"] {
+        for (answer, stays, text) in [("cancel", true, "one new\n"), ("dont-save", false, "one new\n"), ("save", false, "mine one new\n")] {
+            // Arrange
+            let files = SolutionOnDisk::new();
+            let (shell, right) = typing_in_a_comparison(&files).expect("the desktop starts");
+            let load = files.load();
+            shell.context.update(|app| shell.workbench.solution.update(app, |service, context| service.open_load(load, context)));
+            shell.pass(1);
+            let other = files.write("Other/Other.sln", "Microsoft Visual Studio Solution File, Format Version 12.00\n");
+
+            // Act
+            let arguments = if way == "file.open-project-solution" { vec![("path", other.to_string_lossy().into_owned())] } else { Vec::new() };
+            let borrowed: Vec<(&'static str, &str)> = arguments.iter().map(|(name, value)| (*name, value.as_str())).collect();
+            shell.run(way, &borrowed);
+            let question = shell.state("shell.question");
+            let number = question.get("id").map_or_default(Value::to_string);
+            shell.run("window.answer-question", &[("question", &number), ("answer", answer)]);
+
+            // Assert
+            let has_unsaved = shell.state("shell.documents").to_string().contains("\"isDirty\":true");
+            assert_eq!(question.get("kind").and_then(Value::as_str), Some("documents.save-changes-before-closing-solution"), "{way}, {answer}");
+            assert!(question.to_string().contains("right.txt"), "{way}, {answer}: {question}");
+            assert_eq!((has_unsaved, fs::read_to_string(&right).ok().as_deref()), (stays, Some(text)), "{way}, {answer}");
+        }
+    }
 }
 
 /// Covers RECOVER-002 and RECOVER-004: after a copy the next one waits for half a minute, and then it has the newest text.

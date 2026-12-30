@@ -170,7 +170,8 @@ fn answer_request_when_an_agent_uses_a_view_that_is_closed_to_it_should_refuse_e
     assert_eq!(wrong, Vec::<String>::new());
 }
 
-/// Covers COMPARE-087, COMPARE-104 and COMPARE-105 for people: they open, use and promote the view of every file, also after an agent was refused there.
+/// Covers COMPARE-087, COMPARE-104, COMPARE-105 and COMPARE-108 for people: they open, use and promote the view of every file, also after an agent was refused
+/// there.
 #[test]
 fn run_when_a_person_uses_the_view_of_a_closed_file_should_limit_nothing() {
     for (file, _) in CLOSED_FILES {
@@ -182,12 +183,14 @@ fn run_when_a_person_uses_the_view_of_a_closed_file_should_limit_nothing() {
         // Act
         let resized = person.run("editor.peek-set-height", &[("rows", "12")]);
         let rows = shell.view()["rows"].clone();
-        let undone = person.run(UNDO, &[]);
+        let asked = person.run(UNDO, &[]);
+        let undone = shell.parts.answer_as_a_person("undo");
         let text = person.text();
         let promoted = person.run("editor.peek-promote", &[]);
         person.settle();
 
         // Assert
+        assert!(matches!(asked, CommandOutcome::Asked { .. }), "{}: {asked:?}", file.path);
         assert_eq!([resized, undone, promoted], [CommandOutcome::Completed, CommandOutcome::Completed, CommandOutcome::Completed], "{}", file.path);
         assert_eq!(rows, json!(12), "{}", file.path);
         assert_eq!(text.trim_end(), text_after(UNDO, file, ADDED), "{}", file.path);
@@ -382,8 +385,9 @@ fn answer_request_when_the_view_is_open_to_the_agent_should_run_every_command_of
     assert_eq!(differences(&versions.read_by_an_agent()).len(), EVERY.len(), "the tab is open to the agent as well");
 }
 
-/// Covers COMPARE-082, COMPARE-087 and COMPARE-104: undoing in the view needs Discard Unsaved Work as in a tab, with arguments and without. Without it nothing
-/// changes and the answer names the permission; with it the difference is undone, and one Undo of the person brings it back.
+/// Covers COMPARE-082, COMPARE-087, COMPARE-104 and COMPARE-108: undoing in the view needs Discard Unsaved Work as in a tab, with arguments and without, for
+/// the command and for the answer. Without it nothing changes and it is said which permission is missing; with it the difference is undone once the question is
+/// answered, and one Undo of the person brings it back.
 #[test]
 fn answer_request_when_an_agent_undoes_in_the_view_should_need_the_permission() {
     for is_named in [true, false] {
@@ -396,15 +400,22 @@ fn answer_request_when_an_agent_undoes_in_the_view_should_need_the_permission() 
         // Act
         shell.parts.permit_all_but(&[DISCARD_UNSAVED_WORK.name]);
         let refused = shell.parts.run_as_an_agent(UNDO, &arguments);
-        let text_when_refused = person.text();
+        let when_refused = (person.text(), shell.parts.is_asked_before_undoing());
         shell.parts.permit_only(&[DISCARD_UNSAVED_WORK.name]);
-        let allowed = shell.parts.run_as_an_agent(UNDO, &arguments);
+        shell.parts.run_as_an_agent(UNDO, &arguments);
+        shell.parts.permit_all_but(&[DISCARD_UNSAVED_WORK.name]);
+        let answer_refused = shell.parts.answer_as_an_agent("undo");
+        let while_asked = (person.text(), shell.parts.is_asked_before_undoing());
+        shell.parts.permit_only(&[DISCARD_UNSAVED_WORK.name]);
+        let allowed = shell.parts.answer_as_an_agent("undo");
         let text_when_allowed = person.text();
         person.run("edit.undo", &[]);
 
         // Assert
         assert!(refused.contains(&permission_refusal(&DISCARD_UNSAVED_WORK)), "named: {is_named}: {refused}");
-        assert_eq!(text_when_refused, everything, "named: {is_named}: {refused}");
+        assert_eq!(when_refused, (everything.clone(), false), "named: {is_named}: {refused}");
+        assert!(answer_refused.contains(&permission_refusal(&DISCARD_UNSAVED_WORK)), "named: {is_named}: {answer_refused}");
+        assert_eq!(while_asked, (everything.clone(), true), "named: {is_named}: {answer_refused}");
         assert_eq!(text_when_allowed.trim_end(), text_after(UNDO, HERON, ADDED), "named: {is_named}: {allowed}");
         assert_eq!(person.text(), everything, "named: {is_named}: one step brings it back");
         assert_eq!(shell.parts.disk_text(HERON), Some(everything), "named: {is_named}: nothing is saved");
