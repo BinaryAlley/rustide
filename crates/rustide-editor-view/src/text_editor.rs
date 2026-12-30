@@ -35,6 +35,7 @@ use crate::{
     file_health::register_file_health,
     followed_settings::register_followed_settings,
     go_to_line::register_go_to_line,
+    hint_box::register_hint_box,
     held_documents::held_document,
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     inheritance_margin::register_inheritance_margin,
@@ -154,6 +155,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_method_navigation(app)?;
     register_reference_hints(app)?;
     register_reference_list(app)?;
+    register_hint_box(app)?;
     register_region_opening(app)?;
     register_highlights(app)?;
     register_symbol_information(app)?;

@@ -36,7 +36,7 @@ use crate::{
     invisible_characters::InvisibleCharacterMarks,
     marked_blocks::{BoxStrip, HatchMetrics, TextInTabLook, blocks_in_frame, text_colors_of},
     quick_action_menu::WAITING_KEY_CONTEXT,
-    reference_hint_button::{HintHitboxes, hint_font},
+    reference_hint_button::{HintHitboxes, hint_font, hint_glyph},
     rename_box_commands::{OPEN_RENAME_KEY_CONTEXT, RENAME_OF_AGENT_KEY_CONTEXT},
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
 };
@@ -52,7 +52,8 @@ impl EditorView {
         let Some(model) = self.model() else { return div().into_any_element() };
         let (font, font_size, geometry) = self.placed_font(model, theme, window, context);
         let viewport = self.viewport(theme, window);
-        let frame = self.frame_of(model, &geometry, viewport);
+        let mut frame = self.frame_of(model, &geometry, viewport);
+        self.add_hint_parts(model, &mut frame, context);
         let (metrics, scroll_arrows) = (&theme.metrics, self.vertical_arrows(&theme.metrics, context));
         let scroll_bar_rows = (geometry.rows_in(viewport.height), scroll_arrows.track(viewport.height).length);
         let (change_marks, scroll_bar_change_marks, mark_tooltips) =
@@ -95,6 +96,7 @@ impl EditorView {
             scroll_arrows,
             scroll_caret_mark: metrics.editor_scroll_caret_mark.get(),
             hint_font: hint_font(theme, model.zoom()),
+            hint_glyph: hint_glyph(theme, model.zoom()),
             scrolled_height: self.scrolled_height(),
             rows: (self.scroll_top, self.offset_of_row(model.outlining().display_map().row_of_line(model.snapshot().line_of(model.selection().head)))),
             is_pane_with_focus,
@@ -259,6 +261,7 @@ impl EditorView {
         elements.extend(self.render_inheritance_icons(paint, theme, window, context));
         elements.extend(self.render_quick_action_glyph(paint, theme, window, context));
         elements.extend(self.render_mark_icons(model, paint, theme, window));
+        elements.extend(Self::render_hint_parts(paint, window));
         elements.extend(self.render_line_notes(model, paint, theme));
         elements.extend(self.render_mark_note(model, paint, theme, window));
         elements.extend(self.render_statement_button(model, paint, theme, window, context));
@@ -706,6 +709,7 @@ impl EditorView {
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(information)
             .children(self.reference_list_box.clone())
+            .children(self.hint_box_view.clone())
             .children(self.clipboard_list.as_ref().and_then(ClipboardList::popup))
     }
 }
@@ -723,6 +727,7 @@ impl Render for EditorView {
         self.sync_clipboard_list(window, context);
         self.sync_inheritance_menu(window, context);
         self.sync_reference_list(window, context);
+        self.sync_hint_box(window, context);
         self.sync_quick_action_menu(window, context);
         self.follow_navigation_focus(self.focus_handle.is_focused(window));
         self.take_wanted_navigation_focus(window, context);
@@ -776,6 +781,7 @@ impl Render for EditorView {
             .children(self.render_rename_box(&theme, window, context))
             .children(inheritance_menu)
             .children(self.reference_list_box.clone())
+            .children(self.hint_box_view.clone())
             .children(self.quick_action_popup.as_ref().map(|open| open.popup.clone()))
             .children(self.clipboard_list.as_ref().and_then(ClipboardList::popup))
     }

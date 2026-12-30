@@ -267,6 +267,7 @@ mod paused_call;
 mod paused_thread;
 mod pin;
 mod place_starter;
+mod hint_parts;
 mod pointed_values;
 mod pointer_capture;
 mod popup_layer;
@@ -717,6 +718,10 @@ pub use pause_places::PausePlace;
 pub use paused_call::PausedCall;
 pub use paused_thread::PausedThread;
 pub use place_starter::{PlaceStart, PlaceStartCheck, PlaceStartEnablement, PlaceStarter, register_place_starter};
+pub use hint_parts::{
+    CLOSE_HINT_BOX, CallerProjects, HintBox, HintBoxHeight, HintBoxKeys, HintBoxMaker, HintPart, HintPartChanges, HintPartFinder, HintPartPlace, HintParts,
+    HintedDeclaration, hint_parts_changed, register_hint_parts,
+};
 pub use pointed_values::{
     PointedText, PointedValue, PointedValueFinder, PointedValuePresence, PointedValueSize, PointedValues, ValueEnding, ValueRequester, register_pointed_values,
 };

@@ -1,11 +1,11 @@
 //! The hints above declarations that say how often they are used, as the editor shows them and as agents read them (specs/editor/reference-hints.md).
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use gpui::{App, Context, Subscription};
 use rustide_commands::{CommandError, CommandId};
 use rustide_editor::{DisplayRow, EditorModel, ReferenceHint};
-use rustide_language::{LanguageServiceError, ReferenceCount};
+use rustide_language::{CallingMethod, LanguageServiceError, ReferenceCount};
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_user_interface::{
     DocumentVisibility, GroupPlace, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, Setting, SettingsRegistry, register_options_page,
@@ -117,6 +117,38 @@ impl EditorView {
         Some(self.scrolled_views().find_map(next_in)?.declaration.name.start)
     }
 
+    /// Returns where the name of the first hint in `reach` begins whose callers were not looked for in the state `caller_state`, if they are wanted here now
+    /// (REFHINT-034): what [`Self::next_to_count`] says holds, the declaration is a member, and something uses it.
+    pub(crate) fn next_to_find_callers(&self, caller_state: u64, reach: HintReach) -> Option<ByteOffset> {
+        if self.visibility() != DocumentVisibility::Shown || !self.has_colors_in_view() {
+            return None;
+        }
+        let model = self.model()?;
+        let is_next = |hint: &&ReferenceHint| {
+            hint.callers_found_at != Some(caller_state)
+                && hint.count.is_some_and(|known| known.count > 0)
+                && self.member_of_hint(model, hint).is_some()
+        };
+        let next_in = |view: ScrolledView<'_>| self.hints_in(rows_in_reach(&view, reach)).find(is_next);
+        Some(self.scrolled_views().find_map(next_in)?.declaration.name.start)
+    }
+
+    /// Notes `answer`, the callers of the declaration with the name at `name` in the text at a version, in the state `caller_state`. When the search failed,
+    /// what was known stays.
+    pub(crate) fn take_callers(
+        &mut self,
+        name: (ByteOffset, TextVersion),
+        answer: Result<Vec<CallingMethod>, LanguageServiceError>,
+        caller_state: u64,
+        context: &mut Context<'_, Self>,
+    ) {
+        let callers = answer.map(Arc::from).inspect_err(|error| tracing::debug!(%error, "callers were not found")).ok();
+        if let Ok(model) = self.model_mut() {
+            model.set_hint_callers(name, callers, caller_state);
+        }
+        context.notify();
+    }
+
     /// Returns whether the number of the declaration with the name at `name` is still wanted here: its hint is in view or in the screenful below,
     /// in either pane of a split editor (SPLIT-015).
     pub(crate) fn wants_count_of(&self, name: ByteOffset) -> bool {
@@ -145,10 +177,16 @@ impl EditorView {
     }
 
     /// Returns the hints in view for automation (REFHINT-041).
-    pub(crate) fn hints_state(&self) -> Vec<Value> {
-        let state_of =
-            |hint: &ReferenceHint| json!({ "line": hint.line.get().saturating_add(1), "text": hint.text(), "count": hint.count.map(|known| known.count) });
+    pub(crate) fn hints_state(&self, app: &App) -> Vec<Value> {
         let Some(model) = self.model() else { return Vec::new() };
+        let state_of = |hint: &ReferenceHint| {
+            json!({
+                "line": hint.line.get().saturating_add(1),
+                "text": hint.text(),
+                "count": hint.count.map(|known| known.count),
+                "parts": self.hint_parts_state(model, hint, app),
+            })
+        };
         self.hints_in(rows_in_reach(&self.own_view(model), HintReach::InView)).map(state_of).collect()
     }
 

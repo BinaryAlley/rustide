@@ -2,20 +2,20 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use gpui::{App, AppContext as _, Context, Entity, Point, Window, point, px};
+use gpui::{App, AppContext as _, Context, Entity, Window};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_editor::{EditorModel, ReferenceHint};
+use rustide_editor::{DisplayRow, EditorModel, ReferenceHint};
 use rustide_text::{ByteOffset, LineIndex};
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, CommandHandler, FileAccess, RegistrationError, StatePart, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, FileAccess, RegistrationError, StatePart, StateRegistry};
 use serde_json::{Value, json};
 
 use crate::{
     EditorView,
     completion_commands::PATH_PARAMETER,
     editor_commands::{KEY_CONTEXT, document_editor, target_editor},
-    editor_geometry::to_float,
+    hint_box::close_hint_box,
+    hint_layout::HintTarget,
     listed_declaration::{ListedDeclaration, offset_of_place, place_of_offset},
-    reference_hint_button::{hint_font, hint_width},
     reference_list_box::{HintPlace, ReferenceListBox},
     symbol_results::SymbolResults,
     symbol_results_state::ToldResults,
@@ -118,6 +118,7 @@ fn show_references(arguments: &CommandArguments, app: &mut App) -> Result<(), St
     let windows = SymbolResultsWindows::global(app).ok_or_else(not_available)?;
     let listed = editor.update(app, |view, context| view.declaration_to_list(line, context))?;
     close_reference_list(app);
+    close_hint_box(app);
     let results = windows.update(app, |shown, context| shown.open_box(&editor, context));
     if let Err(reason) = list_references_of(&results, listed, Vec::new(), app) {
         windows.update(app, SymbolResultsWindows::close_box);
@@ -238,7 +239,14 @@ impl EditorView {
     /// Scrolls no further than it takes to show the hint of the declaration that `results` are about.
     fn reveal_listed_hint(&mut self, results: &Entity<SymbolResults>, app: &App) {
         let row = self.listed_hint(results, app).zip(self.model()).map(|(hint, model)| model.outlining().display_map().row_of_line(hint.line));
-        if let Some((row, geometry)) = row.zip(self.geometry) {
+        if let Some(row) = row {
+            self.reveal_hint_above(row);
+        }
+    }
+
+    /// Scrolls no further than it takes to show the hint above `row`.
+    pub(crate) fn reveal_hint_above(&mut self, row: DisplayRow) {
+        if let Some(geometry) = self.geometry {
             let top = self.offset_of_row(row);
             self.reveal_rows((top - geometry.hint_height_in_rows()).max(0.0), top + 1.0);
         }
@@ -246,14 +254,7 @@ impl EditorView {
 
     /// Returns where in the window the hint is that the open list belongs to, or `None` before the text was drawn and when the hint is gone.
     fn listed_hint_place(&self, results: &Entity<SymbolResults>, window: &Window, app: &App) -> Option<HintPlace> {
-        let hint = self.listed_hint(results, app)?;
-        let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
-        let display = model.outlining().display_map();
-        let left = geometry.x_of_column(to_float(model.visual_column(hint.declaration.start)), self.scroll_left);
-        let top = geometry.y_of_shown_row(display, display.row_of_line(hint.line), self.scroll_top) - geometry.hint_height;
-        let origin: Point<_> = bounds.origin + point(px(left), px(top));
-        let width = hint_width(&hint.text(), &hint_font(&ActiveTheme::of(app), model.zoom()), window);
-        Some(HintPlace { left: origin.x, middle: origin.x + width / 2.0, top: origin.y, bottom: origin.y + px(geometry.hint_height) })
+        self.hint_place(self.listed_hint(results, app)?, HintTarget::Count, window, app)
     }
 
     /// Opens the box of the wanted list, moves it with its hint, or closes it once no list is wanted (REFHINT-053, REFHINT-059).
@@ -294,19 +295,19 @@ impl EditorView {
 }
 
 /// Returns the hints of `model` that are not hidden in a collapsed region.
-fn shown_hints(model: &EditorModel) -> impl Iterator<Item = &ReferenceHint> {
+pub(crate) fn shown_hints(model: &EditorModel) -> impl Iterator<Item = &ReferenceHint> {
     let outlining = model.outlining();
     let hints = if outlining.shows_reference_hints() { outlining.reference_hints().all() } else { &[] };
     hints.iter().filter(|hint| !outlining.display_map().is_hidden(hint.line))
 }
 
 /// Returns the hint above `line`.
-fn hint_above(model: &EditorModel, line: LineIndex) -> Option<&ReferenceHint> {
+pub(crate) fn hint_above(model: &EditorModel, line: LineIndex) -> Option<&ReferenceHint> {
     shown_hints(model).find(|hint| hint.line == line)
 }
 
 /// Returns the hint of the innermost declaration that holds the caret, or the one above its line where the types and members are not known.
-fn hint_at_caret(model: &EditorModel) -> Option<&ReferenceHint> {
+pub(crate) fn hint_at_caret(model: &EditorModel) -> Option<&ReferenceHint> {
     let caret = model.selection().head;
     let of_name = |start: ByteOffset| shown_hints(model).find(|hint| hint.declaration.name.start == start);
     let around = model.navigation_outline().and_then(|outline| outline.type_at(caret));

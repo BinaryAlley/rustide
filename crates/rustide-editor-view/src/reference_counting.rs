@@ -1,11 +1,15 @@
 //! The [`ReferenceCounting`] type.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{App, Entity, Global, Task, WeakEntity};
 use rustide_editor::EditorModel;
 use rustide_text::ByteOffset;
-use rustide_user_interface::LanguageKnowledge;
+use rustide_user_interface::{HintParts, LanguageKnowledge};
 
 use crate::{EditorView, reference_hints::HintReach};
 
@@ -19,13 +23,17 @@ const COUNT_LIMIT: u32 = 99;
 /// (REFHINT-012).
 ///
 /// A number belongs to a state of the code. Any edit in an open document and anything new the language services know make a new state, in which the numbers in
-/// view are asked for again.
+/// view are asked for again. In the same way it asks which methods use the members, in the projects that a feature names (REFHINT-034).
 #[derive(Debug, Default)]
 pub(crate) struct ReferenceCounting {
     /// The editors with an open text.
     editors: Vec<WeakEntity<EditorView>>,
     /// The number of the state of the code.
     code_state: u64,
+    /// The number of the state of the code together with [`Self::projects`].
+    caller_state: u64,
+    /// The files of the projects in which callers are looked for.
+    projects: Arc<[PathBuf]>,
     /// What the language services knew in it, by the number of changes.
     knowledge: u64,
     /// When the last edit was.
@@ -34,6 +42,15 @@ pub(crate) struct ReferenceCounting {
     running: Option<RunningCount>,
     /// Waits for [`QUIET_TIME`] to pass.
     waiting: Option<Task<()>>,
+}
+
+/// What is asked about a declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Question {
+    /// How often it is used.
+    Count,
+    /// Which methods use it.
+    Callers,
 }
 
 /// A request under way.
@@ -84,7 +101,9 @@ impl ReferenceCounting {
             counting.begin_state();
         }
         counting.editors.retain(|editor| editor.upgrade().is_some());
-        let code_state = counting.code_state;
+        Self::follow_projects(app);
+        let counting = app.default_global::<Self>();
+        let (code_state, caller_state, has_projects) = (counting.code_state, counting.caller_state, !counting.projects.is_empty());
         let editors: Vec<Entity<EditorView>> = counting.editors.iter().filter_map(WeakEntity::upgrade).collect();
         let running = counting.running.as_ref().map(|running| (running.editor.clone(), running.name));
         if let Some((editor, name)) = running {
@@ -93,11 +112,52 @@ impl ReferenceCounting {
             }
             app.default_global::<Self>().running = None;
         }
-        let first_in = |reach| editors.iter().find_map(|editor| Some((editor.clone(), editor.read(app).next_to_count(code_state, reach)?)));
-        let Some((editor, name)) = first_in(HintReach::InView).or_else(|| first_in(HintReach::BelowView)) else { return };
+        let first_in = |reach| {
+            let to_count = editors.iter().find_map(|editor| Some((editor.clone(), editor.read(app).next_to_count(code_state, reach)?, Question::Count)));
+            let to_find = || editors.iter().find_map(|editor| Some((editor.clone(), editor.read(app).next_to_find_callers(caller_state, reach)?, Question::Callers)));
+            to_count.or_else(|| has_projects.then(to_find).flatten())
+        };
+        let Some((editor, name, question)) = first_in(HintReach::InView).or_else(|| first_in(HintReach::BelowView)) else { return };
         if !Self::waits_for_quiet(app) {
-            Self::ask(&editor, name, code_state, app);
+            match question {
+                Question::Count => Self::ask(&editor, name, code_state, app),
+                Question::Callers => Self::ask_for_callers(&editor, name, caller_state, app),
+            }
         }
+    }
+
+    /// Takes over the projects that the feature with parts names now. Other ones make a new state for the callers.
+    fn follow_projects(app: &mut App) {
+        let projects = HintParts::of(app).map(|parts| (parts.caller_projects)(app)).unwrap_or_default();
+        let counting = app.default_global::<Self>();
+        if counting.projects != projects {
+            counting.projects = projects;
+            counting.caller_state = counting.caller_state.saturating_add(1);
+            counting.running = None;
+        }
+    }
+
+    /// Asks which methods of the projects use the member with the name at `name` in `editor`, notes the answer there, and goes on.
+    fn ask_for_callers(editor: &Entity<EditorView>, name: ByteOffset, caller_state: u64, app: &mut App) {
+        let projects = Arc::clone(&app.default_global::<Self>().projects);
+        let asked = editor.update(app, |view, _| {
+            let snapshot = view.model().map(EditorModel::snapshot)?;
+            Some((snapshot.version(), view.language_document()?.find_callers(&snapshot, name, &projects)))
+        });
+        let Some((version, request)) = asked else { return };
+        let weak_editor = editor.downgrade();
+        let task = app.spawn(async move |task_app| {
+            let answer = request.await;
+            task_app.update(|answer_app| {
+                answer_app.default_global::<Self>().running = None;
+                let noted = weak_editor.update(answer_app, |view, context| view.take_callers((name, version), answer, caller_state, context));
+                if let Err(error) = noted {
+                    tracing::debug!(%error, "an editor closed before the callers of its members were found");
+                }
+                Self::go_on(answer_app);
+            });
+        });
+        app.default_global::<Self>().running = Some(RunningCount { editor: editor.downgrade(), name, _task: task });
     }
 
     /// Returns whether the last edit was less than [`QUIET_TIME`] ago, and goes on when it is not any more.
@@ -146,6 +206,7 @@ impl ReferenceCounting {
     /// Begins a new state of the code, for which nothing was counted yet.
     fn begin_state(&mut self) {
         self.code_state = self.code_state.saturating_add(1);
+        self.caller_state = self.caller_state.saturating_add(1);
         self.running = None;
     }
 }

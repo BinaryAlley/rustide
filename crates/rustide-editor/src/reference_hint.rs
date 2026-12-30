@@ -1,6 +1,8 @@
 //! The [`ReferenceHint`] type.
 
-use rustide_language::ReferenceCount;
+use std::sync::Arc;
+
+use rustide_language::{CallingMethod, ReferenceCount};
 use rustide_text::LineIndex;
 
 use crate::DeclaredName;
@@ -17,6 +19,11 @@ pub struct ReferenceHint {
     /// The state of the code, by a number that whoever counts gives it, in which it was counted last, or in which counting failed; `None` before the first
     /// time.
     pub counted_at: Option<u64>,
+    /// The methods that used it when they were looked for last, in the projects that were of interest then (REFHINT-033).
+    pub callers: Arc<[CallingMethod]>,
+    /// The state of the code and the projects, by a number that whoever looks for them gives it, in which they were looked for last, or in which that failed;
+    /// `None` before the first time.
+    pub callers_found_at: Option<u64>,
 }
 
 impl ReferenceHint {

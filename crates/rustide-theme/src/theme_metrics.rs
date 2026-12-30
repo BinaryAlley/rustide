@@ -417,6 +417,8 @@ pub struct ThemeMetrics {
     pub reference_list_footer_height: LogicalPixels,
     /// How far left of the hint the box begins.
     pub reference_list_offset: LogicalPixels,
+    /// How wide and high the glyph of a part in the line of a reference hint is, at 100% zoom (REFHINT-070).
+    pub reference_hint_glyph_size: LogicalPixels,
     /// How far the pointer stands out of the box. It is twice as wide.
     pub reference_list_pointer_height: LogicalPixels,
     /// The distance between the end of a line of code and what stands behind it without being part of it, at 100% zoom (THEMEDARK-620).

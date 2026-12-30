@@ -74,6 +74,7 @@ use crate::{
     peek_definition::PeekSession,
     quick_action_menu::QuickActionPopup,
     quick_actions::QuickActions,
+    hint_box::{HintBoxFrame, WantedHintBox},
     reference_list_box::ReferenceListBox,
     region_memory::RegionMemory,
     region_opening::OpeningRegions,
@@ -194,7 +195,7 @@ pub struct EditorView {
     /// Follows what the language services know, the edits of other documents, and the settings of the hints, of the marks, of the box about a symbol, of the
     /// inheritance margin and of the navigation bar, those that the editor follows by itself, and the files with coding conventions. The last one ends a
     /// command that formats when the editor closes.
-    _subscriptions: [Subscription; 14],
+    _subscriptions: [Subscription; 15],
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// How the encoding of the file was found when it was opened, which goes on to count for this editor (ENCODING-006); `None` until then.
@@ -280,6 +281,10 @@ pub struct EditorView {
     pub(crate) reference_list: Option<Entity<SymbolResults>>,
     /// The box that shows it, once it was drawn.
     pub(crate) reference_list_box: Option<Entity<ReferenceListBox>>,
+    /// The box that a part of a hint of this editor is to have open (REFHINT-071).
+    pub(crate) hint_box: Option<WantedHintBox>,
+    /// The view of it, once it was drawn.
+    pub(crate) hint_box_view: Option<Entity<HintBoxFrame>>,
     /// The request for the unnecessary code, which is faded, and the settings of that.
     pub(crate) unnecessary_code: UnnecessaryCodeRequests,
     /// The request for the errors, warnings and messages.
@@ -610,6 +615,8 @@ impl EditorView {
                 inheritance_menu: None,
                 reference_list: None,
                 reference_list_box: None,
+                hint_box: None,
+                hint_box_view: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),
                 diagnostics: DiagnosticsRequests::default(),
                 whole_text_answers: 0,
@@ -1077,11 +1084,12 @@ impl EditorView {
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
-    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 14] {
+    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 15] {
         [
             Self::follow_knowledge(context),
             Self::follow_host_stops(context),
             Self::follow_hint_setting(context),
+            Self::follow_hint_parts(context),
             Self::follow_highlight_settings(context),
             Self::follow_information_settings(context),
             Self::follow_inheritance_settings(context),
@@ -1100,6 +1108,7 @@ impl EditorView {
     fn let_go(&mut self, app: &mut App) {
         self.stop_formatting(app);
         self.take_from_error_list(app);
+        self.close_own_hint_box(app);
         self.give_up_all_of_quick_actions("The document was closed.", app);
         self.give_up_rename("The document was closed.", app);
         let classifier = self.classification.take().map(|classification| classification.document);
@@ -2055,7 +2064,7 @@ impl EditorView {
                     "firstVisibleLine": outlining.display_map().line_of_row(first_row).get().saturating_add(1),
                     "scrollLeft": f64::from(self.scroll_left),
                     "stickyLines": self.sticky_lines_state(),
-                    "referenceHints": self.hints_state(),
+                    "referenceHints": self.hints_state(app),
                     "symbolHighlights": self.highlights_state(),
                     "matchingBrackets": self.matching_brackets_state(),
                     "symbolInformation": self.information_state(app),
@@ -2534,6 +2543,7 @@ impl rustide_user_interface::DocumentView for EditorView {
             DocumentVisibility::Hidden => {
                 self.pause_inheritance();
                 self.close_own_reference_list(context);
+                self.close_own_hint_box(context);
                 self.pause_symbol();
                 self.forget_quick_actions(context);
                 self.clipboard_list = None;

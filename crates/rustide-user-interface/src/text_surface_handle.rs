@@ -4,10 +4,10 @@ use std::{fmt, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{App, Context, Entity, EntityId, Subscription, WeakEntity};
 use rustide_editor::{StructureProvider, TextMarks, ZoomLevel};
-use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, LineIndex, TextSnapshot, TextVersion};
 use rustide_text_search::SearchedParts;
 
-use crate::{CornerBox, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TypingReceiver};
+use crate::{CornerBox, HintedDeclaration, MarkNote, MarkWords, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TypingReceiver};
 
 /// A [`TextSurface`] as features hold it, whatever kind of view it is. It does not keep the view alive: after the document was closed, everything that reads
 /// returns `None` and everything else does nothing.
@@ -151,11 +151,32 @@ impl TextSurfaceHandle {
         self.surface.set_typing_receiver(receiver, app);
     }
 
+    /// Returns the member with the hint above `line`, or the one that the caret is in ([`TextSurface::hinted_declaration`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none, or that the text was closed.
+    pub fn hinted_declaration(&self, line: Option<LineIndex>, app: &App) -> Result<HintedDeclaration, String> {
+        self.surface.hinted_declaration(line, app)
+    }
+
+    /// Opens the box of the part `part` at the hint above `line` ([`TextSurface::open_hint_box`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is no such hint, or that the text was closed.
+    pub fn open_hint_box(&self, line: LineIndex, part: &'static str, app: &mut App) -> Result<(), String> {
+        self.surface.open_hint_box(line, part, app)
+    }
+
     /// Gives the keyboard focus to `target` with the next drawing ([`TextSurface::focus`]).
     pub fn focus(&self, target: TextSurfaceFocus, app: &mut App) {
         self.surface.focus(target, app);
     }
 }
+
+/// Why nothing can be done with a view that is gone.
+const CLOSED: &str = "The text was closed.";
 
 /// What [`TextSurfaceHandle`] does, without the type of the view.
 trait AnySurface {
@@ -227,6 +248,12 @@ trait AnySurface {
 
     /// [`TextSurface::set_typing_receiver`].
     fn set_typing_receiver(&self, receiver: Option<Entity<TypingReceiver>>, app: &mut App);
+
+    /// [`TextSurface::hinted_declaration`].
+    fn hinted_declaration(&self, line: Option<LineIndex>, app: &App) -> Result<HintedDeclaration, String>;
+
+    /// [`TextSurface::open_hint_box`].
+    fn open_hint_box(&self, line: LineIndex, part: &'static str, app: &mut App) -> Result<(), String>;
 
     /// [`TextSurface::focus`].
     fn focus(&self, target: TextSurfaceFocus, app: &mut App);
@@ -323,6 +350,14 @@ impl<V: TextSurface> AnySurface for WeakEntity<V> {
 
     fn set_typing_receiver(&self, receiver: Option<Entity<TypingReceiver>>, app: &mut App) {
         change(self, app, |surface, context| surface.set_typing_receiver(receiver, context));
+    }
+
+    fn hinted_declaration(&self, line: Option<LineIndex>, app: &App) -> Result<HintedDeclaration, String> {
+        self.upgrade().ok_or_else(|| CLOSED.to_owned())?.read(app).hinted_declaration(line)
+    }
+
+    fn open_hint_box(&self, line: LineIndex, part: &'static str, app: &mut App) -> Result<(), String> {
+        self.upgrade().ok_or_else(|| CLOSED.to_owned())?.update(app, |surface, context| surface.open_hint_box(line, part, context))
     }
 
     fn focus(&self, target: TextSurfaceFocus, app: &mut App) {

@@ -680,6 +680,9 @@ pub enum RegistrationError {
     /// A feature has registered already the values at the pointer.
     #[error("the values at the pointer belong to another feature already")]
     PointedValuesTaken,
+    /// A feature has registered already parts of the line of the reference hints.
+    #[error("the parts of the reference hints belong to another feature already")]
+    HintPartsTaken,
     /// An overlay of the main window with this identifier is already registered.
     #[error("an overlay with the id {id} is already registered")]
     DuplicateOverlay {

@@ -94,6 +94,7 @@ mod quick_actions;
 mod quick_actions_at_pointer;
 mod quick_actions_at_pointer_edge_cases;
 mod quick_actions_in_comparisons;
+mod hint_parts;
 mod reference_hints;
 mod reference_list;
 mod remembered_regions;

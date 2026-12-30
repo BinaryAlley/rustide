@@ -1,6 +1,8 @@
 //! The [`ReferenceHints`] type.
 
-use rustide_language::ReferenceCount;
+use std::{mem, sync::Arc};
+
+use rustide_language::{CallingMethod, ReferenceCount};
 use rustide_text::{Bias, ByteOffset, LineIndex, TextBuffer, TextSnapshot, TextVersion};
 
 use crate::{DeclaredName, ReferenceHint};
@@ -23,7 +25,7 @@ impl ReferenceHints {
     pub fn new(names: Vec<DeclaredName>, snapshot: &TextSnapshot) -> Self {
         let with_line = |declaration: DeclaredName| {
             let line = snapshot.line_of(declaration.start);
-            ReferenceHint { declaration, line, count: None, counted_at: None }
+            ReferenceHint { declaration, line, count: None, counted_at: None, callers: Arc::default(), callers_found_at: None }
         };
         let mut hints: Vec<ReferenceHint> = names.into_iter().map(with_line).collect();
         hints.dedup_by_key(|hint| hint.line);
@@ -74,33 +76,53 @@ impl ReferenceHints {
             let start = map(*start, Bias::Right);
             let name = map(name.start, Bias::Right)..map(name.end, Bias::Left);
             let line = snapshot.line_of(start);
-            (name.start < name.end).then_some(ReferenceHint { declaration: DeclaredName { start, name }, line, ..*hint })
+            (name.start < name.end).then_some(ReferenceHint { declaration: DeclaredName { start, name }, line, ..hint.clone() })
         };
         let changed: Vec<ReferenceHint> = self.hints.get(first..behind).unwrap_or_default().iter().filter_map(mapped).collect();
         self.hints.splice(first..behind, changed);
         self.hints.dedup_by_key(|hint| hint.line);
     }
 
-    /// Takes over the counts of the same declarations of the same text in `earlier`.
+    /// Takes over the counts and the callers of the same declarations of the same text in `earlier`.
     pub(crate) fn keep_counts_of(&mut self, earlier: &Self) {
         let mut known = earlier.hints.iter().peekable();
         for hint in &mut self.hints {
             let name = hint.declaration.name.start;
             while known.next_if(|other| other.declaration.name.start < name).is_some() {}
             if let Some(same) = known.next_if(|other| other.declaration.name.start == name) {
-                (hint.count, hint.counted_at) = (same.count, same.counted_at);
+                let declaration = mem::replace(&mut hint.declaration, same.declaration.clone());
+                *hint = ReferenceHint { declaration, line: hint.line, ..same.clone() };
             }
         }
     }
 
     /// Notes that the declaration with the name at `name` was counted in the state `counted_at` of the code: `count` is the new count, or `None` when there is
-    /// none, so that the last one stays.
+    /// none, so that the last one stays. What nothing uses has no callers.
     pub(crate) fn set_count(&mut self, name: ByteOffset, count: Option<ReferenceCount>, counted_at: u64) {
-        let index = self.hints.binary_search_by_key(&name, |hint| hint.declaration.name.start);
-        if let Some(hint) = index.ok().and_then(|found| self.hints.get_mut(found)) {
+        if let Some(hint) = self.hint_of_name(name) {
             hint.count = count.or(hint.count);
             hint.counted_at = Some(counted_at);
+            if hint.count.is_some_and(|known| known.count == 0) {
+                hint.callers = Arc::default();
+            }
         }
+    }
+
+    /// Notes that the callers of the declaration with the name at `name` were looked for in the state `found_at`: `callers` are the new ones, or `None` when
+    /// that failed, so that the last ones stay.
+    pub(crate) fn set_callers(&mut self, name: ByteOffset, callers: Option<Arc<[CallingMethod]>>, found_at: u64) {
+        if let Some(hint) = self.hint_of_name(name) {
+            if let Some(found) = callers {
+                hint.callers = found;
+            }
+            hint.callers_found_at = Some(found_at);
+        }
+    }
+
+    /// Returns the hint of the declaration with the name at `name`.
+    fn hint_of_name(&mut self, name: ByteOffset) -> Option<&mut ReferenceHint> {
+        let index = self.hints.binary_search_by_key(&name, |hint| hint.declaration.name.start).ok()?;
+        self.hints.get_mut(index)
     }
 }
 
