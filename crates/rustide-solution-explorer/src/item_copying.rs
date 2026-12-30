@@ -66,13 +66,20 @@ struct CutNodes {
 
 /// The files and folders that go onto the clipboard, and their nodes.
 #[derive(Debug)]
-struct ItemsToCopy {
+pub(crate) struct ItemsToCopy {
     /// The files and folders.
     files: CopiedFiles,
     /// All nodes that were chosen.
     nodes: CutNodes,
     /// Whether they were cut. The clipboard says that they were copied even so, when one of them is only linked to.
     is_cut: bool,
+}
+
+impl ItemsToCopy {
+    /// Returns the files and folders, and those of them that a project only links to, each with the file of that project.
+    pub(crate) fn into_files_and_links(self) -> (Vec<PathBuf>, Vec<(PathBuf, PathBuf)>) {
+        (self.files.paths, self.nodes.links)
+    }
 }
 
 impl SolutionExplorer {
@@ -123,7 +130,7 @@ impl SolutionExplorer {
     /// # Errors
     ///
     /// Returns which node stands for no file or folder (FILEOP-007).
-    fn items_to_copy(&self, nodes: &[NodeId], is_cut: bool) -> Result<ItemsToCopy, String> {
+    pub(crate) fn items_to_copy(&self, nodes: &[NodeId], is_cut: bool) -> Result<ItemsToCopy, String> {
         let tree = self.shown_tree().ok_or_else(no_solution)?.solution_tree();
         let mut paths = Vec::with_capacity(nodes.len());
         let mut folders: HashSet<&Path> = HashSet::new();

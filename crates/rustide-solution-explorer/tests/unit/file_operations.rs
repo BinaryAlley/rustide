@@ -149,6 +149,29 @@ fn to_json_when_several_items_could_not_be_deleted_should_name_each_with_its_rea
     assert!(!operations.is_running());
 }
 
+/// Covers FILEOP-213: what a drop does has kinds of its own, and says how far it is.
+#[test]
+fn to_json_when_items_are_brought_without_the_clipboard_should_name_the_kind() {
+    let cases = [
+        (FileOperationKind::MoveTo, "move-to", "Moving 0 of 2 items..."),
+        (FileOperationKind::CopyTo, "copy-to", "Copying 0 of 2 items..."),
+        (FileOperationKind::LinkTo, "link-to", "Linking 0 of 2 items..."),
+    ];
+    for (kind, name, text) in cases {
+        // Arrange
+        let mut operations = FileOperations::default();
+
+        // Act
+        operations.start(kind, "Sample.Library".to_owned(), 1, Arc::default(), Task::ready(()));
+        let before = operations.long_text();
+        operations.begin(2);
+
+        // Assert
+        assert_eq!((last(&operations, "kind"), before.as_str()), (json!(name), "Looking at the files..."));
+        assert_eq!((operations.long_text().as_str(), operations.unnamed_long_text().as_str()), (text, text));
+    }
+}
+
 /// Covers FILEOP-170: taking links out of a project is an operation with a kind of its own.
 #[test]
 fn to_json_when_links_are_removed_should_name_the_kind() {

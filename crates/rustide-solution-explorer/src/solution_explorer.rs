@@ -53,6 +53,7 @@ use crate::{
     item_adding::NewSelection,
     item_copying::CutItems,
     item_pasting::{limit_bringing, register_bringing},
+    item_transferring::{limit_transferring, register_transferring},
     menu_facts::MenuFacts,
     name_field::{NameField, name_field_handler},
     new_item_form::NewItemForm,
@@ -377,6 +378,7 @@ impl SolutionExplorer {
         let checked = explorer.clone();
         CommandDispatcher::set_run_check(app, HOME, Rc::new(move |checked_app| checked.read(checked_app).check_can_go_home(checked_app)));
         limit_bringing(explorer, app);
+        limit_transferring(explorer, app);
         for id in [RENAME, DELETE, CUT, COPY] {
             let changing = explorer.clone();
             CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| changing.read(asked_app).check_can_operate(asked_app)));
@@ -1304,8 +1306,9 @@ type ExplorerCheck = fn(&SolutionExplorer, &App) -> Result<(), String>;
 
 /// Registers `command`, acting on `explorer`.
 fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: &mut App) -> Result<(), CommandError> {
-    if let Some(registered) = register_forwarded(&command, explorer, app).or_else(|| register_bringing(&command, explorer, app)) {
-        return registered;
+    let registered = register_forwarded(&command, explorer, app).or_else(|| register_bringing(&command, explorer, app));
+    if let Some(outcome) = registered.or_else(|| register_transferring(&command, explorer, app)) {
+        return outcome;
     }
     let adding = explorer.clone();
     match command.id {

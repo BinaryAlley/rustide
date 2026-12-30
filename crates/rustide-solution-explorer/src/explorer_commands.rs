@@ -121,6 +121,12 @@ pub(crate) const PASTE: CommandId = CommandId::new("solution-explorer.paste");
 pub(crate) const ADD_EXISTING_ITEM: CommandId = CommandId::new("solution-explorer.add-existing-item");
 /// Add > Existing Item as Link...: has a project link to files (FILEOP-036).
 pub(crate) const ADD_EXISTING_ITEM_AS_LINK: CommandId = CommandId::new("solution-explorer.add-existing-item-as-link");
+/// Moves files and folders to a project or folder, as a drop does (FILEOP-152, FILEOP-210).
+pub(crate) const MOVE_TO: CommandId = CommandId::new("solution-explorer.move-to");
+/// Copies files and folders to a project or folder, as a drop does.
+pub(crate) const COPY_TO: CommandId = CommandId::new("solution-explorer.copy-to");
+/// Has a project link to files, as a drop does.
+pub(crate) const LINK_TO: CommandId = CommandId::new("solution-explorer.link-to");
 /// Takes back Cut and empties the clipboard, as Esc in the tree does (FILEOP-121).
 pub(crate) const CANCEL_CUT: CommandId = CommandId::new("solution-explorer.cancel-cut");
 /// Context menus and F2: gives a file or folder another name (FILEOP-070, FILEOP-210).
@@ -243,6 +249,34 @@ const ADD_EXISTING_ITEM_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "paths",
         description: "The full paths of the files, with semicolons between them; one with a semicolon in it stands in double quotes. When left out, a dialog asks the user for them, which an agent cannot open.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The input of the commands that bring files and folders to a project or folder without the clipboard.
+const TRANSFER_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "target",
+        description: "The key of the project or folder to bring them to, as the state solution-explorer.tree lists it; for a file, the folder it is in.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter {
+        name: "node",
+        description: "The key of one file or folder, as the state solution-explorer.tree lists it; the selected ones when this, nodes and paths are left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "nodes",
+        description: "Instead of node, the keys of several files and folders with semicolons between them; one with a semicolon in it stands in double quotes.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "paths",
+        description: "Instead of node and nodes, the full paths of files and folders on the disk with semicolons between them; one with a semicolon in it stands in double quotes.",
         kind: ParameterKind::Text,
         is_required: false,
     },
@@ -468,6 +502,9 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         SELECT_NODE,
         EXPAND_NODE,
         COLLAPSE_NODE,
+        MOVE_TO,
+        COPY_TO,
+        LINK_TO,
         ADD_NEW_ITEM,
         ADD_NEW_FOLDER,
         SET_AS_STARTUP_PROJECT,
@@ -545,6 +582,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
     commands.extend(folder_commands());
     commands.extend(renaming_commands());
     commands.extend(copying_commands());
+    commands.extend(transferring_commands());
     commands.extend(item_commands());
     commands.extend(project_commands());
     commands.extend(reference_commands());
@@ -599,6 +637,16 @@ fn copying_commands() -> [Command; 6] {
         Command::new(CUT, "Cut").with_shortcut("Ctrl+X").with_icon("cut").with_parameters(OPTIONAL_NODES_PARAMETERS),
         Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_icon("copy").with_parameters(OPTIONAL_NODES_PARAMETERS),
         Command::new(CANCEL_CUT, "Cancel Cut"),
+    ]
+}
+
+/// Returns the commands that do what a drop does (FILEOP-152, FILEOP-210).
+fn transferring_commands() -> [Command; 3] {
+    let moves = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]);
+    [
+        Command::new(MOVE_TO, "Move To").with_parameters(TRANSFER_PARAMETERS).with_agent_access(moves),
+        Command::new(COPY_TO, "Copy To").with_parameters(TRANSFER_PARAMETERS).with_agent_access(ADDS_ITEMS),
+        Command::new(LINK_TO, "Link To").with_parameters(TRANSFER_PARAMETERS).with_agent_access(ADDS_ITEMS),
     ]
 }
 

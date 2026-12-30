@@ -51,11 +51,11 @@ const STEP: Duration = Duration::from_millis(50);
 const STEPS: usize = 20;
 
 /// The solution on the disk with a clipboard and a recycle bin of its own.
-struct Desk {
+pub(crate) struct Desk {
     /// The shell with the files.
-    files: FileShell,
+    pub(crate) files: FileShell,
     /// The clipboard.
-    clipboard: Arc<LocalFileClipboard>,
+    pub(crate) clipboard: Arc<LocalFileClipboard>,
     /// The folder with the recycle bin.
     bin_folder: TempDir,
 }
@@ -67,7 +67,7 @@ impl Desk {
     ///
     /// Panics when there is no folder for the bin, which makes the test fail.
     #[expect(clippy::expect_used, reason = "a folder that cannot be made must fail the test")]
-    fn new(files: FileShell) -> Self {
+    pub(crate) fn new(files: FileShell) -> Self {
         let clipboard = Arc::new(LocalFileClipboard::default());
         let bin_folder = TempDir::new().expect("a folder can be made");
         let bin = recycle_bin_in(&bin_folder.path().join("Trash"), None);
@@ -100,7 +100,7 @@ impl Desk {
     }
 
     /// Lets so much time go by that Rustide has looked at the clipboard and has tried everything again.
-    fn wait_a_moment(&self) {
+    pub(crate) fn wait_a_moment(&self) {
         for _ in 0..STEPS {
             self.files.shell.context.executor().advance_clock(STEP);
             self.files.shell.context.run_until_parked();
@@ -108,7 +108,7 @@ impl Desk {
     }
 
     /// Returns `name` of the last operation in the state.
-    fn last(&self, name: &str) -> Value {
+    pub(crate) fn last(&self, name: &str) -> Value {
         self.files.operations().last().and_then(|operation| operation.get(name)).cloned().unwrap_or_default()
     }
 
@@ -124,7 +124,7 @@ impl Desk {
     ///
     /// Panics when that is not possible, which makes the test fail.
     #[expect(clippy::expect_used, reason = "files that cannot be made must fail the test")]
-    fn write(&self, name: &str, text: &str) -> PathBuf {
+    pub(crate) fn write(&self, name: &str, text: &str) -> PathBuf {
         let path = self.files.files.path(name);
         fs::create_dir_all(path.parent().expect("it is in a folder")).expect("the folder can be made");
         fs::write(&path, text).expect("the file can be written");

@@ -101,6 +101,12 @@ pub(crate) enum FileOperationKind {
     AddExistingItem,
     /// It has a project link to existing files (FILEOP-036).
     AddLink,
+    /// It moves files and folders to a project or folder without the clipboard (FILEOP-152).
+    MoveTo,
+    /// It copies files and folders there without the clipboard.
+    CopyTo,
+    /// It has a project link to files without the clipboard.
+    LinkTo,
     /// It takes files out of a project that only links to them (FILEOP-170).
     RemoveLinks,
     /// It adds references between projects to a project file, and removes some (REFS-013).
@@ -240,9 +246,19 @@ impl FileOperations {
             Some(FileOperation { kind: FileOperationKind::AddExistingItem | FileOperationKind::AddLink, has_begun: true, .. }) => {
                 format!("Adding {}...", self.progress_text())
             }
-            Some(FileOperation { kind: FileOperationKind::Paste | FileOperationKind::AddExistingItem | FileOperationKind::AddLink, .. }) => {
-                "Looking at the files...".to_owned()
-            }
+            Some(FileOperation { kind: FileOperationKind::MoveTo, has_begun: true, .. }) => format!("Moving {}...", self.progress_text()),
+            Some(FileOperation { kind: FileOperationKind::CopyTo, has_begun: true, .. }) => format!("Copying {}...", self.progress_text()),
+            Some(FileOperation { kind: FileOperationKind::LinkTo, has_begun: true, .. }) => format!("Linking {}...", self.progress_text()),
+            Some(FileOperation {
+                kind:
+                    FileOperationKind::Paste
+                    | FileOperationKind::AddExistingItem
+                    | FileOperationKind::AddLink
+                    | FileOperationKind::MoveTo
+                    | FileOperationKind::CopyTo
+                    | FileOperationKind::LinkTo,
+                ..
+            }) => "Looking at the files...".to_owned(),
             Some(FileOperation { kind: FileOperationKind::AddNewItem | FileOperationKind::AddNewFolder, .. }) | None => {
                 format!("Adding {}...", self.progress_text())
             }
@@ -265,7 +281,10 @@ impl FileOperations {
                     | FileOperationKind::Delete
                     | FileOperationKind::Paste
                     | FileOperationKind::AddExistingItem
-                    | FileOperationKind::AddLink,
+                    | FileOperationKind::AddLink
+                    | FileOperationKind::MoveTo
+                    | FileOperationKind::CopyTo
+                    | FileOperationKind::LinkTo,
                 ..
             })
             | None => self.long_text(),
@@ -344,7 +363,10 @@ impl FileOperation {
             | FileOperationKind::AddNewFolder
             | FileOperationKind::Paste
             | FileOperationKind::AddExistingItem
-            | FileOperationKind::AddLink => (true, OUTSIDE_FOLDER, NOT_ADDED),
+            | FileOperationKind::AddLink
+            | FileOperationKind::MoveTo
+            | FileOperationKind::CopyTo
+            | FileOperationKind::LinkTo => (true, OUTSIDE_FOLDER, NOT_ADDED),
             FileOperationKind::Rename => (true, OUTSIDE_ITEM, NOT_RENAMED),
             FileOperationKind::Delete | FileOperationKind::RemoveLinks => (true, OUTSIDE_ITEM, NOT_DELETED),
             FileOperationKind::Copy | FileOperationKind::Cut => (true, OUTSIDE_ITEM, NOT_COPIED),
@@ -382,6 +404,9 @@ impl FileOperation {
                 FileOperationKind::Paste => "paste",
                 FileOperationKind::AddExistingItem => "add-existing-item",
                 FileOperationKind::AddLink => "add-existing-item-as-link",
+                FileOperationKind::MoveTo => "move-to",
+                FileOperationKind::CopyTo => "copy-to",
+                FileOperationKind::LinkTo => "link-to",
                 FileOperationKind::RemoveLinks => "remove-links",
                 FileOperationKind::ChangeProjectReferences => "change-project-references",
             },

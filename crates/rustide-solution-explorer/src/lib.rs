@@ -19,6 +19,7 @@ mod item_creation;
 mod item_deletion;
 mod item_pasting;
 mod item_renaming;
+mod item_transferring;
 mod link_removal;
 mod link_removal_work;
 mod menu_facts;

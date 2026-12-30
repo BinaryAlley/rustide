@@ -1298,6 +1298,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("solution-explorer.load-all-projects", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.load-direct-dependencies", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.load-entire-dependency-tree", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("solution-explorer.move-to", &[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]),
     ("solution-explorer.open-folder-in-file-explorer", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.open-in-terminal", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.pack", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -1415,6 +1416,8 @@ const DEPENDS_ON_STATE: &[&str] = &[
     "solution-explorer.add-new-folder",
     "solution-explorer.add-new-item",
     "solution-explorer.confirm-new-item",
+    "solution-explorer.copy-to",
+    "solution-explorer.link-to",
     // Only a launch profile that is in a file and was deleted in the page needs Delete Files (REFS-070).
     "debug.apply-startup-page",
     "debug.confirm-startup-page",

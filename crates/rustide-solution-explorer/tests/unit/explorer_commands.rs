@@ -3,7 +3,7 @@
 use std::{collections::HashSet, path::Path};
 
 use rustide_commands::{AgentAccess, CommandAvailability, PermissionNeed};
-use rustide_user_interface::{DELETE_FILES, RUN_PROGRAMS};
+use rustide_user_interface::{DELETE_FILES, RENAME_AND_MOVE_FILES, RUN_PROGRAMS};
 
 use crate::explorer_commands::{
     COLLAPSE_ALL, CONFIGURE_STARTUP_PROJECTS, build_solution_placeholder, command_id, configure_startup_projects_placeholder, explorer_commands,
@@ -177,6 +177,23 @@ fn explorer_commands_when_called_should_have_the_commands_that_add_items() {
         assert_eq!(command.map(|command| command.availability == CommandAvailability::Available), Some(is_implemented), "case: {id}");
         assert_eq!(command.and_then(|command| command.shortcut), shortcut, "case: {id}");
         assert_eq!(command.and_then(|command| command.shortcut_context), None, "case: {id}: works everywhere in the main window");
+    }
+}
+
+/// Covers FILEOP-210: what a drop does are commands too, with a target, and only moving always needs a permission of an agent.
+#[test]
+fn explorer_commands_when_called_should_have_what_a_drop_does() {
+    for (suffix, is_moving) in [("move-to", true), ("copy-to", false), ("link-to", false)] {
+        // Act
+        let command = explorer_commands().into_iter().find(|command| command.id == command_id(suffix));
+
+        // Assert
+        let command = command.expect("the command is listed");
+        let parameters: Vec<(&str, bool)> = command.parameters.iter().map(|parameter| (parameter.name, parameter.is_required)).collect();
+        assert_eq!((command.availability, command.shortcut), (CommandAvailability::Available, None), "{suffix}");
+        assert_eq!(parameters, [("target", true), ("node", false), ("nodes", false), ("paths", false)], "{suffix}");
+        let needs_moving = command.agent_access == AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]);
+        assert_eq!((needs_moving, matches!(command.agent_access, AgentAccess::DependsOnState { .. })), (is_moving, !is_moving), "{suffix}");
     }
 }
 

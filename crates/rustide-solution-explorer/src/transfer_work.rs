@@ -78,6 +78,15 @@ enum ReplaceAnswer {
     KeepExisting,
 }
 
+/// Whether the build reads any of the files that an agent brings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BuildFiles {
+    /// It reads at least one, or one that is replaced.
+    Some,
+    /// It reads none, or no agent brings them.
+    None,
+}
+
 impl TransferWork {
     /// Asks, if anything would be replaced, and brings the files.
     ///
@@ -89,9 +98,9 @@ impl TransferWork {
         let mut agreed: Option<(FilesToTransfer, ReplaceAnswer)> = None;
         let mut further_plan_count = 0;
         loop {
-            let looked = self.look(origin, app).await?;
+            let (looked, evaluated) = self.look(origin, app).await?;
             self.check_goes_on(app)?;
-            app.update(|check_app| self.check_build_files(&looked, origin, check_app)).map_err(ItemProblem::refused)?;
+            app.update(|check_app| self.check_allowed(evaluated, origin, check_app)).map_err(ItemProblem::refused)?;
             let known = agreed.as_ref().filter(|(seen, _)| seen.replaces_same(&looked)).map(|(_, answer)| answer.clone());
             let (files, consent) = match known {
                 _ if looked.replaced().next().is_none() => (looked, TransferConsent::default()),
@@ -116,7 +125,13 @@ impl TransferWork {
                 origin = question.save_first(document, origin, app).await?;
                 continue;
             }
-            match app.update(|start_app| self.start(files, consent, origin, start_app)).await {
+            self.check_goes_on(app)?;
+            // The user can have turned a permission off meanwhile. The folders are looked at again by the work itself, right before it.
+            let start = |start_app: &mut App| {
+                self.check_allowed(evaluated, origin, start_app)?;
+                Ok(self.start(files, consent, origin, start_app))
+            };
+            match app.update(start).map_err(ItemProblem::refused)?.await {
                 Err(FileChangesError::Outdated { .. }) if further_plan_count < MOST_FURTHER_PLANS => further_plan_count += 1,
                 Err(FileChangesError::GivenUp) => return Err(ItemProblem::Stopped),
                 Err(error) => return Err(self.problem_of(&error)),
@@ -138,19 +153,29 @@ impl TransferWork {
         CommandDispatcher::run_for(app, origin, |origin_app| transfer_items(origin_app, files, consent, (Arc::clone(&self.stop), progress)))
     }
 
-    /// Looks at everything on the disk for `origin`, in the solution as it is now.
+    /// Looks at everything on the disk for `origin`, in the solution as it is now. Returns it, and whether the build reads any of it, which only matters for
+    /// an agent. Nothing of this is done on the UI thread, since there can be any number of files.
     ///
     /// # Errors
     ///
     /// Returns what is in the way.
-    async fn look(&self, origin: CommandOrigin, app: &mut AsyncApp) -> Result<FilesToTransfer, ItemProblem> {
+    async fn look(&self, origin: CommandOrigin, app: &mut AsyncApp) -> Result<(FilesToTransfer, BuildFiles), ItemProblem> {
         let (known, detection, access, bin) = app.update(|read_app| {
             let session = self.solution.read(read_app).session().cloned();
             (session, SystemEncoding::detection(read_app), FileAccess::of(read_app, origin), RecycleBinInUse::of(read_app))
         });
         let session = known.ok_or(ItemProblem::Stopped)?;
+        let gate = matches!(origin, CommandOrigin::Agent(_)).then(|| app.update(|gate_app| Evaluations::gate(gate_app)));
         let (wanted, stop) = (self.wanted.clone(), Arc::clone(&self.stop));
-        let looking = async move { FilesToTransfer::look((&session, detection), wanted, (&access, &bin), &stop) };
+        let looking = async move {
+            let project = wanted.project.clone();
+            FilesToTransfer::look((&session, detection), wanted, (&access, &bin), &stop).map(|looked| {
+                looked.map(|files| {
+                    let is_read = gate.is_some_and(|known_gate| files.paths().iter().any(|path| known_gate.is_read_by(&project, path)));
+                    (files, if is_read { BuildFiles::Some } else { BuildFiles::None })
+                })
+            })
+        };
         match app.background_spawn(looking).await {
             Ok(planned) => planned.map_err(|error| ItemProblem::Refused { message: error.to_string(), file: Some(error.path().to_path_buf()) }),
             Err(FileChangesError::GivenUp) => Err(ItemProblem::Stopped),
@@ -169,16 +194,18 @@ impl TransferWork {
         keeping.await.map_err(|error| ItemProblem::Refused { message: error.to_string(), file: Some(error.path().to_path_buf()) })
     }
 
-    /// Checks that `origin` may bring `files` when the build reads one of them, since the project is evaluated afterwards (MCPOPTIONS-061).
+    /// Checks that `origin` may still do this now, and that it may bring `evaluated`, since the project is evaluated afterwards (MCPOPTIONS-061).
     ///
     /// # Errors
     ///
     /// Returns what an agent is told.
-    fn check_build_files(&self, files: &FilesToTransfer, origin: CommandOrigin, app: &App) -> Result<(), String> {
-        if !matches!(origin, CommandOrigin::Agent(_)) || !files.paths().iter().any(|path| Evaluations::is_read_by(app, &self.wanted.project, path)) {
-            return Ok(());
-        }
-        AgentPermissions::check_going_on_for(app, origin, &[&OPEN_SOLUTIONS])
+    fn check_allowed(&self, evaluated: BuildFiles, origin: CommandOrigin, app: &App) -> Result<(), String> {
+        let further: &[&'static AgentPermission] = match evaluated {
+            BuildFiles::Some => &[&OPEN_SOLUTIONS],
+            BuildFiles::None => &[],
+        };
+        let needs: Vec<&'static AgentPermission> = self.words.needs.iter().chain(further).copied().collect();
+        AgentPermissions::check_going_on_for(app, origin, &needs)
     }
 
     /// Asks `origin` whether `files` replace those that are there. Returns the answer, and who gave it.

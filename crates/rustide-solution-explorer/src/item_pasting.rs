@@ -24,6 +24,7 @@ use crate::{
     item_adding::NewSelection,
     item_copying::try_often,
     item_creation::CreationFailure,
+    item_transferring::NamedItems,
     new_item_place::NewItemPlace,
     project_file_question::ItemProblem,
     reference_change::file_name,
@@ -40,7 +41,7 @@ const EXISTING_WORDS: TransferWords = TransferWords { title: "Existing Item", do
 
 /// How a file that somebody chose comes into the project (FILEOP-035, FILEOP-036).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExistingItem {
+pub(crate) enum ExistingItem {
     /// It is copied into the folder, unless it is there already.
     Copied,
     /// It stays where it is, and the project links to it.
@@ -48,11 +49,13 @@ enum ExistingItem {
 }
 
 /// Where the files come from.
-enum TransferSource {
+pub(crate) enum TransferSource {
     /// The clipboard, read by the task, with the mark that it had.
     Clipboard(Task<Result<(ClipboardMark, CopiedFiles), ItemProblem>>),
     /// Files that somebody chose.
     Chosen(Vec<PathBuf>, ExistingItem),
+    /// Files and folders that a command has named, or a drop.
+    Named(NamedItems),
 }
 
 /// An operation that brings files into a project, while it runs.
@@ -112,7 +115,7 @@ impl SolutionExplorer {
     /// # Errors
     ///
     /// Returns why nothing can go there.
-    fn place_for_files(&self, key: Option<&str>, app: &App) -> Result<(&Arc<SolutionTree>, NewItemPlace), String> {
+    pub(crate) fn place_for_files(&self, key: Option<&str>, app: &App) -> Result<(&Arc<SolutionTree>, NewItemPlace), String> {
         let session = self.solution.read(app).session().ok_or_else(no_solution)?;
         let (tree, node_id) = self.node_for_files(key)?;
         Ok((tree, NewItemPlace::of_node(tree, session, node_id)?))
@@ -125,9 +128,9 @@ impl SolutionExplorer {
         Ok((shown.solution_tree(), node_id))
     }
 
-    /// Returns `reason`, for which nothing was brought to the node that `arguments` name, as the command's reason (FILEOP-217).
-    fn refused_bringing(&self, arguments: &CommandArguments, reason: String, context: &mut Context<'_, Self>) -> String {
-        let place = self.node_for_files(arguments.get("node")).ok().and_then(|(tree, node_id)| path_at_or_above(tree, node_id));
+    /// Returns `reason`, for which nothing was brought to the node with the key `key`, or to the selected one, as the command's reason (FILEOP-217).
+    fn refused_bringing(&self, key: Option<&str>, reason: String, context: &mut Context<'_, Self>) -> String {
+        let place = self.node_for_files(key).ok().and_then(|(tree, node_id)| path_at_or_above(tree, node_id));
         CommandDispatcher::reason_naming_files(context, reason, place.into_iter().collect(), NOT_ADDED)
     }
 
@@ -137,17 +140,18 @@ impl SolutionExplorer {
     ///
     /// Returns why it cannot start.
     fn paste(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        self.check_place(arguments, context).map(|place| self.start_pasting(place, context)).map_err(|reason| self.refused_bringing(arguments, reason, context))
+        let key = arguments.get("node");
+        self.check_place(key, context).map(|place| self.start_pasting(place, context)).map_err(|reason| self.refused_bringing(key, reason, context))
     }
 
-    /// Returns the place that `arguments` name for files that come there now.
+    /// Returns the place of the node with the key `key`, or of the selected one, for files that come there now.
     ///
     /// # Errors
     ///
     /// Returns why nothing can come there now.
-    fn check_place(&self, arguments: &CommandArguments, app: &App) -> Result<NewItemPlace, String> {
+    pub(crate) fn check_place(&self, key: Option<&str>, app: &App) -> Result<NewItemPlace, String> {
         self.check_can_operate(app)?;
-        let (_, place) = self.place_for_files(arguments.get("node"), app)?;
+        let (_, place) = self.place_for_files(key, app)?;
         place.check_folder(&FileAccess::now(app))?;
         Ok(place)
     }
@@ -169,7 +173,7 @@ impl SolutionExplorer {
     }
 
     /// Starts to bring the files of `source` to `place`, told with `words`, and returns the operation's number.
-    fn start_bringing(
+    pub(crate) fn start_bringing(
         &mut self,
         kind: FileOperationKind,
         place: NewItemPlace,
@@ -283,6 +287,15 @@ impl RunningTransfer {
                 };
                 app.background_spawn(looking).await.map(|wanted| (wanted, None))
             }
+            TransferSource::Named(items) => {
+                let access = app.update(|access_app| FileAccess::of(access_app, self.origin));
+                let done = self.words.done;
+                let looking = async move {
+                    items.paths().iter().try_for_each(|path| access.check_on_disk(path)).map_err(ItemProblem::refused)?;
+                    items.wanted_in(&place, done)
+                };
+                app.background_spawn(looking).await.map(|wanted| (wanted, None))
+            }
             TransferSource::Clipboard(reading) => {
                 let (mark, files) = reading.await?;
                 let known = self.explorer.read_with(app, |explorer, _| {
@@ -294,7 +307,8 @@ impl RunningTransfer {
                 let is_moved = files.is_cut || cut_links.is_some();
                 let kind = if is_moved { TransferKind::Move } else { TransferKind::Copy };
                 let links = cut_links.unwrap_or_default();
-                let wanted = app.background_spawn(async move { pasted_transfer(&place, &tree, (files.paths, kind), links) }).await?;
+                let done = self.words.done;
+                let wanted = app.background_spawn(async move { pasted_transfer(&place, &tree, (files.paths, kind), links, done) }).await?;
                 Ok((wanted, is_moved.then_some(mark)))
             }
         }
@@ -302,19 +316,20 @@ impl RunningTransfer {
 }
 
 /// Returns what pasting `paths` into `place` means, as `kind` says, with the solution of `tree`. Those of `links`, each with the project that links to it, only
-/// get another entry (FILEOP-036).
+/// get another entry (FILEOP-036). A message says that something cannot be `done`, such as "pasted".
 ///
 /// # Errors
 ///
 /// Returns that one of them belongs to the solution itself (FILEOP-129), or cannot be linked there.
-fn pasted_transfer(
+pub(crate) fn pasted_transfer(
     place: &NewItemPlace,
     tree: &SolutionTree,
     (paths, kind): (Vec<PathBuf>, TransferKind),
     links: Vec<(PathBuf, PathBuf)>,
+    done: &str,
 ) -> Result<WantedTransfer, ItemProblem> {
     if let Some(path) = paths.iter().find(|path| tree.is_solution_item(path)) {
-        let message = format!("{} belongs to the solution itself, and cannot be pasted into a project.", file_name(path));
+        let message = format!("{} belongs to the solution itself, and cannot be {done} into a project.", file_name(path));
         return Err(ItemProblem::Refused { message, file: Some(path.clone()) });
     }
     let linked: PathSet = links.iter().map(|(path, _)| path.clone()).collect();
@@ -417,8 +432,9 @@ pub(crate) fn limit_bringing(explorer: &Entity<SolutionExplorer>, app: &mut App)
 ///
 /// Returns why it cannot start.
 fn add_existing(explorer: &Entity<SolutionExplorer>, how: ExistingItem, arguments: &CommandArguments, app: &mut App) -> Result<Option<u64>, String> {
-    let refused = |reason: String, app: &mut App| explorer.update(app, |this, context| this.refused_bringing(arguments, reason, context));
-    let place = match explorer.read(app).check_place(arguments, app) {
+    let key = arguments.get("node");
+    let refused = |reason: String, app: &mut App| explorer.update(app, |this, context| this.refused_bringing(key, reason, context));
+    let place = match explorer.read(app).check_place(key, app) {
         Ok(place) => place,
         Err(reason) => return Err(refused(reason, app)),
     };
@@ -445,13 +461,8 @@ impl SolutionExplorer {
     ///
     /// Returns why it cannot start.
     fn add_chosen(&mut self, node: &NodeKey, paths: Vec<PathBuf>, how: ExistingItem, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let place = self.check_place(&CommandArguments::default().with("node", node.as_str()), context)?;
-        if paths.is_empty() {
-            return Err("No file is named.".to_owned());
-        }
-        if paths.iter().any(|path| !path.is_absolute()) {
-            return Err("Each file has to be named with its full path.".to_owned());
-        }
+        let place = self.check_place(Some(node.as_str()), context)?;
+        check_full_paths(&paths)?;
         let access = FileAccess::now(context);
         paths.iter().try_for_each(|path| access.check(path, None))?;
         let kind = match how {
@@ -460,6 +471,18 @@ impl SolutionExplorer {
         };
         Ok(self.start_bringing(kind, place, (EXISTING_WORDS, TransferSource::Chosen(paths, how)), context))
     }
+}
+
+/// Checks that `paths` name files by their full paths.
+///
+/// # Errors
+///
+/// Returns that one of them does not, or that there is none.
+pub(crate) fn check_full_paths(paths: &[PathBuf]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err("No file is named.".to_owned());
+    }
+    if paths.iter().all(|path| path.is_absolute()) { Ok(()) } else { Err("Each file has to be named with its full path.".to_owned()) }
 }
 
 /// Returns the sentence that says why the file or folder at `path` was not `done`, such as "pasted", or not as it should be.
