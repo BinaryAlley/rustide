@@ -51,6 +51,15 @@ impl Desk {
         desk
     }
 
+    /// Lets the project import `shared.props` with `text`, which lies beside its file.
+    fn import(&mut self, text: &str) {
+        let (project_path, imported) = (self.path("Garden.csproj"), self.path("shared.props"));
+        fs::write(&imported, text).expect("the file can be written");
+        let mut project = Box::new(EvaluatedProject::clone(self.session.evaluated_projects().next().expect("the project is there")));
+        project.input_files = Some([&project_path, &imported].map(|path| path.to_string_lossy().into_owned()).to_vec());
+        self.session.apply_project_outcome(&project_path, ProjectEvaluationOutcome::Evaluated { project });
+    }
+
     /// Returns the path of `name`, written with `/` from the folder of the project.
     fn path(&self, name: &str) -> PathBuf {
         name.split('/').fold(self.folder.path().join("Garden"), |path, part| path.join(part))
@@ -254,4 +263,85 @@ fn of_exclusion_when_the_project_file_is_no_valid_xml_should_be_refused() {
 
     // Assert
     assert!(matches!(plan, Err(ItemPlanError::Entry(_))), "plan: {plan:?}");
+}
+
+/// Covers FILEOP-092, FILEOP-096 and FILEOP-221: an entry in a file that the project imports is not changed, whether it brings the item in or takes it out,
+/// and one such item among several stops all of them.
+#[test]
+fn of_exclusion_and_of_inclusion_when_an_imported_file_names_the_item_should_be_refused_with_its_name() {
+    let brings_in = r#"<Project><ItemGroup><Compile Include="Fruit\Pear.cs" /></ItemGroup></Project>"#;
+    let takes_out = r#"<Project><ItemGroup><Compile Remove="Fruit\Pear.cs" /></ItemGroup></Project>"#;
+    let file = "Pear.cs is named in shared.props. Change it there first.";
+    let cases: [(&str, bool, &[&str], &str); 4] = [
+        (brings_in, true, &["Fruit/Pear.cs"], file),
+        (brings_in, true, &["words.txt", "Fruit/Pear.cs"], file),
+        (brings_in, true, &["Fruit/"], "Fruit is named in shared.props. Change it there first."),
+        (takes_out, false, &["Fruit/Pear.cs"], file),
+    ];
+    for (imported, is_exclusion, names, expected) in cases {
+        // Arrange
+        let files = [("words.txt", "None"), ("Fruit/Pear.cs", "Compile")];
+        let (count, excludes): (usize, &[&str]) = if is_exclusion { (2, &[]) } else { (1, &["Fruit/Pear.cs"]) };
+        let mut desk = Desk::new(PLAIN, &files[..count], excludes);
+        desk.import(imported);
+
+        // Act
+        let plan = if is_exclusion { desk.exclude(names) } else { desk.include(names) };
+
+        // Assert
+        let refusal = plan.map(|_| "a plan".to_owned()).unwrap_or_else(|error| error.to_string());
+        assert_eq!(refusal, expected, "exclusion: {is_exclusion}, items: {names:?}");
+    }
+}
+
+/// Covers FILEOP-092 and FILEOP-220: an item goes out whatever the configuration is, so its entry does not join a group with a condition, which stays as it is.
+#[test]
+fn of_exclusion_when_a_group_of_the_kind_has_a_condition_should_not_join_it() {
+    // Arrange
+    let group = "  <ItemGroup Condition=\"'$(Configuration)' == 'Debug'\">\n    <Compile Remove=\"Apple.cs\" />\n  </ItemGroup>\n";
+    let text = PLAIN.replace("</Project>", &format!("{group}\n</Project>"));
+    let desk = Desk::new(&text, &[("Pear.cs", "Compile")], &["Apple.cs"]);
+
+    // Act
+    let after = text_of(desk.exclude(&["Pear.cs"]));
+
+    // Assert
+    assert!(after.contains(group), "text: {after}");
+    assert_eq!(after.matches(r#"<Compile Remove="Pear.cs" />"#).count(), 1, "text: {after}");
+}
+
+/// Covers FILEOP-092 and FILEOP-221: an entry inside a condition is changed where it is, and the others in its group, its condition and its comment stay.
+#[test]
+fn of_inclusion_when_the_entry_stands_in_a_condition_should_take_it_away_there() {
+    // Arrange
+    let entry = "    <Compile Remove=\"Pear.cs\" />\n";
+    let rest = "    <!-- not now: <Compile Remove=\"Pear.cs\" /> -->\n    <Compile Remove=\"Apple.cs\" />\n";
+    let group = format!("  <ItemGroup Condition=\"'$(Configuration)' == 'Debug'\">\n{entry}{rest}  </ItemGroup>\n\n</Project>");
+    let text = PLAIN.replace("</Project>", &group);
+    let desk = Desk::new(&text, &[], &["Apple.cs", "Pear.cs"]);
+
+    // Act
+    let after = text_of(desk.include(&["Pear.cs"]));
+
+    // Assert
+    assert_eq!(after, text.replacen(entry, "", 1));
+}
+
+/// Covers FILEOP-096: however many items of a project go out or come in, its file is written once.
+#[test]
+fn of_exclusion_and_of_inclusion_when_there_are_a_thousand_items_should_change_one_file_once() {
+    // Arrange
+    let names: Vec<String> = (0..1_000).map(|number| format!("Item{number:04}.cs")).collect();
+    let items: Vec<&str> = names.iter().map(String::as_str).collect();
+    let files: Vec<(&str, &str)> = items.iter().map(|name| (*name, "Compile")).collect();
+
+    // Act
+    let out = Desk::new(PLAIN, &files, &[]).exclude(&items).expect("nothing is in the way");
+    let text = out.project_files().first().map(|change| change.after().to_owned()).unwrap_or_default();
+    let back = Desk::new(&text, &[], &items).include(&items).expect("nothing is in the way");
+
+    // Assert
+    assert_eq!((out.project_files().len(), back.project_files().len()), (1, 1));
+    assert_eq!(text.matches("<Compile Remove=\"Item").count(), items.len());
+    assert_eq!(back.project_files().first().map(|change| change.after()), Some(PLAIN));
 }
