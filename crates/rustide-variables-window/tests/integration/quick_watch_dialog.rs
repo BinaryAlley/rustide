@@ -223,9 +223,7 @@ fn undo_when_the_dialog_has_closed_should_not_bring_back_its_text() {
     type_text(&mut dialog, "count");
 
     // Act
-    for _ in "count".chars() {
-        press_keys(&mut dialog, "ctrl-z");
-    }
+    press_keys(&mut dialog, "ctrl-z");
     let undone = expression(&shown.watched.shell);
     type_text(&mut dialog, "s");
     press_keys(&mut dialog, "escape");

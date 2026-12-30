@@ -96,10 +96,14 @@ impl ExpressionList {
         context.emit(MenuPopupEvent::Dismissed);
     }
 
-    /// Closes the list and types `text` into the field.
+    /// Closes the list and puts `text` into the field at the caret or in place of the selection, as a step of its own (UNDOREDO-030).
     fn choose(&self, text: &str, window: &mut Window, context: &mut Context<'_, Self>) {
         window.focus(&self.field.focus_handle(context), context);
-        self.field.update(context, |field, field_context| field.type_text(text, field_context));
+        self.field.update(context, |field, field_context| {
+            if field.is_enabled() {
+                field.replace_range(field.selection(), text, "Expression", field_context);
+            }
+        });
         context.emit(MenuPopupEvent::Dismissed);
     }
 

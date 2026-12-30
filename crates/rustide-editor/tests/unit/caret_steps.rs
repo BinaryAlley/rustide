@@ -1,6 +1,9 @@
 //! Unit tests for the caret step functions.
 
-use super::{character_length_after, character_length_before, home_offset, indentation_length, word_deletion_length_after, word_step_after, word_step_before};
+use super::{
+    character_length_after, character_length_before, home_offset, indentation_length, word_deletion_length_after, word_deletion_length_before, word_step_after,
+    word_step_before,
+};
 
 #[test]
 fn character_lengths_when_called_should_count_a_crlf_as_one_character() {
@@ -34,6 +37,8 @@ fn word_deletion_length_after_when_called_should_reach_the_next_word_or_sign() {
         ("    three", 4),
         ("two, three", 3),
         (", three", 2),
+        ("(two) three", 1),
+        ("two) three", 3),
         ("two", 3),
         ("two  \n  three", 5),
         ("\n   two", 4),
@@ -45,6 +50,38 @@ fn word_deletion_length_after_when_called_should_reach_the_next_word_or_sign() {
     for (text, expected) in cases {
         // Act
         let length = word_deletion_length_after(text.chars());
+
+        // Assert
+        assert_eq!(length, expected, "text: {text:?}");
+    }
+}
+
+/// Covers EDITOR-065: the cases that were observed (question 40), and what they leave open.
+#[test]
+fn word_deletion_length_before_when_called_should_reach_back_to_the_start_of_the_word_or_signs() {
+    let cases = [
+        ("", 0),
+        ("one ", 4),
+        ("one t", 1),
+        ("one", 3),
+        ("one two   ", 6),
+        ("one(", 1),
+        ("one(two)", 1),
+        ("one, ", 2),
+        ("one\n   ", 3),
+        ("   ", 3),
+        ("one two three\n", 6),
+        ("one two three\r\n", 7),
+        ("one\n", 4),
+        ("one(two) three\n", 6),
+        ("one two  \n", 6),
+        ("one\n\n", 1),
+        ("one\r\n\r\n", 2),
+        ("\n", 1),
+    ];
+    for (text, expected) in cases {
+        // Act
+        let length = word_deletion_length_before(text.chars().rev());
 
         // Assert
         assert_eq!(length, expected, "text: {text:?}");

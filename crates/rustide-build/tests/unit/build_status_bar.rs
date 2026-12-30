@@ -2,6 +2,8 @@
 
 use std::{path::Path, time::Duration};
 
+use rustide_host_protocol::BuildTask;
+
 use crate::{
     build_state::BuildState,
     build_status_bar::{CROSS_ICON, status_items, status_text},
@@ -12,7 +14,16 @@ use crate::{
 /// Returns a build in `state` of 12 projects that has run for `seconds`, of which `projects` have ended and Shop.Web started last.
 fn build(state: BuildState, seconds: u64, projects: ProjectCounts) -> ShownBuild {
     let last_started_project = Some("Shop.Web".to_owned());
-    ShownBuild { state, duration: Duration::from_secs(seconds), project_count: 12, projects, last_started_project, error_count: 0, warning_count: 0 }
+    ShownBuild {
+        task: BuildTask::Build,
+        state,
+        duration: Duration::from_secs(seconds),
+        project_count: 12,
+        projects,
+        last_started_project,
+        error_count: 0,
+        warning_count: 0,
+    }
 }
 
 #[test]
@@ -87,4 +98,27 @@ fn status_items_when_a_build_runs_should_use_an_icon_that_was_drawn() {
     // Assert
     assert_eq!(item_counts, [2, 2, 0]);
     assert!(source.is_file(), "{CROSS_ICON} was not drawn");
+}
+
+/// Covers BUILD-053: every text names the work that is done.
+#[test]
+fn status_text_when_the_work_is_another_should_name_it() {
+    // Arrange
+    let nothing = ProjectCounts::default();
+    let cases = [
+        (BuildTask::Rebuild, BuildState::Running, "Rebuilding 1 of 12 (0:05): Shop.Web"),
+        (BuildTask::Rebuild, BuildState::Failed, "Rebuild failed"),
+        (BuildTask::Clean, BuildState::Cancelling, "Cancelling clean..."),
+        (BuildTask::Clean, BuildState::Succeeded, "Clean succeeded, there was nothing to clean"),
+        (BuildTask::Pack, BuildState::Running, "Packing 1 of 12 (0:05): Shop.Web"),
+        (BuildTask::Pack, BuildState::Cancelled, "Pack cancelled"),
+    ];
+
+    for (task, state, expected) in cases {
+        // Act
+        let text = status_text(&ShownBuild { task, ..build(state, 5, nothing) });
+
+        // Assert
+        assert_eq!(text.as_deref(), Some(expected), "{task:?} {state:?}");
+    }
 }

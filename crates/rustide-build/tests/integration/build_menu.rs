@@ -1,4 +1,5 @@
-//! Behavior tests for the Build menu (specs/build/building.md, BUILD-001 to BUILD-005 as far as they belong to stage 1), read as automation reads it.
+//! Behavior tests for the Build menu (specs/build/building.md, BUILD-001 to BUILD-005 as far as they belong to stages 1 and 2), read as automation reads it.
+//! Which project its rows name is tested in `building_projects.rs`.
 
 use std::path::Path;
 
@@ -20,17 +21,16 @@ enum Row {
     Line,
 }
 
-/// The rows while no build runs (BUILD-001, and BUILD-003 for what the project rows read until stage 2).
-const ROWS: [Row; 13] = [
+/// The rows while no build runs and no project is selected (BUILD-001, and BUILD-003 for what the project rows read then, without Pack).
+const ROWS: [Row; 12] = [
     Row::Runs(BUILD_SOLUTION, "Build Solution", Some("F6"), Some("build")),
-    Row::Red("build.rebuild-solution", "Rebuild Solution", None, None),
-    Row::Red("build.clean-solution", "Clean Solution", None, None),
+    Row::Runs("build.rebuild-solution", "Rebuild Solution", None, None),
+    Row::Runs("build.clean-solution", "Clean Solution", None, None),
     Row::Red("build.run-code-analysis", "Run Code Analysis on Solution", Some("Alt+F11"), None),
     Row::Line,
-    Row::Red("build.build-project", "Build Selection", Some("Shift+F6"), Some("build")),
-    Row::Red("build.rebuild-project", "Rebuild Selection", None, None),
-    Row::Red("build.clean-project", "Clean Selection", None, None),
-    Row::Red("build.pack", "Pack Selection", None, None),
+    Row::Runs("build.build-project", "Build Selection", Some("Shift+F6"), Some("build")),
+    Row::Runs("build.rebuild-project", "Rebuild Selection", None, None),
+    Row::Runs("build.clean-project", "Clean Selection", None, None),
     Row::Red("build.publish", "Publish Selection", None, Some("publish")),
     Row::Line,
     Row::Red("build.batch-build", "Batch Build...", None, None),
@@ -40,20 +40,19 @@ const ROWS: [Row; 13] = [
 /// The rows that a running build adds at the end.
 const ROWS_OF_A_RUNNING_BUILD: [Row; 2] = [Row::Line, Row::Runs(CANCEL, "Cancel", Some("Ctrl+Break"), Some("cancel-build"))];
 
-/// Every row that needs an open solution and no running build, which are all of them but Cancel.
-const ROWS_WITHOUT_CANCEL: [&str; 11] = [
+/// Every row that needs no more than an open solution and no running build, which are all of them but Cancel and those of a project.
+const ROWS_OF_THE_SOLUTION: [&str; 7] = [
     BUILD_SOLUTION,
     "build.rebuild-solution",
     "build.clean-solution",
     "build.run-code-analysis",
-    "build.build-project",
-    "build.rebuild-project",
-    "build.clean-project",
-    "build.pack",
     "build.publish",
     "build.batch-build",
     "build.configuration-manager",
 ];
+
+/// The rows that need a project beside that, of which none is selected here.
+const ROWS_OF_A_PROJECT: [&str; 3] = ["build.build-project", "build.rebuild-project", "build.clean-project"];
 
 /// Returns the Build menu, as the state `shell.menus` lists it.
 fn build_menu(shell: &BuildShell) -> Value {
@@ -135,15 +134,18 @@ fn build_menu_when_a_build_runs_should_list_cancel_until_it_has_ended() {
     assert_eq!(afterwards, Vec::<String>::new());
 }
 
-/// Covers BUILD-004 and BUILD-030: every row but Cancel is enabled while a solution is open and no build runs. That goes for the red rows too, so that choosing
-/// one says that it is not available yet.
+/// Covers BUILD-004 and BUILD-030: every row but Cancel and those of a project is enabled while a solution is open and no build runs. That goes for the red
+/// rows too, so that choosing one says that it is not available yet. The rows of a project are disabled as long as no project is selected (BUILD-003).
 #[test]
 fn build_menu_when_the_solution_or_the_build_changes_should_enable_the_rows_that_can_run() {
     // Arrange
     let shell = BuildShell::new().expect("the shell can be set up");
     shell.close_solution();
-    let enabled = || ROWS_WITHOUT_CANCEL.map(|command| (command, is_enabled(&shell, command)));
-    let all = |is_on: bool| ROWS_WITHOUT_CANCEL.map(|command| (command, Some(is_on)));
+    let enabled = || {
+        assert_eq!(ROWS_OF_A_PROJECT.map(|command| is_enabled(&shell, command)), [Some(false); 3], "no project is selected");
+        ROWS_OF_THE_SOLUTION.map(|command| (command, is_enabled(&shell, command)))
+    };
+    let all = |is_on: bool| ROWS_OF_THE_SOLUTION.map(|command| (command, Some(is_on)));
 
     // Act
     let without_solution = enabled();

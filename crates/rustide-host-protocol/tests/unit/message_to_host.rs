@@ -3,11 +3,11 @@
 use std::num::NonZeroU32;
 
 use crate::{
-    BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
-    CompletionRequest, CompletionTrigger, CountReferencesRequest, CreateProjectRequest, DescribeSymbolRequest, DocumentChange, DocumentChangedNotification,
-    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, HighlightSymbolRequest, ListProjectKindsRequest, MessageFromHost,
-    MessageToHost, OpenWorkspaceRequest, RequestId, RestoreChoice, SourceFilesAddedNotification, SourceFilesChangedNotification, SymbolLocationRequest,
-    SymbolRelation, Utf16Offset, WorkspaceClosedNotification,
+    BuildOutputTakenNotification, BuildSolutionRequest, BuildTask, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest,
+    CompletionDescriptionRequest, CompletionRequest, CompletionTrigger, CountReferencesRequest, CreateProjectRequest, DescribeSymbolRequest, DocumentChange,
+    DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, HighlightSymbolRequest,
+    ListProjectKindsRequest, MessageFromHost, MessageToHost, OpenWorkspaceRequest, RequestId, RestoreChoice, SourceFilesAddedNotification,
+    SourceFilesChangedNotification, SymbolLocationRequest, SymbolRelation, Utf16Offset, WorkspaceClosedNotification,
 };
 
 #[test]
@@ -347,6 +347,8 @@ fn serialize_when_message_is_about_a_build_should_name_its_type() {
                 maximum_parallel_project_count: NonZeroU32::MIN,
                 maximum_pending_batch_count: NonZeroU32::MIN,
                 restore: RestoreChoice::Run,
+                task: BuildTask::Build,
+                project_paths: None,
             }),
             "buildSolutionRequest",
         ),

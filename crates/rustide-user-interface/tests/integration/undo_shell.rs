@@ -299,6 +299,15 @@ impl UndoShell {
         self.context.run_until_parked();
     }
 
+    /// Types `text` into the text field, wherever the focus is.
+    pub(crate) fn type_in_field(&self, text: &str) {
+        self.context.update(|app| {
+            let field = self.notes.read(app).field.clone();
+            field.update(app, |field, context| field.type_text(text, context));
+        });
+        self.context.run_until_parked();
+    }
+
     /// Moves the keyboard focus in `window` to `place`.
     pub(crate) fn focus(&self, window: &mut VisualTestContext, place: Place) {
         let handle = self.focus_handle_of(place);

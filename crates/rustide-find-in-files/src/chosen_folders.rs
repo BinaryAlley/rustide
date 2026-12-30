@@ -6,6 +6,7 @@ use std::{
 };
 
 use gpui::App;
+use rustide_commands::{list_argument_item, split_list_argument};
 use rustide_platform::normalize_lexically;
 use rustide_user_interface::{EarlierTexts, Setting, SettingsRegistry};
 
@@ -13,9 +14,6 @@ use crate::path_key::PathKey;
 
 /// What stands between two folders.
 const SEPARATOR: char = ';';
-
-/// What stands around a path that has a [`SEPARATOR`] in it, or spaces at its ends.
-const QUOTE: char = '"';
 
 /// The folders that the user searched last.
 const EARLIER_FOLDERS: Setting<EarlierTexts> = Setting {
@@ -38,7 +36,7 @@ impl ChosenFolders {
     ///
     /// Returns which part of it is not the whole path of a folder, or that there is none.
     pub(crate) fn new(text: &str) -> Result<Self, String> {
-        let pieces = pieces_of(text)?;
+        let pieces = split_list_argument(text)?;
         if pieces.is_empty() {
             return Err("There is no folder to look in.".to_owned());
         }
@@ -79,7 +77,7 @@ impl ChosenFolders {
     /// Returns the paths of the folders, each once, in the order in which they were written.
     pub(crate) fn paths(&self) -> Vec<PathBuf> {
         let mut known = HashSet::new();
-        let paths = pieces_of(&self.text).unwrap_or_default().into_iter().map(|piece| normalize_lexically(Path::new(&piece)));
+        let paths = split_list_argument(&self.text).unwrap_or_default().into_iter().map(|piece| normalize_lexically(Path::new(&piece)));
         paths.filter(|path| known.insert(PathKey::new(path))).collect()
     }
 
@@ -104,35 +102,6 @@ impl ChosenFolders {
     }
 }
 
-/// Returns the paths that `text` has between its separators, without those that are empty. One that begins with a quote goes to the next quote, whatever is
-/// between them.
-///
-/// # Errors
-///
-/// Returns that a quote has no other one, or that something stands behind it.
-fn pieces_of(text: &str) -> Result<Vec<String>, String> {
-    let mut pieces = Vec::new();
-    let mut rest = text.trim_start();
-    while !rest.is_empty() {
-        let (piece, behind) = if let Some(quoted) = rest.strip_prefix(QUOTE) {
-            let (inside, after) = quoted.split_once(QUOTE).ok_or_else(|| "A path begins with a double quote and does not end with one.".to_owned())?;
-            let (between, behind) = after.split_once(SEPARATOR).unwrap_or((after, ""));
-            if !between.trim().is_empty() {
-                return Err(format!("There is no {SEPARATOR} behind the path \"{inside}\"."));
-            }
-            (inside, behind)
-        } else {
-            let (plain, behind) = rest.split_once(SEPARATOR).unwrap_or((rest, ""));
-            (plain.trim_end(), behind)
-        };
-        if !piece.is_empty() {
-            pieces.push(piece.to_owned());
-        }
-        rest = behind.trim_start();
-    }
-    Ok(pieces)
-}
-
 /// Returns the path of `folder` as it stands among others.
 ///
 /// # Errors
@@ -141,10 +110,7 @@ fn pieces_of(text: &str) -> Result<Vec<String>, String> {
 fn written(folder: &Path) -> Result<String, String> {
     let unusable = || format!("The folder {} cannot stand among others, because of the characters in its name.", folder.display());
     let path = folder.to_str().ok_or_else(unusable)?;
-    if !path.contains(SEPARATOR) && path.trim() == path {
-        return Ok(path.to_owned());
-    }
-    if path.contains(QUOTE) { Err(unusable()) } else { Ok(format!("{QUOTE}{path}{QUOTE}")) }
+    list_argument_item(path).ok_or_else(unusable)
 }
 
 #[cfg(test)]

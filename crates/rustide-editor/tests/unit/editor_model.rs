@@ -348,6 +348,27 @@ fn delete_word_forward_when_a_caret_is_at_a_line_end_should_join_the_next_lines_
     }
 }
 
+/// Covers EDITOR-065 with several carets: at the start of a line the last word of the line before goes too, and what two carets would delete goes once.
+#[test]
+fn delete_word_backward_when_a_caret_is_at_a_line_start_should_delete_the_word_before_the_line_break() {
+    // Arrange
+    let cases = [
+        ("one caret", vec![(8, 8)], "one three\nfour", vec![(4, 4)]),
+        ("a caret behind that word too", vec![(7, 7), (8, 8)], "one three\nfour", vec![(4, 4)]),
+        ("a caret at each line's start", vec![(8, 8), (14, 14)], "one four", vec![(4, 4)]),
+    ];
+
+    for (case, carets, expected, expected_carets) in cases {
+        let mut editor = with_carets("one two\nthree\nfour", &carets);
+
+        // Act
+        editor.delete_word_backward().expect("the edit applies");
+
+        // Assert
+        assert_eq!((text_of(&editor).as_str(), carets_of(&editor)), (expected, expected_carets), "case: {case}");
+    }
+}
+
 #[test]
 fn indent_when_the_selection_spans_lines_should_indent_each_non_empty_line() {
     // Arrange

@@ -2,7 +2,7 @@
 
 use std::{fs, num::NonZeroU32};
 
-use rustide_host_protocol::{BuildOutcome, BuildSolutionRequest, MessageFromHost, MessageToHost, RequestId, RestoreChoice, StartTarget};
+use rustide_host_protocol::{BuildOutcome, BuildSolutionRequest, BuildTask, MessageFromHost, MessageToHost, RequestId, RestoreChoice, StartTarget};
 use rustide_workspace::{
     ProjectState, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession,
     fixtures::{FakeHostProgram, persons_clearance},
@@ -128,6 +128,8 @@ fn succeeding_at_builds_when_started_for_a_build_should_say_that_the_build_succe
         maximum_parallel_project_count: NonZeroU32::MIN,
         maximum_pending_batch_count: NonZeroU32::MIN,
         restore: RestoreChoice::Run,
+        task: BuildTask::Build,
+        project_paths: None,
     };
 
     // Act

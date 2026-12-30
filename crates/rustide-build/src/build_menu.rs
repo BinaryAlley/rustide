@@ -6,7 +6,7 @@ use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandId, MenuItem, PermissionNeed};
 use rustide_user_interface::{CommandDispatcher, CommandEnablement, GroupPlace, MenuGroup, PUSH, RUN_PROGRAMS, RegistrationError, register_menu_group};
 
-use crate::build_commands::{BUILD_SOLUTION, CANCEL};
+use crate::build_commands::{BUILD_PROJECT, BUILD_SOLUTION, CANCEL, CLEAN_PROJECT, CLEAN_SOLUTION, PACK, REBUILD_PROJECT, REBUILD_SOLUTION};
 
 /// Where the rows go.
 const BUILD_MENU: &[&str] = &["Build"];
@@ -17,35 +17,17 @@ pub(crate) const RUNS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[Pe
 /// What an agent needs to publish, which sends the result somewhere too (BUILDBASE-055).
 const PUBLISHES: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]);
 
-/// The commands of the rows that do nothing yet. The rows of projects name none until they follow the selection (BUILD-003).
-const LATER_COMMANDS: [Command; 9] = [
-    Command::new(CommandId::new("build.rebuild-solution"), "Rebuild Solution").with_agent_access(RUNS_PROGRAMS),
-    Command::new(CommandId::new("build.clean-solution"), "Clean Solution").with_agent_access(RUNS_PROGRAMS),
+/// The commands of the rows that do nothing yet. Publish names no project until it works (BUILD-003).
+const LATER_COMMANDS: [Command; 3] = [
     Command::new(CommandId::new("build.run-code-analysis"), "Run Code Analysis on Solution").with_shortcut("Alt+F11").with_agent_access(RUNS_PROGRAMS),
-    Command::new(CommandId::new("build.build-project"), "Build Selection").with_shortcut("Shift+F6").with_icon("build").with_agent_access(RUNS_PROGRAMS),
-    Command::new(CommandId::new("build.rebuild-project"), "Rebuild Selection").with_agent_access(RUNS_PROGRAMS),
-    Command::new(CommandId::new("build.clean-project"), "Clean Selection").with_agent_access(RUNS_PROGRAMS),
-    Command::new(CommandId::new("build.pack"), "Pack Selection").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("build.publish"), "Publish Selection").with_icon("publish").with_agent_access(PUBLISHES),
     Command::new(CommandId::new("build.batch-build"), "Batch Build..."),
 ];
 
 /// The groups of rows between two separators, top to bottom, each with its identifier.
 const GROUPS: [(&str, &[CommandId]); 4] = [
-    (
-        "build.solution",
-        &[BUILD_SOLUTION, CommandId::new("build.rebuild-solution"), CommandId::new("build.clean-solution"), CommandId::new("build.run-code-analysis")],
-    ),
-    (
-        "build.project",
-        &[
-            CommandId::new("build.build-project"),
-            CommandId::new("build.rebuild-project"),
-            CommandId::new("build.clean-project"),
-            CommandId::new("build.pack"),
-            CommandId::new("build.publish"),
-        ],
-    ),
+    ("build.solution", &[BUILD_SOLUTION, REBUILD_SOLUTION, CLEAN_SOLUTION, CommandId::new("build.run-code-analysis")]),
+    ("build.project", &[BUILD_PROJECT, REBUILD_PROJECT, CLEAN_PROJECT, PACK, CommandId::new("build.publish")]),
     ("build.dialogs", &[CommandId::new("build.batch-build"), CommandId::new("build.configuration-manager")]),
     ("build.running", &[CANCEL]),
 ];

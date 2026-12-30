@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use rustide_host_protocol::BuildTask;
 use rustide_user_interface::TaskbarProgress;
 
 use crate::{build_state::BuildState, build_taskbar::taskbar_progress, ended_build::ProjectCounts, shown_build::ShownBuild};
@@ -10,7 +11,7 @@ use crate::{build_state::BuildState, build_taskbar::taskbar_progress, ended_buil
 fn build(state: BuildState, milliseconds: u64, project_count: u32, failed: u32) -> ShownBuild {
     let projects = ProjectCounts { succeeded: 2, failed, ..ProjectCounts::default() };
     let duration = Duration::from_millis(milliseconds);
-    ShownBuild { state, duration, project_count, projects, last_started_project: None, error_count: failed, warning_count: 0 }
+    ShownBuild { task: BuildTask::Build, state, duration, project_count, projects, last_started_project: None, error_count: failed, warning_count: 0 }
 }
 
 #[test]

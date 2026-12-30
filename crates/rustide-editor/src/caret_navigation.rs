@@ -4,7 +4,10 @@ use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
 use crate::{
     LineLayout,
-    caret_steps::{character_length_after, character_length_before, indentation_length, word_deletion_length_after, word_step_after, word_step_before},
+    caret_steps::{
+        character_length_after, character_length_before, indentation_length, word_deletion_length_after, word_deletion_length_before, word_step_after,
+        word_step_before,
+    },
     completion_matching::word_starts,
     visual_columns::{offset_at_column, text_columns},
     word_lengths::word_lengths_around,
@@ -30,6 +33,12 @@ pub(crate) fn word_right(snapshot: &TextSnapshot, offset: ByteOffset) -> ByteOff
 /// line when `offset` is at the end of its line.
 pub(crate) fn word_deletion_end(snapshot: &TextSnapshot, offset: ByteOffset) -> ByteOffset {
     ByteOffset::new(offset.get().saturating_add(word_deletion_length_after(snapshot.chars_after(offset))))
+}
+
+/// Returns where the text starts that Ctrl+Backspace deletes back from `offset`: the start of the word to the left, on the line before when `offset` is at the
+/// start of its line.
+pub(crate) fn word_deletion_start(snapshot: &TextSnapshot, offset: ByteOffset) -> ByteOffset {
+    ByteOffset::new(offset.get().saturating_sub(word_deletion_length_before(snapshot.chars_before(offset))))
 }
 
 /// Returns the start of the word to the left of `offset`: back past spaces, then past the word or punctuation run. At

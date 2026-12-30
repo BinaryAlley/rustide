@@ -346,6 +346,37 @@ fn render_when_a_row_in_view_is_wider_than_the_tree_should_show_the_horizontal_s
     assert!(window.debug_bounds("tree-horizontal-scroll-bar").is_none(), "there are no rows any more");
 }
 
+/// Covers SETREE-039 and THEMEDARK-126: the square between the two scroll bars is there only when both show. It begins where they end, is as wide as the one
+/// and as high as the other, and is painted in a color of its own.
+#[test]
+fn render_when_both_scroll_bars_show_should_have_a_square_between_them() {
+    for (case, row_count, first_name, has_square) in
+        [("both", 300, LONG_NAME, true), ("only the horizontal one", 3, LONG_NAME, false), ("only the vertical one", 300, "short", false)]
+    {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let mut shown = rows(row_count);
+        shown[0].text = first_name.into();
+
+        // Act
+        let (_view, window) = side_scrolling_tree(&mut context, shown, (300.0, 200.0));
+
+        // Assert
+        let [square, across, down] = ["tree-scroll-bar-corner", "tree-horizontal-scroll-bar", "tree-scroll-bar"].map(|part| window.debug_bounds(part));
+        assert_eq!(square.is_some(), has_square, "{case}: {square:?}");
+        let color = to_color(Theme::dark().colors.scroll_bar_corner);
+        let (quads, scale) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
+        let painted: Vec<_> = quads.iter().filter(|quad| quad.background.as_solid() == Some(color)).map(|quad| quad.bounds).collect();
+        assert_eq!(painted, square.map(|bounds| bounds.scale(scale)).into_iter().collect::<Vec<_>>(), "{case}");
+        if let Some(bounds) = square {
+            let (across, down) = (across.expect("a row is too wide"), down.expect("there are many rows"));
+            assert_eq!((bounds.left(), bounds.top()), (across.right(), down.bottom()), "{case}: both bars end before it");
+            assert_eq!((bounds.size.width, bounds.size.height), (down.size.width, across.size.height), "{case}");
+            assert_eq!((bounds.right(), bounds.bottom()), (px(300.0), px(200.0)), "{case}");
+        }
+    }
+}
+
 /// Covers SETREE-013 and SETREE-039: a tree that does not ask for it has no horizontal scroll bar, as the trees of other windows.
 #[test]
 fn render_when_a_tree_does_not_scroll_to_the_side_should_have_no_horizontal_scroll_bar() {

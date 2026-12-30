@@ -354,13 +354,51 @@ fn key_down_when_undoing_several_changes_should_go_back_one_by_one_to_the_text_t
     let mut texts = Vec::new();
 
     // Act
-    for _ in 0..4 {
+    for _ in 0..3 {
         fixture.window.simulate_keystrokes("ctrl-z");
         texts.push(fixture.read().0);
     }
 
     // Assert
-    assert_eq!(texts, ["newab", "newa", "new", "new"]);
+    assert_eq!(texts, ["newab", "new", "new"]);
+}
+
+/// Covers UNDOREDO-012 with EDITOR-069: a run of typing is taken back at once, and it ends when the caret moves, something is selected, or an input method
+/// composes something.
+#[test]
+fn key_down_when_undoing_what_was_typed_should_take_back_one_run_at_a_time() {
+    let cases: [(&str, fn(&mut FieldFixture), &str); 6] = [
+        ("typing goes on", |_| (), ""),
+        ("the caret moves and comes back", |fixture| fixture.window.simulate_keystrokes("left right"), "one"),
+        ("something is selected", |fixture| fixture.window.simulate_keystrokes("shift-left"), "one"),
+        ("the owner selects something", |fixture| fixture.field.update(&mut fixture.window, |field, context| field.select_range(3..3, context)), "one"),
+        ("everything is selected", |fixture| fixture.window.simulate_keystrokes("ctrl-a"), "one"),
+        ("something is composed", compose_one_character, "oneか"),
+    ];
+    for (case, between, expected) in cases {
+        // Arrange
+        let mut fixture = FieldFixture::new("");
+        fixture.window.simulate_input("one");
+        between(&mut fixture);
+        fixture.window.simulate_input(" two");
+
+        // Act
+        fixture.window.simulate_keystrokes("ctrl-z");
+
+        // Assert
+        assert_eq!(fixture.read().0, expected, "{case}");
+    }
+}
+
+/// Lets an input method put a character into the field of `fixture`.
+fn compose_one_character(fixture: &mut FieldFixture) {
+    let composing = fixture.field.clone();
+    fixture.window.update(|window, app| {
+        composing.update(app, |field, field_context| {
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(field, None, "か", None, window, field_context);
+            gpui::EntityInputHandler::replace_text_in_range(field, None, "か", window, field_context);
+        });
+    });
 }
 
 /// Covers UNDOREDO-012 and UNDOREDO-035: several changes are taken back or made again at once, which the owner is told once.
@@ -368,8 +406,8 @@ fn key_down_when_undoing_several_changes_should_go_back_one_by_one_to_the_text_t
 fn take_steps_when_several_are_taken_should_change_the_text_once_and_restore_the_selection() {
     // Arrange
     let mut fixture = FieldFixture::new("old");
-    fixture.window.simulate_input("ab");
-    fixture.window.simulate_keystrokes("shift-home ctrl-x");
+    fixture.window.simulate_input("a");
+    fixture.window.simulate_keystrokes("left right b shift-home ctrl-x");
     fixture.window.simulate_input("c");
     let typed = fixture.read();
     fixture.forget_events();

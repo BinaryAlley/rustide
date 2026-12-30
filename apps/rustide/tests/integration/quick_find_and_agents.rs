@@ -59,7 +59,7 @@ fn run_when_an_agent_edits_a_text_of_the_box_should_refuse_and_leave_it_as_it_wa
         shell.copy_to_clipboard("pasted");
         shell.press(keys);
         shell.window.simulate_input("two");
-        shell.press("x ctrl-z ctrl-a");
+        shell.press("left right x ctrl-z ctrl-a");
         shell.settle();
         let text_of = |read: &EditShell| read.state("quick-find.boxes").pointer(&format!("/0/{name}")).cloned().unwrap_or_default();
         let run_as_agent = |id| {

@@ -22,8 +22,8 @@ use crate::{
     Selections, StepId, StructureKind, StructureRegion, TextToChange, TypingMode, TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{
-        first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_part_around,
-        word_right,
+        first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_deletion_start,
+        word_left, word_part_around, word_right,
     },
     caret_steps::home_offset,
     classification_to_update::{moved_by_meaning, moved_to_current},
@@ -713,13 +713,14 @@ impl EditorModel {
         self.delete_past_line_ends(false, |snapshot, head| head..next_boundary(snapshot, head))
     }
 
-    /// Deletes each selection, or back to the start of the word before each caret, as Ctrl+Backspace does.
+    /// Deletes each selection, or back to the start of the word before each caret, as Ctrl+Backspace does. At the start of a line that word is the last one of
+    /// the line before, and the line break goes too (EDITOR-065).
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_word_backward(&mut self) -> Result<(), EditorError> {
-        self.delete_word_at_carets(|snapshot, head| word_left(snapshot, head)..head)
+        self.delete_word_at_carets(|snapshot, head| word_deletion_start(snapshot, head)..head)
     }
 
     /// Deletes each selection, or on to the start of the next word, as Ctrl+Delete does.

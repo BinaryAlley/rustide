@@ -1,12 +1,19 @@
 //! The [`BuildService`] type, and [`register_build`], which adds the feature to an application.
 
-use std::{collections::VecDeque, num::NonZeroU32, path::Path, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use async_channel::Sender;
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use parking_lot::Mutex;
-use rustide_commands::{Command, CommandError, CommandOrigin};
-use rustide_host_protocol::{BuildSolutionRequest, RequestId, RestoreChoice};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin};
+use rustide_host_protocol::{BuildSolutionRequest, BuildTask, RequestId, RestoreChoice};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, Evaluations, ExitWork, FileAccess, FileSentences,
     GroupPlace, OutputService, RUN_PROGRAMS, RegistrationError, SavePurpose, SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart,
@@ -18,16 +25,21 @@ use serde_json::{Value, json};
 
 use crate::{
     BuildOptions,
-    build_commands::{BUILD_SOLUTION, CANCEL},
+    build_commands::{
+        BUILD_PROJECT, BUILD_SOLUTION, CANCEL, CLEAN_PROJECT, CLEAN_SOLUTION, PACK, PROJECTS_ARGUMENT, PROJECTS_PARAMETERS, REBUILD_PROJECT, REBUILD_SOLUTION,
+    },
     build_ending::BuildEnding,
+    build_job::BuildJob,
     build_menu::{RUNS_PROGRAMS, register_build_menu},
     build_record::BuildRecord,
     build_reporter::{BuildReporter, BuildWriters, publish_entries},
     build_run::{BuildRun, EndOnDrop},
     build_state::BuildState,
     build_status_bar::{status_command, status_items, status_text},
+    build_task_words::task_name,
     build_taskbar::taskbar_progress,
     build_windows::{BuildWindows, SHOW_ERROR_LIST_ON_FAILURE, SHOW_OUTPUT_WINDOW_ON_START},
+    chosen_projects::{current_project, named_projects},
     configuration_service::{self, ConfigurationService},
     console_service::register_consoles,
     console_windows::ConsoleWindows,
@@ -38,9 +50,11 @@ use crate::{
     front_on_pause::register_front_on_pause,
     maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
     next_statement_service::register_next_statement,
+    project_record::project_name,
     restore_lines::RESTORING,
     restore_options::{choice_of_build, register_restore_options},
     restore_service::{PACKAGES, RestoreService, register_restore},
+    restored_by_build::RestoredByBuild,
     session_arrangement::follow_sessions,
     start_service::{ProgramRunners, register_starts},
 };
@@ -133,8 +147,8 @@ struct ActiveBuild {
     waiting: Option<WaitingBuild>,
     /// Whether a restore ran when its files were saved, so that it had to wait.
     has_waited: bool,
-    /// Whether its process was asked to restore the packages too.
-    has_restored: bool,
+    /// Whose packages its process was asked to restore too.
+    restored: RestoredByBuild,
     /// Its process, from the moment when the changed files are saved until the build has ended.
     run: Option<EndOnDrop>,
     /// Ends it by force when it was cancelled and has not ended in time.
@@ -155,7 +169,7 @@ impl ActiveBuild {
             windows,
             waiting: None,
             has_waited: false,
-            has_restored: false,
+            restored: RestoredByBuild::Nothing,
             run: None,
             limit: None,
             clock: Some(clock),
@@ -228,21 +242,23 @@ impl BuildService {
 
     /// Registers the commands, which keep `service` alive.
     fn register_commands(service: &Entity<Self>, app: &mut App) -> Result<(), CommandError> {
-        let command = Command::new(BUILD_SOLUTION, "Build Solution")
-            .with_shortcut("F6")
-            .with_more_shortcuts(&["Ctrl+Shift+B"])
-            .with_icon("build")
-            .with_agent_access(RUNS_PROGRAMS);
-        let built = service.clone();
-        CommandDispatcher::register_starting(app, command, Rc::new(move |_, handler_app| built.update(handler_app, Self::build_solution)))?;
-        CommandDispatcher::set_enablement(app, BUILD_SOLUTION, Self::build_enablement(service));
-        CommandDispatcher::set_further_agent_needs(
-            app,
-            BUILD_SOLUTION,
-            Rc::new(|_, asked_app| Ok(Evaluations::further_needs(asked_app, EvaluationWork::Build))),
-        );
-        let checked = service.clone();
-        CommandDispatcher::set_run_check(app, BUILD_SOLUTION, Rc::new(move |checked_app| checked.read(checked_app).check_may_build(checked_app)));
+        let build = Command::new(BUILD_SOLUTION, "Build Solution").with_shortcut("F6").with_more_shortcuts(&["Ctrl+Shift+B"]).with_icon("build");
+        let solution_commands = [
+            (build, BuildTask::Build),
+            (Command::new(REBUILD_SOLUTION, "Rebuild Solution"), BuildTask::Rebuild),
+            (Command::new(CLEAN_SOLUTION, "Clean Solution"), BuildTask::Clean),
+        ];
+        for (command, task) in solution_commands {
+            let built = service.clone();
+            let handler = move |_: &CommandArguments, handler_app: &mut App| {
+                built.update(handler_app, |this, context| this.build_after(BuildJob::of_solution(task), Self::save_files, context))
+            };
+            let id = command.id;
+            CommandDispatcher::register_starting(app, command.with_agent_access(RUNS_PROGRAMS), Rc::new(handler))?;
+            CommandDispatcher::set_enablement(app, id, Self::build_enablement(service));
+            Self::follow_rules_of_builds(service, id, app);
+        }
+        Self::register_project_commands(service, app)?;
         let cancelled = service.clone();
         let cancel = Rc::new(move |_: &_, handler_app: &mut App| cancelled.update(handler_app, Self::cancel));
         CommandDispatcher::register(app, Command::new(CANCEL, "Cancel").with_shortcut("Ctrl+Break").with_icon("cancel-build"), Some(cancel))?;
@@ -251,6 +267,65 @@ impl BuildService {
         let listed = service.clone();
         CommandDispatcher::set_visibility(app, CANCEL, Rc::new(move |visible_app| listed.read(visible_app).shown_running().is_some()));
         Ok(())
+    }
+
+    /// Registers the commands that act on projects, whose labels name the one that they would act on (BUILD-003).
+    fn register_project_commands(service: &Entity<Self>, app: &mut App) -> Result<(), CommandError> {
+        let project_commands = [
+            (Command::new(BUILD_PROJECT, "Build Selection").with_shortcut("Shift+F6").with_icon("build"), BuildTask::Build),
+            (Command::new(REBUILD_PROJECT, "Rebuild Selection"), BuildTask::Rebuild),
+            (Command::new(CLEAN_PROJECT, "Clean Selection"), BuildTask::Clean),
+            (Command::new(PACK, "Pack Selection"), BuildTask::Pack),
+        ];
+        for (command, task) in project_commands {
+            let built = service.clone();
+            let handler = move |arguments: &CommandArguments, handler_app: &mut App| {
+                let projects = built.read(handler_app).projects_to_build(arguments.get(PROJECTS_ARGUMENT), handler_app)?;
+                built.update(handler_app, |this, context| this.build_after(BuildJob::of_projects(task, projects), Self::save_files, context))
+            };
+            let id = command.id;
+            CommandDispatcher::register_starting(app, command.with_parameters(PROJECTS_PARAMETERS).with_agent_access(RUNS_PROGRAMS), Rc::new(handler))?;
+            let asked = service.clone();
+            let is_enabled = move |enabled_app: &App| {
+                let this = asked.read(enabled_app);
+                this.can_build(enabled_app) && this.named_project(enabled_app).is_some()
+            };
+            CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
+            let named = service.clone();
+            let label = move |labelled_app: &App| {
+                let project = named.read(labelled_app).named_project(labelled_app);
+                let name = project.map_or_else(|| "Selection".to_owned(), |path| project_name(&path.to_string_lossy()));
+                format!("{} {name}", task_name(task)).into()
+            };
+            CommandDispatcher::set_label(app, id, Rc::new(label));
+            Self::follow_rules_of_builds(service, id, app);
+        }
+        let packed = service.clone();
+        CommandDispatcher::set_visibility(app, PACK, Rc::new(move |visible_app| packed.read(visible_app).named_project(visible_app).is_some()));
+        Ok(())
+    }
+
+    /// Makes the command `id`, which starts a build of `service`, need from agents what every build needs, and say why no build can start now.
+    fn follow_rules_of_builds(service: &Entity<Self>, id: CommandId, app: &mut App) {
+        let needs = Rc::new(|_: &CommandArguments, asked_app: &App| Ok(Evaluations::further_needs(asked_app, EvaluationWork::Build)));
+        CommandDispatcher::set_further_agent_needs(app, id, needs);
+        let checked = service.clone();
+        CommandDispatcher::set_run_check(app, id, Rc::new(move |checked_app| checked.read(checked_app).check_may_build(checked_app)));
+    }
+
+    /// Returns the project that the rows for one project name (BUILD-003).
+    fn named_project(&self, app: &App) -> Option<PathBuf> {
+        current_project(self.solution.read(app), self.documents.read(app), app)
+    }
+
+    /// Returns the projects that `argument` names, or without one the project that the rows name (BUILD-072).
+    fn projects_to_build(&self, argument: Option<&str>, app: &App) -> Result<Vec<PathBuf>, String> {
+        if let Some(named) = argument {
+            return named_projects(named, self.solution.read(app), app);
+        }
+        let project = self.named_project(app).ok_or_else(|| "No project is selected.".to_owned())?;
+        FileAccess::now(app).check(&project, None)?;
+        Ok(vec![project])
     }
 
     /// Returns what says whether a build of `service` could start (BUILD-004).
@@ -272,7 +347,7 @@ impl BuildService {
         StateRegistry::register(
             app,
             "build.status",
-            "Whether a build runs; the running or last build with its number, kind, scope, configuration, platform, state (running, cancelling, succeeded, failed, cancelled, or notStarted with the reason), start, duration, the numbers of its projects by result, of errors and of warnings, and the project started last; and the last 20 builds that ended, the newest first.",
+            "Whether a build runs; the running or last build with its number, kind (build, rebuild, clean or pack), scope (solution, or the paths of the projects asked for), configuration, platform, state (running, cancelling, succeeded, failed, cancelled, or notStarted with the reason), start, duration, the numbers of its projects by result, of errors and of warnings, and the project started last; and the last 20 builds that ended, the newest first.",
             Rc::new(move |reader_app| shown.read(reader_app).status(&FileAccess::now(reader_app))),
         )?;
         let listed = service.clone();
@@ -348,12 +423,12 @@ impl BuildService {
 
     /// Starts to build the solution, once the changed files are saved, and returns the number of the build (BUILD-010, BUILD-020).
     pub(crate) fn build_solution(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        self.build_after(Self::save_files, context)
+        self.build_after(BuildJob::default(), Self::save_files, context)
     }
 
     /// Starts to build the solution as [`Self::build_solution`] does, but does not save again what [`Self::save_files`] has just saved (DEBUGRUN-124).
     pub(crate) fn build_saved_solution(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        self.build_after(|_, saved_context| Task::ready(Ok(CommandDispatcher::origin(saved_context))), context)
+        self.build_after(BuildJob::default(), |_, saved_context| Task::ready(Ok(CommandDispatcher::origin(saved_context))), context)
     }
 
     /// Starts saving the changed files before a build (BUILD-020), and asks first when another program has changed one of them. The task ends with the one on
@@ -363,9 +438,10 @@ impl BuildService {
         save_changed_documents_before_work(&self.documents, SavePurpose::before(check_may_run_programs), context)
     }
 
-    /// Starts to build the solution once the files are saved, which `save` starts, and returns the number of the build.
+    /// Starts to do `job` once the files are saved, which `save` starts, and returns the number of the build.
     fn build_after(
         &mut self,
+        job: BuildJob,
         save: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Task<Result<CommandOrigin, FileSentences>>,
         context: &mut Context<'_, Self>,
     ) -> Result<u64, String> {
@@ -377,8 +453,11 @@ impl BuildService {
         Evaluations::clear(context, EvaluationWork::Build).map(drop)?;
         self.last_number = self.last_number.saturating_add(1);
         // What the settings say now holds for this build, also when they change while it saves the files or waits (RESTORE-031).
-        let request = build_request(&solution_path, choice_of_build(context), context);
-        let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()).waiting());
+        // Deleting files needs no packages (BUILD-014).
+        let restore = if job.task() == BuildTask::Clean { RestoreChoice::LeaveOut } else { choice_of_build(context) };
+        let project_paths = job.project_paths().map(|paths| paths.iter().map(|path| path.to_string_lossy().into_owned()).collect());
+        let request = BuildSolutionRequest { task: job.task(), project_paths, ..build_request(&solution_path, restore, context) };
+        let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()).doing(job).waiting());
         self.retire_current(context);
         let clock = Self::show_running_time(Arc::clone(&record), context);
         self.current = Some(ActiveBuild::new(Arc::clone(&record), BuildWindows::of_started_build(context), clock));
@@ -439,8 +518,8 @@ impl BuildService {
 
     /// Asks the process of a build whose files are saved to build, once no restore of the packages runs any more. After one that succeeded and knew the
     /// solution as it is now there is nothing left to restore (RESTORE-020, RESTORE-054). A build that does not restore lets a remembered restore go first
-    /// (RESTORE-045), and an agent's build lets one go first that a person has asked for. A build of an agent that waited for one and lacks something by now
-    /// ends as failed, without a process (RESTORE-049).
+    /// (RESTORE-045), and an agent's build lets one go first that a person has asked for. One that only cleans needs no packages, so that restore follows it. A
+    /// build of an agent that waited for one and lacks something by now ends as failed, without a process (RESTORE-049).
     fn go_on_after_restore(&mut self, context: &mut Context<'_, Self>) {
         let restore = self.restore.read(context);
         let (is_restoring, is_restored) = (restore.is_busy(), restore.has_restored_everything(context));
@@ -448,10 +527,12 @@ impl BuildService {
         let Some(waiting) = build.waiting.take().filter(|_| build.record.state() == BuildState::Running) else { return };
         let choice = if build.has_waited && is_restored { RestoreChoice::LeaveOut } else { waiting.request.restore };
         let is_for_agent = matches!(waiting.origin, CommandOrigin::Agent(_));
-        let goes_first = self.restore.update(context, |service, service_context| match choice {
-            RestoreChoice::LeaveOut => service.start_later(service_context),
-            RestoreChoice::Run | RestoreChoice::Only => is_for_agent && service.start_later_for_person(service_context),
-        });
+        let needs_packages = build.record.job().task() != BuildTask::Clean;
+        let goes_first = needs_packages
+            && self.restore.update(context, |service, service_context| match choice {
+                RestoreChoice::LeaveOut => service.start_later(service_context),
+                RestoreChoice::Run | RestoreChoice::Only => is_for_agent && service.start_later_for_person(service_context),
+            });
         if goes_first {
             build.waiting = Some(waiting);
             build.has_waited = true;
@@ -461,9 +542,13 @@ impl BuildService {
         let WaitingBuild { mut request, clearance, origin } = waiting;
         request.restore = choice;
         let cleared = if build.has_waited { Evaluations::clear_waiting(context, origin, clearance, EvaluationWork::Build) } else { Ok(clearance) };
-        build.has_restored = cleared.is_ok() && request.restore == RestoreChoice::Run;
-        if build.has_restored {
-            self.restore.update(context, |service, service_context| service.build_restores(service_context));
+        if cleared.is_ok() && request.restore == RestoreChoice::Run {
+            let chosen = build.record.job().project_paths().map(<[PathBuf]>::to_vec);
+            build.restored = if chosen.is_some() { RestoredByBuild::ChosenProjects } else { RestoredByBuild::Solution };
+            self.restore.update(context, |service, service_context| match chosen {
+                Some(projects) => service.build_restores_projects(projects, service_context),
+                None => service.build_restores(service_context),
+            });
         }
         drop_in_background(self.output.clear(), context);
         OutputService::choose(context, SOURCE_NAME);
@@ -566,8 +651,8 @@ impl BuildService {
                 build.windows.show_error_list(&self.docking, context);
             }
             // This is the one place that sees each build of an open solution end, and sees it once.
-            let has_restored = build.has_restored;
-            self.restore.update(context, |service, service_context| service.build_ended(has_restored, shown.state, service_context));
+            let restored = build.restored;
+            self.restore.update(context, |service, service_context| service.build_ended(restored, shown.state, service_context));
             SolutionBuilds::report(context, ended);
         }
     }
@@ -658,9 +743,10 @@ impl BuildService {
     }
 }
 
-/// Adds building to `app`: the commands that build the solution open in `solution` and cancel that, the rows of the Build menu, the states that say how it
-/// goes, what the status bar shows of it, the output and the source of entries named "Build", and the settings. The changed ones of `documents` are saved
-/// before each build. Builds run as `options` say, each in a process of its own, of which none is left when the build or Rustide ends.
+/// Adds building to `app`: the commands that build, rebuild and clean the solution open in `solution` or projects in it, make packages of these, and cancel
+/// that, the rows of the Build menu, the states that say how it goes, what the status bar shows of it, the output and the source of entries named "Build", and
+/// the settings. The changed ones of `documents` are saved before each build. Builds run as `options` say, each in a process of its own, of which none is left
+/// when the build or Rustide ends.
 ///
 /// It also restores the packages of the solution, by itself when some are missing after it was opened, and with the command `packages.restore`; this brings an
 /// output and a source of entries named "Packages", the state `packages.restore`, two settings and their page in the options window.
@@ -727,7 +813,7 @@ fn check_may_run_programs(app: &mut App) -> Result<(), String> {
     AgentPermissions::check_going_on(app, &needs)
 }
 
-/// Returns the request to build the solution at `solution_path` in its active configuration and platform, or to restore its packages, as `restore` says.
+/// Returns the request to build the whole solution at `solution_path` in its active configuration and platform, or to restore its packages, as `restore` says.
 pub(crate) fn build_request(solution_path: &Path, restore: RestoreChoice, app: &App) -> BuildSolutionRequest {
     let pair = ConfigurationService::main(app)
         .and_then(|service| service.read(app).model.as_ref().map(|model| (model.active_configuration.clone(), model.active_platform.clone())));
@@ -740,6 +826,8 @@ pub(crate) fn build_request(solution_path: &Path, restore: RestoreChoice, app: &
         maximum_parallel_project_count: SettingsRegistry::get(app, &MAXIMUM_PARALLEL_PROJECTS).get(),
         maximum_pending_batch_count: MAXIMUM_PENDING_BATCH_COUNT,
         restore,
+        task: BuildTask::Build,
+        project_paths: None,
     }
 }
 

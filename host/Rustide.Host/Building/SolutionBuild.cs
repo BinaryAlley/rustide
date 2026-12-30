@@ -15,7 +15,8 @@ namespace Rustide.Host.Building;
 /// Builds one solution with the MSBuild of the .NET SDK that its folder selects: restores its packages, then builds each
 /// project once the ones it needs are built. All of it runs in processes of MSBuild's own, so that no task can disturb this
 /// one, hold a file open in it or keep it from answering. The request can also ask for one half of it: the packages alone, or
-/// the build with the packages that are there.
+/// the build with the packages that are there. And it can ask to clean the projects, before they are built or instead, to make
+/// packages of them, and to do all that with some projects only.
 /// </summary>
 /// <param name="request">What to build.</param>
 /// <param name="reporter">Who tells the frontend.</param>
@@ -141,7 +142,9 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
         {
             plan = isRestoreOnly
                 ? BuildPlan.ReadForRestoring(request.SolutionPath, request.Configuration, request.Platform, cancellationToken)
-                : BuildPlan.Read(request.SolutionPath, request.Configuration, request.Platform, cancellationToken);
+                : request.ProjectPaths is { } projectPaths
+                    ? BuildPlan.ReadForProjects(request, projectPaths, cancellationToken)
+                    : BuildPlan.Read(request.SolutionPath, request.Configuration, request.Platform, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -173,7 +176,8 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
         try
         {
             BuildOrder order = new(plan.Needs);
-            if (request.Restore != RestoreChoice.LeaveOut)
+            // Deleting files needs no packages.
+            if (request.Restore != RestoreChoice.LeaveOut && (isRestoreOnly || request.Task != BuildTask.Clean))
             {
                 await RestoreAsync(manager, plan, order, cancellationToken).ConfigureAwait(false);
             }
@@ -182,7 +186,15 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
                 ReportLeftOut(plan, order);
                 return true;
             }
-            await BuildProjectsAsync(manager, logger, plan, order, cancellationToken).ConfigureAwait(false);
+            if (request.Task == BuildTask.Clean)
+            {
+                await CleanProjectsAsync(manager, logger, plan, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                HashSet<int> notCleaned = request.Task == BuildTask.Rebuild ? await CleanBeforeBuildAsync(manager, plan, cancellationToken).ConfigureAwait(false) : [];
+                await BuildProjectsAsync(manager, logger, plan, order, notCleaned, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (Exception exception)
         {
@@ -298,47 +310,140 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
         }
     }
 
-    // Starts each project as soon as those it needs are built, never more than the request allows at the same time. MSBuild's
-    // own limit is not enough for that: it counts processes, and a process that waits for a project takes up another one.
-    private async Task BuildProjectsAsync(BuildManager manager, BuildLogger logger, BuildPlan plan, BuildOrder order, CancellationToken cancellationToken)
+    // Builds the projects, each once those it needs are built. A project of notCleaned fails without being built.
+    private Task BuildProjectsAsync(BuildManager manager, BuildLogger logger, BuildPlan plan, BuildOrder order, HashSet<int> notCleaned, CancellationToken cancellationToken)
     {
-        Channel<(int Position, RunningProject Running, BuildResult Result)> ended = Channel.CreateUnbounded<(int, RunningProject, BuildResult)>();
+        RunningProject?[] running = new RunningProject?[plan.Projects.Count];
+        return RunInOrderAsync(
+            order,
+            position =>
+            {
+                PlannedProject project = plan.Projects[position];
+                RunningProject started = reporter.StartProject(project);
+                running[position] = started;
+                if (notCleaned.Contains(position))
+                {
+                    reporter.AddError(started, "The project was not built, because what earlier builds produced for it could not be deleted.");
+                    Finish(position, started, hasSucceeded: false, null, plan, order);
+                    return null;
+                }
+                // What was asked for by another name than building is never up to date.
+                started.HasWritten |= project.IsChosen && request.Task != BuildTask.Build;
+                bool isPacked = project.IsChosen && request.Task == BuildTask.Pack;
+                if (isPacked && !project.IsPackable)
+                {
+                    WarnOfNoPackage(started);
+                }
+                BuildSubmission submission = manager.PendBuildRequest(ToRequestData(plan, project, order.IsInCircle[position], isPacked && project.IsPackable));
+                logger.Follow(submission.SubmissionId, started);
+                return submission;
+            },
+            (position, result) => Finish(position, running[position]!, result.OverallResult == BuildResultCode.Success, result.Exception?.Message, plan, order),
+            cancellationToken);
+    }
+
+    // No package is made of a project that says so itself, and the user should not look for one (BUILD-019).
+    private void WarnOfNoPackage(RunningProject running)
+    {
+        const string Reason = "No package was made of this project, because its property IsPackable is false.";
+        reporter.AddDiagnostic(running, $"{running.Project.Path} : warning : {Reason}", new BuildDiagnostic(
+            BuildSeverity.Warning, null, Reason, null, running.Project.Path, null, null, null, null, running.TargetFramework, null));
+    }
+
+    // Deletes what earlier builds produced for the projects of the plan, and does nothing else (BUILD-014).
+    private Task CleanProjectsAsync(BuildManager manager, BuildLogger logger, BuildPlan plan, CancellationToken cancellationToken)
+    {
+        BuildOrder order = AnyOrderOf(plan.Projects.Count);
+        RunningProject?[] running = new RunningProject?[plan.Projects.Count];
+        return RunInOrderAsync(
+            order,
+            position =>
+            {
+                BuildSubmission submission = manager.PendBuildRequest(ToCleanRequestData(plan, plan.Projects[position]));
+                RunningProject started = reporter.StartProject(plan.Projects[position]);
+                started.HasWritten = true;
+                running[position] = started;
+                logger.Follow(submission.SubmissionId, started);
+                return submission;
+            },
+            (position, result) => Finish(position, running[position]!, result.OverallResult == BuildResultCode.Success, result.Exception?.Message, plan, order),
+            cancellationToken);
+    }
+
+    // Deletes what earlier builds produced for the chosen projects before any project is built, so that no project loses what
+    // another one has just put into its folder (BUILD-013). What MSBuild says meanwhile belongs to no project. Returns the
+    // positions of the projects for which that failed.
+    private async Task<HashSet<int>> CleanBeforeBuildAsync(BuildManager manager, BuildPlan plan, CancellationToken cancellationToken)
+    {
+        int[] chosen = [.. Enumerable.Range(0, plan.Projects.Count).Where(position => plan.Projects[position].IsChosen)];
+        HashSet<int> failed = [];
+        await RunInOrderAsync(
+            AnyOrderOf(chosen.Length),
+            index => manager.PendBuildRequest(ToCleanRequestData(plan, plan.Projects[chosen[index]])),
+            (index, result) =>
+            {
+                if (result.OverallResult != BuildResultCode.Success)
+                {
+                    failed.Add(chosen[index]);
+                }
+            },
+            cancellationToken).ConfigureAwait(false);
+        return failed;
+    }
+
+    // An order in which no project waits for another one.
+    private static BuildOrder AnyOrderOf(int projectCount) => new([.. Enumerable.Repeat<IReadOnlyCollection<int>>([], projectCount)]);
+
+    // Starts each project as soon as the order allows it, never more than the request allows at the same time. MSBuild's
+    // own limit is not enough for that: it counts processes, and a process that waits for a project takes up another one.
+    // No submission from pend means that the project has ended already.
+    private async Task RunInOrderAsync(BuildOrder order, Func<int, BuildSubmission?> pend, Action<int, BuildResult> finish, CancellationToken cancellationToken)
+    {
+        Channel<(int Position, BuildResult Result)> ended = Channel.CreateUnbounded<(int, BuildResult)>();
         int runningCount = 0;
         while (true)
         {
             while (runningCount < request.MaximumParallelProjectCount && order.TryStart(out int position))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                PlannedProject project = plan.Projects[position];
-                BuildSubmission submission = manager.PendBuildRequest(ToRequestData(plan, project, order.IsInCircle[position]));
-                RunningProject running = reporter.StartProject(project);
-                logger.Follow(submission.SubmissionId, running);
-                submission.ExecuteAsync(completed => ended.Writer.TryWrite((position, running, completed.BuildResult!)), null);
-                runningCount++;
+                if (pend(position) is { } submission)
+                {
+                    submission.ExecuteAsync(completed => ended.Writer.TryWrite((position, completed.BuildResult!)), null);
+                    runningCount++;
+                }
             }
             if (runningCount == 0)
             {
                 return;
             }
-            (int endedPosition, RunningProject endedProject, BuildResult result) = await ended.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            (int endedPosition, BuildResult result) = await ended.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
             runningCount--;
             if (result.Exception is BuildAbortedException)
             {
                 cancellationToken.ThrowIfCancellationRequested();
             }
-            Finish(endedPosition, endedProject, result, plan, order);
+            finish(endedPosition, result);
         }
     }
 
     // A project is built with its default targets, as a project that references it asks for it too, so that it is built once.
     // A project in a circle has no restored packages, and would fail for that reason first; restoring it names the circle.
-    private static BuildRequestData ToRequestData(BuildPlan plan, PlannedProject project, bool isInCircle) => isInCircle
+    // A package is made with the same properties as the build, so that nothing is built a second time for it.
+    private static BuildRequestData ToRequestData(BuildPlan plan, PlannedProject project, bool isInCircle, bool isPacked) => isInCircle
         ? new BuildRequestData(project.Path, plan.GlobalPropertiesOf(project)!, null, ["Restore", "Build"], null, BuildRequestDataFlags.SkipNonexistentTargets)
-        : new BuildRequestData(project.Path, plan.GlobalPropertiesOf(project)!, null, [], null);
+        : new BuildRequestData(project.Path, plan.GlobalPropertiesOf(project)!, null, isPacked ? ["Build", "Pack"] : [], null);
 
-    private void Finish(int position, RunningProject running, BuildResult result, BuildPlan plan, BuildOrder order)
+    // Without the property, cleaning a project cleans those it references too, and they may be none of the chosen ones.
+    private static BuildRequestData ToCleanRequestData(BuildPlan plan, PlannedProject project)
     {
-        if (result.OverallResult == BuildResultCode.Success)
+        Dictionary<string, string> properties = plan.GlobalPropertiesOf(project);
+        properties["BuildProjectReferences"] = "false";
+        return new BuildRequestData(project.Path, properties!, null, ["Clean"], null);
+    }
+
+    private void Finish(int position, RunningProject running, bool hasSucceeded, string? failure, BuildPlan plan, BuildOrder order)
+    {
+        if (hasSucceeded)
         {
             reporter.FinishProject(running, hasSucceeded: true);
             order.Succeed(position);
@@ -346,7 +451,7 @@ internal sealed class SolutionBuild(BuildSolutionRequest request, BuildReporter 
         }
         if (!running.HasError)
         {
-            reporter.AddError(running, result.Exception?.Message ?? "The project failed, and nothing it ran said why.");
+            reporter.AddError(running, failure ?? "The project failed, and nothing it ran said why.");
         }
         reporter.FinishProject(running, hasSucceeded: false);
         foreach (int skipped in order.Fail(position))

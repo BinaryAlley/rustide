@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use crate::{BuildSolutionRequest, RequestId, RestoreChoice};
+use crate::{BuildSolutionRequest, BuildTask, RequestId, RestoreChoice};
 
 /// Returns a request whose optional fields are `configuration` and `platform`.
 fn request(configuration: Option<&str>, platform: Option<&str>) -> BuildSolutionRequest {
@@ -14,22 +14,30 @@ fn request(configuration: Option<&str>, platform: Option<&str>) -> BuildSolution
         maximum_parallel_project_count: NonZeroU32::MAX,
         maximum_pending_batch_count: NonZeroU32::MIN,
         restore: RestoreChoice::Only,
+        task: BuildTask::Build,
+        project_paths: None,
     }
 }
 
 #[test]
 fn serialize_when_called_should_produce_the_wire_format() {
     // Arrange
+    let chosen = ["C:/Shop/Shop.Core/Shop.Core.csproj".to_owned(), "C:/Shop/Shop.Web/Shop.Web.csproj".to_owned()].to_vec();
     let cases = [
+        (
+            "a rebuild of two projects",
+            BuildSolutionRequest { task: BuildTask::Rebuild, project_paths: Some(chosen), ..request(None, None) },
+            r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1,"restore":"only","task":"rebuild","projectPaths":["C:/Shop/Shop.Core/Shop.Core.csproj","C:/Shop/Shop.Web/Shop.Web.csproj"]}"#,
+        ),
         (
             "the solution's default",
             request(None, None),
-            r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1,"restore":"only"}"#,
+            r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1,"restore":"only","task":"build","projectPaths":null}"#,
         ),
         (
             "a chosen pair",
             request(Some("Release"), Some("Any CPU")),
-            r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":"Release","platform":"Any CPU","maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1,"restore":"only"}"#,
+            r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":"Release","platform":"Any CPU","maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1,"restore":"only","task":"build","projectPaths":null}"#,
         ),
     ];
 
@@ -52,6 +60,8 @@ fn deserialize_when_json_does_not_fit_should_name_the_problem() {
         ("no project at a time", valid_json.replace("4294967295", "0"), "nonzero"),
         ("another choice about the packages", valid_json.replace("\"only\"", "\"sometimes\""), "sometimes"),
         ("no choice about the packages", valid_json.replace(",\"restore\":\"only\"", ""), "restore"),
+        ("another task", valid_json.replace("\"build\"", "\"publish\""), "publish"),
+        ("no task", valid_json.replace(",\"task\":\"build\"", ""), "task"),
         ("no pending batch", valid_json.replace("\"maximumPendingBatchCount\":1", "\"maximumPendingBatchCount\":0"), "nonzero"),
     ];
 

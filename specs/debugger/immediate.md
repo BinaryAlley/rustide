@@ -195,8 +195,8 @@ They need no new permission: the descriptions of those named here cover them (MC
   agent.
   - **Undo and Redo** (decision, 2026-12-26). The last line has a history of its own, as a text field has (UNDOREDO-012),
     and while the person works in the sheet both act on that and never on a document. Whatever changes the last line is a
-    step: typing, deleting, Cut, Paste, a row of the completion list, copying an earlier input, Up, Down and Esc. Each
-    typed character is a step of its own, as in a text field.
+    step: typing, deleting, Cut, Paste, a row of the completion list, copying an earlier input, Up, Down and Esc. A run
+    of typing is one step, as in a text field (UNDOREDO-012).
   - The history is empty after Enter and after Clear All, and both commands are disabled while it has nothing for them. A
     new pause and an input that an agent runs do not change what was typed, nor the history.
   - An agent's Undo and Redo are refused with the same words whether or not there are steps, and the states of UNDOREDO-063 tell it of

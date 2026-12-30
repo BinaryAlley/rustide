@@ -38,8 +38,20 @@ pub fn word_deletion_length_after(after: impl Iterator<Item = char>) -> usize {
     indentation.saturating_add(line_break)
 }
 
-/// Returns the bytes of `before`, the characters before a place from the nearest one on, that Ctrl+Left passes and Ctrl+Backspace deletes: spaces, then the
-/// word or punctuation run. At the start of a line it is the line break before it.
+/// Returns the bytes of `before`, the characters before a place from the nearest one on, that Ctrl+Backspace deletes: spaces, then the word or punctuation run.
+/// At the start of a line it is the line break before it and the same at the end of the line before (EDITOR-065).
+pub fn word_deletion_length_before(before: impl Iterator<Item = char>) -> usize {
+    let mut before = before.peekable();
+    let line_break = match before.next_if(|first| class_of(*first) == CharacterClass::LineBreak) {
+        None => 0,
+        Some('\n') if before.next_if_eq(&'\r').is_some() => 2,
+        Some(character) => character.len_utf8(),
+    };
+    word_length_before(before).saturating_add(line_break)
+}
+
+/// Returns the bytes of `before`, the characters before a place from the nearest one on, that Ctrl+Left passes: spaces, then the word or punctuation
+/// run. At the start of a line it is the line break before it.
 pub fn word_step_before(before: impl Iterator<Item = char>) -> usize {
     let mut before = before.peekable();
     if before.peek().is_some_and(|first| class_of(*first) == CharacterClass::LineBreak) { character_length_before(before) } else { word_length_before(before) }

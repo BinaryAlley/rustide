@@ -1269,6 +1269,17 @@ fn dark_theme_when_called_should_size_and_color_the_inheritance_margin_and_its_l
     assert_eq!(colors.menu_border, ThemeColor::rgb(0x42, 0x42, 0x42), "the hover box and list use the menu border");
 }
 
+/// Covers THEMEDARK-126: the square between the scroll bars of a tree has the measured color, which is neither that of the tracks nor of the thumbs.
+#[test]
+fn dark_theme_when_called_should_have_the_color_of_the_square_between_scroll_bars() {
+    // Act
+    let colors = dark_theme().colors;
+
+    // Assert
+    assert_eq!(colors.scroll_bar_corner, ThemeColor::rgb(0x66, 0x66, 0x66));
+    assert!(![colors.scroll_bar_track, colors.scroll_bar_thumb].contains(&colors.scroll_bar_corner));
+}
+
 /// Covers THEMEDARK-420, THEMEDARK-421 and the measurements of specs/test/test-explorer.md: the text of a faded row and of a slow test's duration, and the
 /// places of the arrow, the glyph and the name in a row of a tree.
 #[test]

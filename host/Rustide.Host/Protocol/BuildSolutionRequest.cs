@@ -12,6 +12,11 @@ namespace Rustide.Host.Protocol;
 /// <param name="MaximumParallelProjectCount">How many projects may be built at the same time, at least one.</param>
 /// <param name="MaximumPendingBatchCount">How many batches of output may be on their way without the frontend having taken them, at least one.</param>
 /// <param name="Restore">What to do about the packages: one of <see cref="RestoreChoice"/>.</param>
+/// <param name="Task">What to do with the projects: one of <see cref="BuildTask"/>.</param>
+/// <param name="ProjectPaths">
+/// The absolute paths of the project files that the task is for, at least one, or <see langword="null"/> for all projects
+/// that take part. Those that a named project needs are built before it when the task builds.
+/// </param>
 internal sealed record BuildSolutionRequest(
     ulong RequestId,
     string SolutionPath,
@@ -19,4 +24,6 @@ internal sealed record BuildSolutionRequest(
     string? Platform,
     uint MaximumParallelProjectCount,
     uint MaximumPendingBatchCount,
-    string Restore) : IMessageToHost;
+    string Restore,
+    string Task,
+    IReadOnlyList<string>? ProjectPaths) : IMessageToHost;

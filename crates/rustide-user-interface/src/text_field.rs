@@ -8,7 +8,7 @@ use gpui::{
     point, size,
 };
 use rustide_commands::{CommandOrigin, Guarded, ReadingNeeds};
-use rustide_editor::{Movement, character_length_after, character_length_before, word_deletion_length_after, word_step_before};
+use rustide_editor::{Movement, character_length_after, character_length_before, word_deletion_length_after, word_deletion_length_before};
 use rustide_text::LineEnding;
 
 use crate::{
@@ -468,6 +468,11 @@ impl TextField {
         if self.is_enabled { self.history.names(direction, range) } else { Vec::new() }
     }
 
+    /// Returns a number that differs each time the user's changes do, also when there are as many of them as before ([`TextHistory::version`]).
+    pub(crate) const fn step_version(&self) -> u64 {
+        self.history.version()
+    }
+
     /// Takes back the user's last `count` changes, or makes the last `count` ones taken back again, as many as there are, and restores the selection that
     /// goes with the text (UNDOREDO-012). The owner is told once.
     pub fn take_steps(&mut self, direction: UndoDirection, count: usize, context: &mut Context<'_, Self>) {
@@ -511,7 +516,7 @@ impl TextField {
                     self.give_back_focus(window, context);
                     context.emit(TextFieldEvent::Cancelled);
                 }
-                ("backspace", _) if is_control => self.delete_before(word_step_before(self.text_before_caret().chars().rev()), DELETE_WORD, context),
+                ("backspace", _) if is_control => self.delete_before(word_deletion_length_before(self.text_before_caret().chars().rev()), DELETE_WORD, context),
                 ("backspace", _) => self.delete_before(character_length_before(self.text_before_caret().chars().rev()), "Delete", context),
                 ("delete", _) if is_control => self.delete_after(word_deletion_length_after(self.text_after_caret().chars()), DELETE_WORD, context),
                 ("delete", _) => self.delete_forward(context),
@@ -574,15 +579,20 @@ impl TextField {
     }
 
     /// Keeps the replacement of the bytes `replaced` by `inserted`, called `name`, so that it can be taken back; the changes
-    /// taken back before it are gone. What an input method composes is one change, however often it is composed anew, and none
-    /// when the text ends up as it was.
+    /// taken back before it are gone. Characters typed one after the other are one change (UNDOREDO-012), and what an input method composes is one, however
+    /// often it is composed anew, and none when the text ends up as it was.
     fn record_step(&mut self, name: &'static str, replaced: Range<usize>, inserted: &str) {
         if self.marked.as_ref() == Some(&replaced) && self.history.compose(&replaced, inserted) {
             return;
         }
         let removed = self.text.get(replaced.clone()).unwrap_or_default().to_owned();
         let (anchor, head) = (self.anchor, self.head.offset);
-        self.history.record(HistoryStep { name, start: replaced.start, removed, inserted: inserted.to_owned(), anchor, head });
+        let step = HistoryStep { name, start: replaced.start, removed, inserted: inserted.to_owned(), anchor, head };
+        if name == TYPING {
+            self.history.record_typing(step);
+        } else {
+            self.history.record(step);
+        }
     }
 
     /// Tells the shell when the field gets or loses the focus, which decides whether the editing commands act on it. A field that is not drawn does not notice
@@ -647,7 +657,7 @@ impl TextField {
         }
         let caret = start.saturating_add(typed.len());
         self.marked = None;
-        self.select(caret, CaretPlace::before(caret), context);
+        self.place_caret(caret, CaretPlace::before(caret), context);
     }
 
     /// Returns the text when it is kept from agents and one that may read it changes it now. What it makes of the text has to be known, because a person can
@@ -668,8 +678,14 @@ impl TextField {
         }
     }
 
-    /// Selects from `anchor` to `head`, shows the caret and redraws.
+    /// Selects from `anchor` to `head`, shows the caret and redraws. What is typed from now on is a step of its own.
     pub(crate) fn select(&mut self, anchor: usize, head: CaretPlace, context: &mut Context<'_, Self>) {
+        self.history.end_typing();
+        self.place_caret(anchor, head, context);
+    }
+
+    /// Selects from `anchor` to `head`, as [`Self::select`] does, but leaves the caret where typing can go on.
+    fn place_caret(&mut self, anchor: usize, head: CaretPlace, context: &mut Context<'_, Self>) {
         self.anchor = self.text.floor_char_boundary(anchor);
         self.head = CaretPlace { offset: self.text.floor_char_boundary(head.offset), ..head };
         self.goal_left = None;
@@ -780,7 +796,10 @@ impl EntityInputHandler for TextField {
         }
         let replaced = range.map(|units| offset_of_utf16(&self.text, units.start)..offset_of_utf16(&self.text, units.end)).or_else(|| self.marked.clone());
         let start = replaced.as_ref().map_or_else(|| self.selection().start, |replaced_range| replaced_range.start);
+        // What is composed is a step of its own: it joins nothing, and nothing joins it.
+        self.history.end_typing();
         self.replace(replaced.unwrap_or_else(|| self.selection()), new_text, TYPING, context);
+        self.history.end_typing();
         let end = self.head.offset;
         self.marked = (!new_text.is_empty()).then_some(start..end);
         if let Some(selected) = new_selected_range {

@@ -1,11 +1,11 @@
 //! Integration tests for the context menus of [`rustide_solution_explorer::SolutionExplorer`]: the rows of the menu of each kind of node, and which node they
 //! act on (specs/solution-explorer/context-menus.md).
 
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, Modifiers, MouseButton};
-use rustide_commands::CommandOutcome;
-use rustide_user_interface::StatePart;
+use rustide_commands::{Command, CommandId, CommandOutcome};
+use rustide_user_interface::{CommandDispatcher, StatePart};
 use rustide_workspace::fixtures::SampleSolutionLoad;
 use serde_json::{Value, json};
 
@@ -14,8 +14,8 @@ use crate::search_shell::{SearchShell, bounds_of, click, row_selector};
 /// The menu of the solution while there are tests and every project is loaded (SECTX-010), as [`lines_of`] writes it.
 const SOLUTION: &str = "\
 Build Solution (F6)
-Rebuild Solution
-Clean Solution
+Rebuild Solution [works] [dimmed]
+Clean Solution [works] [dimmed]
 Analyze and Code Cleanup >
 Batch Build...
 build.configuration-manager
@@ -62,8 +62,8 @@ Properties (Alt+Enter)";
 
 /// The menu of an expanded solution folder without a project in it (SECTX-011).
 const SOLUTION_FOLDER: &str = "\
-Build [dimmed]
-Rebuild [dimmed]
+Build [works] [dimmed]
+Rebuild [works] [dimmed]
 ---
 Add >
   New Project... [works] [dimmed]
@@ -94,11 +94,11 @@ Properties (Alt+Enter)";
 
 /// The menu of an expanded class library of the .NET SDK style in a solution with tests (SECTX-012). No feature here keeps a startup project.
 const LIBRARY: &str = "\
-Build
-Rebuild
-Clean
+Build [works] [dimmed]
+Rebuild [works] [dimmed]
+Clean [works] [dimmed]
 Analyze and Code Cleanup >
-Pack
+Pack [works] [dimmed]
 Publish...
 ---
 Run Tests [works] [dimmed]
@@ -404,14 +404,21 @@ fn state_when_the_solution_is_selected_should_have_the_rows_of_its_menu() {
     ]);
 }
 
-/// Covers SECTX-011 and SECTX-029: a project counts in the folder that holds it and in the ones above that.
+/// Covers SECTX-011, SECTX-029 and SECTX-045: a project counts in the folder that holds it and in the ones above that. There is a feature that builds here,
+/// without which the rows are dimmed everywhere.
 #[test]
 fn state_when_a_solution_folder_is_selected_should_offer_to_build_and_unload_only_with_a_project_in_it() {
     // Arrange
     let shell = expanded_shell(SampleSolutionLoad::with_project_in_folders(), |_| {}).expect("the shell can be set up");
+    let build = Command::new(CommandId::new("build.build-solution"), "Stand-in");
+    let registered = shell.context.update(|app| CommandDispatcher::register(app, build, Some(Rc::new(|_, _| Ok(())))));
+    assert_eq!(registered.map_err(|error| error.to_string()), Ok(()));
     let with_project = changed(
         SOLUTION_FOLDER,
-        &[("Build [dimmed]\nRebuild [dimmed]\n", "Build\nRebuild\n"), ("Unload Project [dimmed]\n", "Unload Projects in Solution Folder\n")],
+        &[
+            ("Build [works] [dimmed]\nRebuild [works] [dimmed]\n", "Build [works]\nRebuild [works]\n"),
+            ("Unload Project [dimmed]\n", "Unload Projects in Solution Folder\n"),
+        ],
     );
     let cases =
         [("SolutionFolder", "docs", SOLUTION_FOLDER.to_owned()), ("SolutionFolder", "inner", with_project.clone()), ("SolutionFolder", "outer", with_project)];
@@ -430,11 +437,11 @@ fn state_when_a_project_is_selected_should_have_the_rows_of_its_kind() {
         load.fail_project("Sample.Library.Tests");
     })
     .expect("the shell can be set up");
-    let web_project = changed(LIBRARY, &[("\nClean\n", "\nClean\nView >\n  View in Browser\n")]);
+    let web_project = changed(LIBRARY, &[("\nClean [works] [dimmed]\n", "\nClean [works] [dimmed]\nView >\n  View in Browser\n")]);
     let older_format = changed(
         LIBRARY,
         &[
-            ("Pack\nPublish...\n", ""),
+            ("Pack [works] [dimmed]\nPublish...\n", ""),
             (PROJECT_TESTS, ""),
             ("File Nesting >\n  Add Project Settings\n", ""),
             ("Edit Project File [works]\n---\n", ""),

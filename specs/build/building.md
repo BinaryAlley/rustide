@@ -45,7 +45,7 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   | 5 | Build Shop.Core | Shift+F6 | build | `build.build-project` | 2 |
   | 6 | Rebuild Shop.Core | | none | `build.rebuild-project` | 2 |
   | 7 | Clean Shop.Core | | none | `build.clean-project` | 2 |
-  | 8 | Pack Shop.Core | | none | `build.pack` | 5 |
+  | 8 | Pack Shop.Core | | none | `build.pack` | 2 |
   | 9 | Publish Selection | | globe with an arrow | `build.publish` | 5 |
   | — | | | | | |
   | 10 | Batch Build... | | none | `build.batch-build` | 4 |
@@ -64,8 +64,10 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   while that window has the focus, otherwise the project of the active document (observed). With several projects
   selected the rows read "Build Selection", "Rebuild Selection" and so on, and there is no Pack row (observed). With
   none, for example with the solution selected, they read the same, again without Pack, and are disabled (observed).
-  Until stage 2 they read "Build Selection" and so on, in the red, "Pack Selection" among them (decision). A file that belongs to several projects
-  stands for the first of them in Solution Explorer's order (decision).
+  A file that belongs to several projects stands for the first of them in Solution Explorer's order (decision). While
+  another tool window than Solution Explorer has the focus, the active document decides as well; without a document of a
+  project, the project that was used last in Solution Explorer does (decision, 2026-12-30). "Publish Selection" does not
+  follow the project before it works (decision, 2026-12-30).
 - **BUILD-004** (stage 1) — **When rows are enabled**: the solution rows while a solution is open and no build runs, the
   project rows while they name a project and no build runs, Cancel while a build runs and is not being cancelled yet
   (observed, apart from the time while it is being cancelled). During a build rows 10 and 11 are disabled too
@@ -79,7 +81,7 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   commands as the Build menu: Build Solution, Rebuild Solution, Clean Solution, Batch Build... and Configuration
   Manager... on the solution; Build, Rebuild, Clean, Pack and Publish... on a project (capture for the rows). There is
   one command for each action, whichever menu runs it; the context menu passes the node it was opened on (AGENTS.md
-  rules 57 and 58). The rows start to work in the stages of BUILD-001.
+  rules 57 and 58), through the commands of SECTX-045. The rows start to work in the stages of BUILD-001.
 - **BUILD-006** (stage 2) — Build and Rebuild on a solution folder build every project in it, at any depth, with what
   those need. Without a project in it they are disabled (capture for disabled, SECTX-011; the rest inferred).
 - **BUILD-007** (stage 4) — Project Dependencies... and Project Build Order... on the solution, and the rows of the same
@@ -105,13 +107,20 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   Whether the product cleans all projects first or each one right before building it is not documented. Rustide cleans
   all that take part first and then builds them, so that a project cannot delete what another one has just written to
   the same folder (decision, 2026-12-19). Whether the restore is needed is decided as for Build; the documentation says
-  nothing about it (decision, 2026-12-19).
+  nothing about it (decision, 2026-12-19). It comes before the cleaning, since cleaning reads what packages bring. What
+  the cleaning says belongs to no project yet, like the lines of the restore; a project counts as started when it is
+  built. A project that cannot be cleaned has failed, and those that need it are skipped (decisions, 2026-12-30).
 - **BUILD-014** (stage 2) — **Clean** deletes the intermediate and final output files that builds produced, and builds
-  nothing (public documentation). It leaves other files in those folders alone (inferred).
+  nothing (public documentation). It leaves other files in those folders alone (inferred). It restores no packages,
+  the order of the projects does not matter, and one that cannot be cleaned keeps no other one from it. A cleaned
+  project counts as succeeded, also when there was nothing to delete (decisions, 2026-12-30).
 - **BUILD-015** (stage 2) — **One project.** Build and Rebuild of a project first build the projects it needs, where
   they are out of date; Rebuild starts only the chosen project from scratch, and Clean touches only the chosen project
   (inferred). Projects that need the chosen one are not built (inferred). A project that takes no part in the active
-  configuration is still built when the user asks for it by itself (inferred).
+  configuration is still built when the user asks for it by itself (inferred). Packages are restored for the projects
+  of the build only. The projects that the command does not cover count nowhere, not even as skipped, and their entries
+  in the Error List stay (decisions, 2026-12-30). A path that names no project of the solution, or a shared project, which
+  is never built by itself, is refused with the reason (decision, 2026-12-30).
 - **BUILD-016** (stage 1) — **Order.** A project starts only after the projects it depends on, through references or
   through dependencies written in the solution file, have ended (public documentation). Independent projects build at
   the same time, at most as many as the setting `build.maximum-parallel-projects` says: a whole number from 1 to 32, by
@@ -125,6 +134,13 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 - **BUILD-018** (stage 1) — Projects that take no part in the configuration count as skipped (inferred). A project whose
   kind Rustide cannot build, or that cannot be read, counts as failed, with the reason as an error entry, never as
   succeeded (AGENTS.md rule 30; decision).
+
+- **BUILD-019** (stage 2) — **Pack** builds a project with those it needs, as Build does, and then makes its NuGet package
+  with MSBuild's target `Pack` (public documentation: https://learn.microsoft.com/en-us/nuget/reference/msbuild-targets).
+  Where the package goes and what is in it is for the project's properties to say; the output names the file. The project
+  counts as succeeded, also when nothing had to be compiled. When its property `IsPackable` is `false` no package is
+  made, and a warning of the project says so (AGENTS.md rule 30). A project without the target, such as one of the older
+  format, fails with MSBuild's own message (decisions, 2026-12-30).
 
 ### Before it starts
 
@@ -193,8 +209,10 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   | the build ends | `=== Build finished in 12.4 seconds: 1 succeeded, 1 failed, 1 up to date, 0 skipped ===` |
   | it is cancelled | `=== Build cancelled after 3.1 seconds: 1 succeeded, 0 failed, 0 up to date, 2 skipped ===` |
 
-  For Rebuild and Clean the words are "Rebuilding", "rebuilding", "Rebuild finished", "Cleaning" and so on. Building one
-  project says "Building project Shop.Core". Settings add further lines (OUTCOLOR-041 to OUTCOLOR-044).
+  For Rebuild and Clean the words are "Rebuilding", "rebuilding", "Rebuild finished", "Cleaning" and so on, for Pack
+  "Packing". Building one project says "Building project Shop.Core", building several "Building 3 projects". A project
+  that is only built because a chosen one needs it says "building" also in a rebuild or a pack (decisions, 2026-12-30).
+  Settings add further lines (OUTCOLOR-041 to OUTCOLOR-044).
 - **BUILD-046** (stage 1) — **Project numbers.** Every line that belongs to a project starts with the project's number
   in this build and ">", as in `1>` (public documentation: published output). Numbers are given in the order in which
   the projects start or are found to need nothing (inferred). Lines that belong to no project, such as those of the
@@ -247,7 +265,8 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   stands "1 error" or "1 warning"; a failure without an error in the list reads "Build failed"; warnings are named
   rather than that everything is up to date, skipped projects do not count for either; when no project takes part, it
   reads "Build succeeded, there was nothing to build" (decision, 2026-12-19). The time is the running time, updated once
-  a second, from an hour on as 1:02:41. Rebuild and Clean use their own words. The result stays until another message
+  a second, from an hour on as 1:02:41. Rebuild, Clean and Pack use their own words, such as "Rebuilding 3 of 12",
+  "Cancelling clean..." and "Pack failed, 2 errors". The result stays until another message
   replaces it (observed). The product shows less: "Build started..." for about a second, then "Ready" until the end,
   then "Build succeeded", "Build failed" or "Build canceled"; its whole status bar has a violet fill while a build runs
   (THEMEDARK-300), and a glyph of small blocks moves at the right, before the Git items, without a tooltip (observed). A
@@ -314,7 +333,8 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 ### Automation
 
 - **BUILD-070** (stage 1) — **State `build.status`**, read whole: whether a build runs; for the running or last build
-  its number, kind (build, rebuild, clean), scope (the solution or the projects asked for), configuration and platform,
+  its number, kind (build, rebuild, clean, pack), scope (`solution`, or a list with the paths of the projects asked
+  for), configuration and platform,
   state (running, cancelling, succeeded, failed, cancelled), start time and duration, numbers of projects in total,
   succeeded, failed, up to date and skipped, numbers of errors and warnings, and the project started last. It also holds
   number, kind, state and duration of the last 20 builds (AGENTS.md rule 61). OUTCOLOR-091 adds whether a build was
@@ -324,8 +344,13 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   be cancelled (decision, 2026-12-25).
 - **BUILD-071** (stage 1) — **State `build.projects`**, a long state (LONGSTATE-001): the projects of the running or
   last build in the order of their numbers, each with number, name, path, configuration, platform, result and duration.
-- **BUILD-072** (stage 2) — `build.build-project`, `build.rebuild-project` and `build.clean-project` take one or more
-  project paths; without any they act on what the menu row would name (BUILD-003) (AGENTS.md rule 22).
+- **BUILD-072** (stage 2) — `build.build-project`, `build.rebuild-project`, `build.clean-project` and `build.pack` take
+  one or more projects in `projects`; without any they act on what the menu row would name (BUILD-003) (AGENTS.md rule
+  22). `projects` holds full paths of project files, or names of projects, separated by semicolons; one with a semicolon
+  in it stands in double quotes. A project outside the folders that an agent may use is not found for it (decisions,
+  2026-12-30; BUILDBASE-053).
+- **BUILD-076** (stage 2) — **What other features hear** of a rebuild, a clean and a pack is what they hear of a build,
+  except that a clean names no project as built again: it made nothing new (decision, 2026-12-30; TESTEXP-025).
 - **BUILD-074** (stage 1) — **Permissions for agents**: everything in this spec that builds, rebuilds, cleans, packs or
   analyses needs Run Programs, publishing needs Push too, and cancelling, opening the dialogs and reading the states are
   harmless; BUILDBASE-055 lists each command. Every way to start a build counts, the context menus' rows, the buttons of
@@ -377,7 +402,7 @@ sizes were taken from them. The status bar's sizes are in main-window.md.
 
 ## Out of scope
 
-- What Pack, Publish and code analysis do (stage 5).
+- What Publish and code analysis do (stage 5).
 - Building single files, containers and C++ projects.
 - Building before running, and whether that builds everything or only the startup project: stage R.
 - Writing a detailed build log to a file.

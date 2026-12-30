@@ -89,7 +89,8 @@ const fn dark_colors() -> ThemeColors {
         inheritance_menu_scroll_arrow: ThemeColor::rgb(0x99, 0x99, 0x99), // THEMEDARK-334
         scroll_bar_track: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
         scroll_bar_thumb: ThemeColor::rgb(0x4D, 0x4D, 0x4D),
-        scroll_bar_arrow: ThemeColor::rgb(0x99, 0x99, 0x99), // THEMEDARK-017
+        scroll_bar_arrow: ThemeColor::rgb(0x99, 0x99, 0x99),  // THEMEDARK-017
+        scroll_bar_corner: ThemeColor::rgb(0x66, 0x66, 0x66), // THEMEDARK-126
         badge_fill: ThemeColor::rgb(0x42, 0x42, 0x42),
         status_bar_fill: ThemeColor::rgb(0x42, 0x42, 0x42),
         status_bar_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),

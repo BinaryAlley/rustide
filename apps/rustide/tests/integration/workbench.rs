@@ -484,7 +484,7 @@ fn answer_request_when_the_solution_node_is_selected_should_show_which_build_row
     let shown = ["label", "shortcut", "isEnabled", "isImplemented"].map(|key| build_solution.get(key).cloned().unwrap_or_default());
     let expected = [serde_json::json!("Build Solution"), serde_json::json!("F6"), serde_json::json!(true), serde_json::json!(true)];
     assert_eq!(shown, expected, "tree: {tree_value}");
-    assert_eq!(row_of("solution-explorer.rebuild-solution").get("isImplemented"), Some(&serde_json::json!(false)), "tree: {tree_value}");
+    assert_eq!(row_of("solution-explorer.rebuild-solution").get("isImplemented"), Some(&serde_json::json!(true)), "tree: {tree_value}");
     let started = context.update(|app| CommandDispatcher::run(CommandId::new("build.build-solution"), &CommandArguments::default(), app));
     assert_eq!(started, CommandOutcome::Started { operation: 1 }, "the row's command builds");
 }

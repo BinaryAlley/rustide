@@ -178,3 +178,28 @@ fn build_solution_when_a_feature_holds_builds_off_should_be_disabled_and_say_why
     assert_eq!(outcome_afterwards, CommandOutcome::Started { operation: 1 });
     assert_eq!(Listener::heard(&listener, &shell), [SolutionBuildEvent::Started { number: 1 }]);
 }
+
+/// Covers BUILD-076: a clean is told as a build is, and names no project as built again, since it made nothing new. A rebuild and a pack name theirs.
+#[test]
+fn clean_solution_when_it_has_ended_should_name_no_project_as_built_again() {
+    // Arrange
+    let shell = BuildShell::new().expect("the shell can be set up");
+    let listener = Listener::new(&shell);
+
+    for (id, is_built) in [("build.clean-solution", false), ("build.rebuild-solution", true)] {
+        // Act
+        shell.run(id);
+        let mut build = shell.take_started_build().expect("the build starts");
+        build.send_started(1).expect("the engine reads");
+        build.send_project_started(1, "Shop.Core").expect("the engine reads");
+        build.send_project_finished(1, "Shop.Core", ProjectBuildOutcome::Succeeded).expect("the engine reads");
+        build.send_response(BuildOutcome::Succeeded, [1, 0, 0, 0]).expect("the engine reads");
+        let ended_as = shell.wait_for_end();
+        shell.settle();
+
+        // Assert
+        assert_eq!(ended_as, "succeeded", "{id}");
+        let expected: Vec<PathBuf> = is_built.then(|| PathBuf::from(build.project(1, "Shop.Core").path)).into_iter().collect();
+        assert_eq!(rebuilt_projects(&listener, &shell), Some(expected), "{id}");
+    }
+}

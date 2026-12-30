@@ -7,6 +7,7 @@ using Microsoft.Build.Evaluation.Context;
 using Microsoft.Build.Exceptions;
 using Microsoft.Build.Execution;
 using Rustide.Host.Evaluation;
+using Rustide.Host.Protocol;
 
 namespace Rustide.Host.Building;
 
@@ -47,7 +48,7 @@ internal sealed class BuildPlan
     /// <summary>For each of <see cref="Projects"/>, the positions of those it needs.</summary>
     public IReadOnlyList<IReadOnlyCollection<int>> Needs { get; }
 
-    /// <summary>The solution's projects that take no part in the configuration.</summary>
+    /// <summary>The solution's projects that take no part in the configuration. Empty when only some projects were asked for.</summary>
     public IReadOnlyList<PlannedProject> ProjectsLeftOut { get; }
 
     /// <summary>Reads the solution and evaluates its projects, in parallel, and those they need in turn.</summary>
@@ -61,7 +62,29 @@ internal sealed class BuildPlan
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static BuildPlan Read(string solutionPath, string? requestedConfiguration, string? requestedPlatform, CancellationToken cancellationToken) =>
-        Read(solutionPath, requestedConfiguration, requestedPlatform, coversAllProjects: false, cancellationToken);
+        Read(solutionPath, requestedConfiguration, requestedPlatform, (reader, solution, pairs, pair) => reader.AddSolution(solution, pairs, pair, coversAllProjects: false), cancellationToken);
+
+    /// <summary>
+    /// Reads the solution as <see cref="Read(string, string?, string?, CancellationToken)"/> does, for some of its projects. They are covered even when they
+    /// take no part in the configuration, and nothing is said of the others (BUILD-015).
+    /// </summary>
+    /// <param name="request">The request, which names the projects.</param>
+    /// <param name="projectPaths">The absolute paths of the project files.</param>
+    /// <param name="cancellationToken">Stops starting new evaluations.</param>
+    /// <returns>The plan. It covers what the projects need too, unless the task is to clean them.</returns>
+    /// <exception cref="InvalidProjectFileException">Thrown when the solution file cannot be read.</exception>
+    /// <exception cref="InvalidDataException">
+    /// Thrown when the solution does not have the configuration, the platform or one of the projects, or when one is a shared project.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static BuildPlan ReadForProjects(BuildSolutionRequest request, IReadOnlyList<string> projectPaths, CancellationToken cancellationToken) =>
+        Read(
+            request.SolutionPath,
+            request.Configuration,
+            request.Platform,
+            (reader, solution, pairs, pair) => reader.AddChosen(solution, pairs, pair, projectPaths, request.Task != BuildTask.Clean),
+            cancellationToken);
 
     /// <summary>
     /// Reads the solution as <see cref="Read(string, string?, string?, CancellationToken)"/> does, for restoring packages. Projects that take no part in the
@@ -77,18 +100,21 @@ internal sealed class BuildPlan
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static BuildPlan ReadForRestoring(string solutionPath, string? requestedConfiguration, string? requestedPlatform, CancellationToken cancellationToken) =>
-        Read(solutionPath, requestedConfiguration, requestedPlatform, coversAllProjects: true, cancellationToken);
+        Read(solutionPath, requestedConfiguration, requestedPlatform, (reader, solution, pairs, pair) => reader.AddSolution(solution, pairs, pair, coversAllProjects: true), cancellationToken);
 
-    private static BuildPlan Read(string solutionPath, string? requestedConfiguration, string? requestedPlatform, bool coversAllProjects, CancellationToken cancellationToken)
+    private static BuildPlan Read(string solutionPath, string? requestedConfiguration, string? requestedPlatform, AddFirst addFirst, CancellationToken cancellationToken)
     {
         SolutionFile solution = SolutionFile.Parse(solutionPath);
         SolutionPairs pairs = SolutionPairs.From(solution);
         (string configuration, string platform) = pairs.ChooseForBuild(requestedConfiguration, requestedPlatform);
         Reader reader = new(SolutionPropertiesOf(solutionPath));
-        reader.AddSolution(solution, pairs, (configuration, platform), coversAllProjects);
+        addFirst(reader, solution, pairs, (configuration, platform));
         reader.AddWhatIsNeeded(cancellationToken);
         return reader.ToPlan(solution, configuration, platform);
     }
+
+    // Gives a reader the projects of the solution that a plan starts with.
+    private delegate void AddFirst(Reader reader, SolutionFile solution, SolutionPairs pairs, (string Configuration, string Platform) solutionPair);
 
     /// <summary>Returns the global properties <paramref name="project"/> is built with, the same that a project which references it passes on.</summary>
     /// <param name="project">One of <see cref="Projects"/>.</param>
@@ -143,29 +169,66 @@ internal sealed class BuildPlan
         private readonly Dictionary<string, int> _positions = new(ProjectPath.Comparer);
         private readonly Dictionary<string, PlannedProject> _leftOut = new(ProjectPath.Comparer);
 
+        // For a plan of some projects: what the solution file says that each project needs, besides its references.
+        private readonly Dictionary<string, List<string>> _solutionNeeds = new(ProjectPath.Comparer);
+        private bool _coversWholeSolution = true;
+        private bool _followsNeeds = true;
+
         public void AddSolution(SolutionFile solution, SolutionPairs pairs, (string Configuration, string Platform) solutionPair, bool coversAllProjects)
         {
-            foreach (ProjectInSolution project in solution.ProjectsInOrder.Where(project => project.ProjectType != SolutionProjectType.SolutionFolder))
+            foreach (ProjectInSolution project in ProjectsOf(solution))
             {
-                string path = Path.GetFullPath(project.AbsolutePath);
-                // Other projects take in the files of a shared project; by itself it is never built.
-                if (project.ProjectType == SolutionProjectType.SharedProject)
+                (PlannedProject planned, bool isBuilt) = Plan(project, pairs, solutionPair);
+                if (project.ProjectType != SolutionProjectType.SharedProject && (isBuilt || coversAllProjects))
                 {
-                    _leftOut.TryAdd(path, new PlannedProject(path, null, null));
+                    Add(planned with { IsChosen = true });
                 }
                 else
                 {
-                    ProjectPair own = pairs.PairOf(path, solutionPair);
-                    PlannedProject planned = new(path, own.Configuration, own.Platform);
-                    if (own.IsBuilt || coversAllProjects)
-                    {
-                        Add(planned);
-                    }
-                    else
-                    {
-                        _leftOut.TryAdd(path, planned);
-                    }
+                    _leftOut.TryAdd(planned.Path, planned);
                 }
+            }
+        }
+
+        // Adds only the projects at projectPaths. The others wait among those left out until one of them turns out to be needed.
+        public void AddChosen(SolutionFile solution, SolutionPairs pairs, (string Configuration, string Platform) solutionPair, IReadOnlyList<string> projectPaths, bool followsNeeds)
+        {
+            _coversWholeSolution = false;
+            _followsNeeds = followsNeeds;
+            HashSet<string> sharedProjects = new(ProjectPath.Comparer);
+            HashSet<string> takingPart = new(ProjectPath.Comparer);
+            foreach (ProjectInSolution project in ProjectsOf(solution))
+            {
+                (PlannedProject planned, bool isBuilt) = Plan(project, pairs, solutionPair);
+                _leftOut.TryAdd(planned.Path, planned);
+                if (project.ProjectType == SolutionProjectType.SharedProject)
+                {
+                    sharedProjects.Add(planned.Path);
+                }
+                if (isBuilt)
+                {
+                    takingPart.Add(planned.Path);
+                }
+            }
+            foreach ((string path, string needed) in SolutionDependenciesOf(solution).Where(dependency => takingPart.Contains(dependency.Needed)))
+            {
+                if (!_solutionNeeds.TryGetValue(path, out List<string>? needs))
+                {
+                    _solutionNeeds[path] = needs = [];
+                }
+                needs.Add(needed);
+            }
+            foreach (string path in projectPaths.Select(Path.GetFullPath).Distinct(ProjectPath.Comparer))
+            {
+                if (sharedProjects.Contains(path))
+                {
+                    throw new InvalidDataException($"{path} is a shared project. It is built only as a part of the projects that take in its files.");
+                }
+                if (!_leftOut.Remove(path, out PlannedProject? chosen))
+                {
+                    throw new InvalidDataException($"The solution has no project {path}.");
+                }
+                Add(chosen with { IsChosen = true });
             }
         }
 
@@ -189,8 +252,13 @@ internal sealed class BuildPlan
                         TargetFramework = evaluation.TargetFramework,
                         IsTestProject = evaluation.IsTestProject,
                         RestoreFolder = evaluation.RestoreFolder,
+                        IsPackable = evaluation.IsPackable,
                     };
-                    foreach (string path in evaluation.References)
+                    if (!_followsNeeds)
+                    {
+                        continue;
+                    }
+                    foreach (string path in evaluation.References.Concat(_solutionNeeds.GetValueOrDefault(_projects[position].Path, [])))
                     {
                         _needs[position].Add(PositionOf(path, _projects[position]));
                     }
@@ -207,7 +275,23 @@ internal sealed class BuildPlan
             {
                 properties["CurrentSolutionConfigurationContents"] = pairs;
             }
-            return new BuildPlan(configuration, platform, _projects, _needs, [.. _leftOut.Values], properties);
+            return new BuildPlan(configuration, platform, _projects, _needs, _coversWholeSolution ? [.. _leftOut.Values] : [], properties);
+        }
+
+        private static IEnumerable<ProjectInSolution> ProjectsOf(SolutionFile solution) =>
+            solution.ProjectsInOrder.Where(project => project.ProjectType != SolutionProjectType.SolutionFolder);
+
+        // Returns the project in its own pair, and whether it takes part in the configuration.
+        private static (PlannedProject Planned, bool IsBuilt) Plan(ProjectInSolution project, SolutionPairs pairs, (string Configuration, string Platform) solutionPair)
+        {
+            string path = Path.GetFullPath(project.AbsolutePath);
+            // Other projects take in the files of a shared project; by itself it is never built.
+            if (project.ProjectType == SolutionProjectType.SharedProject)
+            {
+                return (new PlannedProject(path, null, null), false);
+            }
+            ProjectPair own = pairs.PairOf(path, solutionPair);
+            return (new PlannedProject(path, own.Configuration, own.Platform), own.IsBuilt);
         }
 
         private int Add(PlannedProject project)
@@ -228,7 +312,8 @@ internal sealed class BuildPlan
             {
                 return position;
             }
-            return Add(_leftOut.Remove(path, out PlannedProject? leftOut) ? leftOut : new PlannedProject(path, neededBy.Configuration, neededBy.Platform));
+            PlannedProject needed = _leftOut.Remove(path, out PlannedProject? leftOut) ? leftOut : new PlannedProject(path, neededBy.Configuration, neededBy.Platform);
+            return Add(needed with { IsChosen = _coversWholeSolution });
         }
 
         private Evaluation Evaluate(PlannedProject project, ProjectCollection collection, EvaluationContext context)
@@ -252,12 +337,13 @@ internal sealed class BuildPlan
                 return new Evaluation(true, targetFramework.Length == 0 ? null : targetFramework, references, isTestProject)
                 {
                     RestoreFolder = restoreFolder.Length == 0 ? null : Path.GetFullPath(restoreFolder, instance.Directory),
+                    IsPackable = !string.Equals(instance.GetPropertyValue("IsPackable").Trim(), "false", StringComparison.OrdinalIgnoreCase),
                 };
             }
             catch (Exception)
             {
                 // The project is built all the same, and fails with MSBuild's own message.
-                return new Evaluation(false, null, [], false);
+                return new Evaluation(false, null, [], false) { IsPackable = true };
             }
 
             ProjectInstance Load(Dictionary<string, string> properties) => ProjectInstance.FromFile(
@@ -266,17 +352,24 @@ internal sealed class BuildPlan
 
         private void AddSolutionDependencies(SolutionFile solution)
         {
-            foreach (ProjectInSolution project in solution.ProjectsInOrder.Where(project => project.Dependencies.Count > 0))
+            foreach ((string path, string needed) in SolutionDependenciesOf(solution))
             {
-                if (!_positions.TryGetValue(Path.GetFullPath(project.AbsolutePath), out int position))
+                if (_positions.TryGetValue(path, out int position) && _positions.TryGetValue(needed, out int neededPosition))
                 {
-                    continue;
+                    _needs[position].Add(neededPosition);
                 }
+            }
+        }
+
+        private static IEnumerable<(string Path, string Needed)> SolutionDependenciesOf(SolutionFile solution)
+        {
+            foreach (ProjectInSolution project in solution.ProjectsInOrder)
+            {
                 foreach (string identifier in project.Dependencies)
                 {
-                    if (solution.ProjectsByGuid.TryGetValue(identifier, out ProjectInSolution? needed) && _positions.TryGetValue(Path.GetFullPath(needed.AbsolutePath), out int neededPosition))
+                    if (solution.ProjectsByGuid.TryGetValue(identifier, out ProjectInSolution? needed))
                     {
-                        _needs[position].Add(neededPosition);
+                        yield return (Path.GetFullPath(project.AbsolutePath), Path.GetFullPath(needed.AbsolutePath));
                     }
                 }
             }
@@ -318,6 +411,8 @@ internal sealed class BuildPlan
         private readonly record struct Evaluation(bool IsReadable, string? TargetFramework, string[] References, bool IsTestProject)
         {
             public string? RestoreFolder { get; init; }
+
+            public bool IsPackable { get; init; }
         }
     }
 }

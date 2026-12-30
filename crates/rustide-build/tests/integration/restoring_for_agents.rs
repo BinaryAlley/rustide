@@ -86,7 +86,7 @@ pub(crate) fn write_as_agent(restoring: &RestoringShell) {
 /// # Errors
 ///
 /// Returns why it does not open, or that it was restored all the same.
-fn open_with_a_project_of_an_agent() -> Result<RestoringShell, String> {
+pub(crate) fn open_with_a_project_of_an_agent() -> Result<RestoringShell, String> {
     let restoring = RestoringShell::new(&["Shop.Web"])?;
     restoring.start_opening()?;
     restoring.evaluate("Shop.Web");

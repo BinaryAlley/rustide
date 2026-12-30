@@ -29,6 +29,9 @@ pub(crate) const SHOW_ERROR_LIST_ON_FAILURE: Setting<bool> = Setting {
 /// The Output window.
 pub(crate) const OUTPUT_WINDOW: ToolWindowId = ToolWindowId::new("output");
 
+/// The window with the tree of the solution, whose selected item says which project the rows of the Build menu name (BUILD-003).
+pub(crate) const SOLUTION_EXPLORER_WINDOW: ToolWindowId = ToolWindowId::new("solution-explorer");
+
 /// The Error List.
 const ERROR_LIST_WINDOW: ToolWindowId = ToolWindowId::new("error-list");
 

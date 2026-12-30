@@ -64,6 +64,8 @@ captures were taken at 100%.
 - **THEMEDARK-015** — Collapsed chevron: #CBCBCB. Expanded chevron: #D6D6D6.
 - **THEMEDARK-016** — Row with an open context menu: fill #3D3D3D, border #707070.
 - **THEMEDARK-017** — Scroll bar track #2E2E2E, thumb #4D4D4D, arrow glyphs #999999.
+- **THEMEDARK-126** — Square between the vertical and the horizontal scroll bar of a tree (SETREE-039): #666666, plain, as
+  wide as the one bar and as high as the other (observed 2026-12-29, question 7). The editor has none.
 
 ### Tab strip
 
@@ -1049,7 +1051,7 @@ The wavy lines of DIAG-024. The lines under errors and warnings have colors of t
    - **Solution Explorer: #666666,** plain, 17 × 17 px, so as wide as the vertical bar and as high as the horizontal
      one, and lighter than the tracks (#2E2E2E) and the thumbs (#4D4D4D). Both bars end with their arrows before it
      (2026-12-29-23-10-49.png). With only one bar there is no square and that bar goes to the end
-     (2026-12-29-23-10-35.png). No requirement names the color.
+     (2026-12-29-23-10-35.png). THEMEDARK-126 says so since 2026-12-30.
    - **Editor: there is no such square.** The horizontal bar is a part of the bottom bar and ends before the items at
      its right end; below the vertical bar the bottom bar goes on, in #2E2E2E, with the line ending in it
      (2026-12-29-23-10-08.png, a file with word wrap, whose horizontal bar has no thumb).

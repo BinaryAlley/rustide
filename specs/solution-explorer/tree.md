@@ -61,8 +61,8 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   - The rows move as a whole, chevrons and icons included. The fill and border of a selected row go on to span the width of
     the tree (decision).
   - A wheel that turns to the side, or with Shift, scrolls to the side (decision, as in the lists with columns).
-  - Where both bars show, the square between them has the color of their tracks. (Observed: it is light gray, but its
-    color was not measured, so this is a decision until it is.)
+  - Where both bars show, the square between them is plain and lighter than their tracks and thumbs (THEMEDARK-126), and
+    both bars end before it. With one bar there is no square, and that bar goes to the end (observed 2026-12-29).
 - **SETREE-040** — **Tooltip of a cut-off row.** When the pointer rests on the text of a row that is cut off at either edge
   of the tree, a tooltip over the row shows the full text in one line, moved to the left as far as it must to fit
   (observed 2026-12-23; that it stays inside the window, as every tooltip does, is a decision). A row whose text shows as a

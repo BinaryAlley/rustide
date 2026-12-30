@@ -2,10 +2,10 @@
 
 use std::num::NonZeroU32;
 
-use crate::{RequestId, RestoreChoice};
+use crate::{BuildTask, RequestId, RestoreChoice};
 
-/// Asks a host that was started to build (`Rustide.Host.dll build`) to build a solution with MSBuild. Such a host takes one request and is ended by closing its
-/// input; a host that runs the language services builds nothing.
+/// Asks a host that was started to build (`Rustide.Host.dll build`) to build a solution, or some of its projects, with MSBuild. Such a host takes one request
+/// and is ended by closing its input; a host that runs the language services builds nothing.
 ///
 /// The host answers with a [`crate::BuildStartedNotification`] once it knows the projects, then with a [`crate::ProjectBuildStartedNotification`] and a
 /// [`crate::ProjectBuildFinishedNotification`] for each project and a [`crate::BuildOutputNotification`] for each batch of output, in the order things
@@ -27,6 +27,11 @@ pub struct BuildSolutionRequest {
     pub maximum_pending_batch_count: NonZeroU32,
     /// Whether packages are restored before the build.
     pub restore: RestoreChoice,
+    /// What to do with the projects.
+    pub task: BuildTask,
+    /// The absolute paths of the project files that the task is for, at least one, or `None` for all projects that take part in the configuration. Those
+    /// that a named project needs are built before it when the task builds. Nothing is said of the other projects of the solution (BUILD-015).
+    pub project_paths: Option<Vec<String>>,
 }
 
 #[cfg(test)]

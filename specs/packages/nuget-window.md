@@ -517,7 +517,7 @@ each field.
   come as `buildOutputNotification`s, with the pace of `buildOutputTakenNotification`, as in a build. The paths of the project
   and of its notes come from the frontend, which knows them from evaluating. The version of the protocol is 30, which
   the messages about the properties of a project, the parameters of a call and the list of all declarations came with too;
-  `listPackageFilesRequest` came with version 33. With version 35 evaluating a project says which central file it follows (`centralVersionsFile`),
+  `listPackageFilesRequest` came with version 33. With version 36 evaluating a project says which central file it follows (`centralVersionsFile`),
   `preparePackageChangeRequest` has `centralProjectPaths` and `otherProjects`, and central versions and ranges are no obstacles any more.
 - **NUGET-064** (stage 1) — **What is refused**, before anything is asked or downloaded: `notRestored`; `notSupported`, a project
   without package references; `obstacle`, with the package and the case of NUGET-057; `notInstalled`, to update or uninstall

@@ -350,13 +350,10 @@ fn simulate_keystrokes_when_keys_of_the_tree_are_pressed_in_the_field_should_act
     // Arrange
     let (files, mut window) = shell_with_field().expect("the shell can be set up");
     let rows = files.shell.rows();
-    let typed = "Client";
-    type_text(&mut window, typed);
+    type_text(&mut window, "Client");
 
     // Act
-    for _ in typed.chars() {
-        press(&mut window, "ctrl-z");
-    }
+    press(&mut window, "ctrl-z");
     let undone = text_of(&files.shell);
     press(&mut window, "home down left up delete");
 

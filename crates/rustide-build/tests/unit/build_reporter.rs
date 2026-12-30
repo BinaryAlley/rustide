@@ -4,14 +4,14 @@ use std::{env, path::PathBuf, sync::Arc};
 
 use gpui::TestAppContext;
 use rustide_host_protocol::{
-    BuildDiagnostic, BuildOutput, BuildOutputNotification, BuildProject, BuildSeverity, ProjectBuildFinishedNotification, ProjectBuildOutcome, ProjectNumber,
-    RequestId,
+    BuildDiagnostic, BuildOutput, BuildOutputNotification, BuildProject, BuildSeverity, BuildTask, ProjectBuildFinishedNotification, ProjectBuildOutcome,
+    ProjectNumber, RequestId,
 };
 use rustide_user_interface::{ErrorListService, OutputService, SolutionService, StateRegistry, register_shell_states};
 use rustide_workspace::{HostLaunchOptions, OutputText};
 use serde_json::{Value, json};
 
-use crate::{build_ending::BuildEnding, build_record::BuildRecord, build_reporter::BuildReporter, build_state::BuildState};
+use crate::{build_ending::BuildEnding, build_job::BuildJob, build_record::BuildRecord, build_reporter::BuildReporter, build_state::BuildState};
 
 /// Returns a reporter that writes to the output and the Error List of `context`, and the output.
 fn reporter_in(context: &TestAppContext) -> Result<(BuildReporter, OutputText), &'static str> {
@@ -207,4 +207,66 @@ fn add_outputs_when_the_file_is_written_with_parent_folders_should_name_its_plai
     assert_eq!(entries(&context)[0]["file"], json!(expected.display().to_string()));
     let place = output.snapshot().line(0).and_then(|line| line.message.and_then(|message| message.place.clone()));
     assert_eq!(place.map(|known| known.path), Some(expected));
+}
+
+/// Covers BUILD-014: a project that was cleaned has nothing left that its entries could be about, so its warnings go too.
+#[test]
+fn finish_project_when_it_was_cleaned_should_remove_its_warnings_too() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (mut reporter, _output) = reporter_in(&context).expect("the names are new");
+    let (changes, _changed) = async_channel::bounded(1);
+    let clean = BuildRecord::new(2, PathBuf::from("/shop/Shop.slnx"), changes).doing(BuildJob::of_solution(BuildTask::Clean));
+    let (first, second) = (record(1), Arc::new(clean));
+    let mut warning = batch(&[Some(1)], 4);
+    warning.outputs.iter_mut().filter_map(|reported| reported.diagnostic.as_mut()).for_each(|diagnostic| diagnostic.severity = BuildSeverity::Warning);
+    reporter.begin(&first);
+    reporter.start_project(&first, &project());
+    reporter.add_outputs(&first, warning);
+    reporter.finish(&first, BuildEnding::Cancelled);
+    let before = entries(&context).len();
+    reporter.begin(&second);
+    let finished = ProjectBuildFinishedNotification {
+        request_id: RequestId::new(1),
+        project: project(),
+        outcome: ProjectBuildOutcome::Succeeded,
+        duration_milliseconds: 1,
+        is_compiled: false,
+    };
+
+    // Act
+    reporter.finish_project(&second, &finished);
+
+    // Assert
+    reporter.publish();
+    assert_eq!((before, entries(&context).len()), (1, 0));
+}
+
+/// Covers BUILD-015: a build of some projects takes away what the last restore said of these, and leaves what it said of the others.
+#[test]
+fn forget_restore_of_when_some_projects_are_named_should_keep_the_entries_of_the_others() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (mut reporter, _output) = reporter_in(&context).expect("the names are new");
+    let (changes, _changed) = async_channel::bounded(1);
+    let restore = Arc::new(BuildRecord::new(1, PathBuf::from("/shop/Shop.slnx"), changes).restoring());
+    let other = BuildProject { number: ProjectNumber::new(2), path: "/shop/Shop.Web.csproj".to_owned(), ..project() };
+    reporter.begin(&restore);
+    for restored in [project(), other] {
+        reporter.start_project(&restore, &restored);
+    }
+    let mut found = batch(&[Some(1), Some(2)], 3);
+    for (reported, file) in found.outputs.iter_mut().zip(["/shop/a.cs", "/shop/b.cs"]) {
+        reported.diagnostic.iter_mut().for_each(|diagnostic| diagnostic.file = Some(file.to_owned()));
+    }
+    reporter.add_outputs(&restore, found);
+    reporter.finish(&restore, BuildEnding::Cancelled);
+    let before = entries(&context).len();
+
+    // Act
+    reporter.forget_restore_of(&[PathBuf::from("/shop/Shop.Core.csproj")]);
+
+    // Assert
+    let files: Vec<Value> = entries(&context).iter().map(|entry| entry["file"].clone()).collect();
+    assert_eq!((before, files), (2, vec![json!("/shop/b.cs")]));
 }

@@ -71,6 +71,7 @@ fn undo_when_the_person_works_in_the_sheet_should_act_on_the_last_line_and_on_no
     shell.press("ctrl-z");
     let nothing_undone = shell.shell.refusal("edit.undo", &[]);
     shell.type_text("a");
+    shell.press("left right");
     shell.type_text("b");
     let typed = (shell.shell.last_line(), history(&shell.shell), enabled(&shell.shell));
     shell.press("ctrl-z");
@@ -89,6 +90,27 @@ fn undo_when_the_person_works_in_the_sheet_should_act_on_the_last_line_and_on_no
     assert_eq!(undone, ("a".to_owned(), of_the_sheet(1, 1), Value::Null));
     assert_eq!((emptied, redone), ((String::new(), [false, true]), ("ab".to_owned(), [true, false])));
     assert_eq!(history(&shell.shell), of_document, "the document was changed");
+}
+
+/// Covers IMMEDIATE-029 with UNDOREDO-012: a run of typing is one step, and what is typed after the caret was moved is another.
+#[test]
+fn undo_when_several_characters_were_typed_should_take_back_the_run() {
+    // Arrange
+    let mut shell = CompletionShell::paused().expect("the program pauses");
+    shell.type_text("one");
+    shell.press("left right");
+    shell.type_text("two");
+    let typed = (shell.shell.last_line(), history(&shell.shell));
+
+    // Act
+    let undone = [(); 2].map(|()| {
+        shell.press("ctrl-z");
+        shell.shell.last_line()
+    });
+
+    // Assert
+    assert_eq!(typed, ("onetwo".to_owned(), of_the_sheet(2, 0)));
+    assert_eq!(undone, ["one", ""]);
 }
 
 /// Covers IMMEDIATE-029 with UNDOREDO-012, UNDOREDO-030 and UNDOREDO-036: whatever changes the last line is one step with a name. Taking it back brings the
@@ -183,7 +205,7 @@ fn undo_when_the_line_was_run_or_the_sheet_emptied_should_have_nothing_to_do() {
 
     // Assert
     assert!(matches!(evaluated_for, CommandOutcome::Started { .. }) && has_answer, "{evaluated_for:?}");
-    assert_eq!((&typed, &still), (&of_the_sheet(4, 0), &typed));
+    assert_eq!((&typed, &still), (&of_the_sheet(1, 0), &typed));
     assert_eq!((cleared, after_clearing), (CommandOutcome::Completed, ("name".to_owned(), of_the_sheet(0, 0))));
     assert_eq!((changed, is_over), (of_the_sheet(2, 0), true));
     assert_eq!((history(&shell.shell), enabled(&shell.shell)), (of_the_sheet(0, 0), [false, false]));
@@ -222,7 +244,7 @@ fn undo_when_an_agent_runs_it_should_be_refused_unless_it_names_a_document() {
     assert_eq!(of_empty, of_typed);
     assert!(of_typed.0.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { message } if message.contains("Only the user"))), "{of_typed:?}");
     assert!(of_typed.1.iter().flatten().all(|state| state.get("stepCount").is_none() && state.get("withheld").is_some()), "{of_typed:?}");
-    assert_eq!((in_document, shell.shell.last_line(), history(&shell.shell)), (CommandOutcome::Completed, "na".to_owned(), of_the_sheet(2, 0)));
+    assert_eq!((in_document, shell.shell.last_line(), history(&shell.shell)), (CommandOutcome::Completed, "na".to_owned(), of_the_sheet(1, 0)));
     shell.shell.run("file.open-file", &[("path", &path)]);
     assert_eq!(history(&shell.shell), ("document".to_owned(), [Some(0), Some(1)]));
 }

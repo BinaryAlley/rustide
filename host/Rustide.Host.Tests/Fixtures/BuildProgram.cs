@@ -14,13 +14,24 @@ internal sealed class BuildProgram(params (string Name, string Value)[] variable
 {
     /// <summary>Returns a request to build <paramref name="solution"/> in its default configuration and platform.</summary>
     public static BuildSolutionRequest RequestFor(BuildSolution solution, string restore = RestoreChoice.Run) => new(
-        RequestId, solution.SolutionPath, Configuration: null, Platform: null, MaximumParallelProjectCount: 4, MaximumPendingBatchCount: 16, restore);
+        RequestId, solution.SolutionPath, Configuration: null, Platform: null, MaximumParallelProjectCount: 4, MaximumPendingBatchCount: 16, restore, BuildTask.Build, ProjectPaths: null);
+
+    /// <summary>Returns a request to do <paramref name="task"/> with the projects called <paramref name="projects"/>, or with all of <paramref name="solution"/>.</summary>
+    public static BuildSolutionRequest RequestFor(BuildSolution solution, string task, params string[] projects) =>
+        RequestFor(solution) with { Task = task, ProjectPaths = projects is [] ? null : [.. projects.Select(name => solution.PathOf($"{name}/{name}.csproj"))] };
 
     /// <summary>Builds <paramref name="solution"/> with a new program, taking all output at once.</summary>
     public static async Task<BuildReport> BuildAsync(BuildSolution solution)
     {
         using BuildProgram program = new();
         return await program.BuildAsync(RequestFor(solution));
+    }
+
+    /// <summary>Does <paramref name="task"/> with a new program, taking all output at once, as <see cref="RequestFor(BuildSolution, string, string[])"/> says.</summary>
+    public static async Task<BuildReport> RunAsync(BuildSolution solution, string task, params string[] projects)
+    {
+        using BuildProgram program = new();
+        return await program.BuildAsync(RequestFor(solution, task, projects));
     }
 
     /// <summary>Runs one build from the ready notification to the response, taking all output at once.</summary>

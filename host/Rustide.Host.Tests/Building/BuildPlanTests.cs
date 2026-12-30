@@ -1,5 +1,6 @@
 using Rustide.Host.Building;
 using Rustide.Host.Evaluation;
+using Rustide.Host.Protocol;
 using Rustide.Host.Tests.Fixtures;
 
 namespace Rustide.Host.Tests.Building;
@@ -107,7 +108,76 @@ public sealed class BuildPlanTests : IDisposable
         Assert.False(Assert.Single(plan.Projects).IsReadable);
     }
 
+    /// <summary>BUILD-015: the chosen project and what it needs, and nothing of the others. It takes no part itself.</summary>
+    [Fact]
+    public void ReadForProjects_WhenAProjectIsChosen_ShouldCoverItAndWhatItNeedsOnly()
+    {
+        // Arrange
+        _solution.WriteFile("Shop.slnx", """
+            <Solution>
+              <Project Path="App/App.csproj"><BuildDependency Project="Tools/Tools.csproj" /><BuildDependency Project="Left/Left.csproj" /><Build Project="false" /></Project>
+              <Project Path="Core/Core.csproj" /><Project Path="Tools/Tools.csproj" /><Project Path="Left/Left.csproj"><Build Project="false" /></Project>
+              <Project Path="Other/Other.csproj" />
+            </Solution>
+            """);
+        string appPath = _solution.WriteLibrary("App", "", references: ["Core"], properties: "<IsPackable>false</IsPackable>");
+        string corePath = _solution.WriteLibrary("Core", "");
+        string toolsPath = _solution.WriteLibrary("Tools", "");
+        _solution.WriteLibrary("Left", "");
+        _solution.WriteLibrary("Other", "");
+
+        // Act
+        BuildPlan plan = ReadForProjects(BuildTask.Build, appPath, appPath);
+
+        // Assert
+        Assert.Equal([(appPath, true, false), (corePath, false, true), (toolsPath, false, true)], plan.Projects.Select(project => (project.Path, project.IsChosen, project.IsPackable)));
+        Assert.Equal([1, 2], plan.Needs[0].Order());
+        Assert.Empty(plan.ProjectsLeftOut);
+    }
+
+    /// <summary>BUILD-015: cleaning a project cleans nothing that it needs.</summary>
+    [Fact]
+    public void ReadForProjects_WhenTheTaskIsToClean_ShouldCoverTheChosenProjectOnly()
+    {
+        // Arrange
+        string appPath = _solution.WriteLibrary("App", "", references: ["Core"]);
+        _solution.WriteLibrary("Core", "");
+
+        // Act
+        BuildPlan plan = ReadForProjects(BuildTask.Clean, appPath);
+
+        // Assert
+        Assert.Equal(appPath, Assert.Single(plan.Projects).Path);
+        Assert.Empty(plan.Needs[0]);
+    }
+
+    /// <summary>BUILD-015: a path that names no project of the solution, or a shared project, is refused with the reason.</summary>
+    [Theory]
+    [InlineData("Missing/Missing.csproj", "no project")]
+    [InlineData("Shared/Shared.shproj", "shared project")]
+    public void ReadForProjects_WhenTheProjectCannotBeBuiltByItself_ShouldThrow(string relativePath, string expected)
+    {
+        // Arrange
+        _solution.WriteFile("Shop.slnx", """<Solution><Project Path="App/App.csproj" /><Project Path="Shared/Shared.shproj" /></Solution>""");
+        _solution.WriteLibrary("App", "");
+
+        // Act
+        void ReadProject() => ReadForProjects(BuildTask.Build, _solution.PathOf(relativePath));
+
+        // Assert
+        InvalidDataException exception = Assert.Throws<InvalidDataException>(ReadProject);
+        Assert.Contains(expected, exception.Message, StringComparison.Ordinal);
+        Assert.Contains(_solution.PathOf(relativePath), exception.Message, StringComparison.Ordinal);
+    }
+
     public void Dispose() => _solution.Dispose();
+
+    private BuildPlan ReadForProjects(string task, params string[] projectPaths)
+    {
+        Assert.True(MSBuildRegistration.TryRegister(_solution.Folder, out string? failure), failure);
+        BuildSolutionRequest request = BuildProgram.RequestFor(_solution) with { Task = task };
+        return BuildPlan.ReadForProjects(request, projectPaths, TestContext.Current.CancellationToken);
+    }
 
     private BuildPlan Read(string? configuration, string? platform)
     {

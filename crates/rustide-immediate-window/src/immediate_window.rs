@@ -7,7 +7,7 @@ use gpui::{
     ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Window, canvas, div, px,
 };
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOrigin, Guarded};
-use rustide_editor::{character_length_after, character_length_before, text_columns, word_deletion_length_after, word_step_before};
+use rustide_editor::{character_length_after, character_length_before, text_columns, word_deletion_length_after, word_deletion_length_before};
 use rustide_editor_view::{CompletedInput as _, CompletedWordPlace};
 use rustide_user_interface::{
     ActiveTheme, AgentPermissions, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, MenuPopup, MenuPopupEvent, OutputReading,
@@ -157,7 +157,7 @@ impl ImmediateWindow {
             ("escape", false, false) if !service.sheet().last_line().is_empty() => Self::run_command(CLEAR_LAST_LINE, context),
             ("up", false, false) if is_in_last_line => Self::run_command(PREVIOUS_INPUT, context),
             ("down", false, false) if is_in_last_line => Self::run_command(NEXT_INPUT, context),
-            ("backspace", true, false) => self.delete(DeletedSide::Before, DELETE_WORD, |before| word_step_before(before.chars().rev()), context),
+            ("backspace", true, false) => self.delete(DeletedSide::Before, DELETE_WORD, |before| word_deletion_length_before(before.chars().rev()), context),
             ("backspace", false, _) => self.delete(DeletedSide::Before, DELETE, |before| character_length_before(before.chars().rev()), context),
             ("delete", true, false) => self.delete(DeletedSide::After, DELETE_WORD, |after| word_deletion_length_after(after.chars()), context),
             ("delete", false, false) => self.delete(DeletedSide::After, DELETE, |after| character_length_after(after.chars()), context),

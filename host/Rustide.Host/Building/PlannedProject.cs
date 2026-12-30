@@ -9,6 +9,12 @@ internal sealed record PlannedProject(string Path, string? Configuration, string
     /// <summary>Whether MSBuild can read the project. If not, building it says why.</summary>
     public bool IsReadable { get; init; }
 
+    /// <summary>Whether the build was asked for the project, by itself or with the whole solution. Otherwise a chosen project needs it.</summary>
+    public bool IsChosen { get; init; }
+
+    /// <summary>Whether a NuGet package can be made of the project.</summary>
+    public bool IsPackable { get; init; }
+
     /// <summary>The target framework of a project that has just one, which MSBuild's events do not name.</summary>
     public string? TargetFramework { get; init; }
 

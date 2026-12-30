@@ -29,7 +29,7 @@ fn is_caret_in_view(shell: &EditShell) -> Option<bool> {
 /// document.
 #[test]
 fn simulate_keystrokes_when_undo_is_pressed_should_act_on_what_has_the_focus() {
-    let cases = [(Place::Document, "", "xy"), (Place::Tree, "", "xy"), (Place::SearchBox, "ab", "x")];
+    let cases = [(Place::Document, "", "xy"), (Place::Tree, "", "xy"), (Place::SearchBox, "ab", "")];
 
     for (place, expected_text, expected_search) in cases {
         for (undo, redo) in [("ctrl-z", "ctrl-y"), ("alt-backspace", "ctrl-shift-z"), ("ctrl-z", "shift-alt-backspace")] {
@@ -61,7 +61,8 @@ fn simulate_keystrokes_when_undo_is_pressed_in_the_zoom_box_should_take_back_wha
     shell.open("notes.txt", "").expect("the file opens");
     shell.window.simulate_input("ab");
     let is_drawn = shell.click("editor-zoom-box");
-    shell.window.simulate_input("1500");
+    shell.window.simulate_input("150");
+    shell.press("left right 0");
 
     // Act
     shell.press("ctrl-z");
@@ -70,7 +71,7 @@ fn simulate_keystrokes_when_undo_is_pressed_in_the_zoom_box_should_take_back_wha
 
     // Assert
     assert!(is_drawn);
-    assert_eq!((names.0.len(), names.1.len()), (3, 1), "{names:?}");
+    assert_eq!((names.0.len(), names.1.len()), (1, 1), "{names:?}");
     assert_eq!((number(&shell, "zoomPercent"), shell.text().as_str()), (Some(150), "ab"));
 }
 
