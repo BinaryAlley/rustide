@@ -1527,3 +1527,29 @@ captured item. Single-pixel samples as above.
       2026-12-30-04-39-18.png and 2026-12-30-04-39-26.png (text), 2026-12-30-04-40-52.png, 2026-12-30-04-41-08.png and
       2026-12-30-04-41-25.png (C#, with comments). **Ctrl+Delete** does the same: before `()` and `();` it deleted only
       the `(` in C# code, and all of the signs in a comment (2026-12-30-04-42-15.png).
+41. Is a `#region` collapsed when a file is opened, and what is remembered of regions (EDITOR-089)?
+    **Observed 2026-12-30** (Visual Studio 2022, main window of 1920 × 1040 px at 100% display scale, dark theme, with
+    the settings of the operator, whose page for this was not opened; a sample of our own; captures in
+    `plan/inspiration/observer-2026-12-30-afternoon/`):
+    - **Opened for the first time:** every `#region` is collapsed, a nested one too, which shows when the outer one is
+      expanded. Everything else (types, members, comments, the usings) is expanded (2026-12-30-14-49-29.png,
+      2026-12-30-14-49-39.png).
+    - **The tab closed and the file opened again:** the expanded region is expanded, the others and the nested one are
+      collapsed (2026-12-30-14-49-51.png). The caret is not remembered: it is in line 1.
+    - **Lines inserted above it, saved, closed and opened again:** still expanded, at its new place
+      (2026-12-30-14-50-15.png). **Renamed,** saved, closed and opened again: still expanded (2026-12-30-14-50-31.png).
+      So neither the line nor the name decides.
+    - **The file changed by another program while it was closed** (three lines above the regions, one line in another
+      region): everything is collapsed again, as at the first time (2026-12-30-14-50-56.png).
+    - **The program closed and started again** with the file open: the same regions are expanded and collapsed as
+      before, and here the caret came back too, inside of an expanded one (2026-12-30-14-57-18.png before,
+      2026-12-30-15-04-58.png after).
+    - **A found word in a collapsed region:** typing the word changes nothing; Enter in the find box expands the region
+      and selects the word. It stays expanded when the find box is closed and the caret goes elsewhere
+      (2026-12-30-14-51-01.png, 2026-12-30-14-51-03.png, 2026-12-30-14-51-06.png).
+    - **The caret sent into one:** Go To Definition expands the region that holds the definition, and it stays expanded
+      (2026-12-30-14-51-18.png).
+    - **An error in one** does not expand it, and the box of the region has no red line; only the counter in the bottom
+      bar and the mark on the scroll bar tell of it (2026-12-30-14-50-56.png). Going to the next error by the arrow in
+      the bottom bar expands the region.
+    - Not tried: only closing the solution, without the program.
