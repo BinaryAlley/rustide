@@ -117,7 +117,7 @@ impl HiddenKinds {
 pub(crate) struct TableChoices {
     /// How the classes are grouped.
     pub(crate) grouping: CoverageGrouping,
-    /// The text that the names of the classes have in them, in small letters.
+    /// The text that the names of the classes have in them, whatever the capitals. It is as it was typed.
     pub(crate) filter: String,
     /// The column that the rows are sorted by, and how.
     pub(crate) sorting: ColumnSorting,

@@ -1,6 +1,6 @@
 //! Finding where a class is declared ([`class_place`]). The results name only its lines with code (COVERAGE-056).
 
-use std::ops::Range;
+use std::{iter, ops::Range};
 
 use rustide_workspace::SourcePosition;
 
@@ -49,7 +49,7 @@ fn declared_in(line: &str, name: &str) -> Option<u32> {
 /// Returns where the words of `line` are, from left to right.
 fn words(line: &str) -> impl Iterator<Item = Range<usize>> {
     let mut rest = 0;
-    std::iter::from_fn(move || {
+    iter::from_fn(move || {
         let is_word = |character: char| character.is_alphanumeric() || character == '_';
         let start = rest + line.get(rest..)?.find(is_word)?;
         let end = line.get(start..)?.find(|character: char| !is_word(character)).map_or(line.len(), |length| start + length);

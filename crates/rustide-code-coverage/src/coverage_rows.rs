@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     hash::{DefaultHasher, Hash as _, Hasher as _},
+    mem,
     sync::Arc,
 };
 
@@ -95,11 +96,11 @@ impl CoverageRows {
     /// Returns the rows for `results` as `choices` say, with what `files` says of the source files. This goes through all classes, so it belongs on a
     /// background thread.
     pub(crate) fn new(results: &CoverageResults, choices: &TableChoices, files: &FileMarks) -> Self {
-        let mut made = MadeRows { filter: choices.filter.clone(), ..MadeRows::default() };
+        let mut made = MadeRows { filter: choices.filter.to_lowercase(), ..MadeRows::default() };
         let mut groups: BTreeMap<&str, Vec<ClassPlace<'_>>> = BTreeMap::new();
         for assembly in results.assemblies() {
             for class in assembly.classes.iter().filter(|class| files.may_tell(class)) {
-                if !contains_ignoring_capitals(&full_name(&class.name), &choices.filter) {
+                if !contains_ignoring_capitals(&full_name(&class.name), &made.filter) {
                     continue;
                 }
                 if choices.hidden.hide(class.numbers) {
@@ -194,7 +195,7 @@ impl<'rows> RowBuilder<'rows> {
         let mut order: Vec<usize> = (0..groups.len()).collect();
         let column = self.choices.sorting.column;
         self.choices.sorting.direction.sort_by_key(&mut order, |place| {
-            let known = groups.get(*place).map_or(("", CoverageNumbers::default()), |group| (group.shown.as_str(), group.numbers));
+            let known = groups.get(*place).map_or_else(|| ("", CoverageNumbers::default()), |group| (group.shown.as_str(), group.numbers));
             sort_value(column, known.0, known.1)
         });
         let mut waiting: Vec<Option<Group<'rows>>> = groups.into_iter().map(Some).collect();
@@ -247,11 +248,11 @@ impl<'rows> RowBuilder<'rows> {
         let column = self.choices.sorting.column;
         let mut order: Vec<usize> = (0..named.len()).collect();
         self.choices.sorting.direction.sort_by_key(&mut order, |place| {
-            let known = named.get(*place).map_or(("", CoverageNumbers::default()), |(shown, (_, class))| (shown.as_str(), class.numbers));
+            let known = named.get(*place).map_or_else(|| ("", CoverageNumbers::default()), |(name_shown, (_, class))| (name_shown.as_str(), class.numbers));
             sort_value(column, known.0, known.1)
         });
         for place in order {
-            let Some((shown, (assembly, class))) = named.get_mut(place) else { continue };
+            let Some((class_name, (assembly, class))) = named.get_mut(place) else { continue };
             let group = GroupName { assembly: assembly.name.clone(), namespace: name.namespace.clone() };
             let changed = &self.files.changed;
             let is_file_changed =
@@ -259,7 +260,7 @@ impl<'rows> RowBuilder<'rows> {
             self.rows.push(CoverageRow {
                 key: row_key(&group, Some(&class.name)),
                 level,
-                name: std::mem::take(shown),
+                name: mem::take(class_name),
                 numbers: class.numbers,
                 expansion: RowExpansion::None,
                 group,

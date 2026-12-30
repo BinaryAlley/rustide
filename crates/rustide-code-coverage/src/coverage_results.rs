@@ -167,7 +167,7 @@ impl CoverageResults {
             places.insert(&file.path, place);
         }
         let mut results = Self { assemblies, files, places, summary: CoverageNumbers::default() };
-        results.summary = results.numbers_of(|_| true);
+        results.summary = results.numbers_of(|_| true).1;
         results
     }
 
@@ -198,14 +198,24 @@ impl CoverageResults {
 
     /// Returns the lines of `file` that can run, in order. They are put together with each call, so that nothing is kept for files that nobody looks at.
     pub(crate) fn lines_of(&self, file: &CoveredFile) -> Vec<CoverageLine> {
+        self.lines_of_classes(file, |_| true)
+    }
+
+    /// Returns the lines of `file` that can run and are of classes that `is_counted` takes, in order.
+    fn lines_of_classes(&self, file: &CoveredFile, is_counted: impl Fn(&ClassCoverage) -> bool) -> Vec<CoverageLine> {
         let mut by_assembly: BTreeMap<u32, Vec<MemberLine>> = BTreeMap::new();
         for [assembly, class, member] in &file.members {
-            let found = item(&self.assemblies, *assembly).and_then(|known| item(&known.classes, *class)).and_then(|known| item(&known.members, *member));
-            if let Some(found) = found {
+            let known_class = self.class_at(*assembly, *class).filter(|known| is_counted(known));
+            if let Some(found) = known_class.and_then(|known| item(&known.members, *member)) {
                 by_assembly.entry(*assembly).or_default().extend(found.lines.iter().copied());
             }
         }
         best_lines(by_assembly.into_values().map(lines_of_members).collect())
+    }
+
+    /// Returns the class at the place `class` in the assembly at the place `assembly`.
+    fn class_at(&self, assembly: u32, class: u32) -> Option<&ClassCoverage> {
+        item(&item(&self.assemblies, assembly)?.classes, class)
     }
 
     /// Returns the class `class` of the assembly `assembly`, both called as the results have them.
@@ -214,14 +224,20 @@ impl CoverageResults {
         found.classes.binary_search_by(|known| known.name.as_str().cmp(class)).ok().and_then(|place| found.classes.get(place))
     }
 
-    /// Returns the numbers of those files together whose numbers `is_counted` takes. This goes through their lines, so it belongs on a background thread.
-    pub(crate) fn numbers_of(&self, is_counted: impl Fn(u32) -> bool) -> CoverageNumbers {
+    /// Returns in how many files the classes are that `is_counted` takes, and their numbers together, in which a file counts once. This goes through all lines,
+    /// so it belongs on a background thread.
+    pub(crate) fn numbers_of(&self, is_counted: impl Fn(&ClassCoverage) -> bool) -> (usize, CoverageNumbers) {
         let mut numbers = CoverageNumbers::default();
-        for (_, file) in (0_u32..).zip(&self.files).filter(|(number, _)| is_counted(*number)) {
-            numbers.add_lines(&self.lines_of(file));
+        let mut file_count: usize = 0;
+        for file in &self.files {
+            if !file.members.iter().any(|[assembly, class, _]| self.class_at(*assembly, *class).is_some_and(&is_counted)) {
+                continue;
+            }
+            file_count = file_count.saturating_add(1);
+            numbers.add_lines(&self.lines_of_classes(file, &is_counted));
             numbers.total_lines = numbers.total_lines.saturating_add(u64::from(file.line_count.unwrap_or(0)));
         }
-        numbers
+        (file_count, numbers)
     }
 }
 

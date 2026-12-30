@@ -1,6 +1,9 @@
 //! Integration tests for [`rustide_code_coverage::register_code_coverage`]: taking coverage in runs of tests, the marks, the commands and the states.
 
-use std::fs;
+use std::{
+    fs,
+    time::{Duration, SystemTime},
+};
 
 use rustide_commands::CommandOutcome;
 use rustide_user_interface::{Setting, SettingsRegistry, SolutionBuilds, SolutionService, TestRunEnding};
@@ -101,7 +104,7 @@ fn run_when_coverage_is_off_should_have_no_collector_and_keep_the_results() {
 
     // Assert
     let state = shell.state(RESULTS);
-    assert_eq!(collectors, [] as [rustide_host_protocol::TestCollector; 0]);
+    assert_eq!(collectors.len(), 0, "{collectors:?}");
     assert_eq!((&state["isEnabled"], &state["classCount"], &state["noCoverageReason"]), (&json!(false), &json!(1), &json!(null)));
 }
 
@@ -133,7 +136,7 @@ fn open_when_the_file_was_changed_since_the_run_should_have_no_lines() {
     let shell = CoverageShell::new();
     shell.run_tests(1);
     let source = fs::File::options().write(true).open(shell.source()).expect("the source file is there");
-    source.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)).expect("the time is set");
+    source.set_modified(SystemTime::now() + Duration::from_secs(60)).expect("the time is set");
     drop(source);
 
     // Act

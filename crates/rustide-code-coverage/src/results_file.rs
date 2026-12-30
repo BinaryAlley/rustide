@@ -10,7 +10,7 @@ use std::{
 
 use serde::{
     Deserialize,
-    de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor},
+    de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor},
 };
 
 use crate::{
@@ -101,7 +101,7 @@ impl<'de> Visitor<'de> for Level<'_> {
         while let Some(name) = access.next_key::<String>()? {
             if self.names.len() == 3 {
                 let member = access.next_value::<WrittenMember>()?;
-                self.add(name, member).map_err(serde::de::Error::custom)?;
+                self.add(name, member).map_err(de::Error::custom)?;
             } else if self.names.len() == 1 && !(self.is_wanted)(Path::new(&name)) {
                 access.next_value::<IgnoredAny>()?;
             } else {

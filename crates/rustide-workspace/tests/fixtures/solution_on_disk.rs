@@ -91,7 +91,7 @@ impl SolutionOnDisk {
     }
 
     /// Returns everything below the folder `relative` as it is on the disk now: the paths, relative to the temporary folder and with `/`, and the content of
-    /// each file, or `None` for a folder or a link. Links are not followed.
+    /// each file, or `None` for a folder or a link. Links are not followed. A file that is locked, as that of a folder in use, has a content that says so.
     pub fn everything_below(&self, relative: &str) -> BTreeMap<String, Option<Vec<u8>>> {
         let mut found = BTreeMap::new();
         let mut folders = vec![relative.to_owned()];
@@ -103,7 +103,7 @@ impl SolutionOnDisk {
                 if kind.is_dir() {
                     folders.push(name.clone());
                 }
-                found.insert(name, is_file.then(|| done(fs::read(entry.path()))));
+                found.insert(name, is_file.then(|| content_of(&entry.path())));
             }
         }
         found
@@ -247,6 +247,16 @@ fn link_file(file: &Path, link: &Path) -> io::Result<()> {
     use std::os::unix::fs::symlink;
 
     symlink(file, link)
+}
+
+/// Returns the content of the file at `path`, or a word that says that another handle has locked it.
+fn content_of(path: &Path) -> Vec<u8> {
+    /// What Windows answers whoever reads a part of a file that another handle has locked (`ERROR_LOCK_VIOLATION`).
+    const LOCKED: i32 = 33;
+    match fs::read(path) {
+        Err(error) if cfg!(windows) && error.raw_os_error() == Some(LOCKED) => b"locked".to_vec(),
+        read => done(read),
+    }
 }
 
 /// Runs `program` to its end.

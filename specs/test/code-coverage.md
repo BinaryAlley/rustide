@@ -464,7 +464,7 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
   |---|---|
   | running tests, in the Test Explorer's spec | Run Programs |
   | `code-coverage.clear`: the results cannot be brought back without running the tests | Discard Unsaved Work |
-  | all others of this spec, and reading the states | harmless; files outside the allowed folders are not opened (BUILDBASE-053), so an agent does not open the files of COVERAGE-080, which lie outside the solution, and reads the states instead |
+  | all others of this spec, and reading the states | harmless; files outside the allowed folders are not opened (BUILDBASE-053), so an agent does not open the files of COVERAGE-080, which lie outside the solution, and reads the states instead. The folder of those files is closed to agents, so that an agent does not read them either when a person has opened them (decision, 2026-12-30) |
 
 ## What the Test Explorer has to deliver
 

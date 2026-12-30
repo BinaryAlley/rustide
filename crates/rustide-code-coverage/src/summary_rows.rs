@@ -1,6 +1,6 @@
 //! The [`CoverageTotals`] type: the numbers of the view Summary (COVERAGE-057), and its rows.
 
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{ColumnListContent, ColumnWidth, ListCell, ListColumn, ListRows, local_time_text};
@@ -26,8 +26,9 @@ pub(crate) struct CoverageTotals {
 }
 
 impl CoverageTotals {
-    /// Returns the numbers of `results` without the classes and files that `files` closes. While nothing is closed, only the classes are counted. Otherwise
-    /// this goes through all lines, so it belongs on a background thread.
+    /// Returns the numbers of `results` as if the classes had not been measured that `files` closes, also where one shares a file with others or has a part in
+    /// an open one (COVERAGE-120). While nothing is closed, only the classes are counted. Otherwise this goes through all lines, so it belongs on a background
+    /// thread.
     pub(crate) fn new(results: &CoverageResults, files: &FileMarks) -> Self {
         let class_counts = results.assemblies().iter().map(|assembly| assembly.classes.iter().filter(|class| files.may_tell(class)).count());
         let (assemblies, classes) = class_counts
@@ -36,14 +37,14 @@ impl CoverageTotals {
         if files.closed.is_empty() {
             return Self { assemblies, classes, files: results.files().len(), numbers: results.summary() };
         }
-        let told: HashSet<u32> = (0_u32..).zip(results.files()).map(|(number, _)| number).filter(|number| !files.closed.contains(number)).collect();
-        Self { assemblies, classes, files: told.len(), numbers: results.numbers_of(|number| told.contains(&number)) }
+        let (file_count, numbers) = results.numbers_of(|class| files.may_tell(class));
+        Self { assemblies, classes, files: file_count, numbers }
     }
 }
 
 /// The rows of the view Summary: what is counted, and the number. Clones share them.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct SummaryRows(Arc<Vec<(&'static str, String)>>);
+pub(crate) struct SummaryRows(Arc<[(&'static str, String)]>);
 
 impl SummaryRows {
     /// Returns the rows for `run` with the numbers `totals`.
@@ -54,7 +55,7 @@ impl SummaryRows {
             let of_all = format!("({} of {})", number_text(part), number_text(whole));
             share_text(part, whole).map_or_else(|| of_all.clone(), |share| format!("{share} {of_all}"))
         };
-        Self(Arc::new(vec![
+        Self(Arc::new([
             ("Run ended", local_time_text(run.ended_at).unwrap_or_default()),
             ("Tests", count(run.test_count)),
             ("Assemblies", count(assemblies)),

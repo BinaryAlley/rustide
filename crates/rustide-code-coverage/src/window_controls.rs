@@ -1,7 +1,7 @@
 //! The toolbar, the tabs and the controls above the lists of the window "Code Coverage", and the texts around them (COVERAGE-050 to COVERAGE-054,
 //! COVERAGE-058, COVERAGE-070, COVERAGE-072).
 
-use std::rc::Rc;
+use std::{iter, rc::Rc};
 
 use gpui::{App, Entity, Window};
 use rustide_commands::{CommandArguments, CommandId};
@@ -99,13 +99,13 @@ pub(crate) fn view_controls(
     assembly: Option<&String>,
     metrics: &ThemeMetrics,
     opened: Option<BoxList>,
-    used: Option<UsedControls<'_>>,
+    used: Option<&UsedControls<'_>>,
 ) -> Vec<ToolbarItem> {
     let (choices, hotspots) = (view.choices(), view.hotspot_choices());
     let drop_down = |list: BoxList, command: CommandId, text: String, (label, name): (&'static str, &'static str), tooltip: &'static str| {
         let shown =
             ToolbarDropDownBox::new(command, text, tooltip, metrics.coverage_grouping_box_width).with_label(label, name).open_when(opened == Some(list));
-        ToolbarItem::DropDownBox(match &used {
+        ToolbarItem::DropDownBox(match used {
             Some((boxes, _, open)) => {
                 let opens = Rc::clone(open);
                 shown.opening(Rc::clone(boxes.bounds_of(list)), move |window, app| opens(list, window, app))
@@ -115,7 +115,7 @@ pub(crate) fn view_controls(
     };
     let search = |command: CommandId, placeholder: &'static str, pick: fn(&[Entity<TextField>; 2]) -> &Entity<TextField>| {
         let shown = ToolbarSearchBox::new(command, placeholder, metrics.coverage_filter_box_width).with_cross().in_its_place();
-        ToolbarItem::SearchBox(match &used {
+        ToolbarItem::SearchBox(match used {
             Some((_, fields, _)) => shown.with_field(pick(fields).clone()),
             None => shown,
         })
@@ -157,7 +157,7 @@ pub(crate) fn choices_of(view: &CoverageView, list: BoxList) -> Vec<MenuChoice> 
             let chosen = view.hotspot_choices().assembly.as_ref();
             let row = |name: &String| choice(name.clone(), chosen == Some(name), CHOOSE_ASSEMBLY, none().with("assembly", name.clone()));
             let all = choice(ALL_ASSEMBLIES.to_owned(), chosen.is_none(), CHOOSE_ASSEMBLY, none());
-            std::iter::once(all).chain(view.table().assemblies.iter().map(row)).collect()
+            iter::once(all).chain(view.table().assemblies.iter().map(row)).collect()
         }
         BoxList::Count => {
             let chosen = view.hotspot_choices().count;

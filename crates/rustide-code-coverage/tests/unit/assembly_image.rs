@@ -1,6 +1,6 @@
 //! Unit tests for [`AssemblyImage`].
 
-use proptest::prelude::*;
+use proptest::{collection, prelude::*};
 
 use crate::{assembly_image::AssemblyImage, sample_assembly::sample_assembly};
 
@@ -45,7 +45,7 @@ fn read_when_the_file_is_no_whole_assembly_should_say_what_it_is() {
 
 proptest! {
     #[test]
-    fn read_when_bytes_are_changed_should_return(changes in proptest::collection::vec((0_usize..600, any::<u8>()), 0..=24)) {
+    fn read_when_bytes_are_changed_should_return(changes in collection::vec((0_usize..600, any::<u8>()), 0..=24)) {
         // Arrange
         let mut bytes = sample_assembly("Shop", &[1; 200]);
         for (place, value) in changes {

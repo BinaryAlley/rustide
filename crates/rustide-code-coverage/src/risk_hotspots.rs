@@ -100,7 +100,7 @@ pub(crate) struct HotspotChoices {
     pub(crate) assembly: Option<String>,
     /// How many are listed.
     pub(crate) count: HotspotCount,
-    /// The text that the class or the method has in its name, in small letters.
+    /// The text that the class or the method has in its name, whatever the capitals. It is as it was typed.
     pub(crate) filter: String,
 }
 
@@ -148,7 +148,8 @@ impl HotspotRows {
     /// Returns the methods of `results` as `choices` say, without those in files that `files` closes. This goes through all members, so it belongs on a
     /// background thread.
     pub(crate) fn new(results: &CoverageResults, choices: &HotspotChoices, files: &FileMarks) -> Self {
-        let mut made = MadeHotspots { limits: choices.limits, filter: choices.filter.clone(), ..MadeHotspots::default() };
+        let mut made = MadeHotspots { limits: choices.limits, filter: choices.filter.to_lowercase(), ..MadeHotspots::default() };
+        let needle = made.filter.clone();
         for assembly in results.assemblies() {
             let is_chosen = choices.assembly.as_ref().is_none_or(|name| *name == assembly.name);
             for class in assembly.classes.iter().filter(|class| files.may_tell(class)) {
@@ -158,7 +159,7 @@ impl HotspotRows {
                     let covered = member.lines.iter().filter(|line| line.hits > 0).count();
                     let crap = measures.crap_score(covered, member.lines.len());
                     let Some(factor) = choices.limits.exceeded_by(measures, crap).filter(|_| is_chosen) else { continue };
-                    let is_found = |text: &str| contains_ignoring_capitals(text, &choices.filter);
+                    let is_found = |text: &str| contains_ignoring_capitals(text, &needle);
                     if !is_found(&full_name(&class.name)) && !is_found(&method_name(&member.name)) {
                         continue;
                     }
@@ -221,8 +222,8 @@ impl ListRows for HotspotRows {
 impl HotspotLimits {
     /// Returns how many times over its limit the worst measure is, or `None` when none is over it. A limit of nothing counts as one here.
     fn exceeded_by(self, measures: MemberMeasures, crap: f64) -> Option<f64> {
-        let measured = [(f64::from(measures.cyclomatic), self.cyclomatic), (crap, self.crap), (f64::from(measures.npath), self.npath)];
-        let over = measured.into_iter().map(|(value, limit)| (value, f64::from(limit))).filter(|(value, limit)| value > limit);
+        let compared = [(f64::from(measures.cyclomatic), self.cyclomatic), (crap, self.crap), (f64::from(measures.npath), self.npath)];
+        let over = compared.into_iter().map(|(value, limit)| (value, f64::from(limit))).filter(|(value, limit)| value > limit);
         over.map(|(value, limit)| value / limit.max(1.0)).max_by(f64::total_cmp)
     }
 }

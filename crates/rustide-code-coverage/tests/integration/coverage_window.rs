@@ -22,6 +22,7 @@ const BRANCHING: &str = "System.Void Shop.Core.Prices.Rules::Apply()";
 
 /// Returns the shell after a run with two assemblies: `Shop.Tests` with the class of the usual source file, and `Shop.Core` with two classes in a folder of
 /// their own, one with a method of many branches and one of which nothing ran.
+#[expect(clippy::expect_used, reason = "a run without the collector must fail the test that needs its results")]
 fn shell_with_two_assemblies() -> CoverageShell {
     let shell = CoverageShell::new();
     let rules = shell.files.write("Shop/Prices/Rules.cs", "namespace Shop.Core.Prices;\nclass Rules\n{\n    void Apply() => work();\n}\n");

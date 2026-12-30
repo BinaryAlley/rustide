@@ -1,5 +1,7 @@
 //! Unit tests for [`TableChoices`] and what it consists of.
 
+use std::array;
+
 use crate::{
     coverage_results::CoverageNumbers,
     table_choices::{CoverageGrouping, Folding, GroupName, HiddenKinds, TableChoices},
@@ -64,6 +66,6 @@ fn hide_when_one_kind_is_hidden_should_leave_the_others() {
     let hidden = kinds.map(|kind| classes.map(|class| kind.hide(class)));
 
     // Assert
-    let only = |place: usize| std::array::from_fn(|index| index == place);
+    let only = |place: usize| array::from_fn(|index| index == place);
     assert_eq!(hidden, [only(0), only(1), only(2), [false; 5]]);
 }

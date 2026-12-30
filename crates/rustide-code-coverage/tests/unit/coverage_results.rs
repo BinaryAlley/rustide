@@ -18,7 +18,9 @@ fn unchanged() -> FileFacts {
 /// Adds a member of the class `class` of `assembly` in `file` whose lines ran as `lines` says.
 fn add(collected: &mut CollectedCoverage, (assembly, class, file): (&str, &str, &str), lines: &[(i64, i64)]) {
     let mut member = CollectedMember::default();
-    lines.iter().for_each(|(line, hits)| member.add_line(*line, *hits));
+    for (line, hits) in lines {
+        member.add_line(*line, *hits);
+    }
     let number = collected.number_of(Path::new(file)).unwrap_or_default();
     collected.add(assembly, class, (number, format!("Member{}", lines.len())), member);
 }

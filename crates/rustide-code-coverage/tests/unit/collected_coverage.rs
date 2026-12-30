@@ -11,7 +11,9 @@ fn collected(file: &str, hits: i64, branches: &[bool]) -> CollectedCoverage {
     let mut collected = CollectedCoverage::default();
     let mut member = CollectedMember::default();
     member.add_line(3, hits);
-    branches.iter().for_each(|is_taken| member.add_branch(3, *is_taken));
+    for is_taken in branches {
+        member.add_branch(3, *is_taken);
+    }
     let number = collected.number_of(Path::new(file)).unwrap_or_default();
     collected.add("Shop.Core", "Shop.Core.Cart", (number, "Add()".to_owned()), member);
     collected

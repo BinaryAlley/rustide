@@ -121,7 +121,9 @@ pub(crate) fn put_back_kept_files(kept_folder: &Path) -> PutBack {
         match kept_assemblies(&folder) {
             Ok(assemblies) => {
                 let output = common_folder(&assemblies);
-                assemblies.iter().for_each(|kept| put_back_assembly(kept, &output, &mut outcome));
+                for kept in &assemblies {
+                    put_back_assembly(kept, &output, &mut outcome);
+                }
             }
             Err(reason) => outcome.failures.push(reason),
         }
@@ -177,7 +179,9 @@ fn delete_kept(folder: &Path) -> io::Result<()> {
     };
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
-        if entry.file_type()?.is_file() && is_original(Path::new(&entry.file_name())) {
+        #[expect(clippy::filetype_is_file, reason = "whatever is no ordinary file, such as a link, is none of ours and stays")]
+        let is_ordinary = entry.file_type()?.is_file();
+        if is_ordinary && is_original(Path::new(&entry.file_name())) {
             fs::remove_file(entry.path())?;
         }
     }

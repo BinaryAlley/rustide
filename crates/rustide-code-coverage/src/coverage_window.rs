@@ -125,24 +125,24 @@ impl WindowLists {
                 .with_minimum_width("name", metrics.coverage_name_minimum_width)
                 .with_sortable_headings()
         });
-        let shown = view.clone();
+        let of_hotspots = view.clone();
         let hotspots = context.new(|_| {
             let rows = HotspotRows::default();
-            ColumnList::new("risk-hotspots", hotspot_content(&metrics), rows, move |app| shown.read(app).hotspot_selection(), focus.clone())
+            ColumnList::new("risk-hotspots", hotspot_content(&metrics), rows, move |app| of_hotspots.read(app).hotspot_selection(), focus.clone())
                 .with_row_height(row_height)
         });
-        let shown = view.clone();
+        let of_summary = view.clone();
         let summary = context.new(|list_context| {
             let rows = SummaryRows::default();
-            let content = summary_content(&metrics);
-            let mut list = ColumnList::new("coverage-summary", content, rows, move |app| shown.read(app).summary_selection(), focus.clone());
+            let columns = summary_content(&metrics);
+            let mut list = ColumnList::new("coverage-summary", columns, rows, move |app| of_summary.read(app).summary_selection(), focus.clone());
             list.set_content(summary_content(&metrics), ColumnListLook::Rows, list_context);
             list.set_row_height(row_height, list_context);
             list
         });
-        let shown = view.clone();
+        let of_log = view.clone();
         let log = context.new(|list_context| {
-            let mut list = ColumnList::new("coverage-log", log_content(), LogRows::default(), move |app| shown.read(app).log_selection(), focus.clone());
+            let mut list = ColumnList::new("coverage-log", log_content(), LogRows::default(), move |app| of_log.read(app).log_selection(), focus.clone());
             list.set_content(log_content(), ColumnListLook::Text, list_context);
             list
         });
@@ -225,7 +225,7 @@ impl CoverageWindow {
         for (field, filter) in [&self.class_field, &self.hotspot_field].into_iter().zip(filters) {
             field.update(context, |shown, field_context| {
                 // What the user has typed keeps its capitals.
-                if shown.text().to_lowercase() != filter {
+                if shown.text().to_lowercase() != filter.to_lowercase() {
                     shown.set_text(&filter, field_context);
                 }
             });
@@ -242,10 +242,10 @@ impl CoverageWindow {
         if rows.row_count() == list.rows().row_count() && rows.key_at(0) == list.rows().key_at(0) {
             return;
         }
-        let last = rows.row_count().checked_sub(1).and_then(|position| rows.key_at(position)).filter(|_| was_at_end);
+        let lowest = rows.row_count().checked_sub(1).and_then(|position| rows.key_at(position)).filter(|_| was_at_end);
         self.lists.log.update(context, |shown, list_context| {
             shown.set_rows(rows, None, list_context);
-            if let Some(key) = last {
+            if let Some(key) = lowest {
                 shown.scroll_to(key, list_context);
             }
         });
@@ -367,12 +367,12 @@ impl CoverageWindow {
     fn render_controls(&self, context: &mut Context<'_, Self>) -> Option<Div> {
         let this = context.entity();
         let open: OpenBox =
-            Rc::new(move |list: BoxList, window: &mut Window, app: &mut App| this.update(app, |shown, context| shown.open_box(list, window, context)));
+            Rc::new(move |list: BoxList, window: &mut Window, app: &mut App| this.update(app, |shown, box_context| shown.open_box(list, window, box_context)));
         let fields = [self.class_field.clone(), self.hotspot_field.clone()];
-        let prepared = Some((&self.boxes, fields, open));
+        let prepared = (&self.boxes, fields, open);
         let view = self.view.read(context);
         let assembly = view.hotspot_choices().assembly.as_ref();
-        let items: Vec<ToolbarItem> = view_controls(view, assembly, &ActiveTheme::of(context).metrics, self.opened_box(), prepared);
+        let items: Vec<ToolbarItem> = view_controls(view, assembly, &ActiveTheme::of(context).metrics, self.opened_box(), Some(&prepared));
         (!items.is_empty()).then(|| div().flex_none().capture_key_down(context.listener(Self::controls_key_down)).child(tool_window_toolbar(items, context)))
     }
 }
@@ -398,7 +398,7 @@ impl Render for CoverageWindow {
             let buttons = tool_window_toolbar(toolbar_items(context), context).flex_1().min_w_0();
             div().flex_none().flex().flex_row().items_center().child(buttons).children(running)
         });
-        let content = if has_run || shown == ShownView::Log {
+        let body = if has_run || shown == ShownView::Log {
             div().flex_1().min_h_0().child(self.lists.shown(shown))
         } else {
             div().flex_1().min_h_0().child(render_beginning(inset, context))
@@ -413,7 +413,7 @@ impl Render for CoverageWindow {
             .children(toolbar)
             .child(tool_window_tabs(view_tabs(shown), context))
             .children(self.render_controls(context).filter(|_| has_run))
-            .child(content)
+            .child(body)
             .children(line.map(|text| text_line("code-coverage-notice", text)))
             .children(self.open_list.as_ref().map(|(_, popup, _)| popup.clone()))
     }

@@ -1,6 +1,7 @@
 //! The [`CoverageView`] type.
 
 use std::{
+    mem,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -190,7 +191,7 @@ impl CoverageView {
 
     /// Lists only the classes with `text` in their names (COVERAGE-054).
     pub(crate) fn filter(&mut self, text: &str, context: &mut Context<'_, Self>) {
-        self.choices.filter = text.to_lowercase();
+        text.clone_into(&mut self.choices.filter);
         self.build_table(context);
     }
 
@@ -267,7 +268,7 @@ impl CoverageView {
 
     /// Lists only the hotspots with `text` in the names of their classes or methods.
     pub(crate) fn filter_hotspots(&mut self, text: &str, context: &mut Context<'_, Self>) {
-        self.hotspot_choices.filter = text.to_lowercase();
+        text.clone_into(&mut self.hotspot_choices.filter);
         self.build_hotspots(context);
     }
 
@@ -450,7 +451,7 @@ impl CoverageView {
         context.notify();
         let Some(run) = self.run.clone() else {
             self.building_table = None;
-            drop_in_background(std::mem::take(&mut self.table), context);
+            drop_in_background(mem::take(&mut self.table), context);
             return;
         };
         let marks = FileMarks { changed: self.service.read(context).changed_files().clone(), ..FileMarks::default() };
@@ -460,7 +461,7 @@ impl CoverageView {
             let table = making.await;
             let taken = this.update(task_context, |view, view_context| {
                 view.building_table = None;
-                drop_in_background(std::mem::replace(&mut view.table, table), view_context);
+                drop_in_background(mem::replace(&mut view.table, table), view_context);
                 view_context.notify();
             });
             if taken.is_err() {
@@ -474,7 +475,7 @@ impl CoverageView {
         context.notify();
         let Some(run) = self.run.clone() else {
             self.building_hotspots = None;
-            drop_in_background(std::mem::take(&mut self.hotspots), context);
+            drop_in_background(mem::take(&mut self.hotspots), context);
             return;
         };
         let choices = self.hotspot_choices.clone();
@@ -483,7 +484,7 @@ impl CoverageView {
             let hotspots = making.await;
             let taken = this.update(task_context, |view, view_context| {
                 view.building_hotspots = None;
-                drop_in_background(std::mem::replace(&mut view.hotspots, hotspots), view_context);
+                drop_in_background(mem::replace(&mut view.hotspots, hotspots), view_context);
                 view_context.notify();
             });
             if taken.is_err() {

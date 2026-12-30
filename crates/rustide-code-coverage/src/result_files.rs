@@ -1,6 +1,7 @@
 //! The [`ResultFiles`] type (COVERAGE-080 to COVERAGE-082).
 
 use std::{
+    mem,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -92,7 +93,7 @@ impl ResultFiles {
         let run = self.run.clone().ok_or_else(|| NO_RESULTS.to_owned())?;
         self.check_access(&run, context)?;
         let (origin, runs_folder) = (CommandDispatcher::origin(context), self.runs_folder.clone());
-        let earlier = std::mem::replace(&mut self.writing, Task::ready(()));
+        let earlier = mem::replace(&mut self.writing, Task::ready(()));
         self.writing = context.spawn(async move |this, task_context| {
             earlier.await;
             let Ok(known) = this.read_with(task_context, |files, _| files.folder.clone()) else { return };

@@ -48,3 +48,24 @@ fn new_when_a_file_is_closed_should_not_count_it() {
     assert_eq!((totals.assemblies, totals.classes, totals.files), (1, 1, 1));
     assert_eq!((totals.numbers.coverable_lines, totals.numbers.total_lines), (1, 10));
 }
+
+/// Covers COVERAGE-120: a class with a part in a closed file is not told, so its part in an open file is in none of the numbers either, and what others have in
+/// that file is.
+#[test]
+fn new_when_a_class_is_partly_in_a_closed_file_should_not_count_its_other_part() {
+    // Arrange
+    let results = sample_results(&[
+        (("Shop.Core", "Shop.Core.Cart", "/Shop/Cart.cs"), &[1], None),
+        (("Shop.Core", "Shop.Core.Order", "/Shop/Closed/Order.cs"), &[1, 1], None),
+        (("Shop.Core", "Shop.Core.Order", "/Shop/Order.cs"), &[1, 1, 1], None),
+        (("Shop.Core", "Shop.Core.Price", "/Shop/Cart.cs"), &[1, 1], None),
+    ]);
+    let closed = (0_u32..).zip(results.files()).find(|(_, file)| file.path.ends_with("Closed/Order.cs")).map(|(number, _)| number);
+    let files = FileMarks { closed: closed.into_iter().collect(), ..FileMarks::default() };
+
+    // Act
+    let totals = CoverageTotals::new(&results, &files);
+
+    // Assert
+    assert_eq!((totals.classes, totals.files, totals.numbers.total_lines), (2, 1, 10));
+}

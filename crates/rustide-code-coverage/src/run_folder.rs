@@ -172,7 +172,9 @@ fn delete_results(results: &Path) -> io::Result<()> {
     };
     for entry in entries {
         let entry = entry?;
-        if entry.file_type()?.is_file() && is_result(&entry.file_name()) {
+        #[expect(clippy::filetype_is_file, reason = "whatever is no ordinary file, such as a link, is none of ours and stays")]
+        let is_ordinary = entry.file_type()?.is_file();
+        if is_ordinary && is_result(&entry.file_name()) {
             fs::remove_file(entry.path())?;
         }
     }

@@ -35,6 +35,7 @@ pub(crate) struct CoverageShell {
 
 impl CoverageShell {
     /// Sets up the shell with a solution open whose project `Shop.Tests` has the file `Shop/Shop.Tests/Cart.cs` with [`CART`].
+    #[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
     pub(crate) fn new() -> Self {
         let mut files = SolutionOnDisk::new();
         files.write("Shop/Shop.Tests/Cart.cs", CART);
@@ -76,6 +77,7 @@ impl CoverageShell {
     }
 
     /// Ends the run `number` as `ending` says, with `results` in the file that `collector` left, if there is one.
+    #[expect(clippy::expect_used, reason = "results that cannot be written must fail the test that needs them")]
     pub(crate) fn end_run(&self, number: u64, ending: TestRunEnding, left: Option<(&TestCollector, &str)>) {
         let collected = left.map(|(collector, results)| {
             let path = Path::new(&collector.files_folder).join("0-0-coverage.json");
@@ -96,6 +98,7 @@ impl CoverageShell {
     }
 
     /// Plays the run `number`, which ends with the usual results.
+    #[expect(clippy::expect_used, reason = "a run without the collector must fail the test that needs its results")]
     pub(crate) fn run_tests(&self, number: u64) {
         let collectors = self.begin_run(number);
         let collector = collectors.first().expect("the collector takes part");

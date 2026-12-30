@@ -254,7 +254,7 @@ impl CoverageService {
                 Err("Files that an earlier run has changed could not be put back.".to_owned())
             } else {
                 RunFolder::create(&options.runs_folder)
-                    .and_then(|folder| folder.collector(options.collector_folder.as_deref(), &assemblies).map(|collector| (folder, collector)))
+                    .and_then(|created| created.collector(options.collector_folder.as_deref(), &assemblies).map(|collector| (created, collector)))
             };
             (recovered, prepared)
         });

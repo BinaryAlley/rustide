@@ -96,8 +96,8 @@ fn prepare_file(service: &Entity<CoverageService>, app: &mut App) -> Task<()> {
     let told = service.downgrade();
     app.spawn(async move |task_context| {
         looking.await;
-        let (path, destination) = following.await;
-        if told.update(task_context, |this, _| this.note_destination(path, destination)).is_err() {
+        let (followed, destination) = following.await;
+        if told.update(task_context, |this, _| this.note_destination(followed, destination)).is_err() {
             tracing::debug!("Rustide ended while a path was followed");
         }
     })
@@ -231,7 +231,9 @@ fn look_for_changes(service: &Entity<CoverageService>, chosen_only: bool, app: &
         let noted = told.update(task_context, |this, context| {
             // Another run may have ended meanwhile.
             if this.coverage().is_some_and(|now| Arc::ptr_eq(now, &run)) {
-                changed.iter().for_each(|path| this.note_changed(path, context));
+                for path in &changed {
+                    this.note_changed(path, context);
+                }
             }
         });
         if noted.is_err() {
@@ -266,7 +268,7 @@ pub(crate) fn register_coverage_states(
         app,
         RESULTS,
         "The code coverage of the last run of tests: whether it is taken when tests run, whether a run is going on, why the last run gave none, when the last run with results ended (in seconds since 1970, UTC), how many tests it had, the numbers of everything, and the classes, each with its assembly, its namespace, its files, its numbers of lines and branches, and whether one of its files has changed since the run. A partially covered line counts as covered. It also says what the window Code Coverage shows of them: the view, the grouping, the filter, the order, and how many classes the options hide there. The list here has all classes, whatever the window shows, but for an AI agent none that is written in a file whose text is closed to it, and no number counts such a class.",
-        Rc::new(move |app, part| results_state(&read, part, app)),
+        Rc::new(move |state_app, part| results_state(&read, part, state_app)),
     )
     .map_err(duplicate)?;
     let listed = view.clone();
@@ -274,15 +276,15 @@ pub(crate) fn register_coverage_states(
         app,
         HOTSPOTS,
         "The risk hotspots of the last run of tests with results: the methods that are over one of the limits for complexity, the worst first, as the window Code Coverage lists them. Each has its assembly, its class, the method as the commands ask for it, its name in the source (text), its cyclomatic complexity, its crap score, its NPath complexity, and which of them is over its limit. It also says the limits, whether the results have such measures at all, how many are listed at most, the filter, and how many methods there are, listed or not (foundCount). The commands code-coverage.set-hotspots-count, code-coverage.filter-hotspots and code-coverage.choose-hotspots-assembly change what is listed.",
-        Rc::new(move |app, part| hotspots_state(&listed, part, app)),
+        Rc::new(move |state_app, part| hotspots_state(&listed, part, state_app)),
     )
     .map_err(duplicate)?;
-    let (read, shown) = (service.clone(), marks.clone());
+    let (measured, shown) = (service.clone(), marks.clone());
     StateRegistry::register_long(
         app,
         FILE,
         "The code coverage of one source file, that of the active document or the one that code-coverage.choose-file has chosen, which does not have to be open: each line that can run, with its number as the document has it now, whether it is covered, partially covered or uncovered, how often it ran, and how many of its branches were taken. A line whose text was changed since the run is not listed, and neither is any line of a file that was changed outside of the editor. For an AI agent a file that is closed to it is like one without results, and its path is not said.",
-        Rc::new(move |app, part| file_state(&read, &shown, part, app)),
+        Rc::new(move |state_app, part| file_state(&measured, &shown, part, state_app)),
     )
     .map_err(duplicate)?;
     for state in [RESULTS, HOTSPOTS] {

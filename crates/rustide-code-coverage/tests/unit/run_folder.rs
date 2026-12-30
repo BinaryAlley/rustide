@@ -47,7 +47,7 @@ fn recover_runs_when_a_run_goes_on_should_leave_its_folder_alone() {
     // Arrange
     let root = tempfile::tempdir().expect("there is a temporary folder");
     let run = RunFolder::create(root.path()).expect("the folder is created");
-    fs::create_dir(run.results()).expect("the folder for the results is created");
+    fs::create_dir_all(run.results()).expect("the folder for the results is created");
 
     // Act
     recover_runs(root.path());
@@ -68,14 +68,14 @@ fn recover_runs_when_something_else_is_in_the_folder_of_a_run_should_delete_only
     let root = tempfile::tempdir().expect("there is a temporary folder");
     let run = RunFolder::create(root.path()).expect("the folder is created");
     let results = run.results();
-    fs::create_dir(&results).expect("the folder for the results is created");
+    fs::create_dir_all(&results).expect("the folder for the results is created");
     let own = ["0-0-coverage.json", "12-3-coverage.json", RESULTS_FILE, HOTSPOTS_FILE].map(|name| results.join(name));
     let mine = ["photo.txt", "0-coverage.json", "one-0-coverage.json"].map(|name| results.join(name));
     for path in own.iter().chain(&mine) {
         fs::write(path, "{}").expect("the file is written");
     }
     let empty = root.path().join("my empty folder");
-    fs::create_dir(&empty).expect("the folder is created");
+    fs::create_dir_all(&empty).expect("the folder is created");
     drop(run);
 
     // Act

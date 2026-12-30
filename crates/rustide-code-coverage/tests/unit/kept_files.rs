@@ -241,7 +241,7 @@ fn put_back_kept_files_when_the_assembly_is_gone_should_name_it_and_be_done() {
 fn put_back_kept_files_when_something_else_is_among_the_originals_should_leave_it() {
     // Arrange
     let output = Output::new(&changed_assembly());
-    fs::create_dir(output.kept().join("album")).expect("the folder is created");
+    fs::create_dir_all(output.kept().join("album")).expect("the folder is created");
     let mine = ["0/photo.txt", "album/kept.json"].map(|name| output.kept().join(name));
     for path in &mine {
         fs::write(path, "mine").expect("the file is written");

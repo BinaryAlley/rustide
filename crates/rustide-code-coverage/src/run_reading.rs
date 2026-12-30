@@ -61,6 +61,7 @@ pub(crate) fn read_run(collected: &[TestsCollectedNotification], results_folder:
 fn facts_of_all(paths: &[PathBuf], tested_at: SystemTime) -> Vec<FileFacts> {
     let share = paths.len().div_ceil(usize::try_from(processor_count().get()).unwrap_or(1)).max(1);
     thread::scope(|scope| {
+        #[expect(clippy::needless_collect, reason = "all threads have to be started before the first one is waited for")]
         let readers: Vec<_> = paths
             .chunks(share)
             .map(|part| (part.len(), scope.spawn(move || part.iter().map(|path| facts_of(path, tested_at)).collect::<Vec<FileFacts>>())))
@@ -102,7 +103,7 @@ fn line_count(path: &Path) -> io::Result<u32> {
         }
         for byte in part {
             // A return ends a line as well, together with the line feed that may follow it.
-            if last == b'\r' && *byte != b'\n' || *byte == b'\n' {
+            if last == b'\r' || *byte == b'\n' {
                 count = count.saturating_add(1);
             }
             last = *byte;

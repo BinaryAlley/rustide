@@ -1,6 +1,9 @@
 //! The [`CodeCoverageOptions`] type.
 
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
 /// The environment variable that names the folder of the collector, for runs from the source tree.
 const COLLECTOR_PATH_VARIABLE: &str = "RUSTIDE_COVERAGE_COLLECTOR_PATH";
@@ -28,7 +31,7 @@ impl CodeCoverageOptions {
 
     /// Returns the options for this process: the collector from `RUSTIDE_COVERAGE_COLLECTOR_PATH`, or else from `coverlet` next to the running program, and the
     /// runs in `state_folder`, Rustide's own folder of the user.
-    pub fn from_environment(state_folder: &std::path::Path) -> Self {
+    pub fn from_environment(state_folder: &Path) -> Self {
         let named = env::var_os(COLLECTOR_PATH_VARIABLE).map(PathBuf::from).filter(|path| path.is_absolute());
         let beside = || Some(env::current_exe().ok()?.with_file_name(COLLECTOR_FOLDER));
         Self::new(named.or_else(beside), state_folder.join(RUNS_FOLDER))
