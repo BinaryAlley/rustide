@@ -2,9 +2,9 @@
 
 use async_channel::Receiver;
 use gpui::{AnyWindowHandle, App, Pixels, Point, Task, WeakEntity};
-use rustide_platform::{NativeWindow, PointerState, WindowMove, WindowMoveWatch};
+use rustide_platform::{NarrowTopBorder, NativeWindow, PointerState, WindowMove, WindowMoveWatch};
 
-use crate::{DockArea, GroupId, screen_places::position_in_window};
+use crate::{ActiveTheme, DockArea, GroupId, screen_places::position_in_window};
 
 /// A step of a move of a floating window by its title bar (DOCK-055). The system moves the window; this says where the pointer is meanwhile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +34,8 @@ pub(crate) struct FloatingDragWatch {
     _watch: WindowMoveWatch,
     /// What tells the dock area of them.
     _following: Task<()>,
+    /// What leaves the title bar of the window to moving it (DOCK-078).
+    _top_border: Option<NarrowTopBorder>,
 }
 
 impl FloatingDragWatch {
@@ -73,7 +75,9 @@ impl FloatingDragWatch {
                 }
             }
         });
-        Some(Self { _watch: watch, _following: following })
+        let top_border = dragged.narrow_top_border(ActiveTheme::of(app).metrics.floating_window_top_border.get());
+        let top_border = top_border.inspect_err(|error| tracing::debug!(%error, "the upper border of a floating window stays as it is")).ok();
+        Some(Self { _watch: watch, _following: following, _top_border: top_border })
     }
 }
 

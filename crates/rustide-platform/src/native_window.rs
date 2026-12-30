@@ -25,7 +25,7 @@ use windows_sys::{
 
 #[cfg(windows)]
 use crate::taskbar_list::show_progress;
-use crate::{TaskbarButtonWatch, TaskbarProgress, WindowMove, WindowMoveWatch};
+use crate::{NarrowTopBorder, TaskbarButtonWatch, TaskbarProgress, WindowMove, WindowMoveWatch};
 
 /// A window as the operating system knows it, for what the user interface toolkit has no function for.
 ///
@@ -136,6 +136,28 @@ impl NativeWindow {
     #[cfg(not(windows))]
     #[expect(clippy::unused_self, reason = "the function has the same form on every system, and only Windows has something to call")]
     pub fn on_moved_by_user(self, _callback: impl Fn(WindowMove) + 'static) -> io::Result<WindowMoveWatch> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    /// Lets the user resize the window at the top only within `height` logical pixels of its edge, until what this returns is dropped, so that the title bar
+    /// below that moves it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the window is gone or belongs to another thread.
+    #[cfg(windows)]
+    pub fn narrow_top_border(self, height: f32) -> io::Result<NarrowTopBorder> {
+        NarrowTopBorder::start(self.pointer(), height)
+    }
+
+    /// Changes nothing: this system has no such border over the title bar.
+    ///
+    /// # Errors
+    ///
+    /// Always returns an error of the kind [`io::ErrorKind::Unsupported`].
+    #[cfg(not(windows))]
+    #[expect(clippy::unused_self, reason = "the function has the same form on every system, and only Windows has something to call")]
+    pub fn narrow_top_border(self, _height: f32) -> io::Result<NarrowTopBorder> {
         Err(io::ErrorKind::Unsupported.into())
     }
 
