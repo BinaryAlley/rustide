@@ -9,10 +9,10 @@ use std::{
 
 use gpui::{App, Entity, Subscription};
 use rustide_commands::{CommandId, MenuCommandRow, MenuItem};
-use rustide_editor_view::EDITOR_GIT_ROWS;
+use rustide_editor_view::{EDITOR_GIT_ROWS, TextInUse};
 use rustide_platform::{DISKS_USUALLY_IGNORE_CASE, normalize_lexically, part_key};
 use rustide_user_interface::{
-    DocumentEntry, RegistrationError, SolutionExplorerProvider, TreeMenuNode, TreeStatus, active_document, register_menu_group_rows,
+    DocumentEntry, FileAccess, RegistrationError, SolutionExplorerProvider, TreeMenuNode, TreeStatus, active_document, register_menu_group_rows,
     register_solution_explorer_provider,
 };
 use rustide_workspace::NodeKind;
@@ -69,13 +69,14 @@ pub(crate) fn register(app: &mut App, git_service: &Entity<GitService>) -> Resul
 
 /// Returns the status of the file at `path` in `snapshot` (GITLINK-020), or `None` when the file lies outside the repository.
 fn file_status(snapshot: &RepositorySnapshot, status: &SolutionExplorerStatus, path: &Path) -> Option<TreeStatus> {
-    let relative = repository_path(snapshot, path)?;
+    let relative = repository_path(&snapshot.top_folder, path)?;
     Some(relative.to_path().map_or(TreeStatus::Unchanged, |relative| status.file_status(&relative)))
 }
 
-/// Returns `path` relative to the top folder of `snapshot`, as Git writes it, or `None` when it lies outside the repository or is the top folder itself.
-fn repository_path(snapshot: &RepositorySnapshot, path: &Path) -> Option<RepositoryPath> {
-    let top = normalize_lexically(&snapshot.top_folder);
+/// Returns `path` relative to `top_folder`, that of the repository, as Git writes it, or `None` when it lies outside the repository or is the top folder
+/// itself.
+fn repository_path(top_folder: &Path, path: &Path) -> Option<RepositoryPath> {
+    let top = normalize_lexically(top_folder);
     let target = normalize_lexically(path);
     let mut target_parts = target.components();
     for top_part in top.components() {
@@ -109,28 +110,43 @@ fn same_bytes(first: &OsStr, second: &OsStr) -> bool {
     first.as_encoded_bytes() == second.as_encoded_bytes()
 }
 
+/// The repository as far as the rows of the menus need it.
+#[derive(Clone, Copy)]
+struct MenuRepository<'service> {
+    /// Its top folder.
+    top_folder: &'service Path,
+    /// What was read of it, or `None` while it is still read. The rows are there already, and their commands say why they do not run (GITLINK-025).
+    read: Option<(&'service RepositorySnapshot, &'service SolutionExplorerStatus)>,
+}
+
+impl<'service> MenuRepository<'service> {
+    /// Returns the repository of `service`, or `None` when there is none that can be used, or it is not known yet where it lies.
+    fn of(service: &'service GitService) -> Option<Self> {
+        let state = service.state();
+        Some(Self { top_folder: service.known_top_folder()?, read: state.snapshot().zip(state.solution_explorer_status()) })
+    }
+}
+
 /// Returns the rows of the Git submenu of the context menu of `node` (GITLINK-025). Without a usable repository there are none, as if no provider answered
 /// (GITBASE-004, GITLINK-001).
 fn menu_rows(service: &GitService, node: TreeMenuNode<'_>) -> Vec<MenuItem> {
-    let state = service.state();
-    let Some(snapshot) = state.snapshot() else { return Vec::new() };
-    let Some(status) = state.solution_explorer_status() else { return Vec::new() };
+    let Some(repository) = MenuRepository::of(service) else { return Vec::new() };
     let Some(path) = node.path else { return Vec::new() };
     match node.kind {
-        NodeKind::File(_) => file_menu(snapshot, status, path),
-        NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder => under_menu(snapshot, path),
+        NodeKind::File(_) => file_menu(repository, path, true),
+        NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder => under_menu(repository.top_folder, path),
         NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::UnloadedProject => {
-            path.parent().map_or_else(Vec::new, |folder| under_menu(snapshot, folder))
+            path.parent().map_or_else(Vec::new, |folder| under_menu(repository.top_folder, folder))
         }
-        NodeKind::Solution => path.parent().map_or_else(Vec::new, |folder| solution_menu(snapshot, folder)),
+        NodeKind::Solution => path.parent().map_or_else(Vec::new, |folder| solution_menu(repository.top_folder, folder)),
         NodeKind::SolutionFolder | NodeKind::UnloadedProjectText | NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => {
             Vec::new()
         }
     }
 }
 
-/// Gives the Git submenu of the editor's context menu the rows of the active document's file, when it is one of the repository (GITLINK-025). It does not keep
-/// `service` alive.
+/// Gives the Git submenu of the editor's context menu the rows of the file whose text has the keyboard, when it is one of the repository (GITLINK-025). In a
+/// comparison that is the file that is compared, from either side (COMPARE-107). It does not keep `service` alive.
 ///
 /// # Errors
 ///
@@ -138,30 +154,41 @@ fn menu_rows(service: &GitService, node: TreeMenuNode<'_>) -> Vec<MenuItem> {
 pub(crate) fn register_editor_rows(app: &mut App, service: &Entity<GitService>) -> Result<(), RegistrationError> {
     let known = service.downgrade();
     let rows = Rc::new(move |rows_app: &App| {
-        let (Some(upgraded), Some(entry)) = (known.upgrade(), active_document(rows_app).filter(DocumentEntry::is_file_document)) else { return Vec::new() };
-        let state = upgraded.read(rows_app).state();
-        match (state.snapshot(), state.solution_explorer_status()) {
-            (Some(snapshot), Some(status)) if repository_path(snapshot, entry.path()).is_some() => file_menu(snapshot, status, entry.path()),
-            (Some(_) | None, Some(_) | None) => Vec::new(),
-        }
+        let Some(upgraded) = known.upgrade() else { return Vec::new() };
+        let text = TextInUse::find(rows_app);
+        // A document without an editor for texts, such as a picture, has a file too.
+        let file = text.as_ref().map(|shown| shown.file(rows_app)).or_else(|| {
+            let entry = active_document(rows_app).filter(DocumentEntry::is_file_document)?;
+            Some(entry.path().to_path_buf())
+        });
+        let Some(path) = file.filter(|path| FileAccess::now(rows_app).check(path, None).is_ok()) else { return Vec::new() };
+        let has_file = text.is_none_or(|shown| shown.has_document(rows_app));
+        let repository = MenuRepository::of(upgraded.read(rows_app)).filter(|repository| repository_path(repository.top_folder, &path).is_some());
+        repository.map_or_else(Vec::new, |repository| file_menu(repository, &path, has_file))
     });
     register_menu_group_rows(app, EDITOR_GIT_ROWS, rows)
 }
 
-/// Returns the rows of the Git submenu of a file (GITLINK-025).
-fn file_menu(snapshot: &RepositorySnapshot, status: &SolutionExplorerStatus, path: &Path) -> Vec<MenuItem> {
-    let text = command_path(snapshot, path);
-    let is_only_staged =
-        repository_path(snapshot, path).and_then(|relative| relative.to_path()).is_some_and(|relative| status.has_only_staged_changes(&relative));
+/// Returns the rows of the Git submenu of a file (GITLINK-025). When `has_file` is not set, only versions of it are shown and not the file itself, so what
+/// acts on the text of the file is dimmed (COMPARE-107).
+fn file_menu(repository: MenuRepository<'_>, path: &Path, has_file: bool) -> Vec<MenuItem> {
+    let text = command_path(repository.top_folder, path);
+    let place = repository_path(repository.top_folder, path);
+    let (snapshot, status) = repository.read.unzip();
+    let relative = place.as_ref().and_then(RepositoryPath::to_path);
+    let is_only_staged = status.zip(relative).is_some_and(|(known, relative)| known.has_only_staged_changes(&relative));
     let action = if is_only_staged { UNSTAGE } else { STAGE };
     // The last commit does not have a new file, and a deleted one has no lines (GITLINK-041).
-    let has_no_lines = repository_path(snapshot, path)
-        .is_some_and(|place| snapshot.files.iter().any(|file| file.path == place && matches!(file.kind, ChangeKind::Added | ChangeKind::Deleted)));
-    let annotate = MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_ANNOTATE).with_argument("path", &text).available_when(!has_no_lines));
+    let has_no_lines = snapshot
+        .zip(place)
+        .is_some_and(|(read, place)| read.files.iter().any(|file| file.path == place && matches!(file.kind, ChangeKind::Added | ChangeKind::Deleted)));
+    let row_of_text =
+        |command: CommandId, is_possible: bool| MenuItem::CommandRow(MenuCommandRow::new(command).with_argument("path", &text).available_when(is_possible));
+    let annotate = row_of_text(TOGGLE_ANNOTATE, has_file && !has_no_lines);
     vec![
         MenuItem::Command(COMMIT_OR_STASH),
         path_row(action, &text),
-        path_row(UNDO_CHANGES, &text),
+        row_of_text(UNDO_CHANGES, has_file),
         MenuItem::Separator,
         path_row(VIEW_FILE_HISTORY, &text),
         path_row(COMPARE_WITH_UNMODIFIED, &text),
@@ -172,14 +199,14 @@ fn file_menu(snapshot: &RepositorySnapshot, status: &SolutionExplorerStatus, pat
 }
 
 /// Returns the rows of the Git submenu that act on everything under a folder or a project (GITLINK-025).
-fn under_menu(snapshot: &RepositorySnapshot, folder: &Path) -> Vec<MenuItem> {
-    let text = command_path(snapshot, folder);
+fn under_menu(top_folder: &Path, folder: &Path) -> Vec<MenuItem> {
+    let text = command_path(top_folder, folder);
     vec![path_row(STAGE, &text), path_row(UNDO_CHANGES, &text), MenuItem::Separator, path_row(VIEW_FILE_HISTORY, &text)]
 }
 
 /// Returns the rows of the Git submenu of the solution (GITLINK-025).
-fn solution_menu(snapshot: &RepositorySnapshot, folder: &Path) -> Vec<MenuItem> {
-    let text = command_path(snapshot, folder);
+fn solution_menu(top_folder: &Path, folder: &Path) -> Vec<MenuItem> {
+    let text = command_path(top_folder, folder);
     vec![MenuItem::Command(COMMIT_OR_STASH), path_row(STAGE, &text), path_row(UNDO_CHANGES, &text), MenuItem::Separator, path_row(VIEW_FILE_HISTORY, &text)]
 }
 
@@ -189,9 +216,9 @@ fn path_row(command: CommandId, text: &str) -> MenuItem {
 }
 
 /// Returns the absolute path that commands take for `path`, in Git's quoted form when it is not valid text (GITBASE-090, GITBASE-093).
-fn command_path(snapshot: &RepositorySnapshot, path: &Path) -> String {
-    if let Some(relative) = repository_path(snapshot, path) {
-        return absolute_path_text(&snapshot.top_folder, Some(&relative));
+fn command_path(top_folder: &Path, path: &Path) -> String {
+    if let Some(relative) = repository_path(top_folder, path) {
+        return absolute_path_text(top_folder, Some(&relative));
     }
     path.to_string_lossy().into_owned()
 }

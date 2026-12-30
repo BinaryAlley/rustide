@@ -957,6 +957,18 @@ impl GitService {
         self.read.is_some()
     }
 
+    /// Returns the top folder of the repository, also while its state is still read, when it is known by then (GITLINK-025). There is none once it was read and
+    /// cannot be used.
+    pub(crate) fn known_top_folder(&self) -> Option<&Path> {
+        if let Some(snapshot) = self.state.snapshot() {
+            return Some(&snapshot.top_folder);
+        }
+        match *self.state {
+            RepositoryState::Reading | RepositoryState::NotRead => self.chosen_repository.as_deref().or(self.solution_repository.as_deref()),
+            RepositoryState::NoSolution | RepositoryState::Read { .. } => None,
+        }
+    }
+
     /// Returns what is known about the repository. Whoever shows it observes the service, or reads it anew each time.
     pub(crate) fn state(&self) -> &RepositoryState {
         &self.state
