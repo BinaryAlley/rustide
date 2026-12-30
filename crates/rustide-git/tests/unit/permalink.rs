@@ -124,6 +124,129 @@ fn permalink_when_the_service_is_not_known_should_be_none() {
     }
 }
 
+/// Covers GITLINK-047: an address that only looks like one at a known service gives none, or one at the host that it really names.
+#[test]
+fn permalink_when_another_host_looks_like_a_known_one_should_never_lead_to_the_known_one() {
+    // Arrange
+    let cases = [
+        ("https://github.com.example.org/owner/shop.git", "github.com.example.org"),
+        ("https://github.com@example.org/owner/shop.git", "example.org"),
+        ("https://github.com:443@example.org/owner/shop.git", "example.org"),
+        ("https://zoe%40github.com:s3cret@example.org/owner/shop.git", "example.org"),
+        ("https://example.org/github.com/owner/shop.git", "example.org"),
+        ("https://example.org/@github.com/owner/shop.git", "example.org"),
+        ("https://example.org?@github.com/owner/shop.git", "example.org"),
+        ("https://example.org#@github.com/owner/shop.git", "example.org"),
+        ("https://github.com%2eexample.org/owner/shop.git", "github.com.example.org"),
+        ("https://bitbucket.org.example.org/owner/shop.git", "bitbucket.org.example.org"),
+        ("https://notbitbucket.org/owner/shop.git", "notbitbucket.org"),
+        ("https://dev.azure.com.example.org/owner/project/_git/shop", "dev.azure.com.example.org"),
+        ("https://notvisualstudio.com/project/_git/shop", "notvisualstudio.com"),
+        ("https://owner.visualstudio.com.example.org/project/_git/shop", "owner.visualstudio.com.example.org"),
+        ("ssh://github.com@example.org/owner/shop.git", "example.org"),
+        ("github.com@example.org:owner/shop.git", "example.org"),
+        ("git@example.org:github.com/owner/shop.git", "example.org"),
+        ("https://g\u{456}thub.com/owner/shop.git", "g\u{456}thub.com"),
+    ];
+
+    for (remote, host) in cases {
+        // Act
+        let found = link(remote, "Cart.cs", Some((0, 1)));
+
+        // Assert
+        let is_at_host = found.as_ref().is_none_or(|address| address.starts_with(&format!("https://{host}/")));
+        assert!(is_at_host, "remote: {remote}, address: {found:?}");
+    }
+}
+
+/// Covers GITLINK-047: what is no web or SSH address has no address at a service, also when it names one.
+#[test]
+fn permalink_when_the_address_is_not_one_in_the_web_should_be_none() {
+    let remotes = [
+        "",
+        "file:///github.com/owner/shop.git",
+        "/srv/github.com/owner/shop.git",
+        "C:/github.com/owner/shop.git",
+        "C:\\github.com\\owner\\shop.git",
+        "\\\\github.com\\owner\\shop.git",
+        "javascript:alert(1)//github.com/owner/shop.git",
+        "ext::sh -c github.com/owner/shop",
+        "https:///github.com/owner/shop.git",
+        "https://@/github.com/owner/shop.git",
+    ];
+    for remote in remotes {
+        // Act & Assert
+        assert_eq!(link(remote, "Cart.cs", Some((0, 1))), None, "remote: {remote}");
+    }
+}
+
+/// Covers GITLINK-047: escaped, empty and unusual credentials do not come into the address, and the address stays that of the lines.
+#[test]
+fn permalink_when_the_credentials_are_written_unusually_should_leave_them_out() {
+    // Arrange
+    let remotes = [
+        "https://zo%65:s3cr%65t@github.com/owner/shop.git",
+        "https://:s3cret@github.com/owner/shop.git",
+        "https://s3cret:@github.com/owner/shop.git",
+        "https://zoe%40example.org:s3cret%2F%23@github.com/owner/shop.git",
+        "HTTPS://zoe:s3cret@GITHUB.COM/owner/shop.git",
+        "ssh://zoe:s3cret@github.com:2222/owner/shop.git",
+        "https://github.com/owner/shop.git?access_token=s3cret&user=zoe",
+        "https://github.com/owner/shop?access_token=s3cret/more",
+        "https://github.com/owner/shop#s3cret",
+    ];
+
+    for remote in remotes {
+        // Act
+        let found = link(remote, "Cart.cs", Some((0, 1)));
+
+        // Assert
+        assert_eq!(found.as_deref(), Some("https://github.com/owner/shop/blob/0123abcd/Cart.cs#L1"), "remote: {remote}");
+    }
+}
+
+/// Covers GITLINK-047: the port of a web address belongs to the server, and that of an SSH address does not.
+#[test]
+fn permalink_when_the_address_has_a_port_should_keep_only_that_of_the_web() {
+    // Arrange
+    let cases = [
+        ("https://gitlab.example.com:8443/group/shop.git", "https://gitlab.example.com:8443/group/shop/-/blob/0123abcd/Cart.cs#L1"),
+        ("ssh://git@gitlab.example.com:2222/group/shop.git", "https://gitlab.example.com/group/shop/-/blob/0123abcd/Cart.cs#L1"),
+    ];
+
+    for (remote, expected) in cases {
+        // Act
+        let found = link(remote, "Cart.cs", Some((0, 1)));
+
+        // Assert
+        assert_eq!(found.as_deref(), Some(expected), "remote: {remote}");
+    }
+}
+
+/// Covers GITLINK-047: odd characters in the path of a remote never come into the address as they are, where they could end it or begin something else.
+#[test]
+fn permalink_when_the_remote_has_odd_characters_should_have_none_of_them() {
+    // Arrange
+    let remotes = [
+        "https://github.com/owner/shop name.git",
+        "https://github.com/owner/\"><script>shop.git",
+        "https://github.com/owner/shop\nhttps://example.org/",
+        "https://github.com/owner/shop\u{0}.git",
+        "https://github.com/owner/shop\u{202e}.git",
+        "https://github.com/owner\\shop/shop.git",
+        "git@github.com:owner/shop`x`.git",
+    ];
+
+    for remote in remotes {
+        // Act
+        let found = link(remote, "Cart.cs", Some((0, 1))).unwrap_or_default();
+
+        // Assert
+        let is_odd = |character: char| !character.is_ascii_graphic() || "\"<>\\`^{|}".contains(character);
+        assert!(!found.contains(is_odd), "remote: {remote:?}, address: {found:?}");
+    }
+}
+
 /// Covers GITLINK-047: lines are counted as the commit has them. Added ones are left out, and a changed one is what it was.
 #[test]
 fn committed_lines_when_lines_were_added_or_changed_should_be_those_of_the_commit() {

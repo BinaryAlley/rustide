@@ -117,6 +117,27 @@ fn render_when_a_submenu_of_a_feature_has_no_rows_should_dim_it_and_not_open_it(
     assert_eq!(events.borrow().as_slice(), [MenuPopupEvent::Dismissed], "the keys went to the command below");
 }
 
+/// Covers NOTDONE-002 and NOTDONE-007: the row of a submenu for which nobody gives rows is marked as not implemented and not dimmed, and does not open either.
+#[test]
+fn render_when_nobody_gives_a_submenu_rows_should_mark_it_and_not_open_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(register_commands).expect("the ids are new");
+    let rows = vec![MenuItem::Submenu { label: "Git", items: Vec::new() }, MenuItem::Command(CommandId::new("test.open"))];
+    let (_, window) = context.add_window_view(|window, popup_context| MenuPopup::new(rows, point(px(10.0), px(10.0)), window, popup_context));
+    window.run_until_parked();
+
+    // Act
+    window.simulate_mouse_move(point(px(80.0), row_middle(10.0, 0, 0)), None, Modifiers::none());
+    window.simulate_click(point(px(80.0), row_middle(10.0, 0, 0)), Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert!(window.debug_bounds("submenu-arrow-not-implemented").is_some(), "the row is marked");
+    assert!(window.debug_bounds("submenu-arrow-dimmed").is_none(), "the row is not dimmed");
+    assert!(window.debug_bounds("menu-1").is_none(), "no submenu opened");
+}
+
 #[test]
 fn render_when_clicked_outside_should_close() {
     // Arrange
