@@ -806,7 +806,7 @@ operations must look and work the same.
 
   In the question of Enable All: "rename and move files and projects". It stands in the list of ADR 0006 and on the page of MCPOPTIONS-022, after
   Delete Files, and is first needed with stage 3 (operator, 2026-12-18).
-- **FILEOP-218** (stage 1) â€” **Until the first file.** What is switched off right before the first file on the disk is changed still counts, however
+- **FILEOP-218** (stage 1) — **Until the first file.** What is switched off right before the first file on the disk is changed still counts, however
   long the operation has waited for its turn: a permission that it needs, MCP itself, and the end of the agent's connection. Nothing is changed then. This holds for Rename, Delete, for copying
   and moving, for Exclude From Project and Include In Project, for undoing and redoing an action in several files (UNDOREDO-048), and for the
   files that are saved before one of these or before a project is unloaded (SECTX-057). What has begun goes on (MCPOPTIONS-041) (decision, 2026-12-30).
