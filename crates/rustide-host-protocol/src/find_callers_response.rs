@@ -1,5 +1,7 @@
 //! The [`FindCallersResponse`] type.
 
+use serde::{Deserialize as _, Deserializer};
+
 use crate::RequestId;
 
 /// Answers a [`crate::FindCallersRequest`].
@@ -22,6 +24,7 @@ pub enum FindCallersOutcome {
         callers: Vec<CallingMethod>,
     },
     /// The request was cancelled, or the host no longer has the version it asked about.
+    #[serde(deserialize_with = "deserialize_no_fields")]
     Cancelled,
     /// The methods could not be looked for.
     Failed {
@@ -40,6 +43,20 @@ pub struct CallingMethod {
     pub type_name: String,
     /// Its name, without type parameters.
     pub method_name: String,
+}
+
+/// Reads an outcome that has no fields beside its kind. By itself serde would take fields there that the protocol does not define.
+///
+/// # Errors
+///
+/// Returns the error of `deserializer` when there is a field.
+fn deserialize_no_fields<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    /// What has no fields.
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct NoFields {}
+
+    NoFields::deserialize(deserializer).map(|NoFields {}| ())
 }
 
 #[cfg(test)]
