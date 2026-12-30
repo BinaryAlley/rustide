@@ -38,7 +38,7 @@ impl StructureProvider for CartProvider {
     fn navigation_outline(&self, snapshot: &TextSnapshot) -> Option<NavigationOutline> {
         let text = snapshot.to_text();
         let range_of = |part: &str| text.find(part).map(|start| ByteOffset::new(start)..ByteOffset::new(start + part.len()));
-        let test = NavigationMember {
+        let method = NavigationMember {
             signature: "Adds_the_price()".to_owned(),
             name: "Adds_the_price".to_owned(),
             kind: CompletionItemKind::Method,
@@ -52,7 +52,7 @@ impl StructureProvider for CartProvider {
             accessibility: Accessibility::Public,
             declaration: range_of("class CartTests")?.start..ByteOffset::new(text.len()),
             name: range_of("CartTests")?,
-            members: vec![test],
+            members: vec![method],
         };
         Some(NavigationOutline::new(vec![class], snapshot))
     }

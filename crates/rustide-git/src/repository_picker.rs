@@ -308,6 +308,7 @@ impl RepositoryPicker {
 }
 
 impl Render for RepositoryPicker {
+    #[expect(clippy::too_many_lines, reason = "the picker is one layout of its rows, its scroll bar and what closes it")]
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let Some(rows) = self.rows(context) else {
             self.is_shown = false;

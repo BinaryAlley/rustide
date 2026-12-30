@@ -475,9 +475,9 @@ fn check_named_text_when_a_link_leads_out_should_refuse_agents_only() {
     let closed = shell.folder.path().join("closed/Cart.cs");
     let cases = [(&inside, true), (&linked, false), (&closed, false)];
 
-    for (path, expected) in cases {
+    for (path, is_open_to_agents) in cases {
         let known = PathDestination::of(path);
-        for (origin, expected) in [(AGENT, expected), (CommandOrigin::User, true)] {
+        for (origin, expected) in [(AGENT, is_open_to_agents), (CommandOrigin::User, true)] {
             // Act
             let access = shell.access_of(origin);
             let one = shell.context.read(|app| access.check_named_text(app, path, &known));

@@ -28,12 +28,14 @@ struct Folders {
 
 impl Folders {
     /// Creates both.
+    #[expect(clippy::expect_used, reason = "folders that cannot be created must fail the test that needs them")]
     fn new() -> Self {
         let create = || tempfile::tempdir().expect("a temporary folder can be created");
         Self { solution: create(), key: create() }
     }
 
     /// Starts a Rustide that remembers what its windows show, and opens the solution in it, of which nothing arrives until the test sends it.
+    #[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
     fn open(&self) -> SearchShell {
         let mut shell = SearchShell::new().expect("the shell can be set up");
         shell.context.update(|app| {

@@ -281,7 +281,9 @@ fn run_commands_of_the_box_when_they_run_should_keep_the_box_until_the_end() {
         let meanwhile = (shell.is_enabled(command), shell.state(BOX).get("isRunning").cloned(), rows(&shell, "state"));
         let request = play_run(&shell, &tests, chosen, TestOutcome::Failed);
         let mut asked = run_request(&request).and_then(asked_identifiers);
-        asked.iter_mut().for_each(|identifiers| identifiers.sort());
+        if let Some(identifiers) = &mut asked {
+            identifiers.sort();
+        }
         let is_shown =
             has_ended(&shell) && shell.wait_until(|waiting| rows(waiting, "state").iter().filter(|state| *state == "failed").count() == chosen.len());
 

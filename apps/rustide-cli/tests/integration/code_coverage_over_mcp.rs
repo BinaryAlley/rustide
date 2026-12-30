@@ -37,7 +37,7 @@ fn serve_mcp_when_an_agent_switches_the_marks_should_show_it_and_refuse_to_clear
     let file = call("state_code-coverage_file");
 
     // Assert
-    created.unwrap();
+    created.expect("the workbench can be set up");
     assert!(!toggled.1, "{toggled:?}");
     assert_eq!((at_first, after), (Some(Value::Bool(true)), Some(Value::Bool(false))));
     assert!(is_refused(Some(&cleared), "Discard Unsaved Work"), "{cleared:?}");
@@ -70,7 +70,7 @@ fn serve_mcp_when_an_agent_uses_the_window_should_show_what_it_chose() {
     let hotspots = call("state_code-coverage_risk-hotspots", &json!({}));
 
     // Assert
-    created.unwrap();
+    created.expect("the workbench can be set up");
     assert!(chosen.iter().all(|(_, is_error)| !is_error), "{chosen:?}");
     assert_eq!((window.0.pointer("/isShown"), window.0.pointer("/view")), (Some(&Value::Bool(true)), Some(&json!("log"))));
     assert_eq!(results.0.pointer("/grouping"), Some(&json!("none")));

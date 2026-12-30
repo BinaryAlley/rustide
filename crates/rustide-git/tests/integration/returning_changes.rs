@@ -27,6 +27,7 @@ struct Folders {
 
 impl Folders {
     /// Creates both.
+    #[expect(clippy::expect_used, reason = "folders that cannot be created must fail the test that needs them")]
     fn new() -> Self {
         let create = || tempfile::tempdir().expect("a temporary folder can be created");
         Self { solution: create(), key: create() }
@@ -40,6 +41,7 @@ impl Folders {
     }
 
     /// Starts a Rustide that remembers what its windows show, and opens the solution in it, whose repository is not read yet.
+    #[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
     fn open(&self) -> ChangesWindow {
         let mut changes = ChangesWindow::new(GitShell::new().expect("the shell can be set up")).expect("the window opens");
         changes.git.shell.context.update(|app| {
@@ -51,6 +53,7 @@ impl Folders {
     }
 
     /// Lets the repository be read in `changes`.
+    #[expect(clippy::expect_used, reason = "a repository that is not read must fail the test that needs it")]
     fn read(&self, changes: &ChangesWindow) {
         changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(self.snapshot()))).expect("the repository is read");
     }

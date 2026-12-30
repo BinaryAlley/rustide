@@ -57,6 +57,7 @@ fn groups(shell: &FileCommandShell) -> String {
 }
 
 /// Returns a shell with the documents `names`, whose tabs stand in this order, of which the first is active, and their paths.
+#[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
 fn shell_with(names: &[&str]) -> (FileCommandShell, Vec<PathBuf>) {
     let shell = FileCommandShell::new().expect("the shell can be set up");
     let mut paths: Vec<PathBuf> = names.iter().rev().map(|name| shell.open(name)).collect();

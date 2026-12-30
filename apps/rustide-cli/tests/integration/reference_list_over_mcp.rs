@@ -1,7 +1,7 @@
 //! Behavior test of AGENTS.md rules 61 to 63 for the list of references of a reference hint (specs/editor/reference-hints.md): an agent opens it, reads the
 //! places that it may read, and goes to one, through MCP alone, against a real workbench.
 
-use std::{fs, path::Path, sync::Arc};
+use std::{fs, path::Path, sync::Arc, time::Duration};
 
 use gpui::TestAppContext;
 use rustide_editor::fixtures::FakeStructureProvider;
@@ -74,7 +74,7 @@ fn serve_mcp_when_an_agent_opens_the_list_of_references_should_let_it_read_and_u
     fs::write(&inside_path, "Shelf inside;\n").expect("the file can be written");
     fs::write(&outside_path, "Shelf treasure7301;\n").expect("the file can be written");
     let path = agent.open("Shelf.cs", SHELF).expect("the file opens");
-    agent.context.executor().advance_clock(std::time::Duration::from_secs(3));
+    agent.context.executor().advance_clock(Duration::from_secs(3));
     agent.context.run_until_parked();
 
     // Act

@@ -54,7 +54,7 @@ fn scroll_extent_when_the_text_is_scrolled_to_a_place_should_be_that_place() {
 
         for wanted in [0.5, 1.0, 0.0] {
             // Act
-            let _ = geometry().scroll_text(axis, ScrollMovement::To(wanted), &mut reading, &lines);
+            let _scrolled = geometry().scroll_text(axis, ScrollMovement::To(wanted), &mut reading, &lines);
 
             // Assert
             let extent = geometry().scroll_extent(axis, &reading, &lines);

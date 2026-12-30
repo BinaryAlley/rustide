@@ -49,6 +49,7 @@ impl WordsShell {
     }
 
     /// Starts a Rustide as [`Self::new`] does, but like one without a window: nobody asks it to remember.
+    #[expect(clippy::expect_used, reason = "a window that cannot be registered must fail the test that needs it")]
     fn without_a_window(files: &SolutionOnDisk) -> Self {
         let shell = ReopeningShell::new(files);
         let put_back: Rc<RefCell<Vec<Words>>> = Rc::default();
@@ -92,8 +93,8 @@ fn window(words: &Entity<Words>, put_back: &Rc<RefCell<Vec<Words>>>) -> Remember
         place: Rc::new(move |app| shown.read(app).clone()),
         put_back: Rc::new(move |place: Words, app| {
             noted.borrow_mut().push(place.clone());
-            changed.update(app, |words, context| {
-                *words = place;
+            changed.update(app, |changed_words, context| {
+                *changed_words = place;
                 context.notify();
             });
         }),

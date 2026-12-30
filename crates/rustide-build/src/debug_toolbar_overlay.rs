@@ -284,6 +284,7 @@ impl DebugToolbarOverlay {
 
     /// Renders a plain list: that of the configurations or the platforms, which is as wide as its longest row (BUILDCONFIG-004), or that of the threads, which
     /// is as wide as its box (DEBUGRUN-168).
+    #[expect(clippy::too_many_lines, reason = "the list is one layout of its sizes, rows and scroll bar")]
     fn render_plain(&mut self, list: &ActiveToolbarList, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let metrics = &theme.metrics;
         let row_height = metrics.toolbar_list_row_height.get();

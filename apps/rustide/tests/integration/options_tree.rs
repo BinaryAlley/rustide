@@ -471,6 +471,10 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
         "Text Editor > C# > Completion List",
         "Debugging",
         "Debugging > General",
+        "Code Coverage",
+        "Code Coverage > General",
+        "Code Coverage > Editor Marks",
+        "Code Coverage > Report",
         "Container Tools",
         "Container Tools > Containers Window",
         "NuGet Package Manager",
@@ -727,6 +731,7 @@ fn options_settings_when_read_should_say_that_agents_may_keep_results_by_default
 
 /// Covers OPTIONS-079 and QUICKFIND-040: what Rustide remembers without a page is in no page of the window, but can be read.
 #[test]
+#[expect(clippy::too_many_lines, reason = "the names of all settings with a page stand here in their order")]
 fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are_in_the_window() {
     // Arrange
     let shell = EditShell::new().expect("the workbench opens");
@@ -795,7 +800,7 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     ])
     .chain(QUICK_FIND_SETTINGS)
     .chain(["packages.download-missing", "packages.restore-before-build", "parameter-info.show-while-typing"])
-    .chain(["recovery.days-kept", "recovery.interval-minutes", KEEP_UNSAVED_WORK.name, EXTERNAL_ITEMS])
+    .chain(["recovery.days-kept", "recovery.interval-minutes", KEEP_UNSAVED_WORK.name, "solution-explorer.restore-expanded-nodes", EXTERNAL_ITEMS])
     .collect();
     assert_eq!(on_a_page.map(|setting| text(setting, "name")).collect::<Vec<_>>(), expected);
 }

@@ -71,15 +71,15 @@ impl TestBoxView {
     fn new(service: &Entity<TestBoxService>, focus: FocusHandle, context: &mut Context<'_, Self>) -> Self {
         let theme = ActiveTheme::of(context);
         let (tests, selecting) = (service.read(context).box_tests(), service.clone());
-        let content = table_content(&theme);
+        let columns = table_content(&theme);
         let list = context.new(|_| {
-            let created = ColumnList::new("test-box", content, tests, move |app| selecting.read(app).selection(), focus);
+            let created = ColumnList::new("test-box", columns, tests, move |app| selecting.read(app).selection(), focus);
             created.with_row_height(theme.metrics.reference_list_row_height).with_background(theme.colors.reference_list_fill).with_hovered_rows()
         });
         let subscriptions = [
             context.observe(service, |this, shown, observer_context| {
-                let tests = shown.read(observer_context).box_tests();
-                this.list.update(observer_context, |list, list_context| list.set_rows(tests, None, list_context));
+                let changed = shown.read(observer_context).box_tests();
+                this.list.update(observer_context, |table, list_context| table.set_rows(changed, None, list_context));
                 observer_context.notify();
             }),
             context.subscribe(&list, |_, _, event: &ColumnListEvent<u64>, list_context| match event {
@@ -126,7 +126,7 @@ impl Render for TestBoxView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
-        let (content, links) = match self.service.read(context).only_test() {
+        let (body, links) = match self.service.read(context).only_test() {
             Some(test) => (Self::render_test(test, &theme, window), LINKS_OF_ONE),
             None => (div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().child(self.list.clone())).into_any_element(), LINKS_OF_SEVERAL),
         };
@@ -138,7 +138,7 @@ impl Render for TestBoxView {
             }
             footer = footer.child(link(selector, label, *command, context));
         }
-        div().size_full().flex().flex_col().pt(to_pixels(metrics.reference_list_padding)).child(content).child(footer)
+        div().size_full().flex().flex_col().pt(to_pixels(metrics.reference_list_padding)).child(body).child(footer)
     }
 }
 

@@ -10,6 +10,7 @@ use tempfile::TempDir;
 use crate::test_explorer_shell::{COLLAPSE, EXPAND_ALL, TestExplorerShell, sample_tests};
 
 /// Starts a Rustide that remembers what its windows show with the key in `key`.
+#[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that works in it")]
 fn remembering_shell(key: &TempDir) -> TestExplorerShell {
     let shell = TestExplorerShell::new().expect("the shell can be set up");
     shell.context.update(|app| {

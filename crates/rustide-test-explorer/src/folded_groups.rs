@@ -61,9 +61,9 @@ impl RememberedPlace for FoldedGroups {
     fn from_value(value: &Value, solution_path: &Path) -> Self {
         let Some(folder) = solution_path.parent() else { return Self::default() };
         let listed = value.get("folded").and_then(Value::as_array).into_iter().flatten().take(MOST_FOLDED);
-        let mut folded = Self::default();
-        folded.fold(listed.filter_map(|written| read_group(written, folder)).collect());
-        folded
+        let mut groups = Self::default();
+        groups.fold(listed.filter_map(|written| read_group(written, folder)).collect());
+        groups
     }
 }
 

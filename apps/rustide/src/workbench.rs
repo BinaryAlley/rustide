@@ -126,6 +126,7 @@ impl Workbench {
 
     /// Sets up the services as [`Workbench::create_with_git`] says, with builds, starts and debugging sessions run as `configure` makes of the options
     /// that this workbench would use, and with the profiler that `start_profiler` returns.
+    #[expect(clippy::too_many_lines, reason = "every feature is registered here, one after the other, which reads best in order")]
     fn create_with_build_options(
         app: &mut App,
         host_options: HostLaunchOptions,

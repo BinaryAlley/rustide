@@ -94,7 +94,7 @@ fn next_movement_when_the_thumb_reaches_the_pointer_should_rest() {
         let [reached, passed] = [near, at_the_end].map(|extent| held.next_movement(extent));
         let followed = held.follow(at(axis, 210.0, 10.0), Some(near));
         let further = held.next_movement(near);
-        let _ = held.follow(at(axis, 40.0, 10.0), Some(near));
+        let _followed = held.follow(at(axis, 40.0, 10.0), Some(near));
         let behind = held.next_movement(near);
 
         // Assert

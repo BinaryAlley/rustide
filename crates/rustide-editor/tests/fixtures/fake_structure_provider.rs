@@ -32,7 +32,10 @@ impl StructureProvider for FakeStructureProvider {
             let start = text.len().saturating_sub(text.trim_start().len());
             let Some(word) = DECLARING_WORDS.into_iter().find(|word| text.trim_start().starts_with(word)) else { continue };
             let name = start.saturating_add(word.len());
-            let length = text.chars().skip(text.get(..name).map_or(0, |before| before.chars().count())).take_while(|character| character.is_alphanumeric());
+            let length = text
+                .chars()
+                .skip(text.get(..name).map_or(0, |before| before.chars().count()))
+                .take_while(|character| character.is_alphanumeric() || *character == '_');
             let end = name.saturating_add(length.map(char::len_utf8).sum());
             let at = |offset: usize| ByteOffset::new(snapshot.line_start(line).unwrap_or_default().get().saturating_add(offset));
             names.push(DeclaredName { start: at(start), name: at(name)..at(end) });
