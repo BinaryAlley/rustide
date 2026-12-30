@@ -82,7 +82,7 @@ pub struct DocumentWellView {
     /// Where the tab list button was drawn in the last frame.
     tab_list_button: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The tab pressed or dragged along the strip.
-    drag: Option<TabDrag>,
+    drag: Option<TabDrag<PathBuf>>,
     /// The open tab list and its subscription.
     tab_list: Option<(Entity<TabListPopup>, Subscription)>,
     /// The open context menu of a tab and its subscription (DOCWELL-057).
@@ -119,7 +119,7 @@ impl DocumentWellView {
             }),
             context.observe_in(&documents, window, |this, documents, window, context| {
                 let well = documents.read(context);
-                this.drag = this.drag.take().filter(|drag| well.area_of(drag.path()) == Some(this.area));
+                this.drag = this.drag.take().filter(|drag| well.area_of(drag.item()) == Some(this.area));
                 this.torn = this.torn.take().filter(|torn| well.area_of(&torn.path) == Some(this.area));
                 this.sync_tab_list(window, context);
                 context.notify();
@@ -303,11 +303,11 @@ impl DocumentWellView {
             return;
         }
         let strip_height = ActiveTheme::of(context).metrics.document_tab_height.get();
-        let Some(shown) = self.drag.as_ref().map(|drag| self.shown_tabs(drag.path(), context)) else { return };
+        let Some(shown) = self.drag.as_ref().map(|drag| self.shown_tabs(drag.item(), context)) else { return };
         let Some(drag) = self.drag.as_mut() else { return };
         let before = drag.target();
         if drag.follow(position, strip_height, &shown) == TabDragStep::LeftTheStrip {
-            self.torn = self.drag.take().map(|left| TornTab { path: left.path().clone(), pointer: position });
+            self.torn = self.drag.take().map(|left| TornTab { path: left.item().clone(), pointer: position });
             context.notify();
         } else if drag.target() != before {
             // Until the next frame nothing is where the last one drew it.
@@ -329,7 +329,7 @@ impl DocumentWellView {
         let Some(drag) = self.drag.take() else { return };
         context.notify();
         if let Some(index) = drag.landing() {
-            let arguments = CommandArguments::default().with("path", drag.path().to_string_lossy()).with("index", index.to_string());
+            let arguments = CommandArguments::default().with("path", drag.item().to_string_lossy()).with("index", index.to_string());
             let outcome = CommandDispatcher::run(MOVE_TAB, &arguments, context);
             tracing::debug!(?outcome, "document tab dropped");
         }
@@ -402,12 +402,8 @@ impl DocumentWellView {
             })
             .collect();
         self.measurer.end_frame(tabs.len(), |path| well.find(path).is_some());
-        if let Some(drag) = &self.drag
-            && let Some(target) = drag.target()
-            && let Some(current) = tabs.iter().position(|tab| tab.path() == drag.path().as_path())
-        {
-            let dragged = tabs.remove(current);
-            tabs.insert(target.min(tabs.len()), dragged);
+        if let Some(drag) = &self.drag {
+            drag.arrange(&mut tabs, |tab, path| tab.path() == path.as_path());
         }
         tabs
     }

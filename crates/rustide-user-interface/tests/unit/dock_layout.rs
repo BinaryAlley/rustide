@@ -1300,3 +1300,32 @@ fn dock_when_the_group_of_the_place_is_unknown_should_fail_and_change_nothing() 
     assert_eq!(results, [Err(DockingError::UnknownGroup { group: 99 }), Err(DockingError::UnknownGroup { group: 99 })]);
     assert_eq!((&of_one, &of_all), (&layout, &layout));
 }
+
+/// Covers DOCK-077 with DOCK-023: another place in its own floating group leaves a window the docked place that it goes back to, and closed windows of the
+/// group stay closed.
+#[test]
+fn dock_when_the_window_gets_another_place_in_its_floating_group_should_keep_its_docked_place() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(PROPERTIES, DockSide::Right);
+    layout.show(OUTPUT, DockSide::Bottom);
+    layout.show(SEARCH, DockSide::Bottom);
+    layout.show(EXPLORER, DockSide::Left);
+    let docked_in = group_number(&layout, EXPLORER);
+    layout.float(EXPLORER, BOUNDS).expect("the explorer is there");
+    let group = group_number(&layout, EXPLORER).expect("the explorer floats");
+    for id in [OUTPUT, SEARCH] {
+        layout.dock(id, DockTarget::Group { group, position: GroupPosition::Center }).expect("the group exists");
+    }
+    layout.close(OUTPUT).expect("the output is there");
+
+    // Act
+    let result = layout.dock(EXPLORER, DockTarget::Tab { group, place: 1 });
+
+    // Assert
+    assert_eq!((result, fault(&layout)), (Ok(()), None));
+    assert_eq!(tabs_with(&layout, EXPLORER), Some((vec![SEARCH, EXPLORER], Some(EXPLORER))));
+    assert!(layout.is_floating(EXPLORER) && !layout.is_open(OUTPUT), "{layout:?}");
+    assert_eq!(layout.dock_back(EXPLORER, DockSide::Right), Ok(()));
+    assert_eq!(group_number(&layout, EXPLORER), docked_in, "it went elsewhere");
+}

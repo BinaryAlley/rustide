@@ -208,6 +208,42 @@ fn follow_when_no_tab_is_drawn_should_keep_the_place() {
     assert_eq!(drag.landing(), Some(1));
 }
 
+/// Covers DOCK-077: along a row only the place along it counts, and a tab that is put back can be dragged from its old place again.
+#[test]
+fn follow_along_when_the_tab_was_put_back_should_begin_anew() {
+    // Arrange
+    let shown = strip(tab_at(0.0, 100.0), &[(0, tab_at(104.0, 100.0)), (1, tab_at(208.0, 100.0))]);
+    let mut drag = TabDrag::new("a", at(50.0, 110.0), 0, 0..=2);
+
+    // Act
+    drag.follow_along(at(220.0, 60.0), &shown);
+    let far_above = drag.target();
+    drag.put_back();
+    let put_back = (drag.target(), drag.landing());
+    drag.follow_along(at(110.0, 110.0), &shown);
+
+    // Assert
+    assert_eq!((far_above, put_back, drag.landing()), (Some(2), (None, None), Some(1)));
+}
+
+/// Covers DOCWELL-025 and DOCK-077: the dragged tab is drawn where it stands now, and the others keep their order.
+#[test]
+fn arrange_when_a_tab_is_dragged_should_put_it_where_it_stands() {
+    // Arrange
+    let shown = strip(tab_at(0.0, 0.0), &[(0, tab_at(104.0, 0.0)), (1, tab_at(208.0, 0.0))]);
+    let mut drag = TabDrag::new("a", at(50.0, 10.0), 0, 0..=2);
+    let (mut before, mut after, mut without) = (vec!["a", "b", "c"], vec!["a", "b", "c"], vec!["b", "c"]);
+    drag.arrange(&mut before, |tab, item| tab == item);
+
+    // Act
+    drag.follow_along(at(220.0, 10.0), &shown);
+    drag.arrange(&mut after, |tab, item| tab == item);
+    drag.arrange(&mut without, |tab, item| tab == item);
+
+    // Assert
+    assert_eq!((before, after, without), (vec!["a", "b", "c"], vec!["b", "c", "a"], vec!["b", "c"]));
+}
+
 #[test]
 fn landing_when_the_tab_is_dropped_where_it_was_should_be_none() {
     // Arrange

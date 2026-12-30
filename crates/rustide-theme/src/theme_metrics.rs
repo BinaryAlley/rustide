@@ -165,6 +165,8 @@ pub struct ThemeMetrics {
     pub tab_strip_height: LogicalPixels,
     /// How far the pointer pulls a tab away from that strip before its window comes out (DOCK-063).
     pub tab_pull_distance: LogicalPixels,
+    /// How far from its upper edge a floating window or a dialog is resized; below that its title bar moves it (DOCK-078).
+    pub floating_window_top_border: LogicalPixels,
     /// The space on each side of a tab's label, half the gap between two labels.
     pub tab_padding: LogicalPixels,
     /// The side of a square dock target.

@@ -624,6 +624,7 @@ const fn dark_metrics() -> ThemeMetrics {
         menu_shadow: LogicalPixels::new(4.0),
         tab_strip_height: LogicalPixels::new(20.0),
         tab_pull_distance: LogicalPixels::new(20.0),
+        floating_window_top_border: LogicalPixels::new(3.0),
         tab_padding: LogicalPixels::new(5.0),
         dock_target_size: LogicalPixels::new(32.0),
         dock_target_gap: LogicalPixels::new(4.0),

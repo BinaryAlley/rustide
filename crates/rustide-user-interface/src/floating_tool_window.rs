@@ -12,6 +12,7 @@ use rustide_theme::ThemeMetrics;
 use crate::{
     ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingEvent, DockingService, FloatingGroup, FloatingHost, FloatingWindowSize, GroupId, MenuPopup,
     MenuPopupEvent, ModalDialog, Monitor, MonitorId, ToolWindowId, WindowActivation,
+    floating_tab_rows::FloatingTabRows,
     focus_holder::FocusHolder,
     key_bindings::run_shortcut,
     modal_dialog::modal_blocker,
@@ -31,6 +32,8 @@ pub struct FloatingToolWindow {
     docking: Entity<DockingService>,
     /// The floating group this window shows.
     group: GroupId,
+    /// The row of tabs of the group, whose tabs can be dragged along it (DOCK-077).
+    tab_rows: Entity<FloatingTabRows>,
     /// The open window position menu and its subscription.
     position_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// The arrangement that is drawn, as the number of switches up to it.
@@ -61,7 +64,9 @@ impl FloatingToolWindow {
     /// Creates the content of the window of the floating group `group`. The tool window it shows has the focus of this window from the start when the window
     /// opens in front, and gets it when the window comes to the front without one, so that shortcuts work at once (DOCK-045).
     pub fn new(docking: Entity<DockingService>, group: GroupId, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
-        let subscriptions = Self::subscribe(&docking, window, context);
+        let mut subscriptions = Self::subscribe(&docking, window, context);
+        let tab_rows = context.new(|rows_context| FloatingTabRows::new(docking.clone(), rows_context));
+        subscriptions.push(context.observe(&tab_rows, |_, _, context| context.notify()));
         WindowActivation::report(window, context);
         let mut focus_watch = ToolWindowFocusWatch::default();
         focus_watch.watch(&docking, window, context);
@@ -74,6 +79,7 @@ impl FloatingToolWindow {
         let mut floating = Self {
             docking,
             group,
+            tab_rows,
             position_menu: None,
             switch_count,
             focus_watch,
@@ -257,7 +263,9 @@ impl Render for FloatingToolWindow {
             self.docking.read(context).layout().floating().iter().find(|floating| floating.group.id == self.group).map(|floating| floating.group.clone());
         let docking = self.docking.clone();
         let place = if self.was_panel() { FramePlace::Undocked } else { FramePlace::Floating };
-        let frame = group.and_then(|group| render_group_frame(&group, &docking, place, None, window, context));
+        // The desktop moves the window by its title bar.
+        let hooks = FloatingTabRows::hooks(&self.tab_rows, self.group, |_, _, _| {}, context);
+        let frame = group.and_then(|group| render_group_frame(&group, &docking, place, Some(&hooks), window, context));
         // A maximized window has no border that could be dragged.
         let edges = if self.was_panel() && !window.is_maximized() { resize_edges(&theme, window) } else { Vec::new() };
         let edges = (!edges.is_empty()).then(|| div().debug_selector(|| "own-window-edges".to_owned()).absolute().inset_0().children(edges));
@@ -269,6 +277,7 @@ impl Render for FloatingToolWindow {
             .bg(to_color(theme.colors.tool_window_background))
             .text_color(to_color(theme.colors.text_secondary))
             .children(frame)
+            .children(FloatingTabRows::listener(&self.tab_rows, context))
             .children(edges)
             .children(self.position_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(modal_blocker(window, context))

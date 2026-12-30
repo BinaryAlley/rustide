@@ -421,6 +421,12 @@ impl DockLayout {
         }
         self.check_target(target)?;
         self.tabs_after.remove(&id);
+        if let Some((group, place)) = target.tab_place()
+            && self.group_of(id).is_some_and(|own| own.id == group)
+        {
+            self.move_tab(id, group, place);
+            return Ok(());
+        }
         self.leave_place(id, target.group());
         if let Some((group, place)) = target.tab_place() {
             self.insert_tab_at(id, group, self.tab_position(group, place));
@@ -762,6 +768,16 @@ impl DockLayout {
         {
             insert(docked);
         }
+    }
+
+    /// Gives the tab of `id` another `place` among the open ones of `group`, which it is in, and selects it. A floating window keeps the docked place that it
+    /// goes back to (DOCK-077).
+    fn move_tab(&mut self, id: ToolWindowId, group: GroupId, place: usize) {
+        self.closed.remove(&id);
+        if let Some(own) = self.group_of_mut(id) {
+            own.windows.retain(|window| *window != id);
+        }
+        self.insert_tab_at(id, group, self.tab_position(group, place));
     }
 
     /// Returns where among all windows of `group` a new tab goes that is to have `place` among the open ones: before the one that is there now, or behind all.

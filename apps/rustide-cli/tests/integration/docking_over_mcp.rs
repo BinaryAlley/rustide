@@ -166,3 +166,27 @@ fn serve_mcp_when_an_agent_docks_a_window_at_a_place_among_tabs_should_put_its_t
     assert_eq!(tabs, Some((json!(["output", "solution-explorer"]), json!("output"))), "{after}");
     assert_eq!(after.get("drag"), Some(&Value::Null));
 }
+
+/// Covers DOCK-077: an agent gives a tool window another place in its own group, as a person does who drags its tab along the row.
+#[test]
+fn serve_mcp_when_an_agent_docks_a_window_at_another_place_in_its_own_group_should_reorder_the_tabs() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/App/Cart.cs", "class Cart;\n");
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    let dock = |id: &str, target: &str| shared.agent_call(DOCK_TOOL_WINDOW, json!({ "toolWindow": id, "target": target }));
+    let beside = dock("solution-explorer", "documents:outside:left");
+    let (state, _) = shared.agent_call(DOCKING, json!({}));
+    let group = group_with(&at(&state, "/layout/docked"), "solution-explorer").map(|found| at(&found, "/id")).expect("the Solution Explorer is docked");
+    let joined = dock("output", &format!("group:{group}:tab:0"));
+
+    // Act
+    let moved = dock("output", &format!("group:{group}:tab:1"));
+
+    // Assert
+    let (after, _) = shared.agent_call(DOCKING, json!({}));
+    assert_eq!((beside.1, joined.1, moved.1), (false, false, false), "{beside:?}, {joined:?}, {moved:?}");
+    let tabs = group_with(&at(&after, "/layout/docked"), "output").map(|found| (at(&found, "/id"), at(&found, "/openWindows"), at(&found, "/shownWindow")));
+    assert_eq!(tabs, Some((group, json!(["solution-explorer", "output"]), json!("output"))), "{after}");
+}

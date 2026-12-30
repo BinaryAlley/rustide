@@ -1,7 +1,7 @@
 //! The [`FloatingPanels`] type: the floating tool windows inside the main window, where the desktop does not tell a program the places of its windows
 //! (DOCK-070).
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::collections::BTreeMap;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point,
@@ -16,11 +16,12 @@ use crate::{
     floating_document_window::{close_floating, floating_entry, floating_title, is_active},
     floating_documents::FloatingDocuments,
     floating_panel_place::FloatingPanelPlace,
+    floating_tab_rows::FloatingTabRows,
     icon,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
     resize_edges::edge_strips,
     to_color,
-    tool_window_frame::{DragHandle, FrameHooks, FramePlace, HandlePress, render_group_frame},
+    tool_window_frame::{FramePlace, render_group_frame},
 };
 
 /// What a panel shows.
@@ -62,12 +63,14 @@ pub(crate) struct FloatingPanels {
     floating_documents: Entity<FloatingDocuments>,
     /// What the panel of each floating document shows below its title bar.
     document_views: BTreeMap<FloatingDocumentId, Entity<DocumentWellView>>,
+    /// The rows of tabs of the panels, whose tabs can be dragged along them (DOCK-077).
+    tab_rows: Entity<FloatingTabRows>,
     /// The drag in progress.
     drag: Option<PanelDrag>,
     /// The arrangement that is drawn, as the number of switches up to it.
     switch_count: usize,
-    /// Keep the panels up to date with the layout, the tool window in use and the documents.
-    _subscriptions: [Subscription; 3],
+    /// Keep the panels up to date with the layout, the tool window in use, the documents and a tab that is dragged.
+    _subscriptions: [Subscription; 4],
 }
 
 impl FloatingPanels {
@@ -98,15 +101,18 @@ impl FloatingPanels {
             this.drag = this.drag.filter(|drag| !matches!(drag.content, PanelContent::Document(id) if !floating.contains(&id)));
             context.notify();
         });
+        let tab_rows = context.new(|rows_context| FloatingTabRows::new(docking.clone(), rows_context));
+        let rows_subscription = context.observe(&tab_rows, |_, _, context| context.notify());
         let switch_count = docking.read(context).switch_count();
         Self {
             docking,
             dock_area,
             floating_documents,
             document_views: BTreeMap::new(),
+            tab_rows,
             drag: None,
             switch_count,
-            _subscriptions: [subscription, in_use_subscription, documents_subscription],
+            _subscriptions: [subscription, in_use_subscription, documents_subscription, rows_subscription],
         }
     }
 
@@ -250,12 +256,10 @@ impl FloatingPanels {
     fn render_panel(&self, floating: &FloatingGroup, window: &mut Window, context: &mut Context<'_, Self>) -> Option<AnyElement> {
         let group = floating.group.id;
         let title_panels = context.entity().downgrade();
-        let on_press: HandlePress = Rc::new(move |_, handle, event, press_window, app| match handle {
-            DragHandle::TitleBar => press_panel(&title_panels, PanelContent::ToolWindows(group), None, event, press_window, app),
-            // A tab cannot be pulled out of a floating group yet, as in a window of its own.
-            DragHandle::Tab => {}
-        });
-        let hooks = FrameHooks { on_press, on_tabs_drawn: None };
+        let on_title_press = move |event: &MouseDownEvent, press_window: &mut Window, app: &mut App| {
+            press_panel(&title_panels, PanelContent::ToolWindows(group), None, event, press_window, app);
+        };
+        let hooks = FloatingTabRows::hooks(&self.tab_rows, group, on_title_press, context);
         let frame = render_group_frame(&floating.group, &self.docking, FramePlace::Panel, Some(&hooks), window, context)?;
         Some(self.render_place(PanelContent::ToolWindows(group), floating.bounds, frame, window, context))
     }
@@ -307,7 +311,7 @@ impl Render for FloatingPanels {
         let floating_documents: Vec<FloatingDocument> = well.floating_by_use().filter(|_| are_panels).cloned().collect();
         let documents: Vec<AnyElement> = floating_documents.iter().filter_map(|floating| self.render_document(floating, window, context)).collect();
         let listener = self.drag.is_some().then(|| drag_listener(context.entity().downgrade()));
-        div().absolute().inset_0().children(documents).children(panels).children(listener)
+        div().absolute().inset_0().children(documents).children(panels).children(listener).children(FloatingTabRows::listener(&self.tab_rows, context))
     }
 }
 

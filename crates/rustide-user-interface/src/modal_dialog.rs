@@ -7,9 +7,11 @@ use gpui::{
     Point, Render, SharedString, Size, Styled as _, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, anchored, deferred, div, point, px,
     size,
 };
-use rustide_platform::NativeWindow;
+use rustide_platform::{NarrowTopBorder, NativeWindow};
 
-use crate::{CommandDispatcher, DialogError, DialogPlace, WindowActivation, options_window::OptionsWindow, program_window_options};
+use crate::{
+    CommandDispatcher, DialogError, DialogPlace, WindowActivation, floating_drag::narrowed_top_border, options_window::OptionsWindow, program_window_options,
+};
 
 /// Above everything that a window draws, its menus and lists included.
 const BLOCKER_PRIORITY: usize = usize::MAX;
@@ -158,7 +160,7 @@ impl ModalDialog {
     pub fn place_of(window: &Window, app: &mut App) -> Option<DialogPlace> {
         let handle = window.window_handle();
         let over = app.try_global::<OpenDialogs>()?.stack.iter().find_map(|dialog| match dialog.stage {
-            DialogStage::Open { window: opened, over } if opened == handle => Some(over),
+            DialogStage::Open { window: opened, over, .. } if opened == handle => Some(over),
             DialogStage::Open { .. } | DialogStage::Waiting { .. } | DialogStage::Opening { .. } => None,
         })?;
         let middle = over.update(app, |_, over_window, _| over_window.bounds().center()).ok()?;
@@ -299,11 +301,12 @@ impl OpenDialogs {
     /// Records that the dialog `number` has got `window` over the window `over`, or none when it could not be opened, and opens the next one. A dialog that was
     /// closed meanwhile closes at once. Returns whether the dialog was still wanted.
     fn finish_opening(number: u64, window: Option<AnyWindowHandle>, over: AnyWindowHandle, app: &mut App) -> bool {
+        let top_border = window.and_then(|opened| dialog_top_border(opened, app));
         let dialogs = app.default_global::<Self>();
         dialogs.is_opening = false;
         let index = dialogs.stack.iter().position(|dialog| dialog.number == number);
         match (index.and_then(|index| dialogs.stack.get_mut(index)), window) {
-            (Some(dialog), Some(window)) => dialog.stage = DialogStage::Open { window, over },
+            (Some(dialog), Some(window)) => dialog.stage = DialogStage::Open { window, over, _top_border: top_border },
             (None, Some(window)) => remove_window(window, app),
             (Some(_), None) => dialogs.stack.retain(|dialog| dialog.number != number),
             (None, None) => {}
@@ -362,6 +365,8 @@ enum DialogStage {
         window: AnyWindowHandle,
         /// The window it opened over.
         over: AnyWindowHandle,
+        /// What leaves the title bar of a dialog that the user can resize to moving it (DOCK-078).
+        _top_border: Option<NarrowTopBorder>,
     },
 }
 
@@ -370,7 +375,7 @@ impl fmt::Debug for DialogStage {
         match self {
             Self::Waiting { .. } => formatter.write_str("Waiting"),
             Self::Opening { over } => formatter.debug_struct("Opening").field("over", over).finish(),
-            Self::Open { window, over } => formatter.debug_struct("Open").field("window", window).field("over", over).finish(),
+            Self::Open { window, over, .. } => formatter.debug_struct("Open").field("window", window).field("over", over).finish(),
         }
     }
 }
@@ -513,6 +518,12 @@ fn finish_without_window(number: u64, over: AnyWindowHandle, give_up: &DialogGiv
 fn build_reporting<V: Render>(build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V, window: &mut Window, context: &mut Context<'_, V>) -> V {
     WindowActivation::report(window, context);
     build(window, context)
+}
+
+/// Leaves the title bar of the dialog in `window` to moving it, when the user can resize the dialog (DOCK-078).
+fn dialog_top_border(window: AnyWindowHandle, app: &mut App) -> Option<NarrowTopBorder> {
+    let native = window.update(app, |_, dialog_window, _| NativeWindow::of(dialog_window).filter(|_| dialog_window.is_resizable())).ok()??;
+    narrowed_top_border(native, app)
 }
 
 /// Closes `window`, or does it later when it is handling the click or key that led here.

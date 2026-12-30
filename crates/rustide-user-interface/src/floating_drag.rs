@@ -2,9 +2,9 @@
 
 use async_channel::Receiver;
 use gpui::{AnyWindowHandle, App, Context, Pixels, Point, Task, WeakEntity};
-use rustide_platform::{NativeWindow, PointerState, WindowMove, WindowMoveWatch};
+use rustide_platform::{NarrowTopBorder, NativeWindow, PointerState, WindowMove, WindowMoveWatch};
 
-use crate::{DockArea, GroupId, screen_places::position_in_window};
+use crate::{ActiveTheme, DockArea, GroupId, screen_places::position_in_window};
 
 /// A step of a move of a floating window by its title bar (DOCK-055). The system moves the window; this says where the pointer is meanwhile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +34,8 @@ pub(crate) struct FloatingDragWatch {
     _watch: WindowMoveWatch,
     /// What tells the dock area of them.
     _following: Task<()>,
+    /// What leaves the title bar of the window to moving it (DOCK-078).
+    _top_border: Option<NarrowTopBorder>,
 }
 
 impl FloatingDragWatch {
@@ -90,8 +92,15 @@ impl FloatingDragWatch {
                 }
             }
         });
-        Some(Self { _watch: watch, _following: following })
+        Some(Self { _watch: watch, _following: following, _top_border: narrowed_top_border(dragged, app) })
     }
+}
+
+/// Leaves the title bar of `window` to moving it: only the outermost edge at the top resizes the window, until what this returns is dropped (DOCK-078). Returns
+/// `None` where the system has no such border.
+pub(crate) fn narrowed_top_border(window: NativeWindow, app: &App) -> Option<NarrowTopBorder> {
+    let border = window.narrow_top_border(ActiveTheme::of(app).metrics.floating_window_top_border.get());
+    border.inspect_err(|error| tracing::debug!(%error, "the upper border of a window stays as it is")).ok()
 }
 
 /// Returns the step to go by when `first` has come and others may wait in `receiver`: of several moves in a row only the last one counts, so that the guides

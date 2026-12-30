@@ -207,9 +207,10 @@ questions.
   the others stay docked (operator, 2026-12-19).
 - **DOCK-063** — **Dragging a window out by its tab** (observed 2026-12-23, answer 29). A tab in the tab strip of a docked
   group takes its own window out, whether that is in view or not, and the others stay docked.
-  - The drag begins when the pointer is more than 20 px away from the row of tabs. Nearer than that and along the row
-    nothing happens, and the click selects the tab as always. That it counts the same beside the row as above and below it
-    is a decision.
+  - It comes out when the pointer is more than 20 px away from the row of tabs. That it counts the same beside the row as
+    above and below it is a decision. *Revised (asked for by the operator, 2026-12-30; before, nothing happened nearer than
+    that and along the row):* until then the drag changes the order of the tabs (DOCK-077). A click selects the tab as
+    always.
   - From then on it is like a drag by the title bar (DOCK-026, DOCK-027): the dock targets show, a drop on one docks the
     window there, and Esc ends the drag. As there, the window leaves its place in Rustide only when it is dropped, so that
     the documents are laid out once (decision).
@@ -235,7 +236,9 @@ questions.
   - **Dropped** there, the window joins the pane at that place and is in view. A floating group joins with all its windows, in
     their order and with the same one in view (DOCK-028); closed ones stay closed.
   - **A window that is dragged out of the same pane** can be dropped on the row again. That changes the place of its tab, and
-    its own tab does not count when the place is looked for.
+    its own tab does not count when the place is looked for. *Revised (2026-12-30):* this is so for a window that is dragged
+    by its title bar. One that is dragged by its tab shows no preview over its own row: its tab is moved along the row again
+    (DOCK-077).
   - **Where the row is covered** by a dock target, the target gets the drop, because it is what the user sees. The bare
     plate of the cross covers nothing in this sense.
   - Ctrl and Esc do what they do at the other targets (DOCK-027, DOCK-055), and what covers the main window under the
@@ -253,6 +256,35 @@ questions.
   sees while a tool window is dragged: the windows that are dragged (`toolWindows`), the `target` that a drop would go to,
   written as the command takes it, and as `preview` the areas `page` and `tab` in logical pixels of the main window. Each of
   them is `null` where there is none, and so is `drag` while nothing is dragged.
+- **DOCK-077** — **Reordering the tabs of tool windows** (asked for by the operator, 2026-12-30: with Git Changes before
+  Solution Explorer, dragging a tab did not change that). Dragging a tab along its row changes the order of the tabs while
+  the pointer moves. What follows are decisions.
+  - **When two tabs change places** is the same as for documents (DOCWELL-025): as soon as the pointer has come onto another
+    tab, the dragged one stands in its place, and a wide and a narrow tab do not change to and fro. In the free space behind
+    the last tab, the dragged one becomes the last. Every tab is drawn whole in its place, without a gap or a marker.
+  - **The drag begins** when the pointer has moved as far as for a document tab. The window of the tab comes into view then,
+    and stays in view however the drag ends. A press with a shorter move is a click, which selects the tab.
+  - **Released**, the tab stays where it is shown. Esc puts it back (DOCK-059). So does any other change of the tabs of the
+    group, such as a window that an agent closes meanwhile, and the drag is over then.
+  - **Away from the row.** Up to 20 px from the row, the place along it counts. Farther away, the tab is back at its old place,
+    and the window of a docked group is taken out (DOCK-063). When the pointer comes back onto the row itself, the tab is
+    moved along it again, except where a dock target covers the row or while Ctrl is held (DOCK-074, DOCK-027). A window
+    cannot be taken out of a floating group by its tab yet: there the tab is only back at its place, also when it is
+    released.
+  - **Where.** In docked groups, in floating windows, and in panels inside the main window (DOCK-070). The names of hidden
+    windows on the edge of the main window are not dragged.
+  - **The command** is `window.dock-tool-window` with a place in the window's own group as the `target` (DOCK-076); the drag
+    runs it when the tab is released. A floating window that is given another place in its own group keeps the docked place
+    that "Dock" puts it back to (DOCK-023), and closed windows of the group keep their place among the others. The order is
+    kept with the layout (DOCK-049).
+  - **The state** `shell.docking` shows the drag as `drag`, too: the window, as `target` the place at which its tab stands
+    now, and no `preview`.
+- **DOCK-078** — **The upper edge of a floating window** (decision, 2026-12-30). Where the system moves floating windows, only
+  the outermost 3 px at the top resize the window, scaled with the display. Everything below them in the title bar moves it,
+  and its buttons work over their whole height. Before, the system's border for resizing covered nearly the upper half of the
+  bar, where a press resized the window and no dock targets showed. The two upper corners are as large as before. The same
+  holds for the window of a floating document (DOCWELL-068), whose title bar the desktop draws, and for a dialog that the
+  user can resize.
 - **DOCK-027** — Holding Ctrl while dragging moves the window without docking it at a guide (public documentation).
 - **DOCK-043** — A tool window dropped away from every dock target floats where it was dropped, in its own window, at
   the size its pane had (operator, 2026-12-17).

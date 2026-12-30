@@ -42,6 +42,7 @@ mod local_listener;
 mod local_state_folder;
 mod marked_name;
 mod monitor_scale_factor;
+mod narrow_top_border;
 mod native_window;
 mod new_file_bytes;
 mod ordinary_path;
@@ -133,6 +134,7 @@ pub use local_file_name::{can_be_local_file, has_ordinary_file_name, is_device_n
 pub use local_listener::LocalListener;
 pub use local_state_folder::local_state_folder;
 pub use monitor_scale_factor::monitor_scale_factor;
+pub use narrow_top_border::NarrowTopBorder;
 pub use native_window::NativeWindow;
 pub use new_file_bytes::NewFileBytes;
 pub use ordinary_path::ordinary_path;

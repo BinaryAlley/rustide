@@ -1,8 +1,9 @@
-//! Integration tests for dragging a docked tool window out by its tab (DOCK-063), and for how far a title bar is pulled before the drag begins (DOCK-026).
+//! Integration tests for dragging the tab of a docked tool window along its row (DOCK-077) and out of it (DOCK-063), and for how far a title bar is pulled
+//! before the drag begins (DOCK-026).
 
-use gpui::{Bounds, Pixels, Point, TestAppContext, point, px};
+use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, TestAppContext, point, px};
 use rustide_theme::Theme;
-use rustide_user_interface::{DockSide, SHOW_TOOL_WINDOW, ToolWindowId};
+use rustide_user_interface::{CLOSE_TOOL_WINDOW, DockSide, SHOW_TOOL_WINDOW, ToolWindowId};
 use serde_json::{Value, json};
 
 use crate::auto_hidden_windows::{FIRST, GroupShell, TOOL_WINDOWS};
@@ -29,6 +30,18 @@ fn docked_group(context: &mut TestAppContext, id: ToolWindowId) -> Result<(Group
 fn tab_of(shell: &mut GroupShell, id: ToolWindowId) -> Option<Bounds<Pixels>> {
     let (_, name) = TOOL_WINDOWS.into_iter().zip(TABS).find(|((window, ..), _)| *window == id)?;
     shell.window.debug_bounds(name)
+}
+
+/// Returns the windows in the order in which their tabs are drawn.
+fn drawn_order(shell: &mut GroupShell) -> Vec<ToolWindowId> {
+    let mut tabs: Vec<_> = TOOL_WINDOWS.into_iter().filter_map(|(id, ..)| Some((id, f32::from(tab_of(shell, id)?.left())))).collect();
+    tabs.sort_by(|(_, one), (_, other)| one.total_cmp(other));
+    tabs.into_iter().map(|(id, _)| id).collect()
+}
+
+/// Returns the windows of the group in the order that the layout has.
+fn kept_order(shell: &GroupShell) -> Option<Vec<ToolWindowId>> {
+    shell.window.read(|app| shell.docking.read(app).layout().group_of(FIRST).map(|group| group.windows.clone()))
 }
 
 /// Returns whether a drag of a tool window goes on.
@@ -168,7 +181,8 @@ fn simulate_mouse_up_when_a_tab_in_the_back_is_dropped_on_a_target_should_dock_i
     assert_eq!(shell.docking_state().pointer("/layout/floating"), Some(&json!([])));
 }
 
-/// Covers DOCK-074 with DOCK-063: a tab that was pulled out can be dropped on its own row again, which changes its place among the others.
+/// Covers DOCK-077 with DOCK-063: a tab that was pulled out is moved along its own row again once the pointer is back there, without a preview, and dropping it
+/// changes its place among the others.
 #[test]
 fn simulate_mouse_up_when_a_tab_is_dropped_on_its_own_row_should_move_it_there() {
     // Arrange
@@ -183,12 +197,13 @@ fn simulate_mouse_up_when_a_tab_is_dropped_on_its_own_row_should_move_it_there()
     shell.press(tab.center());
     shell.drag_to(away);
     shell.drag_to(end);
-    let has_preview = shell.window.debug_bounds("drop-preview-tab").is_some();
+    shell.drag_to(end);
+    let shown = (drawn_order(&mut shell), is_dragging(&mut shell), shell.window.debug_bounds("drop-preview-tab"));
     shell.release(end);
 
     // Assert
     let tabs = shell.window.read(|app| shell.docking.read(app).layout().group_of(FIRST).map(|group| group.windows.clone()));
-    assert!(has_preview, "the place of the tab does not show");
+    assert_eq!(shown, (vec![second, third, FIRST], false, None), "the tab is not shown at its place");
     assert_eq!((tabs, in_view(&mut shell)), (Some(vec![second, third, FIRST]), vec![FIRST]));
 }
 
@@ -211,4 +226,125 @@ fn simulate_mouse_up_when_a_window_is_let_go_on_its_own_title_bar_should_float_i
     // Assert
     assert!(!has_preview, "the title bar of the window is a target for itself");
     assert_eq!(floating(&shell).0, [vec![FIRST]]);
+}
+
+/// Covers DOCK-077: a tab in the back comes into view and stands in the place of the tab that the pointer comes onto, while it moves. The state says so, no
+/// guides show, and the layout has the order once the tab is let go.
+#[test]
+fn simulate_mouse_move_when_a_tab_comes_onto_another_should_change_places_with_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (mut shell, first_tab) = docked_group(&mut context, FIRST).expect("the windows can be docked");
+    let [_, second, third] = TOOL_WINDOWS.map(|(id, ..)| id);
+    let start = tab_of(&mut shell, second).expect("the tab is drawn").center();
+    let group = shell.window.read(|app| shell.docking.read(app).layout().group_of(FIRST).map(|found| found.id.0)).expect("it is docked");
+
+    // Act
+    shell.press(start);
+    shell.drag_to(first_tab.center());
+    shell.drag_to(first_tab.center());
+    let during = (drawn_order(&mut shell), kept_order(&shell), in_view(&mut shell), is_dragging(&mut shell));
+    let state = shell.docking_state();
+    shell.release(first_tab.center());
+
+    // Assert
+    let expected = vec![second, FIRST, third];
+    assert_eq!(during, (expected.clone(), Some(vec![FIRST, second, third]), vec![second], false));
+    let drag = json!({ "toolWindows": [second.as_str()], "target": format!("group:{group}:tab:0"), "preview": null });
+    assert_eq!((state.get("drag"), shell.docking_state().get("drag")), (Some(&drag), Some(&Value::Null)));
+    assert_eq!((kept_order(&shell), drawn_order(&mut shell), in_view(&mut shell)), (Some(expected.clone()), expected, vec![second]));
+}
+
+/// Covers DOCK-077 with DOCK-059: Esc puts the tab back, and its window stays in view. A press with hardly a move is a click.
+#[test]
+fn simulate_keystrokes_when_escape_is_pressed_should_put_the_tab_back() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (mut shell, first_tab) = docked_group(&mut context, FIRST).expect("the windows can be docked");
+    let [_, second, third] = TOOL_WINDOWS.map(|(id, ..)| id);
+    let [start, on_the_last] = [second, third].map(|id| tab_of(&mut shell, id).expect("the tab is drawn").center());
+
+    // Act
+    shell.press(start);
+    shell.drag_to(on_the_last);
+    shell.drag_to(on_the_last);
+    let during = drawn_order(&mut shell);
+    shell.window.simulate_keystrokes("escape");
+    shell.window.run_until_parked();
+    let after_escape = (drawn_order(&mut shell), in_view(&mut shell));
+    shell.release(on_the_last);
+    shell.press(first_tab.center());
+    shell.drag_to(first_tab.center() + point(px(2.0), px(0.0)));
+    shell.release(first_tab.center() + point(px(2.0), px(0.0)));
+
+    // Assert
+    let unchanged = vec![FIRST, second, third];
+    assert_eq!((during, after_escape), (vec![FIRST, third, second], (unchanged.clone(), vec![second])));
+    assert_eq!((kept_order(&shell), in_view(&mut shell)), (Some(unchanged), vec![FIRST]));
+}
+
+/// Covers DOCK-077: when a window of the group closes during the drag, the drag is over, and letting the tab go changes nothing.
+#[test]
+fn simulate_mouse_up_when_a_window_of_the_group_has_closed_should_keep_the_order() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (mut shell, tab) = docked_group(&mut context, FIRST).expect("the windows can be docked");
+    let [_, second, third] = TOOL_WINDOWS.map(|(id, ..)| id);
+    let goal = tab_of(&mut shell, third).expect("the tab is drawn").center();
+
+    // Act
+    shell.press(tab.center());
+    shell.drag_to(goal);
+    shell.run(CLOSE_TOOL_WINDOW, second);
+    let state = shell.docking_state();
+    shell.release(goal);
+
+    // Assert
+    assert_eq!(state.get("drag"), Some(&Value::Null));
+    assert_eq!((drawn_order(&mut shell), kept_order(&shell)), (vec![FIRST, third], Some(vec![FIRST, second, third])));
+}
+
+/// Covers DOCK-077 with DOCK-027: with Ctrl held, a window that was pulled out by its tab stays pulled out over its own row, and is dropped there to float.
+#[test]
+fn simulate_mouse_move_when_control_is_held_over_the_own_row_should_not_move_the_tab() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (mut shell, tab) = docked_group(&mut context, FIRST).expect("the windows can be docked");
+    let [_, second, third] = TOOL_WINDOWS.map(|(id, ..)| id);
+    let goal = tab_of(&mut shell, third).expect("the tab is drawn").center();
+    shell.press(tab.center());
+    shell.drag_to(tab.center() - point(px(0.0), px(60.0)));
+
+    // Act
+    shell.window.simulate_mouse_move(goal, Some(MouseButton::Left), Modifiers::control());
+    shell.window.run_until_parked();
+    let during = drawn_order(&mut shell);
+    shell.window.simulate_mouse_up(goal, MouseButton::Left, Modifiers::control());
+    shell.window.run_until_parked();
+
+    // Assert
+    assert_eq!((during, floating(&shell).0), (vec![FIRST, second, third], vec![vec![FIRST]]));
+}
+
+/// Covers DOCK-074: a window that is dragged by its title bar can be dropped on the row of its own pane, with a preview, which changes the place of its tab.
+#[test]
+fn simulate_mouse_up_when_a_title_bar_is_dropped_on_the_own_row_should_move_the_tab_there() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (mut shell, _tab) = docked_group(&mut context, FIRST).expect("the windows can be docked");
+    let [_, second, third] = TOOL_WINDOWS.map(|(id, ..)| id);
+    let title = shell.window.debug_bounds("tool-window-title-text").expect("the title bar is drawn").center();
+    let last = tab_of(&mut shell, third).expect("the last tab is drawn");
+    let end = point(last.right() + px(5.0), last.center().y);
+
+    // Act
+    shell.press(title);
+    shell.drag_to(title - point(px(0.0), px(40.0)));
+    shell.drag_to(end);
+    let has_preview = shell.window.debug_bounds("drop-preview-tab").is_some();
+    shell.release(end);
+
+    // Assert
+    assert!(has_preview, "the place of the tab does not show");
+    assert_eq!((kept_order(&shell), in_view(&mut shell)), (Some(vec![second, third, FIRST]), vec![FIRST]));
 }
