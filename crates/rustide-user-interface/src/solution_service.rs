@@ -15,8 +15,8 @@ use rustide_host_protocol::{ProjectEvaluationOutcome, ProjectItem};
 use rustide_platform::{SaveRecovery, is_same_path, normalize_lexically};
 use rustide_workspace::{
     ChangedFiles, EntryRemoval, EvaluationCause, EvaluationClearance, EvaluationRefusal, EvaluationWork, FileNestingChoice, FolderListing, HostLaunchOptions,
-    LanguageHostClient, LoadedProject, OutsideChange, PendingEvaluation, ProjectFileChange, ProjectRevision, ProjectState, RecoveredSave, SolutionFile,
-    SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionStateFolder, SolutionTree, TransferPlan, WorkspaceError,
+    LanguageHostClient, LoadedProject, OutsideChange, PendingEvaluation, ProjectFileChange, ProjectRevision, ProjectState, RecoveredSave, SeenItems,
+    SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionStateFolder, SolutionTree, TransferPlan, WorkspaceError,
 };
 
 use crate::{
@@ -999,8 +999,15 @@ impl SolutionService {
         self.unfollowed_files = later;
         let Some(session) = self.session.clone() else { return };
         let compared = context.background_spawn(async move {
-            let changed = ChangedFiles::on_disk(files.iter().flat_map(|unfollowed| unfollowed.files.iter()).map(PathBuf::as_path));
-            let changed = changed.with_folders_on_disk(files.iter().flat_map(|unfollowed| unfollowed.folders.iter()).map(PathBuf::as_path));
+            let named: Vec<PathBuf> = files.iter().flat_map(|unfollowed| unfollowed.files.iter().cloned()).collect();
+            let seen = match source {
+                ChangeSource::Operation => SeenItems { files: named, folders: Vec::new() },
+                // Another program can have moved a whole folder, of which only its own path is known.
+                ChangeSource::Seen => SeenItems::at(&session, &named),
+            };
+            let changed = ChangedFiles::on_disk(seen.files.iter().map(PathBuf::as_path));
+            let folders = files.iter().flat_map(|unfollowed| unfollowed.folders.iter()).chain(&seen.folders);
+            let changed = changed.with_folders_on_disk(folders.map(PathBuf::as_path));
             let changed = changed.with_renames_on_disk(files.iter().flat_map(|unfollowed| unfollowed.renames.iter()));
             let without_entry = files.iter().flat_map(|unfollowed| unfollowed.without_entry.iter().cloned());
             let changed = without_entry.fold(changed, |known, (project, removal)| known.with_removed_entries(project, removal));

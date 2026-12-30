@@ -119,6 +119,10 @@ does not include.
 - **SETOOL-027** — **An unloaded project has no Show All Files** (decision, 2026-12-30). The button is disabled while the selection is in
   one, nothing of its folder is shown, read or followed, and the choice is neither lost nor forgotten on the disk: once the project is loaded
   again, all its files are shown again, as they are then.
+- **SETOOL-028** — **What other programs make and delete** while all files are shown (decision, 2026-12-30) belongs to the project at once, and not only
+  when it has been read again, as far as its patterns take it. A folder that is moved in or copied from elsewhere counts with everything in it, empty
+  folders too, but for what the project leaves out; a link is not followed. With a folder that goes, everything goes that the project had there. When the
+  operating system has lost changes, the whole folder of the project is looked at. What the patterns do not take is shown as outside of the project.
 - **SETOOL-009** — **File Nesting** is a toggle with a dropdown. While file nesting is on, the button is drawn in its
   checked state: a lighter fill and a one-pixel accent-colored border around the icon, but not its dropdown arrow. Its
   dropdown chooses the nesting settings (see `file-nesting.md`). *Revised (observed 2026-12-23):* the arrow is outside the

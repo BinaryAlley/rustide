@@ -1,5 +1,5 @@
 //! Integration tests for Show All Files: the rows of what a project does not include, and the button (specs/solution-explorer/toolbar.md, SETOOL-023 to
-//! SETOOL-027).
+//! SETOOL-028).
 
 use std::fs;
 
@@ -264,4 +264,56 @@ fn unload_project_when_it_shows_all_files_should_show_them_again_after_it_is_loa
     assert_eq!((unloaded_button, unloaded_row), ((json!(false), json!(false)), None));
     assert_eq!(button(&files), (json!(true), json!(true)));
     assert_eq!(["bin", "later.log"].map(|text| field(&files, text, "isExcluded")), [json!(true), json!(true)]);
+}
+
+/// Lets the solution hear of changes at `names`, as from the operating system.
+fn report(files: &mut FileShell, names: &[&str]) {
+    let paths = names.iter().map(|name| files.files.path(name)).collect();
+    let event = FolderWatchEvent::Changed { paths };
+    files.shell.solution.update(&mut files.shell.context, |solution, context| solution.follow_disk_event(event, context));
+    files.shell.context.run_until_parked();
+}
+
+/// Covers SETOOL-028: a file that another program makes is in the project at once when a pattern takes it, and outside of it when none does.
+#[test]
+fn follow_disk_event_when_files_come_should_have_the_project_take_them() {
+    // Arrange
+    let mut files = shell_showing_all();
+    for name in ["Later.cs", "bin/Later.log"] {
+        fs::write(files.files.path(&format!("{LIBRARY}/{name}")), "").expect("the file can be written");
+    }
+    files.shell.run_on(EXPAND_NODE, "bin");
+
+    // Act
+    report(&mut files, &["Sample.Library/Later.cs", "Sample.Library/bin/Later.log"]);
+
+    // Assert
+    assert_eq!(["Later.cs", "Later.log"].map(|text| field(&files, text, "isExcluded")), [json!(false), json!(true)]);
+}
+
+/// Covers SETOOL-028: a folder that comes from elsewhere is in the project with everything that its patterns take, and gone with it when it goes.
+#[test]
+fn follow_disk_event_when_a_folder_comes_and_goes_should_follow_everything_in_it() {
+    // Arrange
+    let mut files = shell_showing_all();
+    let (outside, inside) = (files.files.path("Data"), files.files.path("Sample.Library/Data"));
+    fs::create_dir_all(outside.join("Old")).expect("the folder can be made");
+    fs::create_dir_all(outside.join("obj")).expect("the folder can be made");
+    for name in ["Cart.cs", "Old/Line.cs"] {
+        fs::write(files.files.path(&format!("Data/{name}")), "").expect("the file can be written");
+    }
+    fs::rename(&outside, &inside).expect("the folder can be moved");
+
+    // Act
+    report(&mut files, &["Sample.Library/Data"]);
+    for name in ["Data", "Old"] {
+        files.shell.run_on(EXPAND_NODE, name);
+    }
+    let while_there = ["Data", "Cart.cs", "Old", "Line.cs"].map(|text| field(&files, text, "isExcluded"));
+    fs::rename(&inside, &outside).expect("the folder can be moved");
+    report(&mut files, &["Sample.Library/Data"]);
+
+    // Assert
+    assert_eq!(while_there, [json!(false), json!(false), json!(false), json!(false)]);
+    assert_eq!(["Data", "Cart.cs", "Old", "Line.cs"].map(|text| files.shell.row(text)), [None, None, None, None]);
 }
