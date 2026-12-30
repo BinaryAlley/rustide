@@ -145,6 +145,7 @@ mod recovery_dialog;
 mod recovery_page;
 mod refused_answers;
 mod refused_answers_in_the_dialog;
+mod remembered_windows;
 mod remembering_document_view;
 mod reopening_shell;
 mod replacing_solution;
