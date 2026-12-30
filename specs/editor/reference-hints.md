@@ -105,7 +105,9 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   the full name of the type it is in with dots and without type parameters, and `methodName`. Listed is each method, once for a
   project, that bears an attribute and uses the member in its own body, lambdas and local functions in it included; the framework
   of a test marks it with an attribute, so nothing else can be a test (decision). What a type is called by, a file that belongs to
-  no project, and a position where no member is declared have none.
+  no project, and a position where no member is declared have none. Methods that differ only in their parameters count together, a
+  `nameof` is no use, and the attributes of an accessor are not part of its body. What projects that were not asked about have is
+  in no number (decision, 2026-12-30).
 - **REFHINT-034** (stage 2) — Callers are asked for by themselves and not with the count (decision): the count ends early for a
   member that is used a lot, and most solutions have few projects with tests, so that only these are searched. All that
   REFHINT-012 to REFHINT-014, REFHINT-017, REFHINT-031 and REFHINT-032 say of counting holds for it too. It is asked after the
@@ -120,7 +122,8 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   and its `count` (null while it is not known), so an agent reads what a person sees (AGENTS.md rule 61). `parts` lists the
   parts of features in that line (REFHINT-070), from left to right, each with its `id`, its `place` (`before` or `after` the
   number), its `text` (null for a glyph alone), its `tooltip`, which says what the glyph means, and the `command` that a click
-  runs. `text` stays the number of references alone.
+  runs. `text` stays the number of references alone. Every number that an agent gets counts only places that
+  are open to it (decision, 2026-12-30).
 
 ### The list of the references
 
@@ -166,7 +169,7 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   At the lower edge stand "Collapse All" and, only here, "Refresh" (observed), which searches again. The window has no toolbar
   and no headings of columns (observed). It is one of the windows of FINDREF-018 whose results are kept, so the next Find All
   References uses another one (decision), and docks, hides and closes like any other. A search that still ran begins anew in the
-  window (decision).
+  window (decision). When an agent moves the list, the keyboard stays where it is (decision, 2026-12-30).
 - **REFHINT-060** (stage 2) — **Refresh** searches at the declaration, wherever edits have moved it. Its file has to be open, since a
   search asks about the text as it is now; otherwise the status bar says so (decision). Folded files stay folded.
 - **REFHINT-061** (stage 2) — **Commands.** `editor.show-references` has `path` and `line`, a line with a declaration that has a hint; without

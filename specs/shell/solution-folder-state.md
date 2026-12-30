@@ -40,7 +40,9 @@ project, 2026-12-19).
   folder. It must not be able to open files of the user or to claim that a project needs no build. So every file in it is
   marked with a secret that only this user's Rustide on this computer has. Without the right mark it counts as not there,
   silently, and is written anew. The same holds for one that is damaged, cut off or from a version of Rustide that this
-  one does not understand (decision).
+  one does not understand (decision). A whole file with a right mark counts also when it was copied from another window or
+  another solution of the same user: it can only bring back what is there, and names that do not exist are passed over
+  (decision, 2026-12-30).
 - **SOLSTATE-006** (stage 1) — **Agents cannot reach it**, whatever their permissions: it is closed like Rustide's settings
   folder (MCPOPTIONS-054), and so is the secret (decision). That holds for every folder with the name `.rt`, whatever
   solution it belongs to, as for `.git`. The text of a file in it stays closed to them also while the user has it open
@@ -90,6 +92,8 @@ project, 2026-12-19).
   - Limits: 10,000 blocks in a file, 2,000 files and 8 MiB in all. When there is more, the files go whose blocks were changed the longest
     ago; of a file with more, the blocks further down are left out. What makes no sense in the file is left out, and the rest counts.
   - It holds names of blocks and no other text of a file.
+  - When an agent opened the solution, blocks start as in a file that was never seen, and nothing about them is written, as for the windows
+    of SOLSTATE-040.
 
 ### Open documents
 
@@ -182,6 +186,7 @@ project, 2026-12-19).
   They are in `document-groups.json`, which is there only while there are several groups (decision).
   - A group none of whose tabs comes back is left out, and the others take its room. A tab that no group names comes back in
     the first one (decision).
+  - A tab that two groups name goes to the first of them (decision, 2026-12-30).
   - What the file says that makes no sense is left out. Without a file that makes sense, all tabs are in one group. An older
     Rustide does not read it, and shows all of them in one group too (decision).
   - If the well has several groups already when the solution opens, these stay, and the documents that come back go to the

@@ -737,7 +737,8 @@ was clicked belongs at the left, and the file whose tab is at its right belongs 
   of its tabs in their order, `shown`, the path of the one in front, `hasFocus`, and `share`, its part of the room of the
   well. `groupDirection` is `side-by-side`, `one-above-the-other`, or null while there is one group. Each document has
   `group`, the place of its group counted from 0, or null when it floats. `rows` has the rows of all groups in their order,
-  and `hidden` the hidden tabs of all. `window.dock-document` takes `group`, and its `index` counts in that group.
+  and `hidden` the hidden tabs of all. `window.dock-document` takes `group`, and its `index` counts in that group; one behind the last tab
+  means the end, and a `group` that is empty or not there is refused with a sentence (decision, 2026-12-30).
   Groups come back with their solution (SOLSTATE-037).
 - **Later stage:** dragging the gap between two groups to make one wider, dragging a tab straight from one row of tabs to that
   of another group, and the four inner targets of DOCWELL-071.

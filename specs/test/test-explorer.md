@@ -556,7 +556,8 @@ Each stage is useful alone, after the ones before it.
 - **TESTEXP-084** (stage 3) — **State.** `test-box` is null while no box is open. Otherwise it has the file and the line of the member, whether it is
   about one test, whether tests run, and the rows, each with name, state, duration, message, whether it is selected, and the file and line of the
   test. An agent is told only of tests whose project and source it may read, here and in the parts of the hints, and every number counts only
-  these (decision).
+  these (decision). `test-box.run` and `test-box.run-all` start for an agent only these tests, and need Run Programs. A test whose source is not
+  known goes by its project (decision, 2026-12-30).
 
 ### Playlists
 
