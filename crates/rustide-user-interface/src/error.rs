@@ -188,6 +188,18 @@ pub enum DocumentError {
         /// The path.
         path: String,
     },
+    /// The command parts a group of documents, and this one is alone in its group (DOCWELL-081).
+    #[error("{path} is the only tab of its document group, which cannot be parted")]
+    OnlyTabOfGroup {
+        /// The path.
+        path: String,
+    },
+    /// The command adds a group of documents beside others that stand one above the other, or below others that stand side by side (DOCWELL-077).
+    #[error("the document groups stand in the other direction, and all of them stand in the same one")]
+    GroupsStandOtherWay,
+    /// The command moves tabs to the next or the previous group of documents, and there is none (DOCWELL-082).
+    #[error("there is no document group in that direction")]
+    NoNeighborGroup,
     /// The command acts on the preview, and no document is one.
     #[error("no document is open as a preview")]
     NoPreview,

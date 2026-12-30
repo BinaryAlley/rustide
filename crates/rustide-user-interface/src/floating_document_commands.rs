@@ -9,7 +9,7 @@ use crate::{
     ActiveTheme, CommandDispatcher, CommandHandler, DocumentEntry, DocumentWell, FloatingBounds, FloatingHost, Monitor,
     docking_commands::{USUAL_FLOATING_BOUNDS, bounds_from, named_monitor},
     document_commands::{activating, document_path, with_plain_path},
-    floating_document::{DocumentArea, FloatingDocumentPlace},
+    floating_document::FloatingDocumentPlace,
 };
 
 /// Lets a document float in a window of its own, the active one by default: Window > Float, a double click on its tab or a drag out of the strip.
@@ -72,7 +72,13 @@ const DOCK_PARAMETERS: &[CommandParameter] = &[
     },
     CommandParameter {
         name: "index",
-        description: "The place of its tab in the document well, counted from 0 in tab order; that of a new tab when left out. A tab stays on its side of the boundary between pinned and unpinned tabs.",
+        description: "The place of its tab in its document group, counted from 0 in tab order; that of a new tab when left out. A tab stays on its side of the boundary between pinned and unpinned tabs.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "group",
+        description: "The document group that gets its tab, counted from 0 in the order of groups in the state shell.documents; the group with the focus when left out.",
         kind: ParameterKind::Text,
         is_required: false,
     },
@@ -108,16 +114,19 @@ pub(crate) fn register_floating_document_commands(app: &mut App, documents: &Ent
     let float_all: CommandHandler = Rc::new(move |_, handler_app| float_every_document(&all_documents, handler_app));
     CommandDispatcher::register(app, Command::new(FLOAT_ALL_DOCUMENTS, "Float All"), Some(float_all))?;
     let docked_documents = documents.clone();
-    let has_docked = move |enabled_app: &App| docked_documents.read(enabled_app).shown_in(DocumentArea::Well).is_some();
+    let has_docked = move |enabled_app: &App| docked_documents.read(enabled_app).docked_tabs().next().is_some();
     CommandDispatcher::set_enablement(app, FLOAT_ALL_DOCUMENTS, Rc::new(has_docked));
     let dock_documents = documents.clone();
     let dock: CommandHandler = Rc::new(move |arguments, handler_app| {
         let path = document_path(&dock_documents, arguments, handler_app)?;
-        let index = arguments.get("index").map(str::parse::<usize>).transpose().map_err(|_| "index must be a whole number".to_owned())?;
+        let number = |name: &str| arguments.get(name).map(str::parse::<usize>).transpose().map_err(|_| format!("{name} must be a whole number"));
+        let (index, group_index) = (number("index")?, number("group")?);
         with_plain_path(&dock_documents, &path, handler_app, move |well, plain, dock_app| {
             activating(dock_app, |activate_app| {
+                let group = group_index.map(|place| well.read(activate_app).groups().at(place).ok_or_else(|| format!("there is no document group {place}")));
+                let group = group.transpose()?;
                 let docked = well.update(activate_app, |opened, context| {
-                    opened.dock(plain, index, context)?;
+                    opened.dock(plain, group, index, context)?;
                     opened.activate(plain, context)
                 });
                 docked.map_err(|error| error.to_string())
@@ -133,7 +142,7 @@ pub(crate) fn register_floating_document_commands(app: &mut App, documents: &Ent
 ///
 /// Returns that no document has a tab there.
 fn float_every_document(documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
-    let paths: Vec<PathBuf> = documents.read(app).tabs_in(DocumentArea::Well).map(|tab| tab.entry.path().to_path_buf()).collect();
+    let paths: Vec<PathBuf> = documents.read(app).docked_tabs().map(|tab| tab.entry.path().to_path_buf()).collect();
     if paths.is_empty() {
         return Err("no document has a tab in the document well".to_owned());
     }
