@@ -105,6 +105,9 @@ fn remember_in_all(files: &SolutionOnDisk, value: &Value) {
     for window in WINDOWS {
         files.remember(&format!("windows/{window}.json"), content.as_bytes());
     }
+    let of_file = |path: String| json!({ "path": path, "expanded": [[["Zebra", 1]]] });
+    let regions: Vec<Value> = names_outside(files).into_iter().map(of_file).chain([value.clone()]).collect();
+    files.remember("regions.json", json!({ "kind": "regions", "format": 1, "files": regions }).to_string().as_bytes());
 }
 
 /// Returns every file in which Rustide remembers what windows showed and which regions are expanded, with its content.

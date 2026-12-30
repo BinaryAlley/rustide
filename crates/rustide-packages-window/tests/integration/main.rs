@@ -7,6 +7,7 @@ mod central_packages;
 mod changing_packages;
 mod changing_shell;
 mod changing_solution;
+mod container_project_limits;
 mod drawing;
 mod fake_turns;
 mod installed_page;

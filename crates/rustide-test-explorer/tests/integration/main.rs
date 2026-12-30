@@ -3,6 +3,7 @@
 mod arranging_columns;
 mod clearing_results;
 mod collected_out_of_turn;
+mod container_project_limits;
 mod details;
 mod details_border;
 mod details_selection;

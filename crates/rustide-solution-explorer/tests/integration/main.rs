@@ -3,6 +3,7 @@
 mod adding_outside;
 mod agents_and_projects;
 mod comparing_files;
+mod container_project_limits;
 mod container_projects;
 mod context_menus;
 mod copying_items;
