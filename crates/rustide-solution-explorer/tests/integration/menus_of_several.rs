@@ -30,7 +30,7 @@ Compare Selected [works] [dimmed]
 ---
 Git >
 ---
-Exclude From Project
+Exclude From Project [works]
 ---
 Cut (Ctrl+X) [works]
 Copy (Ctrl+C) [works]
@@ -48,7 +48,7 @@ Compare With... [works] [dimmed]
 ---
 Git >
 ---
-Exclude From Project
+Exclude From Project [works]
 ---
 Cut (Ctrl+X) [works]
 Copy (Ctrl+C) [works]
@@ -76,7 +76,7 @@ New Solution Explorer View [dimmed]
 ---
 Git >
 ---
-Exclude From Project
+Exclude From Project [works]
 ---
 Cut (Ctrl+X) [works]
 Copy (Ctrl+C) [works]

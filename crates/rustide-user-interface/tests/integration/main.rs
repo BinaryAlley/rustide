@@ -122,6 +122,7 @@ mod panel_shell;
 mod panel_windows;
 mod path_dialog;
 mod program_window_options;
+mod project_entries_change;
 mod question_checks;
 mod question_commands;
 mod question_dialog;

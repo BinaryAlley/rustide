@@ -78,6 +78,21 @@ fn context_menu_when_node_has_a_menu_should_only_use_registered_commands() {
     }
 }
 
+/// Covers SECTX-041: a file or folder that is not in the project can be included, and has nothing to collapse unless it is an open folder.
+#[test]
+fn context_menu_when_the_node_is_not_in_the_project_should_include_it() {
+    for (kind, is_expanded, can_collapse) in
+        [(NodeKind::Folder, true, true), (NodeKind::Folder, false, false), (NodeKind::File(FileKind::CSharp), false, false)]
+    {
+        // Act
+        let names = row_names(&context_menu(MenuFacts { is_excluded: true, is_expanded, ..MenuFacts::new(kind, is_expanded) }));
+
+        // Assert
+        let has = ["include-in-project", "exclude-from-project", "collapse-all-descendants"].map(|name| names.iter().any(|own| own == name));
+        assert_eq!(has, [true, false, can_collapse], "case: {kind:?}, expanded: {is_expanded}, rows: {names:?}");
+    }
+}
+
 #[test]
 fn context_menu_when_a_row_belongs_to_a_service_of_one_vendor_should_leave_it_out() {
     for kind in kinds_with_menus() {

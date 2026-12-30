@@ -261,6 +261,7 @@ mod popup_layer;
 mod prepared_question;
 mod program_group;
 mod program_window_options;
+mod project_entries_change;
 mod project_used_last;
 mod projects_of_documents;
 mod question;
@@ -690,6 +691,7 @@ pub use pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture, pointer_c
 pub use popup_layer::{PopupFocus, PressBeside, popup_backdrop, popup_panel};
 pub use prepared_question::PreparedQuestion;
 pub use program_window_options::{ProgramIcon, program_window_options};
+pub use project_entries_change::change_project_entries;
 pub use project_used_last::ProjectUsedLast;
 pub use question::Question;
 pub use question_answer::QuestionAnswer;

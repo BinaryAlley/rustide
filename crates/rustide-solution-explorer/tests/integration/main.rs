@@ -7,6 +7,7 @@ mod copying_items;
 mod deleting_items;
 mod deletion_limits;
 mod dragging_items;
+mod excluding_items;
 mod existing_projects;
 mod explorer_search;
 mod file_nesting;

@@ -111,7 +111,8 @@ does not include.
   - A link to a folder has no chevron and is not opened, since it can lead back to a folder above it.
   - What the project does not include is no part of it for anything else: Save and a search in the files of the project leave it out.
   - An agent can switch it for projects in the folders it may use. `solution-explorer.tree` says of each row whether it is outside the
-    project (`isExcluded`). A row whose file an agent may not use has no key and no text for it, only `isWithheld` (FILEOP-217).- **SETOOL-025** — **Turning it off** takes these rows away again; if one of them was selected, the row above it is selected
+    project (`isExcluded`). A row whose file an agent may not use has no key and no text for it, only `isWithheld` (FILEOP-217).
+- **SETOOL-025** — **Turning it off** takes these rows away again; if one of them was selected, the row above it is selected
   (observed 2026-12-30).
 - **SETOOL-026** — **It is remembered** for each project: after opening the solution again the same projects show all their
   files (observed 2026-12-30). SOLSTATE-014 says where.

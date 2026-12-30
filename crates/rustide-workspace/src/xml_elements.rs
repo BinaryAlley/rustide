@@ -258,6 +258,22 @@ impl<'text> XmlElements<'text> {
         }
     }
 
+    /// Puts `lines` after the element at `index`, on lines of their own if the element has one. An empty line stands before them unless something else follows
+    /// at once, so that taking them out again with [`remove_with_blank_line`](crate::project_properties::remove_with_blank_line) leaves the text as it was.
+    pub(crate) fn insert_block_after(&self, edits: &mut TextInsertions<'_>, index: usize, lines: &[String]) {
+        let Some(element) = self.get(index) else { return };
+        let end = element.place().end;
+        let Some((indent, next_line)) = self.indentation(element.tag.start).zip(self.next_line(end)) else {
+            edits.replace(end..end, lines.iter().map(|line| line.trim_start()).collect());
+            return;
+        };
+        let following = self.source(next_line..self.line_end(next_line)).trim();
+        let is_free_below = following.is_empty() || following.starts_with("</");
+        let indented = lines.iter().map(|line| format!("{indent}{line}"));
+        let block: Vec<String> = is_free_below.then(String::new).into_iter().chain(indented).collect();
+        edits.add_lines(next_line, &block);
+    }
+
     /// Takes the element at `index` out, with its line if nothing else is in that.
     pub fn remove(&self, edits: &mut TextInsertions<'_>, index: usize) {
         if let Some(place) = self.place_with_line(index) {

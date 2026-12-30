@@ -37,12 +37,13 @@ use crate::{
         ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_CUT, CANCEL_NEW_ITEM,
         CANCEL_REFERENCES, CANCEL_RENAME, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, CLOSE_TOOLBAR_OVERFLOW, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE,
         COMPARE_FILES, COMPARE_SELECTED, COMPARE_WITH, CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, CONFIRM_RENAME, COPY, COPY_FULL_PATH,
-        CREATE_PROJECT_IN_SOLUTION, CUT, DELETE, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME,
-        KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN, OPEN_FOLDER, OPEN_IN_TERMINAL, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE,
-        RENAME, RENAME_IN_SOLUTION, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_ALL, SELECT_FILE_NESTING_SET,
-        SELECT_NODE, SELECT_NODES, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SET_RENAME_TEXT, SHOW_ALL_FILES,
-        STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, TOOLBAR_OVERFLOW, build_solution_placeholder,
-        configure_startup_projects_placeholder, explorer_commands, properties_placeholder, restore_packages_placeholder,
+        CREATE_PROJECT_IN_SOLUTION, CUT, DELETE, EDIT_PROJECT_FILE, EXCLUDE_FROM_PROJECT, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST,
+        FORWARD, HOME, INCLUDE_IN_PROJECT, KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN, OPEN_FOLDER, OPEN_IN_TERMINAL, PENDING_CHANGES_FILTER,
+        PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE, RENAME, RENAME_IN_SOLUTION, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES,
+        SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_ALL, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_NODES, SELECT_REFERENCE, SELECT_STARTUP_ITEM,
+        SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SET_RENAME_TEXT, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT,
+        TOGGLE_REFERENCE, TOOLBAR_OVERFLOW, build_solution_placeholder, configure_startup_projects_placeholder, explorer_commands, properties_placeholder,
+        restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::{ExplorerTree, RowDetails},
@@ -55,6 +56,8 @@ use crate::{
     item_dragging::ItemDragging,
     item_pasting::{limit_bringing, register_bringing},
     item_transferring::{limit_transferring, register_transferring},
+    membership::register_membership,
+    membership_work::Membership,
     menu_facts::MenuFacts,
     name_field::{NameField, name_field_handler},
     new_item_form::NewItemForm,
@@ -375,7 +378,7 @@ impl SolutionExplorer {
             StateRegistry::register(
                 app,
                 "solution-explorer.file-operations",
-                "The last operations that made, copied, cut, pasted, added, renamed or deleted files and folders, took links out of projects or changed references, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with each item that failed and the reason. When references were changed and the packages could not be restored after it, restoreRefusal says why.",
+                "The last operations that made, copied, cut, pasted, added, renamed or deleted files and folders, took links out of projects, excluded items from projects or included them, or changed references, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with each item that failed and the reason. When references were changed and the packages could not be restored after it, restoreRefusal says why.",
                 Rc::new(move |reader_app| operations_explorer.read(reader_app).operations.to_json_for(&FileAccess::now(reader_app))),
             ),
         ];
@@ -396,7 +399,7 @@ impl SolutionExplorer {
         CommandDispatcher::set_run_check(app, HOME, Rc::new(move |checked_app| checked.read(checked_app).check_can_go_home(checked_app)));
         limit_bringing(explorer, app);
         limit_transferring(explorer, app);
-        for id in [RENAME, DELETE, CUT, COPY] {
+        for id in [RENAME, DELETE, CUT, COPY, EXCLUDE_FROM_PROJECT, INCLUDE_IN_PROJECT] {
             let changing = explorer.clone();
             CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| changing.read(asked_app).check_can_operate(asked_app)));
         }
@@ -414,7 +417,7 @@ impl SolutionExplorer {
             let needs = Rc::new(move |arguments: &CommandArguments, needs_app: &App| Ok(adding.read(needs_app).needs_to_add(id, arguments, needs_app)));
             CommandDispatcher::set_agent_needs(app, id, needs);
         }
-        let enablements: [(CommandId, ExplorerEnablement); 27] = [
+        let enablements: [(CommandId, ExplorerEnablement); 29] = [
             // Without the feature that starts projects there is nothing that a startup project could be chosen for.
             (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
             // The same holds for the feature with the NuGet windows.
@@ -442,6 +445,8 @@ impl SolutionExplorer {
             (CANCEL_RENAME, |this, _enabled_app| this.is_editing_name()),
             // Both have the shortcut Del, and what can be done with a reference or a link is to remove it.
             (DELETE, Self::can_delete_here),
+            (EXCLUDE_FROM_PROJECT, |this, enabled_app| this.can_change_membership_here(Membership::Excluded, enabled_app)),
+            (INCLUDE_IN_PROJECT, |this, enabled_app| this.can_change_membership_here(Membership::Included, enabled_app)),
             (CUT, Self::can_copy_here),
             (COPY, Self::can_copy_here),
             (CANCEL_CUT, |this, _enabled_app| this.has_cut()),
@@ -1328,7 +1333,7 @@ type ExplorerCheck = fn(&SolutionExplorer, &App) -> Result<(), String>;
 /// Registers `command`, acting on `explorer`.
 fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: &mut App) -> Result<(), CommandError> {
     let registered = register_forwarded(&command, explorer, app).or_else(|| register_bringing(&command, explorer, app));
-    if let Some(outcome) = registered.or_else(|| register_transferring(&command, explorer, app)) {
+    if let Some(outcome) = registered.or_else(|| register_transferring(&command, explorer, app)).or_else(|| register_membership(&command, explorer, app)) {
         return outcome;
     }
     let adding = explorer.clone();

@@ -7,7 +7,7 @@ use rustide_platform::{PathMap, is_same_path, path_after_rename};
 use rustide_text::EncodingDetection;
 
 use crate::{
-    EntryChangeError, EntryRemoval, ItemPlanError, LoadedProject, ProjectFileChange, SolutionSession,
+    EntryChangeError, EntryRemoval, ItemPlanError, LoadedProject, ProjectFileChange, ShownDisk, SolutionSession,
     entry_rename::usual_kind,
     entry_transfer::{AddedEntry, EntryTransfer},
     file_nesting::file_name_of,
@@ -85,10 +85,18 @@ impl TransferPlan {
             if known.is_none() && !is_target {
                 continue;
             }
-            let part = ProjectPart::of(transfer, project_path, project, is_target.then(|| ties_of(session, transfer)))?;
+            let part = ProjectPart::of(transfer, project_path, project, is_target.then(|| ties_of(session, transfer)), session.shown_disk())?;
             plan.take(&part, project_path, known, detection)?;
         }
         Ok(plan)
+    }
+
+    /// Creates the plan that makes `change`, if there is one, in the file of the project at `project_path`. Then this names nothing of `leaving` any more, and
+    /// has `included`.
+    pub(crate) fn of_project(project_path: PathBuf, change: Option<ProjectFileChange>, leaving: Option<EntryRemoval>, included: Vec<ProjectItem>) -> Self {
+        let without_entry = leaving.map(|removal| (project_path.clone(), removal)).into_iter().collect();
+        let with_entry = if included.is_empty() { Vec::new() } else { vec![(project_path, included)] };
+        Self { project_files: change.into_iter().collect(), without_entry, with_entry }
     }
 
     /// Returns what is written into project files, in the order of their paths.
@@ -171,12 +179,18 @@ struct ProjectPart {
 
 impl ProjectPart {
     /// Works out what `transfer` means for `project`, whose file is at `project_path`. `ties` are the names that new files are tied to when the files come into
-    /// this project.
+    /// this project, and `disk` says which projects show what they do not include.
     ///
     /// # Errors
     ///
     /// Returns that the project leaves out a folder that files come into.
-    fn of(transfer: &Transfer, project_path: &Path, project: Option<&LoadedProject>, ties: Option<PathMap<String>>) -> Result<Self, ItemPlanError> {
+    fn of(
+        transfer: &Transfer,
+        project_path: &Path,
+        project: Option<&LoadedProject>,
+        ties: Option<PathMap<String>>,
+        disk: &ShownDisk,
+    ) -> Result<Self, ItemPlanError> {
         let folder = project_path.parent().unwrap_or(project_path);
         let has = |path: &Path| project.is_some_and(|evaluated| evaluated.items.contains(path));
         let is_inside = |path: &Path| path_after_rename(path, folder, folder).is_some();
@@ -187,7 +201,7 @@ impl ProjectPart {
         let leaving_links = transfer.links.iter().filter(|link| !is_target && is_link_here(link)).map(|link| link.path.clone());
         let gone: Vec<PathBuf> = leaving.into_iter().map(|(old, _)| old.clone()).chain(leaving_links).collect();
         let mut entries = match &ties {
-            Some(known) => new_entries(transfer, project_path, project, known)?,
+            Some(known) => new_entries(transfer, project_path, project, known, disk.is_shown_for(project_path))?,
             None => Vec::new(),
         };
         let mut added: Vec<ProjectItem> = entries.iter().map(item_of).collect();
@@ -209,12 +223,19 @@ impl ProjectPart {
 }
 
 /// Returns the entries that the files of `transfer` need in `project`, whose file is at `project_path` and which they come into: those that no pattern takes
-/// and that the project does not have, also not under the path that they had. `ties` has the names that they are tied to.
+/// and that the project does not have, also not under the path that they had. `ties` has the names that they are tied to. When the project
+/// `shows_all_files`, what comes into a folder that it leaves out gets none.
 ///
 /// # Errors
 ///
-/// Returns that the project leaves out a folder that one of them comes into.
-fn new_entries(transfer: &Transfer, project_path: &Path, project: Option<&LoadedProject>, ties: &PathMap<String>) -> Result<Vec<AddedEntry>, ItemPlanError> {
+/// Returns that the project leaves out a folder that one of them comes into, which the tree does not show.
+fn new_entries(
+    transfer: &Transfer,
+    project_path: &Path,
+    project: Option<&LoadedProject>,
+    ties: &PathMap<String>,
+    shows_all_files: bool,
+) -> Result<Vec<AddedEntry>, ItemPlanError> {
     let Some(project) = project else { return Ok(Vec::new()) };
     let patterns = ProjectPatterns::of(project_path, project);
     let is_listing = project.item_patterns.is_empty();
@@ -225,7 +246,12 @@ fn new_entries(transfer: &Transfer, project_path: &Path, project: Option<&Loaded
         if project.items.contains(new) || is_moved_by_entry || patterns.item_type_of(new).is_some() {
             continue;
         }
-        if !is_listing && !new.parent().is_some_and(|folder| patterns.take_files_in(folder)) {
+        let is_left_out = !is_listing && !new.parent().is_some_and(|folder| patterns.take_files_in(folder));
+        if is_left_out && shows_all_files {
+            // The folder is in the tree although it is not in the project, and so is what comes into it (SECTX-041).
+            continue;
+        }
+        if is_left_out {
             return Err(ItemPlanError::FolderLeftOut { path: project_path.to_path_buf() });
         }
         entries.push(AddedEntry { path: new.clone(), kind: usual_kind(new).to_owned(), tied_to: ties.get(new).cloned(), link: None });

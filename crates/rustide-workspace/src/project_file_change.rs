@@ -121,8 +121,21 @@ impl ProjectFileChange {
         links: &[PathBuf],
         detection: EncodingDetection,
     ) -> Result<Option<Self>, ItemPlanError> {
-        let removal = EntryRemoval::new(links.iter().cloned());
-        let mut files = NamingFiles { change: ItemsChange::Removal(&removal), detection, known: PathMap::default() };
+        Self::of_project_removal(session, project_path, &EntryRemoval::new(links.iter().cloned()), detection)
+    }
+
+    /// Returns what `removal` changes in the file of the project at `project_path` alone. This reads project files, so it belongs on a background thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::of_renames`] does.
+    pub(crate) fn of_project_removal(
+        session: &SolutionSession,
+        project_path: &Path,
+        removal: &EntryRemoval,
+        detection: EncodingDetection,
+    ) -> Result<Option<Self>, ItemPlanError> {
+        let mut files = NamingFiles { change: ItemsChange::Removal(removal), detection, known: PathMap::default() };
         let project = session.projects_in_order().into_iter().find(|(path, _)| is_same_path(path, project_path)).and_then(|(_, project)| project);
         files.change_of(project_path, project)
     }

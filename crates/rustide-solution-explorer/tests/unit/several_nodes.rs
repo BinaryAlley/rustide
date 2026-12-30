@@ -57,7 +57,7 @@ fn common_when_nodes_are_of_some_kinds_should_say_what_all_of_them_have() {
 
         // Assert
         assert_eq!((common.kind, common.removal), (kind, removal), "case: {texts:?}");
-        assert!(!common.can_all_be_excluded, "none of them is in a project: {texts:?}");
+        assert!(!common.can_all_be_excluded && !common.can_all_be_included, "none of them is in a project: {texts:?}");
         assert!(common.are_two, "case: {texts:?}");
     }
 }

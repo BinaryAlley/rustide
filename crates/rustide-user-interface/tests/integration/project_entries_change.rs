@@ -1,0 +1,183 @@
+//! Integration tests for [`change_project_entries`]: a project file gets other entries, and nothing else on the disk changes
+//! (specs/solution-explorer/file-operations.md, FILEOP-095, FILEOP-096, FILEOP-210 and FILEOP-212).
+
+use std::{
+    cell::RefCell,
+    fs,
+    rc::Rc,
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
+
+use rustide_commands::{AgentConnectionId, CommandOrigin};
+use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
+use rustide_text::EncodingDetection;
+use rustide_user_interface::{
+    AgentFolders, CommandDispatcher, FileChangesError, FolderPlace, OUTSIDE_REFUSAL, RENAME_AND_MOVE_FILES, change_project_entries,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
+    permission_refusal,
+};
+use rustide_workspace::{SolutionFile, SolutionSession, TransferPlan};
+
+use crate::global_shell::GlobalShell;
+
+/// The project file, which lists the files.
+const PROJECT_TEXT: &str = "<Project>\n  <ItemGroup>\n    <None Include=\"a.txt\" />\n    <None Include=\"data\\b.txt\" />\n  </ItemGroup>\n</Project>\n";
+
+/// How long the clock goes on at a time while a change waits.
+const CLOCK_STEP: Duration = Duration::from_millis(100);
+
+/// How often the clock goes on before a test gives up: for much longer than Rustide tries.
+const MOST_CLOCK_STEPS: usize = 100;
+
+/// The files of a project.
+struct Desk {
+    /// The shell with the files.
+    shell: GlobalShell,
+}
+
+impl Desk {
+    /// Creates the files.
+    ///
+    /// # Panics
+    ///
+    /// Panics when that is not possible, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "files that cannot be made must fail the test")]
+    fn new() -> Self {
+        let files = [("a.txt", ""), ("data/b.txt", ""), ("Shop.csproj", PROJECT_TEXT)];
+        Self { shell: GlobalShell::new(&files).expect("the shell can be set up") }
+    }
+
+    /// Returns the plan that takes `a.txt` out of the project.
+    ///
+    /// # Panics
+    ///
+    /// Panics when there is none, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a plan that cannot be made must fail the test")]
+    fn plan(&self) -> TransferPlan {
+        let solution = SolutionFile::parse(&self.shell.path("Shop.slnx"), r#"<Solution><Project Path="Shop.csproj" /></Solution>"#).expect("it is valid");
+        let mut session = SolutionSession::new(solution);
+        let item = |name: &str| {
+            let path = self.shell.path(name).to_string_lossy().into_owned();
+            ProjectItem { item_type: "None".to_owned(), path, link: None, dependent_upon: None }
+        };
+        let project = Box::new(EvaluatedProject {
+            is_web_project: false,
+            is_test_project: false,
+            is_sdk_style: false,
+            properties_folder: None,
+            target_frameworks: Vec::new(),
+            root_namespace: None,
+            language_version: None,
+            item_patterns: Vec::new(),
+            items: ["a.txt", "data/b.txt"].map(item).into(),
+            package_references: Vec::new(),
+            project_references: Vec::new(),
+            framework_references: Vec::new(),
+            analyzers: Vec::new(),
+            start_target: None,
+            restore: None,
+            input_files: None,
+        });
+        session.apply_project_outcome(&self.shell.path("Shop.csproj"), ProjectEvaluationOutcome::Evaluated { project });
+        let items = [(self.shell.path("a.txt"), false)];
+        TransferPlan::of_exclusion(&session, &self.shell.path("Shop.csproj"), &items, EncodingDetection::default()).expect("nothing is in the way")
+    }
+
+    /// Makes the change of `plan` for `origin`, to the end, unless `stop` is set.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it does not end, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a change that never ends must fail the test")]
+    fn change(&self, origin: CommandOrigin, plan: TransferPlan, stop: Arc<AtomicBool>) -> Result<(), FileChangesError> {
+        let ended: Rc<RefCell<Option<Result<(), FileChangesError>>>> = Rc::default();
+        let sink = Rc::clone(&ended);
+        let items = vec![self.shell.path("a.txt")];
+        self.shell.context.update(|app| {
+            let changing = CommandDispatcher::run_for(app, origin, |origin_app| change_project_entries(origin_app, plan, items, stop));
+            app.spawn(async move |_| {
+                *sink.borrow_mut() = Some(changing.await);
+            })
+            .detach();
+        });
+        self.shell.context.run_until_parked();
+        for _ in 0..MOST_CLOCK_STEPS {
+            if ended.borrow().is_some() {
+                break;
+            }
+            self.shell.context.executor().advance_clock(CLOCK_STEP);
+            self.shell.context.run_until_parked();
+        }
+        ended.take().expect("the change ends")
+    }
+}
+
+/// Covers FILEOP-096: the entry goes, and the file stays.
+#[test]
+fn change_project_entries_when_nothing_is_in_the_way_should_write_the_project_file() {
+    // Arrange
+    let desk = Desk::new();
+
+    // Act
+    let outcome = desk.change(CommandOrigin::User, desk.plan(), Arc::default());
+
+    // Assert
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(desk.shell.on_disk("Shop.csproj"), PROJECT_TEXT.replace("    <None Include=\"a.txt\" />\n", ""));
+    assert!(desk.shell.path("a.txt").exists());
+}
+
+/// Covers FILEOP-095: a project file that has changed since the plan was made stays as it is.
+#[test]
+fn change_project_entries_when_the_project_file_has_changed_should_return_outdated() {
+    // Arrange
+    let desk = Desk::new();
+    let plan = desk.plan();
+    let path = desk.shell.path("Shop.csproj");
+    fs::write(&path, "<Project />").expect("the file can be written");
+
+    // Act
+    let outcome = desk.change(CommandOrigin::User, plan, Arc::default());
+
+    // Assert
+    assert_eq!(outcome, Err(FileChangesError::Outdated { path }));
+    assert_eq!(desk.shell.on_disk("Shop.csproj"), "<Project />");
+}
+
+/// Covers FILEOP-215: nothing is written once it is given up.
+#[test]
+fn change_project_entries_when_it_is_stopped_before_should_write_nothing() {
+    // Arrange
+    let desk = Desk::new();
+
+    // Act
+    let outcome = desk.change(CommandOrigin::User, desk.plan(), Arc::new(AtomicBool::new(true)));
+
+    // Assert
+    assert_eq!(outcome, Err(FileChangesError::GivenUp));
+    assert_eq!(desk.shell.on_disk("Shop.csproj"), PROJECT_TEXT);
+}
+
+/// Covers FILEOP-210 and FILEOP-212: an agent changes nothing without the permission, or for a file outside its folders.
+#[test]
+fn change_project_entries_when_an_agent_may_not_should_write_nothing() {
+    let cases = [("", None, permission_refusal(&RENAME_AND_MOVE_FILES)), ("data", Some(RENAME_AND_MOVE_FILES.name), OUTSIDE_REFUSAL.to_owned())];
+    for (folder, permission, refusal) in cases {
+        // Arrange
+        let desk = Desk::new();
+        let connection = AgentConnectionId::new(7);
+        desk.shell.context.update(|app| {
+            AgentFolders::give(app, connection, vec![FolderPlace::new(desk.shell.path(folder)).follow()]);
+            switch_mcp(app, true);
+            switch_agent_permissions_on(app, permission.as_slice());
+        });
+
+        // Act
+        let outcome = desk.change(CommandOrigin::Agent(Some(connection)), desk.plan(), Arc::default());
+
+        // Assert
+        assert_eq!(outcome, Err(FileChangesError::Refused { refusal }), "case: {folder}");
+        assert_eq!(desk.shell.on_disk("Shop.csproj"), PROJECT_TEXT, "case: {folder}");
+    }
+}

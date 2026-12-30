@@ -265,7 +265,7 @@ New Solution Explorer View
 ---
 Git >
 ---
-Exclude From Project
+Exclude From Project [works]
 ---
 Cut (Ctrl+X) [works]
 Copy (Ctrl+C) [works]
@@ -296,7 +296,7 @@ Compare With... [works] [dimmed]
 ---
 Git >
 ---
-Exclude From Project
+Exclude From Project [works]
 ---
 Cut (Ctrl+X) [works]
 Copy (Ctrl+C) [works]
@@ -538,7 +538,7 @@ fn state_when_a_file_is_selected_should_have_the_rows_of_its_kind() {
     let nesting = changed(&without_tests, &[("Left Arrow) [works] [dimmed]", "Left Arrow) [works]")]);
     let other = changed(&without_tests, &[("Collapse All Descendants (Ctrl+Left Arrow) [works] [dimmed]\n", "")]);
     let of_the_structure: [(&str, &str); 3] =
-        [("Exclude From Project\n---\n", ""), ("Delete (Del) [works]", "Remove (Del) [works] [dimmed]"), ("Rename (F2) [works]", "Rename (F2)")];
+        [("Exclude From Project [works]\n---\n", ""), ("Delete (Del) [works]", "Remove (Del) [works] [dimmed]"), ("Rename (F2) [works]", "Rename (F2)")];
     let cases = [
         ("File(", "OrderServiceTests.cs", CSHARP_FILE.to_owned()),
         ("File(", "Customer.cs", without_tests.clone()),

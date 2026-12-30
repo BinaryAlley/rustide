@@ -61,7 +61,7 @@ registered as not implemented and red (NOTDONE-001).
 
 Of stage 4, renaming and deleting are built: the entries of the project files follow. Stages 5 and 7 are built, except
 the option of FILEOP-126 and the entries of empty folders in project files that name each file. Of stage 6, deleting several items is
-built, and of stage 8 Remove on links. Adding a file or a folder still does not write a project file. Such an operation (FILEOP-091) does not run, and the status bar says "This would change Sample.Library.csproj, which Rustide cannot do yet." (AGENTS.md rule 30).
+built, and of stage 8 Remove on links. Of stage 10, Exclude From Project and Include In Project are built. Adding a file or a folder still does not write a project file. Such an operation (FILEOP-091) does not run, and the status bar says "This would change Sample.Library.csproj, which Rustide cannot do yet." (AGENTS.md rule 30).
 
 ## Requirements
 
@@ -456,7 +456,13 @@ operations must look and work the same.
 - **FILEOP-096** (stage 10) — **Exclude From Project** (capture, SECTX-018 and SECTX-020) takes a file or folder out of
   the project and leaves it on disk; **Include In Project** brings it back (public documentation). In an SDK-style
   project the first writes an entry that takes the file out of the pattern's result. Both come with Show All Files
-  (SETOOL-008), without which an excluded file could not be found again.
+  (SETOOL-008), without which an excluded file could not be found again. In detail (decision, 2026-12-30):
+  - The project file is written at once and not with Save All (FILEOP-162). When it has unsaved edits, Rustide asks to save them first.
+  - Items of several projects are changed one project after the other. Each project file is written once.
+  - An entry in a file that the project imports is not changed; the operation is refused as in FILEOP-092.
+  - A project that names each of its files loses the entry, or gets one. It gets no entry for the folder.
+  - It is no step of Undo (FILEOP-005).
+  - The kinds of the operations (FILEOP-213) are `exclude-from-project` and `include-in-project`.
 - **FILEOP-220** (stage 10) — **What Exclude From Project writes** in an SDK-style project (observed 2026-12-30):
 
   | Excluded | Entry |
@@ -468,11 +474,18 @@ operations must look and work the same.
 
   Each kind has an item group of its own. The groups with `Remove` stand directly after the first property group, those with
   `Include` after them. Nobody is asked, and nothing happens on the disk but the change of the project file.
+
+  In detail (decision, 2026-12-30): only the chosen items are taken out, not the files that are shown under them. An entry that takes
+  something out stands behind an entry of the project file itself that takes files in by a pattern, since it would not count before it. When
+  the project's patterns take files in the folder in further kinds, such as `Content`, the folder gets an entry for these too.
 - **FILEOP-221** (stage 10) — **What Include In Project writes** in an SDK-style project (observed 2026-12-30): for a file or
   folder that an entry of its own takes out, that entry goes, and an item group that is then empty goes too, so the project file is
   as it was before. For a file in an excluded folder an entry includes it (`<Compile Include="Plants\Fern.cs" />`), the
   folder's entries stay, and the folder counts as part of the project again while its other files do not. An empty folder gets
   `<Folder Include="Empty\" />`.
+
+  In detail (decision, 2026-12-30): only an entry that takes out exactly the item goes. A file with an entry of its own stays out when its
+  folder is included. A folder inside an excluded folder, or in `bin`, gets only a folder entry; its files are included by themselves.
 - **FILEOP-222** (stage 10) — **Afterwards.** With Show All Files on, the row stays, selected, and changes its icon. With it
   off, the row goes and the next sibling is selected. An open document of an excluded file stays open, as a file that belongs to no
   project (observed 2026-12-30).

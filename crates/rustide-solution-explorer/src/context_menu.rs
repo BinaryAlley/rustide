@@ -312,13 +312,21 @@ fn project_reference_menu() -> Vec<Row> {
     .concat()
 }
 
+/// Returns the row that takes a file or folder out of its project, or brings it in when it is not in it (SECTX-041).
+const fn membership_rows(is_excluded: bool) -> &'static [Row] {
+    if is_excluded { &[Run("include-in-project")] } else { &[Run("exclude-from-project")] }
+}
+
 /// A project folder's menu, starting with `first_rows` (SECTX-018, SECTX-019, SECTX-037).
 fn folder_menu(first_rows: &[Row], facts: MenuFacts) -> Vec<Row> {
     [
         first_rows,
         &[Line, ADD_TO_FOLDER, Line],
-        COLLAPSE_GROUP,
-        &[Line, GIT, Line, Run("exclude-from-project"), Line, Run("cut"), Run("copy")],
+        // One that is not in the project has the row only while there is something to collapse.
+        if facts.is_excluded && !facts.is_expanded { SCOPE_GROUP } else { COLLAPSE_GROUP },
+        &[Line, GIT, Line],
+        membership_rows(facts.is_excluded),
+        &[Line, Run("cut"), Run("copy")],
         paste_rows(facts),
         &[Run("delete"), Run("rename"), Line, Run("copy-full-path"), Run("open-folder-in-file-explorer"), Run("open-in-terminal"), Line, Run("properties")],
     ]
@@ -329,7 +337,7 @@ fn folder_menu(first_rows: &[Row], facts: MenuFacts) -> Vec<Row> {
 /// SECTX-040).
 fn file_menu(kind: FileKind, facts: MenuFacts) -> Vec<Row> {
     let is_own = matches!(facts.owner, NodeOwner::Project | NodeOwner::OlderProject);
-    let can_have_children = kind == FileKind::CSharp || facts.contents == NodeContents::NestedFiles;
+    let can_have_children = (kind == FileKind::CSharp && !facts.is_excluded) || facts.contents == NodeContents::NestedFiles;
     let collapse: &[Row] = if can_have_children { COLLAPSE_GROUP } else { SCOPE_GROUP };
     let removal: &[Row] = if is_own { &[Run("delete")] } else { &[Run("remove")] };
     // A file of a solution folder is named by the solution file (FILEOP-082).
@@ -344,7 +352,7 @@ fn file_menu(kind: FileKind, facts: MenuFacts) -> Vec<Row> {
         &[Line],
         collapse,
         &[Line, Run("compare-with"), Line, GIT, Line],
-        rows_if(is_own, &[Run("exclude-from-project")]),
+        rows_if(is_own, membership_rows(facts.is_excluded)),
         &[Line, Run("cut"), Run("copy")],
         removal,
         renaming,
@@ -361,7 +369,7 @@ pub(crate) fn menu_of_several(common: CommonFacts) -> Vec<MenuItem> {
         CommonRemoval::Remove => &[Run("remove")],
         CommonRemoval::Mixed => &[Dimmed("delete")],
     };
-    let exclusion = rows_if(common.can_all_be_excluded, &[Run("exclude-from-project")]);
+    let exclusion = rows_if(common.can_all_be_excluded || common.can_all_be_included, membership_rows(common.can_all_be_included));
     // The tests of one project or file can be run, but not yet those of several.
     let tests = rows_if(common.has_tests, &[Dimmed("run-tests"), Dimmed("debug-tests")]);
     let rows = match common.kind {

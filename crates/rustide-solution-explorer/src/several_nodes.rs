@@ -33,6 +33,8 @@ pub(crate) struct CommonFacts {
     pub(crate) removal: CommonRemoval,
     /// Whether each one is of a project and in its folder, so that it can be taken out of the project (SECTX-039, SECTX-040).
     pub(crate) can_all_be_excluded: bool,
+    /// Whether each one is in the folder of a project that does not include it (SECTX-041).
+    pub(crate) can_all_be_included: bool,
     /// Whether each file among them has tests that could be run (SECTX-026).
     pub(crate) has_tests: bool,
     /// Whether there are exactly two, as a comparison needs.
@@ -148,6 +150,7 @@ impl CommonFacts {
             kind: CommonKind::Different,
             removal: CommonRemoval::Mixed,
             can_all_be_excluded: !nodes.is_empty(),
+            can_all_be_included: !nodes.is_empty(),
             has_tests: true,
             are_two: nodes.len() == 2,
             are_in_loaded_projects: true,
@@ -166,8 +169,9 @@ impl CommonFacts {
             let own_removal = removal_of(own_kind, owner);
             removal = Some(if removal.is_none_or(|before| before == own_removal) { own_removal } else { CommonRemoval::Mixed });
             let is_own_item = matches!(own_kind, CommonKind::Files | CommonKind::Folders) && owner == NodeOwner::Project;
-            common.can_all_be_excluded &= is_own_item;
-            common.has_tests &= !is_file || (node.kind() == NodeKind::File(FileKind::CSharp) && surroundings.has_tests);
+            common.can_all_be_excluded &= is_own_item && !node.is_excluded();
+            common.can_all_be_included &= is_own_item && node.is_excluded();
+            common.has_tests &= !is_file || (node.kind() == NodeKind::File(FileKind::CSharp) && !node.is_excluded() && surroundings.has_tests);
             has_file |= is_file;
             let is_loaded = if matches!(node.kind(), NodeKind::Project(_)) { loaded_project(session, node).is_some() } else { surroundings.is_loaded };
             common.are_in_loaded_projects &= is_loaded || node.kind() == NodeKind::Solution;

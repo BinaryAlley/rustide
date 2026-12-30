@@ -30,6 +30,18 @@ pub struct EntryRemoval {
     items: PathSet,
     /// Their names, by the same in lower case.
     names: HashMap<String, String>,
+    /// Which entries go.
+    scope: RemovalScope,
+}
+
+/// Which entries that name something go with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum RemovalScope {
+    /// All of them, and what ties other files to it.
+    #[default]
+    Everything,
+    /// Only those that include it (FILEOP-220).
+    Includes,
 }
 
 /// What becomes of an entry.
@@ -60,6 +72,12 @@ impl EntryRemoval {
         removal
     }
 
+    /// Creates the removal of the entries alone that include the files and folders at `paths`, all absolute, while these stay on the disk (FILEOP-220). What
+    /// else is said about them stays, such as an exclusion by which one is no item of another type.
+    pub(crate) fn of_includes(paths: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self { scope: RemovalScope::Includes, ..Self::new(paths) }
+    }
+
     /// Returns whether the file or folder at `path` is one of those that go, or lies in one.
     pub fn covers(&self, path: &Path) -> bool {
         self.item_of(path).is_some()
@@ -83,14 +101,7 @@ impl EntryRemoval {
                 EntryFate::Stays(places) => places.into_iter().for_each(|place| edits.replace(place, String::new())),
             }
         }
-        let group_of = |entry: usize| elements.get(entry).and_then(|element| element.parent);
-        for entries in gone.chunk_by(|one, next| group_of(*one) == group_of(*next)) {
-            let emptied = entries.first().and_then(|entry| group_of(*entry)).filter(|group| holds_nothing_but(&elements, *group, entries));
-            match emptied {
-                Some(group) => remove_with_blank_line(&elements, text, &mut edits, group),
-                None => entries.iter().for_each(|entry| elements.remove(&mut edits, *entry)),
-            }
-        }
+        remove_entries(&elements, text, &mut edits, &gone);
         let changed = edits.finish();
         Ok((changed != text).then_some(changed))
     }
@@ -115,8 +126,9 @@ impl EntryRemoval {
         let folder = project_file.parent().unwrap_or(project_file);
         entries_of(&elements).find_map(|index| {
             let own =
-                NAMING_ATTRIBUTES.iter().filter_map(|attribute| elements.attribute_place(index, attribute)).map(|place| (place, vec![folder.to_path_buf()]));
+                self.attributes().iter().filter_map(|attribute| elements.attribute_place(index, attribute)).map(|place| (place, vec![folder.to_path_buf()]));
             let ties = tie_elements(&elements, index).map(|(_, place)| place).chain(elements.attribute_place(index, TIE));
+            let ties = ties.filter(|_| self.scope == RemovalScope::Everything);
             let starts = starts_of_ties(&elements, index, folder);
             own.chain(ties.map(|place| (place, starts.clone()))).find_map(|(place, from)| {
                 let parts = list_parts(elements.source(place));
@@ -139,6 +151,14 @@ impl EntryRemoval {
         path.ancestors().find(|above| self.items.contains(above)).map(name_of)
     }
 
+    /// Returns the attributes whose paths are looked at.
+    const fn attributes(&self) -> &'static [&'static str] {
+        match self.scope {
+            RemovalScope::Everything => &NAMING_ATTRIBUTES,
+            RemovalScope::Includes => &["Include"],
+        }
+    }
+
     /// Returns what becomes of the entry at `index` of `elements` in a project whose folder is `folder`.
     ///
     /// # Errors
@@ -146,7 +166,7 @@ impl EntryRemoval {
     /// Returns the name of the item that it names in a way that only MSBuild can tell.
     fn fate_of(&self, elements: &XmlElements<'_>, index: usize, folder: &Path) -> Result<EntryFate, String> {
         let mut places = Vec::new();
-        for attribute in NAMING_ATTRIBUTES {
+        for attribute in self.attributes().iter().copied() {
             let Some(place) = elements.attribute_place(index, attribute) else { continue };
             let list = self.change_of_list(elements, &place, &[folder.to_path_buf()])?;
             if list.gone.is_empty() || list.is_any_left {
@@ -156,6 +176,9 @@ impl EntryRemoval {
             } else {
                 return Ok(EntryFate::Goes);
             }
+        }
+        if self.scope == RemovalScope::Includes {
+            return Ok(EntryFate::Stays(places));
         }
         let starts = starts_of_ties(elements, index, folder);
         for (tie, place) in tie_elements(elements, index) {
@@ -215,6 +238,18 @@ impl EntryRemoval {
             return Ok(None);
         }
         Ok(starts.iter().find_map(|start| self.item_of(&resolve_path(start, &written))))
+    }
+}
+
+/// Takes the entries `gone` of `elements`, whose text is `text`, out with their lines, and each group that has nothing else.
+pub(crate) fn remove_entries(elements: &XmlElements<'_>, text: &str, edits: &mut TextInsertions<'_>, gone: &[usize]) {
+    let group_of = |entry: usize| elements.get(entry).and_then(|element| element.parent);
+    for entries in gone.chunk_by(|one, next| group_of(*one) == group_of(*next)) {
+        let emptied = entries.first().and_then(|entry| group_of(*entry)).filter(|group| holds_nothing_but(elements, *group, entries));
+        match emptied {
+            Some(group) => remove_with_blank_line(elements, text, edits, group),
+            None => entries.iter().for_each(|entry| elements.remove(edits, *entry)),
+        }
     }
 }
 

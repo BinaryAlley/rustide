@@ -19,7 +19,7 @@ use crate::{
 const LINK: &str = "Link";
 
 /// The attribute that makes something count under a condition alone.
-const CONDITION: &str = "Condition";
+pub(crate) const CONDITION: &str = "Condition";
 
 /// What separates the names of a path in a new entry where the file gives no example (FILEOP-093).
 const USUAL_SEPARATOR: &str = "\\";
@@ -168,7 +168,7 @@ fn unwritable(path: &Path) -> String {
 }
 
 /// Returns what separates the names of the paths in the entries of `elements`.
-fn usual_separator(elements: &XmlElements<'_>) -> &'static str {
+pub(crate) fn usual_separator(elements: &XmlElements<'_>) -> &'static str {
     let includes: Vec<&str> = entries_of(elements).filter_map(|index| elements.attribute_place(index, "Include")).map(|place| elements.source(place)).collect();
     let has = |separator: char| includes.iter().any(|include| include.contains(separator));
     if has('/') && !has('\\') { "/" } else { USUAL_SEPARATOR }

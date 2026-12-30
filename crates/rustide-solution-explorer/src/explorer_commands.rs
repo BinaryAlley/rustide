@@ -3,7 +3,7 @@
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RENAME_AND_MOVE_FILES, RESTORE_PACKAGES, RUN_PROGRAMS};
 
-use crate::{forwarded_commands::forwarded_commands, opening_folders::folder_commands};
+use crate::{forwarded_commands::forwarded_commands, membership_work::Membership, opening_folders::folder_commands};
 
 /// Toolbar: Back, to the place before the current one in the search history (SETOOL-018).
 pub(crate) const BACK: CommandId = CommandId::new("solution-explorer.back");
@@ -139,6 +139,10 @@ pub(crate) const SET_RENAME_TEXT: CommandId = CommandId::new("solution-explorer.
 pub(crate) const CONFIRM_RENAME: CommandId = CommandId::new("solution-explorer.confirm-rename");
 /// Esc in that field (FILEOP-072).
 pub(crate) const CANCEL_RENAME: CommandId = CommandId::new("solution-explorer.cancel-rename");
+/// Context menus: takes files and folders out of their project, and leaves them on the disk (FILEOP-220).
+pub(crate) const EXCLUDE_FROM_PROJECT: CommandId = CommandId::new("solution-explorer.exclude-from-project");
+/// Context menus of what a project does not include: brings it in (FILEOP-221).
+pub(crate) const INCLUDE_IN_PROJECT: CommandId = CommandId::new("solution-explorer.include-in-project");
 /// Context menus and Del: deletes files and folders (FILEOP-050, FILEOP-210).
 pub(crate) const DELETE: CommandId = CommandId::new("solution-explorer.delete");
 
@@ -418,7 +422,7 @@ const FOCUSED_SHORTCUTS: [&str; 12] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 44] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 43] = [
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -458,7 +462,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 44] = [
     ("solution-explorer.add-existing-web-site", "Existing Web Site...", None, None),
     ("solution-explorer.add-service-reference", "Service Reference...", None, None),
     ("solution-explorer.show-all-templates", "Show All Templates", None, None),
-    ("solution-explorer.exclude-from-project", "Exclude From Project", None, None),
     ("solution-explorer.view-in-browser", "View in Browser", None, Some("browser-window")),
     ("solution-explorer.browse-with", "Browse With...", None, None),
     ("solution-explorer.open-with", "Open With...", None, None),
@@ -605,6 +608,7 @@ fn commands_of_parts() -> Vec<Command> {
     commands.extend(renaming_commands());
     commands.extend(copying_commands());
     commands.extend(transferring_commands());
+    commands.extend(membership_commands());
     commands.extend(item_commands());
     commands.extend(project_commands());
     commands.extend(reference_commands());
@@ -654,6 +658,13 @@ fn transferring_commands() -> [Command; 3] {
         Command::new(COPY_TO, "Copy To").with_parameters(TRANSFER_PARAMETERS).with_agent_access(ADDS_ITEMS),
         Command::new(LINK_TO, "Link To").with_parameters(TRANSFER_PARAMETERS).with_agent_access(ADDS_ITEMS),
     ]
+}
+
+/// Returns the commands that take files and folders out of their project and bring them in again (FILEOP-096, FILEOP-210).
+fn membership_commands() -> [Command; 2] {
+    let changes = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RENAME_AND_MOVE_FILES)]);
+    [(EXCLUDE_FROM_PROJECT, Membership::Excluded), (INCLUDE_IN_PROJECT, Membership::Included)]
+        .map(|(id, membership)| Command::new(id, membership.label()).with_parameters(OPTIONAL_NODES_PARAMETERS).with_agent_access(changes))
 }
 
 /// Returns the commands that add files and folders to a project, and the one that stops the work on files.
@@ -764,7 +775,6 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.add-solution-file-nesting"
         | "solution-explorer.browse-with"
         | "solution-explorer.configure-external-tools"
-        | "solution-explorer.exclude-from-project"
         | "solution-explorer.manage-client-side-libraries"
         | "solution-explorer.manage-user-secrets"
         | "solution-explorer.open-containing-folder"

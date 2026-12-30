@@ -21,6 +21,8 @@ pub(crate) struct MenuFacts {
     pub(crate) has_tests: bool,
     /// Whether the clipboard holds files that can go to the node (SECTX-004).
     pub(crate) can_paste: bool,
+    /// Whether it is a file or folder that its project does not include (SECTX-041).
+    pub(crate) is_excluded: bool,
 }
 
 /// What a node belongs to, as far as its context menu depends on it.
@@ -52,7 +54,7 @@ pub(crate) enum NodeContents {
 impl MenuFacts {
     /// Creates the facts of a node of `kind` that belongs to a project of the .NET SDK style, while there are no tests and there is nothing to paste.
     pub(crate) const fn new(kind: NodeKind, is_expanded: bool) -> Self {
-        Self { kind, is_expanded, owner: NodeOwner::Project, contents: NodeContents::Plain, has_tests: false, can_paste: false }
+        Self { kind, is_expanded, owner: NodeOwner::Project, contents: NodeContents::Plain, has_tests: false, can_paste: false, is_excluded: false }
     }
 
     /// Works out the facts of the node `node_id` of `tree`, which shows the solution of `session`, or returns `None` when the tree has no such node.
@@ -81,14 +83,14 @@ impl MenuFacts {
         let has_tests = if matches!(kind, NodeKind::Solution | NodeKind::Project(_)) {
             session.has_test_project()
         } else {
-            kind == NodeKind::File(FileKind::CSharp) && project.is_some_and(|loaded| loaded.is_test_project)
+            kind == NodeKind::File(FileKind::CSharp) && !node.is_excluded() && project.is_some_and(|loaded| loaded.is_test_project)
         };
         let takes_files = matches!(kind, NodeKind::Project(_) | NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder);
         // Between the solution's structure and its projects nothing can be pasted (FILEOP-129), and no folder into itself or below (FILEOP-124).
         let is_inside = |path: &Path| node.path().is_some_and(|own| own.starts_with(path));
         let can_paste = takes_files && project.is_some() && is_any_copied(&|path| !solution_tree.is_solution_item(path) && !is_inside(path));
         let contents = contents_of(solution_tree, session, node_id, node);
-        Some(Self { owner, contents, has_tests, can_paste, ..Self::new(kind, tree.shows_children(node_id)) })
+        Some(Self { owner, contents, has_tests, can_paste, is_excluded: node.is_excluded(), ..Self::new(kind, tree.shows_children(node_id)) })
     }
 }
 

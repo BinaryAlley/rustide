@@ -445,8 +445,11 @@ text a semicolon stands for a separator.
 - **SECTX-040** — **A linked file** of a project (SETREE-043) has the menu of its kind without Exclude From Project and Rename,
   and with **Remove** in the place of Delete (decision, from FILEOP-007 and FILEOP-036).
 - **SECTX-041** — **A file or folder that is not in the project**, which Show All Files shows, has the menu of its kind with
-  **Include In Project** in the place of Exclude From Project (observed 2026-12-23). *Waits* for Show All Files (SETOOL-008);
-  the command is that of FILEOP-210.
+  **Include In Project** in the place of Exclude From Project (observed 2026-12-23); the command is
+  that of FILEOP-210. In detail (decision, 2026-12-30):
+  - Such a file has no Run Tests. A folder has Collapse All Descendants only while it is open.
+  - Rename, Delete, Cut, Copy, Paste and dragging work on it as on any other item. What is moved or pasted into a folder that is not in
+    the project gets no entry in the project file and is not in the project either.
 - **SECTX-023** — **Two files selected** (observed): Open, Open With...; Code Cleanup ▸; Run Tests, Debug Tests;
   Collapse All Descendants and New Solution Explorer View, both dimmed; **Compare Selected**; Git ▸; Exclude From
   Project; Cut, Copy, Delete, and Rename, dimmed; Copy Full Path, Open Containing Folder; Properties. A semicolon stands
@@ -458,7 +461,8 @@ text a semicolon stands for a separator.
 - **SECTX-046** — **The menus of several rows in general** (decision, 2026-12-30):
   - More than two rows of a kind have the menu of two. **Compare Selected** is enabled with exactly two files; the upper one is
     the left one.
-  - **Exclude From Project** is there while every row can be excluded (SECTX-039, SECTX-040). Where every row would have Remove
+  - **Exclude From Project** is there while every row can be excluded (SECTX-039, SECTX-040), and **Include In Project** while no
+    row is in the project (SECTX-041). Rows of both kinds have neither. Where every row would have Remove
     in the place of Delete, the menu has Remove. Where some have the one and some the other, Delete is there and disabled
     (FILEOP-141).
   - **Run Tests and Debug Tests** are there while every file among the rows has them (SECTX-026), and disabled: Run Tests runs

@@ -176,6 +176,7 @@ mod project_index;
 mod project_items;
 mod project_kind;
 mod project_layout;
+mod project_membership;
 mod project_model;
 mod project_patterns;
 mod project_properties;

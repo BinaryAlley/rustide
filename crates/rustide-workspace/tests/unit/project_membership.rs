@@ -1,0 +1,257 @@
+//! Unit tests for what Exclude From Project and Include In Project write (specs/solution-explorer/file-operations.md, FILEOP-220 and FILEOP-221).
+
+use std::{fs, path::PathBuf};
+
+use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectEvaluationOutcome, ProjectItem};
+use rustide_text::EncodingDetection;
+use tempfile::TempDir;
+
+use crate::{ItemPlanError, SolutionFile, SolutionSession, TransferPlan, fixtures::project_of};
+
+/// The text of the project file without any entry.
+const PLAIN: &str = "<Project Sdk=\"Sample.Sdk\">\n\n  <PropertyGroup>\n    <Nullable>enable</Nullable>\n  </PropertyGroup>\n\n</Project>\n";
+
+/// A solution with the project `Garden`, in a folder of its own.
+struct Desk {
+    /// The folder.
+    folder: TempDir,
+    /// The solution.
+    session: SolutionSession,
+}
+
+impl Desk {
+    /// Makes the project with `text` in its file, the files `files`, and `excludes` that its patterns leave out.
+    fn new(text: &str, files: &[(&str, &str)], excludes: &[&str]) -> Self {
+        let pattern = |item_type: &str, include: &str| ItemPattern {
+            item_type: item_type.to_owned(),
+            includes: vec![include.to_owned()],
+            excludes: excludes.iter().map(|exclude| (*exclude).to_owned()).collect(),
+        };
+        Self::with_patterns(text, files, vec![pattern("Compile", "**/*.cs"), pattern("None", "**/*.txt")])
+    }
+
+    /// Makes the project with `text` in its file, the files `files`, each with the type of its item, and `item_patterns`.
+    fn with_patterns(text: &str, files: &[(&str, &str)], item_patterns: Vec<ItemPattern>) -> Self {
+        let folder = TempDir::new().expect("a folder can be made");
+        let project_path = folder.path().join("Garden").join("Garden.csproj");
+        fs::create_dir_all(folder.path().join("Garden")).expect("the folder can be made");
+        fs::write(&project_path, text).expect("the file can be written");
+        let solution = SolutionFile::parse(&folder.path().join("Garden.slnx"), r#"<Solution><Project Path="Garden/Garden.csproj" /></Solution>"#);
+        let mut desk = Self { folder, session: SolutionSession::new(solution.expect("the solution is valid")) };
+        let item = |(name, item_type): &(&str, &str)| ProjectItem {
+            item_type: (*item_type).to_owned(),
+            path: desk.path(name).to_string_lossy().into_owned(),
+            link: None,
+            dependent_upon: None,
+        };
+        let items = files.iter().map(item).collect();
+        let input_files = Some(vec![project_path.to_string_lossy().into_owned()]);
+        let project = Box::new(EvaluatedProject { items, input_files, item_patterns, ..project_of(&[]) });
+        desk.session.apply_project_outcome(&project_path, ProjectEvaluationOutcome::Evaluated { project });
+        desk
+    }
+
+    /// Returns the path of `name`, written with `/` from the folder of the project.
+    fn path(&self, name: &str) -> PathBuf {
+        name.split('/').fold(self.folder.path().join("Garden"), |path, part| path.join(part))
+    }
+
+    /// Returns `names` as a plan takes them. Those that end in `/` are folders.
+    fn items(&self, names: &[&str]) -> Vec<(PathBuf, bool)> {
+        names.iter().map(|name| (self.path(name.trim_end_matches('/')), name.ends_with('/'))).collect()
+    }
+
+    /// Returns the plan that takes `names` out of the project.
+    fn exclude(&self, names: &[&str]) -> Result<TransferPlan, ItemPlanError> {
+        TransferPlan::of_exclusion(&self.session, &self.path("Garden.csproj"), &self.items(names), EncodingDetection::default())
+    }
+
+    /// Returns the plan that takes `names` into the project.
+    fn include(&self, names: &[&str]) -> Result<TransferPlan, ItemPlanError> {
+        TransferPlan::of_inclusion(&self.session, &self.path("Garden.csproj"), &self.items(names), EncodingDetection::default())
+    }
+}
+
+/// Returns the text that `plan` writes, or an empty one when it writes none.
+fn text_of(plan: Result<TransferPlan, ItemPlanError>) -> String {
+    let made = plan.expect("nothing is in the way");
+    made.project_files().first().map(|change| change.after().to_owned()).unwrap_or_default()
+}
+
+/// Returns [`PLAIN`] with `groups` behind its property group, each with its lines.
+fn with_groups(groups: &[&[&str]]) -> String {
+    let group = |lines: &&[&str]| {
+        let inner: String = lines.iter().map(|line| format!("    {line}\n")).collect();
+        format!("\n  <ItemGroup>\n{inner}  </ItemGroup>\n")
+    };
+    let written: String = groups.iter().map(group).collect();
+    PLAIN.replace("  </PropertyGroup>\n", &format!("  </PropertyGroup>\n{written}"))
+}
+
+/// Covers FILEOP-220: what a pattern takes gets an entry in the kind that the pattern gives it, and a folder one for each of three kinds in one group.
+#[test]
+fn of_exclusion_when_patterns_take_the_items_should_write_entries_that_take_them_out() {
+    let cases: [(&[&str], &[&str]); 4] = [
+        (&["Fruit/Pear.cs"], &[r#"<Compile Remove="Fruit\Pear.cs" />"#]),
+        (&["words.txt"], &[r#"<None Remove="words.txt" />"#]),
+        (&["Fruit/Pear.cs", "Fruit/Plum.cs"], &[r#"<Compile Remove="Fruit\Pear.cs" />"#, r#"<Compile Remove="Fruit\Plum.cs" />"#]),
+        (&["Fruit/", "Fruit/Pear.cs"], &[r#"<Compile Remove="Fruit\**" />"#, r#"<EmbeddedResource Remove="Fruit\**" />"#, r#"<None Remove="Fruit\**" />"#]),
+    ];
+    let files = [("Fruit/Pear.cs", "Compile"), ("Fruit/Plum.cs", "Compile"), ("words.txt", "None")];
+    for (names, lines) in cases {
+        // Arrange
+        let desk = Desk::new(PLAIN, &files, &[]);
+
+        // Act
+        let plan = desk.exclude(names);
+
+        // Assert
+        assert_eq!(text_of(plan), with_groups(&[lines]), "items: {names:?}");
+    }
+}
+
+/// Covers FILEOP-220: a second file of the same kind joins the group of the first.
+#[test]
+fn of_exclusion_when_one_of_the_kind_is_out_already_should_join_its_group() {
+    // Arrange
+    let desk = Desk::new(&with_groups(&[&[r#"<Compile Remove="Apple.cs" />"#]]), &[("Pear.cs", "Compile")], &["Apple.cs"]);
+
+    // Act
+    let plan = desk.exclude(&["Pear.cs"]);
+
+    // Assert
+    assert_eq!(text_of(plan), with_groups(&[&[r#"<Compile Remove="Apple.cs" />"#, r#"<Compile Remove="Pear.cs" />"#]]));
+}
+
+/// Covers FILEOP-220: the entry of a file in an excluded folder goes, and a folder entry keeps the folder only while nothing else of the project is in it.
+#[test]
+fn of_exclusion_when_an_entry_includes_the_file_should_take_it_away_and_keep_the_folder() {
+    let removes: &[&str] = &[r#"<Compile Remove="Plants\**" />"#];
+    let fern = r#"<Compile Include="Plants\Fern.cs" />"#;
+    let moss = r#"<Compile Include="Plants\Moss.cs" />"#;
+    let cases: [(&[&str], &[&str]); 2] = [(&[fern], &[r#"<Folder Include="Plants\" />"#]), (&[fern, moss], &[moss])];
+    for (before, after) in cases {
+        // Arrange
+        let files: Vec<(&str, &str)> = [("Plants/Fern.cs", "Compile"), ("Plants/Moss.cs", "Compile")].into_iter().take(before.len()).collect();
+        let desk = Desk::new(&with_groups(&[removes, before]), &files, &["Plants/**"]);
+
+        // Act
+        let plan = desk.exclude(&["Plants/Fern.cs"]);
+
+        // Assert
+        assert_eq!(text_of(plan), with_groups(&[removes, after]), "entries before: {before:?}");
+    }
+}
+
+/// Covers FILEOP-220: an exclusion from one kind that belongs to an entry of another one stays, or the pattern would take the file again.
+#[test]
+fn of_exclusion_when_the_file_has_another_kind_than_its_pattern_should_keep_what_takes_it_out_of_that() {
+    // Arrange
+    let out: &[&str] = &[r#"<None Remove="words.txt" />"#];
+    let text = with_groups(&[out, &[r#"<Content Include="words.txt" />"#]]);
+    let desk = Desk::new(&text, &[("words.txt", "Content")], &["words.txt"]);
+
+    // Act
+    let plan = desk.exclude(&["words.txt"]);
+
+    // Assert
+    assert_eq!(text_of(plan), with_groups(&[out]));
+}
+
+/// Covers FILEOP-220: a folder that only a folder entry keeps loses that.
+#[test]
+fn of_exclusion_when_a_folder_entry_keeps_an_excluded_folder_should_take_the_entry_away() {
+    // Arrange
+    let out: &[&str] = &[r#"<Compile Remove="Plants\**" />"#];
+    let desk = Desk::new(&with_groups(&[out, &[r#"<Folder Include="Plants\" />"#]]), &[("Plants", "Folder")], &["Plants/**"]);
+
+    // Act
+    let plan = desk.exclude(&["Plants/"]);
+
+    // Assert
+    assert_eq!(text_of(plan), with_groups(&[out]));
+}
+
+/// Covers FILEOP-220: an exclusion counts only behind the pattern that takes the file.
+#[test]
+fn of_exclusion_when_the_file_itself_has_the_pattern_should_stand_behind_it() {
+    // Arrange
+    let text = "<Project>\n  <PropertyGroup />\n  <ItemGroup>\n    <Compile Include=\"**\\*.cs\" />\n  </ItemGroup>\n</Project>\n";
+    let desk = Desk::new(text, &[("Pear.cs", "Compile")], &[]);
+
+    // Act
+    let after = text_of(desk.exclude(&["Pear.cs"]));
+
+    // Assert
+    let places = ["**\\*.cs", "Remove=\"Pear.cs\""].map(|part| after.find(part));
+    assert!(places[0].is_some() && places[0] < places[1], "text: {after}");
+}
+
+/// Covers FILEOP-221: the entry goes, and the project file is as it was before the exclusion.
+#[test]
+fn of_inclusion_when_an_entry_takes_the_item_out_should_leave_the_file_as_it_was() {
+    let without_blank_lines = PLAIN.replace("\n\n", "\n");
+    let cases = [("Pear.cs", "Pear.cs", PLAIN), ("Fruit/", "Fruit/**", PLAIN), ("words.txt", "words.txt", without_blank_lines.as_str())];
+    for (name, exclude, before) in cases {
+        // Arrange
+        let files = [("Pear.cs", "Compile"), ("Fruit/Plum.cs", "Compile"), ("words.txt", "None")];
+        let excluded = text_of(Desk::new(before, &files, &[]).exclude(&[name]));
+        let desk = Desk::new(&excluded, &[], &[exclude]);
+
+        // Act
+        let plan = desk.include(&[name]);
+
+        // Assert
+        assert_ne!(excluded, before, "item: {name}");
+        assert_eq!(text_of(plan), before, "item: {name}");
+    }
+}
+
+/// Covers FILEOP-221: a file in an excluded folder gets an entry behind the exclusions, which stay, and so does an empty folder in one.
+#[test]
+fn of_inclusion_when_the_folder_stays_out_should_write_an_entry_for_the_item() {
+    let out: &[&str] = &[r#"<Compile Remove="Plants\**" />"#, r#"<EmbeddedResource Remove="Plants\**" />"#, r#"<None Remove="Plants\**" />"#];
+    let cases = [("Plants/Fern.cs", r#"<Compile Include="Plants\Fern.cs" />"#), ("Plants/Empty/", r#"<Folder Include="Plants\Empty\" />"#)];
+    for (name, line) in cases {
+        // Arrange
+        let desk = Desk::new(&with_groups(&[out]), &[], &["Plants/**"]);
+
+        // Act
+        let plan = desk.include(&[name]);
+
+        // Assert
+        assert_eq!(text_of(plan), with_groups(&[out, &[line]]), "item: {name}");
+    }
+}
+
+/// Covers FILEOP-221: a list keeps what else it takes out, and an exclusion of one file stays when its folder comes back.
+#[test]
+fn of_inclusion_when_other_things_are_out_too_should_leave_them_out() {
+    let cases = [
+        ("Pear.cs", r#"<Compile Remove="Apple.cs;Pear.cs" />"#, r#"<Compile Remove="Apple.cs" />"#),
+        ("Fruit/", r#"<Compile Remove="Fruit\Plum.cs;Fruit\**" />"#, r#"<Compile Remove="Fruit\Plum.cs" />"#),
+    ];
+    for (name, before, after) in cases {
+        // Arrange
+        let desk = Desk::new(&with_groups(&[&[before]]), &[], &["Apple.cs", "Pear.cs", "Fruit/Plum.cs", "Fruit/**"]);
+
+        // Act
+        let plan = desk.include(&[name]);
+
+        // Assert
+        assert_eq!(text_of(plan), with_groups(&[&[after]]), "item: {name}");
+    }
+}
+
+/// Covers FILEOP-097: a project file that is no valid XML is refused.
+#[test]
+fn of_exclusion_when_the_project_file_is_no_valid_xml_should_be_refused() {
+    // Arrange
+    let desk = Desk::new("<Project><ItemGroup></Project>", &[("Pear.cs", "Compile")], &[]);
+
+    // Act
+    let plan = desk.exclude(&["Pear.cs"]);
+
+    // Assert
+    assert!(matches!(plan, Err(ItemPlanError::Entry(_))), "plan: {plan:?}");
+}
