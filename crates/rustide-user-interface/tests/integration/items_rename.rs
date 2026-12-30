@@ -22,7 +22,10 @@ use rustide_user_interface::{
 };
 use rustide_workspace::{FailureReason, RenamePlan, SolutionFile, SolutionSession, fixtures::SolutionOnDisk};
 
-use crate::global_shell::{GlobalShell, StartedChange};
+use crate::{
+    agent_loss::AgentLoss,
+    global_shell::{GlobalShell, StartedChange},
+};
 
 /// The text of each file at first.
 const BEFORE: &str = "old text";
@@ -642,4 +645,38 @@ fn rename_items_when_the_project_file_is_outside_the_folders_of_an_agent_should_
     assert_eq!(outcome, Err(FileChangesError::Refused { refusal: OUTSIDE_REFUSAL.to_owned() }));
     assert_eq!(fs::read(shell.path("Shop.csproj")).ok(), Some(PROJECT_TEXT.into()));
     assert_unchanged(&shell, Some("Shop.csproj"), "an agent");
+}
+
+/// Covers FILEOP-218: what the agent loses while nothing is changed on the disk yet stops the rename, however long its first step waits for its turn, also when
+/// the project file is written before the name.
+#[test]
+fn rename_items_when_an_agent_loses_something_before_the_first_change_should_change_nothing() {
+    for (loss, has_project_file) in AgentLoss::ALL.into_iter().flat_map(|loss| [(loss, false), (loss, true)]) {
+        let mut stopped_count = 0;
+        for step_count in 0..MOST_STEPS {
+            // Arrange
+            let shell = shell();
+            if has_project_file {
+                write_project(&shell);
+            }
+            let (origin, project) = (agent(&shell, "", true), || fs::read(shell.path("Shop.csproj")).ok());
+            let before = (names(&shell, ""), project());
+            let started = start(&shell, origin, "old.txt", "new.txt");
+            (0..step_count).all(|_| shell.context.executor().tick());
+            if (names(&shell, ""), project()) != before {
+                break;
+            }
+
+            // Act
+            loss.happen(&shell, AgentConnectionId::new(7), &RENAME_AND_MOVE_FILES);
+            let outcome = end(&shell, &started);
+
+            // Assert
+            let case = format!("{loss:?}, with a project file: {has_project_file}, after {step_count} steps");
+            assert!(outcome.as_ref().is_err_and(|error| loss.is_told_by(error, &RENAME_AND_MOVE_FILES)), "{case}: {outcome:?}");
+            assert_eq!((names(&shell, ""), project()), before, "{case}");
+            stopped_count += 1;
+        }
+        assert!(stopped_count > 1, "it was never stopped after the work had begun");
+    }
 }

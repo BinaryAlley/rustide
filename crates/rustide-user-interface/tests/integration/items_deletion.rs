@@ -31,7 +31,7 @@ use rustide_user_interface::{
 use rustide_workspace::{DeletionPlan, SolutionFile, SolutionSession};
 use tempfile::TempDir;
 
-use crate::global_shell::GlobalShell;
+use crate::{agent_loss::AgentLoss, global_shell::GlobalShell};
 
 /// The text of each file at first.
 const BEFORE: &str = "old text";
@@ -125,6 +125,26 @@ impl Desk {
         DeletionPlan::new(&session, &chosen, EncodingDetection::default()).expect("nothing is in the way")
     }
 
+    /// Starts to do what [`Self::delete_watched`] does, and returns where its outcome will be.
+    fn start(
+        &self,
+        origin: CommandOrigin,
+        items: ItemsToDelete,
+        consent: DeletionConsent,
+        watching: (Arc<AtomicBool>, DeletionProgress),
+    ) -> Rc<RefCell<Option<Outcome>>> {
+        let ended: Rc<RefCell<Option<Outcome>>> = Rc::default();
+        let sink = Rc::clone(&ended);
+        self.shell.context.update(|app| {
+            let deleting = CommandDispatcher::run_for(app, origin, |origin_app| delete_items(origin_app, items, consent, watching));
+            app.spawn(async move |_| {
+                *sink.borrow_mut() = Some(deleting.await);
+            })
+            .detach();
+        });
+        ended
+    }
+
     /// Deletes `items` for `origin` with `consent`, to the end.
     fn delete_looked_at(&self, origin: CommandOrigin, items: ItemsToDelete, consent: DeletionConsent) -> Outcome {
         self.delete_watched(origin, items, consent, (Arc::default(), Rc::new(|_, _| ())))
@@ -137,15 +157,7 @@ impl Desk {
     /// Panics when it does not end, which makes the test fail.
     #[expect(clippy::expect_used, reason = "a deletion that never ends must fail the test")]
     fn delete_watched(&self, origin: CommandOrigin, items: ItemsToDelete, consent: DeletionConsent, watching: (Arc<AtomicBool>, DeletionProgress)) -> Outcome {
-        let ended: Rc<RefCell<Option<Outcome>>> = Rc::default();
-        let sink = Rc::clone(&ended);
-        self.shell.context.update(|app| {
-            let deleting = CommandDispatcher::run_for(app, origin, |origin_app| delete_items(origin_app, items, consent, watching));
-            app.spawn(async move |_| {
-                *sink.borrow_mut() = Some(deleting.await);
-            })
-            .detach();
-        });
+        let ended = self.start(origin, items, consent, watching);
         self.shell.context.run_until_parked();
         for _ in 0..MOST_CLOCK_STEPS {
             if ended.borrow().is_some() {
@@ -670,4 +682,51 @@ fn delete_items_when_the_permission_goes_after_the_first_item_should_go_on() {
     // Assert
     assert!(outcome.as_ref().is_ok_and(|ended| ended.deleted_count == 2 && ended.failed.is_empty()), "{outcome:?}");
     assert_eq!(desk.are_there(["b.txt", "data"]), [false; 2]);
+}
+
+/// Covers FILEOP-218: what the agent loses while the file is still there keeps it there, however long the deletion waits for its turn. When the project file
+/// was written already, its entry comes back.
+#[test]
+fn delete_items_when_an_agent_loses_something_before_the_file_goes_should_keep_it() {
+    for loss in AgentLoss::ALL {
+        let mut returned_count = 0;
+        for step_count in 0..500 {
+            // Arrange
+            let desk = Desk::new(None);
+            let connection = AgentConnectionId::new(7);
+            let agent = CommandOrigin::Agent(Some(connection));
+            desk.shell.context.update(|app| {
+                AgentFolders::give(app, connection, vec![FolderPlace::new(desk.path("")).follow()]);
+                switch_mcp(app, true);
+                switch_agent_permissions_on(app, &[DELETE_FILES.name]);
+            });
+            let items = desk.look(agent, &["b.txt"]).expect("the file is in the folder of the agent");
+            let ended = desk.start(agent, items, DeletionConsent::default(), (Arc::default(), Rc::new(|_, _| ())));
+            (0..step_count).all(|_| desk.shell.context.executor().tick());
+            if desk.are_there(["b.txt"]) == [false] {
+                break;
+            }
+            let was_written = desk.shell.on_disk("Shop.csproj") != PROJECT_TEXT;
+
+            // Act
+            loss.happen(&desk.shell, connection, &DELETE_FILES);
+            desk.shell.context.run_until_parked();
+
+            // Assert
+            let (case, outcome) = (format!("{loss:?}, after {step_count} steps"), ended.take());
+            let is_told = match &outcome {
+                Some(Err(error)) => loss.is_told_by(error, &DELETE_FILES),
+                Some(Ok(deleted)) => deleted.deleted_count == 0 && matches!(deleted.failed.as_slice(), [(_, DeletionError::NotAllowed), ..]),
+                None => false,
+            };
+            assert!(is_told, "{case}: {outcome:?}");
+            assert_eq!((desk.are_there(["b.txt"]), desk.binned().len()), ([true], 0), "{case}");
+            // The folders that the agent was given end with its connection, so nothing of it is written any more, as when it has begun.
+            if loss != AgentLoss::Connection {
+                assert_eq!(desk.shell.on_disk("Shop.csproj"), PROJECT_TEXT, "{case}");
+            }
+            returned_count += usize::from(was_written);
+        }
+        assert!(returned_count > 0, "{loss:?}: it was never lost between the project file and the file");
+    }
 }

@@ -26,7 +26,8 @@ use crate::{
 /// A project file that has unsaved edits is in the way.
 ///
 /// An agent needs [`RENAME_AND_MOVE_FILES`], and the project files and `items` have to be in its folders, wherever links lead, except that a link
-/// among the items counts for itself. That is asked for whoever is behind what runs now. Setting `stop` gives it up as long as nothing is written. It goes on when the task is dropped.
+/// among the items counts for itself. That is asked for whoever is behind what runs now. Setting `stop` gives it up as long as nothing is written. It goes on
+/// when the task is dropped.
 ///
 /// # Errors
 ///

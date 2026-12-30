@@ -8,7 +8,8 @@ use rustide_commands::CommandOrigin;
 use rustide_workspace::{SolutionEntry, SolutionNode, SolutionTree};
 
 use crate::{
-    AgentPermissions, CommandDispatcher, DocumentEntry, FileAccess, OPEN_SOLUTIONS, QuestionItem, SolutionService, main_document_well, saving_before_closing::Leaving,
+    AgentPermissions, CommandDispatcher, DocumentEntry, FileAccess, OPEN_SOLUTIONS, QuestionItem, SolutionService, main_document_well,
+    saving_before_closing::Leaving,
 };
 
 /// What happens to projects of the open solution.

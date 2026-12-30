@@ -19,7 +19,7 @@ use rustide_user_interface::{
 };
 use rustide_workspace::{SolutionFile, SolutionSession, TransferPlan};
 
-use crate::global_shell::GlobalShell;
+use crate::{agent_loss::AgentLoss, global_shell::GlobalShell};
 
 /// The project file, which lists the files.
 const PROJECT_TEXT: &str = "<Project>\n  <ItemGroup>\n    <None Include=\"a.txt\" />\n    <None Include=\"data\\b.txt\" />\n  </ItemGroup>\n</Project>\n";
@@ -91,6 +91,20 @@ impl Desk {
     /// Panics when it does not end, which makes the test fail.
     #[expect(clippy::expect_used, reason = "a change that never ends must fail the test")]
     fn change(&self, origin: CommandOrigin, plan: TransferPlan, stop: Arc<AtomicBool>) -> Result<(), FileChangesError> {
+        let ended = self.start(origin, plan, stop);
+        self.shell.context.run_until_parked();
+        for _ in 0..MOST_CLOCK_STEPS {
+            if ended.borrow().is_some() {
+                break;
+            }
+            self.shell.context.executor().advance_clock(CLOCK_STEP);
+            self.shell.context.run_until_parked();
+        }
+        ended.take().expect("the change ends")
+    }
+
+    /// Starts to do what [`Self::change`] does, and returns where its outcome will be.
+    fn start(&self, origin: CommandOrigin, plan: TransferPlan, stop: Arc<AtomicBool>) -> Rc<RefCell<Option<Result<(), FileChangesError>>>> {
         let ended: Rc<RefCell<Option<Result<(), FileChangesError>>>> = Rc::default();
         let sink = Rc::clone(&ended);
         let items = vec![self.shell.path("a.txt")];
@@ -101,15 +115,7 @@ impl Desk {
             })
             .detach();
         });
-        self.shell.context.run_until_parked();
-        for _ in 0..MOST_CLOCK_STEPS {
-            if ended.borrow().is_some() {
-                break;
-            }
-            self.shell.context.executor().advance_clock(CLOCK_STEP);
-            self.shell.context.run_until_parked();
-        }
-        ended.take().expect("the change ends")
+        ended
     }
 }
 
@@ -201,4 +207,39 @@ fn change_project_entries_when_the_project_file_is_write_protected_should_write_
     // Assert
     assert_eq!(outcome, Err(FileChangesError::File { path, reason: "is write-protected".to_owned() }));
     assert_eq!(desk.shell.on_disk("Shop.csproj"), PROJECT_TEXT);
+}
+
+/// Covers FILEOP-218: what the agent loses while the project file is not written yet stops the change, however long the writing waits for its turn.
+#[test]
+fn change_project_entries_when_an_agent_loses_something_before_the_writing_should_write_nothing() {
+    for loss in AgentLoss::ALL {
+        let mut stopped_count = 0;
+        for step_count in 0..300 {
+            // Arrange
+            let desk = Desk::new();
+            let connection = AgentConnectionId::new(7);
+            desk.shell.context.update(|app| {
+                AgentFolders::give(app, connection, vec![FolderPlace::new(desk.shell.path("")).follow()]);
+                switch_mcp(app, true);
+                switch_agent_permissions_on(app, &[RENAME_AND_MOVE_FILES.name]);
+            });
+            let ended = desk.start(CommandOrigin::Agent(Some(connection)), desk.plan(), Arc::default());
+            (0..step_count).all(|_| desk.shell.context.executor().tick());
+            if desk.shell.on_disk("Shop.csproj") != PROJECT_TEXT {
+                break;
+            }
+
+            // Act
+            loss.happen(&desk.shell, connection, &RENAME_AND_MOVE_FILES);
+            desk.shell.context.run_until_parked();
+
+            // Assert
+            let outcome = ended.take();
+            let is_told = matches!(&outcome, Some(Err(error)) if loss.is_told_by(error, &RENAME_AND_MOVE_FILES));
+            assert!(is_told, "{loss:?}, after {step_count} steps: {outcome:?}");
+            assert_eq!(desk.shell.on_disk("Shop.csproj"), PROJECT_TEXT, "{loss:?}, after {step_count} steps");
+            stopped_count += 1;
+        }
+        assert!(stopped_count > 1, "it was never stopped after the work had begun");
+    }
 }

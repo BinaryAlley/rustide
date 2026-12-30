@@ -104,6 +104,7 @@ mod rename_type_file;
 mod rich_copy;
 mod saving_as;
 mod saving_as_for_agents;
+mod saving_before_other_work;
 mod scroll_arrows;
 mod scrolling_sensitivity;
 mod selected_text;

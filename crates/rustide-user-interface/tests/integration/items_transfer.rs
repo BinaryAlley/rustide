@@ -30,7 +30,7 @@ use rustide_user_interface::{
 use rustide_workspace::{SolutionFile, SolutionSession};
 use tempfile::TempDir;
 
-use crate::global_shell::GlobalShell;
+use crate::{agent_loss::AgentLoss, global_shell::GlobalShell};
 
 /// How long the clock goes on at a time while a transfer waits.
 const CLOCK_STEP: Duration = Duration::from_millis(100);
@@ -125,6 +125,26 @@ impl Desk {
         looked.map(|planned| planned.expect("the entries can follow"))
     }
 
+    /// Starts to do what [`Self::transfer_watched`] does, and returns where its outcome will be.
+    fn start(
+        &self,
+        origin: CommandOrigin,
+        files: FilesToTransfer,
+        consent: TransferConsent,
+        watching: (Arc<AtomicBool>, TransferProgress),
+    ) -> Rc<RefCell<Option<Outcome>>> {
+        let ended: Rc<RefCell<Option<Outcome>>> = Rc::default();
+        let sink = Rc::clone(&ended);
+        self.shell.context.update(|app| {
+            let transferring = CommandDispatcher::run_for(app, origin, |origin_app| transfer_items(origin_app, files, consent, watching));
+            app.spawn(async move |_| {
+                *sink.borrow_mut() = Some(transferring.await);
+            })
+            .detach();
+        });
+        ended
+    }
+
     /// Transfers `files` for `origin` with `consent`, to the end. It is stopped after `most_steps` steps, if there are so many.
     fn transfer(&self, origin: CommandOrigin, files: FilesToTransfer, consent: TransferConsent, most_steps: usize) -> Outcome {
         let stop: Arc<AtomicBool> = Arc::default();
@@ -161,15 +181,7 @@ impl Desk {
         consent: TransferConsent,
         watching: (Arc<AtomicBool>, TransferProgress),
     ) -> Outcome {
-        let ended: Rc<RefCell<Option<Outcome>>> = Rc::default();
-        let sink = Rc::clone(&ended);
-        self.shell.context.update(|app| {
-            let transferring = CommandDispatcher::run_for(app, origin, |origin_app| transfer_items(origin_app, files, consent, watching));
-            app.spawn(async move |_| {
-                *sink.borrow_mut() = Some(transferring.await);
-            })
-            .detach();
-        });
+        let ended = self.start(origin, files, consent, watching);
         self.shell.context.run_until_parked();
         for _ in 0..MOST_CLOCK_STEPS {
             if ended.borrow().is_some() {
@@ -926,5 +938,43 @@ fn look_when_an_agent_may_not_use_one_of_the_places_should_refuse_all_of_it() {
             // Assert
             assert_eq!(refusal, Some(FileChangesError::Refused { refusal: reason.to_owned() }), "case: {case}, {kind:?}");
         }
+    }
+}
+
+/// Covers FILEOP-212 and FILEOP-218: what the agent loses while nothing has come yet keeps everything where it is, however long the first step waits for its
+/// turn, and the project file stays as it is.
+#[test]
+fn transfer_items_when_an_agent_loses_something_before_the_first_file_should_do_nothing() {
+    for loss in AgentLoss::ALL {
+        let mut stopped_count = 0;
+        for step_count in 0..500 {
+            // Arrange
+            let desk = Desk::new();
+            let agent = desk.agent();
+            desk.allow("");
+            let files = desk.look(agent, (&["a.txt"], TransferKind::Move), "target").expect("the file is in the folder of the agent");
+            let (names, before) = (["a.txt", "target/a.txt"], desk.shell.on_disk("Shop.csproj"));
+            let ended = desk.start(agent, files, TransferConsent::default(), (Arc::default(), Rc::new(|_, _, _| ())));
+            (0..step_count).all(|_| desk.shell.context.executor().tick());
+            if desk.are_there(names) != [true, false] {
+                break;
+            }
+
+            // Act
+            loss.happen(&desk.shell, CONNECTION, &RENAME_AND_MOVE_FILES);
+            desk.shell.context.run_until_parked();
+
+            // Assert
+            let (case, outcome) = (format!("{loss:?}, after {step_count} steps"), ended.take());
+            let is_told = match &outcome {
+                Some(Err(error)) => loss.is_told_by(error, &RENAME_AND_MOVE_FILES),
+                Some(Ok(moved)) => moved.is_stopped && moved.arrived.is_empty(),
+                None => false,
+            };
+            assert!(is_told, "{case}: {outcome:?}");
+            assert_eq!((desk.are_there(names), desk.shell.on_disk("Shop.csproj")), ([true, false], before), "{case}");
+            stopped_count += 1;
+        }
+        assert!(stopped_count > 1, "it was never stopped after the work had begun");
     }
 }

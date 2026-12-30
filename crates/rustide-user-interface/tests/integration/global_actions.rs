@@ -3,12 +3,15 @@
 
 use std::fs;
 
-use rustide_commands::{CommandOrigin, CommandOutcome};
+use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
 use rustide_platform::PathDestination;
-use rustide_user_interface::{FilesInChange, Setting, SettingsRegistry};
+use rustide_user_interface::{
+    AgentFolders, CHANGE_CLOSED_FILES, FilesInChange, FolderPlace, Setting, SettingsRegistry,
+    fixtures::{switch_agent_permissions_on, switch_mcp},
+};
 use serde_json::{Value, json};
 
-use crate::{docking::refusal, global_shell::GlobalShell};
+use crate::{agent_loss::AgentLoss, docking::refusal, global_shell::GlobalShell};
 
 /// Takes the last global action back.
 const UNDO_GLOBAL: &str = "edit.undo-last-global-action";
@@ -372,5 +375,49 @@ fn undo_last_global_action_when_an_agent_runs_it_should_need_a_permission_for_cl
         if !is_allowed {
             assert_eq!(shell.texts(NAMES), [AFTER; 3], "open: {open:?}");
         }
+    }
+}
+
+/// Covers FILEOP-218 and UNDOREDO-048: what the agent loses while no file on the disk is written yet stops an undo and a redo, however long the writing waits
+/// for its turn, and the status bar says why.
+#[test]
+fn undo_and_redo_last_global_action_when_an_agent_loses_something_before_the_first_file_should_change_nothing() {
+    let connection = AgentConnectionId::new(7);
+    for (loss, id) in AgentLoss::ALL.into_iter().flat_map(|loss| [(loss, UNDO_GLOBAL), (loss, REDO_GLOBAL)]) {
+        let mut stopped_count = 0;
+        for step_count in 0..300 {
+            // Arrange
+            let shell = replaced(&["a.txt"]).expect("the shell can be set up");
+            if id == REDO_GLOBAL {
+                shell.run(UNDO_GLOBAL, &[]);
+            }
+            shell.context.update(|app| {
+                AgentFolders::give(app, connection, vec![FolderPlace::new(shell.path("")).follow()]);
+                switch_mcp(app, true);
+                switch_agent_permissions_on(app, &[CHANGE_CLOSED_FILES.name]);
+            });
+            let before = shell.texts(NAMES);
+            shell.start_for(CommandOrigin::Agent(Some(connection)), id, &[]);
+            (0..step_count).all(|_| shell.context.executor().tick());
+            if shell.texts(NAMES) != before {
+                break;
+            }
+
+            // Act
+            loss.happen(&shell, connection, &CHANGE_CLOSED_FILES);
+            shell.context.run_until_parked();
+
+            // Assert
+            let (case, status) = (format!("{id}, {loss:?}, after {step_count} steps"), shell.status());
+            assert_eq!(shell.texts(NAMES), before, "{case}");
+            let reason = match loss {
+                AgentLoss::Permission => CHANGE_CLOSED_FILES.name,
+                AgentLoss::Mcp => "MCP was switched off meanwhile",
+                AgentLoss::Connection => "was not",
+            };
+            assert!(status.contains(reason), "{case}: {status}");
+            stopped_count += 1;
+        }
+        assert!(stopped_count > 1, "it was never stopped after the work had begun");
     }
 }
