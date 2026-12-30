@@ -352,7 +352,7 @@ impl Leaving {
         }
         let question = self.question_about_unsaved(&unsaved, app);
         let (asked, checked) = (unsaved.paths(), self.clone());
-        let check = move |_: &'static str, check_app: &mut App| checked.check_may_go_on(check_app);
+        let check = move |_: &'static str, check_app: &mut App| checked.check_answer(check_app);
         let answered = move |answer: &'static str, answer_app: &mut App| self.answered(&asked, answer, answer_app);
         QuestionService::ask_with_check(app, question, check, answered).map(drop).map_err(|error| error.to_string())
     }
@@ -413,6 +413,17 @@ impl Leaving {
         }
     }
 
+    /// Checks that whoever answers may have what follows, and may save or lose what is unsaved by now: a document that is closed to an agent is neither saved
+    /// nor lost by the answer of one, also when a person was asked (GITBASE-098, QUESTION-070). The way out is not checked.
+    ///
+    /// # Errors
+    ///
+    /// Returns the sentence for the agent that may not.
+    fn check_answer(&self, app: &App) -> Result<(), String> {
+        self.check_may_go_on(app)?;
+        self.unsaved(app).check_access(app)
+    }
+
     /// Returns whether what was to be left is still there. An answer about a solution in whose place there is another one is about nothing any more.
     fn is_still_there(&self, app: &App) -> bool {
         match &self.left {
@@ -453,7 +464,7 @@ impl Leaving {
         }
         let question = self.question_about_losses(losses.clone());
         let checked = self.clone();
-        let check = move |_: &'static str, check_app: &mut App| checked.check_may_go_on(check_app);
+        let check = move |_: &'static str, check_app: &mut App| checked.check_answer(check_app);
         let answered = move |answer: &'static str, answer_app: &mut App| {
             if answer != LOSE_CONTENTS.id || !self.is_still_there(answer_app) {
                 return;

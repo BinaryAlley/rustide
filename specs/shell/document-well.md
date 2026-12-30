@@ -564,14 +564,18 @@ drop-downs".
   closes all but the one named, the active one when left out, the pinned ones too; that one is the active one then. Close
   All But Pinned closes every tab that is not pinned. When something would be lost, one question names all of it before
   anything closes, as when the solution closes (EDITOR-121): Cancel, or a save that fails, leaves every tab open.
+  While an unsaved document among them is closed to the agent that closes them, nothing closes, and the refusal names that
+  document: the names and paths of open documents are no secret to agents, only the text of what is closed to them is
+  (MCPOPTIONS-054, MCPOPTIONS-059, RECENTSLN-012, FILECMD-045). When a person closes them, such an agent can answer the
+  question only with Cancel; any other answer of it leaves the question open (QUESTION-070).
 - **DOCWELL-060** — **Restore Closed Tab** opens the file again whose tab was closed last, with the caret and the scroll
   position it had; run again, it goes on to the one closed before that (public documentation for the first; decision for
   the rest). Of tabs closed together, the one used last comes first. It gets an ordinary tab where a new one goes
   (DOCWELL-004), not pinned. What counts are files whose tabs the user or an agent closed, singly or several at once, not
   those that closed with their solution or gave way to another preview. A file that is open again is passed over. The last
   100 are remembered, until Rustide exits. The command is disabled while there is none (observed, [docking.md](docking.md),
-  answer 15). An agent cannot restore a file that is closed to it, is told so without its name, and the file stays the
-  next one for the user (decision).
+  answer 15). An agent cannot restore a file that is closed to it, also when only a link leads out of its folders, is
+  told so without its name, and the file stays the next one for the user (decision).
 - **DOCWELL-061** — **Path and folder** (decision). Copy Full Path puts the path of the file on the clipboard as text, and
   the status bar says so (as PEEK-028). Open Containing Folder shows the folder of the file in the file manager of the
   system; when that fails the status bar says why. It starts a program, so an agent needs Run Programs for it, as for the
