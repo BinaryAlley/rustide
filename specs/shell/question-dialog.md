@@ -161,7 +161,8 @@ Most questions answer something the user just did. Some come from outside, such 
 
 - **QUESTION-040** (stage 2) — **They wait** until the main window is active, no other question, dialog or menu is
   open, no drag is going on, and the user has pressed no key or mouse button for one second. Nobody then answers by
-  accident what they have not read (decision).
+  accident what they have not read (decision). The window of a floating document counts as the main window here, since
+  the user works in it as in a tab (DOCWELL-072; decision, 2026-12-30).
 - **QUESTION-041** (stage 2) — **They gather.** Questions of the same kind that wait are one question with one list. If
   the reason goes away while a question waits, it is not asked (decision). The exception is `files.choose-version`, of
   which each file has its own question (FILECMD-043).

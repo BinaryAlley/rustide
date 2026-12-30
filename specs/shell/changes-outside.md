@@ -127,7 +127,7 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   | Buttons | "Load from Disk" and "Keep My Edits", the default and the way out |
 
 - **OUTSIDE-021** (stage 2) — **When it comes.** Rustide asks by itself, so it waits as QUESTION-040 says, until the
-  main window is active and the user is not typing. One question lists all files that wait (QUESTION-041). Files of tabs
+  main window, or that of a floating document, is active and the user is not typing. One question lists all files that wait (QUESTION-041). Files of tabs
   in the background are in it too, so that the user decides once and not at every tab (decision). The product asks at
   once, even between two keystrokes, with one message after the other, the active document first (observed).
 - **OUTSIDE-022** (stage 1) — **Until it is decided**, the document stays as it is, with its "*", and can be edited

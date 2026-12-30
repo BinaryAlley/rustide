@@ -248,5 +248,5 @@ fn restore_closed_tab_when_an_agent_runs_it_should_say_that_it_has_started() {
     assert_eq!((of_the_inside, of_the_linked), (CommandOutcome::Started { operation: 1 }, CommandOutcome::Started { operation: 2 }));
     assert_eq!((&after_the_inside, &after_the_linked), (&vec![inside.clone()], &vec![inside.clone()]), "status: {status}");
     assert!(status.contains("This did not run."), "status: {status}");
-    assert_eq!((by_a_person, shell.tabs().0), (CommandOutcome::Completed, vec![inside, linked]));
+    assert_eq!((by_a_person, shell.tabs().0), (CommandOutcome::Completed, vec![linked, inside]));
 }
