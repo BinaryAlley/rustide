@@ -114,7 +114,8 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   - does not start it, and does not list it among the projects that can be started (STARTBAR-014);
   - shows no NuGet window for it, leaves it out of the one for the solution, and does not miss packages in it;
   - gives it no references to projects, and does not offer it as one that others can reference;
-  - does not hand it to the C# language services.
+  - does not hand it to the C# language services;
+  - shows no page with properties for it (PROJPROP-051).
 
   It loads like any project, by its evaluation with MSBuild, and building it is what MSBuild makes of it. Nothing of this
   starts a container engine or asks one.

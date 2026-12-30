@@ -64,6 +64,9 @@ captures were taken at 100%.
 - **THEMEDARK-015** — Collapsed chevron: #CBCBCB. Expanded chevron: #D6D6D6.
 - **THEMEDARK-016** — Row with an open context menu: fill #3D3D3D, border #707070.
 - **THEMEDARK-017** — Scroll bar track #2E2E2E, thumb #4D4D4D, arrow glyphs #999999.
+- **THEMEDARK-812** — The square of a scroll bar's arrow under the pointer and pressed: fill #999999, glyph #1F1F1F (observed
+  2026-12-30, SCROLLBAR-001).
+- **THEMEDARK-813** — The thumb of a scroll bar under the pointer: #999999 (observed 2026-12-30, SCROLLBAR-001).
 - **THEMEDARK-126** — Square between the vertical and the horizontal scroll bar of a tree (SETREE-039): #666666, plain, as
   wide as the one bar and as high as the other (observed 2026-12-29, question 7). The editor has none. Lists, pages and
   pictures with both bars have the same one (decision, SCROLLBAR-004).

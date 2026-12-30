@@ -77,9 +77,10 @@ Each requirement names its source: **observed**, **operator**, **documentation**
 ### What counts
 
 - **REFHINT-020** (stage 1) — All places in the source files of the open solution where the symbol is used, the declaration itself
-  not counted. What is used through an interface or a base class counts as Roslyn relates them (decision). For a member that
-  implements one of an interface, the line that declares it in the interface counts too, once for each such interface member in
-  the files of the solution (observed 2026-12-30); for the interface member itself those that implement it do not (decision). Each place
+  not counted. What is used through an interface or a base class counts as Roslyn relates them (decision). The line that declares
+  a member in an interface does not count for the member that implements it. Visual Studio counts it (observed 2026-12-30); we
+  leave it out, because the hint and its list agree with Find All References, which lists declarations by themselves
+  (FINDREF-002; decision, 2026-12-30). Each place
   counts once, also when a file belongs to several projects or target frameworks. Places in generated code that is in no file
   do not count. A place where the symbol is used implicitly, such as a target-typed `new()`, counts too, and so does a
   reference in an XML documentation comment such as `<see cref="..."/>` (operator, 2026-12-22: the count matches the
@@ -180,12 +181,14 @@ Each requirement names its source: **observed**, **operator**, **documentation**
 
 - **REFHINT-070** (stage 2) — **More parts in the line** (observed; operator, 2026-12-30). A feature can put parts before and behind
   the number of references, with "|" between them. A part is a glyph, about 9 px at 100%, or a glyph with a text. Each part is a
-  button of its own, with the pointer, the underline and the tooltip of REFHINT-006 and REFHINT-063. A part does not wait for the
+  button of its own, with the pointer, the underline and the tooltip of REFHINT-006 and REFHINT-063, and is cut off where the text
+  is when that is scrolled to the side. A part does not wait for the
   number, so it also stands beside "- references". Without such a feature the line has the number alone. While reference hints are
   off there are no parts (decision).
 - **REFHINT-071** (stage 2) — **The box of a part** opens above the part that was clicked, with the look, the place and the pointer of
-  REFHINT-053, and closes as REFHINT-056 and REFHINT-059 say. One box is open at a time, that of the references included
-  (decision). `editor.close-hint-box` closes it, for a person and for an agent.
+  REFHINT-053, and closes as REFHINT-056 and REFHINT-059 say. As there, a box that an agent opens leaves the keyboard where it
+  is until somebody clicks into it, and another press on the part that it belongs to leaves it open. One box is open at a time,
+  that of the references included (decision). `editor.close-hint-box` closes it, for a person and for an agent.
 
 ### Later
 
@@ -244,5 +247,4 @@ Each requirement names its source: **observed**, **operator**, **documentation**
    **Observed 2026-12-30** (as in 1): yes. `Basket.Total` with six calls had "7 references", and the seventh row was the
    line in `ICounter.cs` that declares `Total` in the interface (2026-12-30-14-23-27.png). A call through the interface
    counts too.
-   Differs from REFHINT-020 only if "the declaration itself not counted" is meant to leave out the declaration in the
-   interface as well.
+   Decided 2026-12-30: REFHINT-020 leaves it out, so that the hint and its list agree with Find All References.

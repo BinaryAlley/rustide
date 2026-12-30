@@ -19,8 +19,11 @@ Everything here is a **decision** of 2026-12-30 on the operator's request, unles
 
 - **SCROLLBAR-001** — **Every scroll bar has its arrows** (operator): one at the top and one at the bottom of a vertical bar,
   one at the left and one at the right end of a horizontal one. They are the triangles of EDITOR-036, 5 px long, 9 px broad
-  and 6 px from the end of the bar, in the color of THEMEDARK-017, and they look the same under the pointer, pressed, and
-  where nothing more can be scrolled to (EDITOR-138). A list that was measured with other sizes keeps them.
+  and 6 px from the end of the bar, in the color of THEMEDARK-017, and they look the same where nothing more can be scrolled
+  to. Under the pointer the square of 17 px around the triangle is filled and the triangle is dark (THEMEDARK-812), and so
+  it stays while the arrow is held, also when the pointer has left it. The thumb is lighter under the pointer
+  (THEMEDARK-813; all three observed 2026-12-30) and while it is dragged (decision). A list that was measured with other
+  sizes keeps them.
 - **SCROLLBAR-002** — **The track** begins as far behind a triangle as that is from the end of the bar, so 17 px from the end.
   The thumb, the pages and all marks on the bar (search results, messages, bookmarks, changes) are between the arrows. The
   thumb is as long a part of the track as what is in view is of the whole, but long enough to be grabbed.
@@ -39,12 +42,12 @@ Everything here is a **decision** of 2026-12-30 on the operator's request, unles
 ### The mouse
 
 - **SCROLLBAR-010** — **An arrow** scrolls one step with each press of the left button: one row in a list or a tree, one line
-  in a text, and 19 px, the height of a row of a tree, on a page whose parts differ in height. To the side it is one
-  character in a text, and 8 px, about as much, everywhere else.
+  in a text, and 19 px, the height of a row of a tree, on a page whose parts differ in height. To the side it is 12 px at
+  100% everywhere, in a text too (observed there 2026-12-30), where it grows with the zoom.
 - **SCROLLBAR-011** — **Beside the thumb** a press scrolls one page towards the pointer: as much as is in view, in a text less
   one line, so that a line of the page before stays in view.
-- **SCROLLBAR-012** — **Holding** the button on an arrow or beside the thumb repeats the step or the page after 400 ms and then
-  every 50 ms (EDITOR-138). It ends when the button is released, when there is nothing more to scroll to, and when the bar is
+- **SCROLLBAR-012** — **Holding** the button on an arrow or beside the thumb repeats the step or the page after 250 ms and then
+  every 50 ms (observed 2026-12-30). It ends when the button is released, when there is nothing more to scroll to, and when the bar is
   not on the screen any more. It rests while the pointer is off the arrow, and goes on when it comes back. Pages rest as
   soon as the thumb has come to the pointer, so that they never go past it.
 - **SCROLLBAR-013** — **Dragging the thumb** scrolls so that the thumb stays under the pointer, as far as the track goes. The

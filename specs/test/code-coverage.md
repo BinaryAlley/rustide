@@ -83,7 +83,8 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
 - **COVERAGE-011** (stage 1) — **The build output is left as it was.** A collector that changes assemblies in order to
   measure puts the originals back before Rustide says that the run has ended. If that did not happen, because the
   computer or Rustide stopped, the next start, build or test run restores them first or builds them again. No later
-  build, package or publish may contain a changed assembly (decision).
+  build, package or publish may contain a changed assembly (decision). A build that is started while they are being put
+  back is not refused: it waits, can be cancelled meanwhile, and goes on by itself (decision, 2026-12-30).
 - **COVERAGE-012** (stage 1) — **Marks belong to the sources that were tested**, that is, those that the tested
   assemblies were built from. Marks are never put on lines they do not belong to: a file whose text is another one now,
   in an editor or on disk, is treated as COVERAGE-040 and COVERAGE-041 say (AGENTS.md rule 25; public documentation for

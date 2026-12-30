@@ -519,15 +519,16 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   editor the keyboard focus, as one on the vertical scroll bar does, and moves no caret.
 - **EDITOR-138** — **The arrows of the scroll bars** (the operator pointed out on 2026-12-24 that both bars have them;
   decision for what they do, which no source shows). A press of the left button on an arrow scrolls the view by one line
-  up or down, or by the width of one character to the left or right. The place to press is the whole width of the bar
-  from its end to the track, 17 px long. While the button is held, the view scrolls on after 400 ms, a step every 50 ms.
+  up or down, or by 12 px at 100% to the left or right (SCROLLBAR-010). The place to press is the whole width of the bar
+  from its end to the track, 17 px long. While the button is held, the view scrolls on after 250 ms, a step every 50 ms
+  (both observed 2026-12-30).
   That ends when the button is released, when the view cannot scroll further, when the other pane of a split editor gets
   the focus, and when the document or the peek view is not on the screen any more. While the pointer is off the arrow
   with the button held the view rests, and goes on when the pointer comes back. Downward the last line can go to the top
   (EDITOR-029); to the right the view goes as far as the thumb does (EDITOR-137), and a view that is past that already
   stays. While an arrow of the horizontal bar is held, the bar does not go away. A press gives the editor the keyboard
-  focus and moves no caret. The arrows have one color, #999999, also under the pointer, pressed and at the end of the
-  text, since no other is measured.
+  focus and moves no caret. The arrows are not dimmed at an end of the text; under the pointer and pressed they look as
+  SCROLLBAR-001 says.
 - **EDITOR-040** — Mouse wheel scrolls the view vertically; Shift with the wheel scrolls it horizontally (inferred).
   Ctrl+Up and Ctrl+Down scroll the view one line without moving the caret (public documentation).
   How far is the choice of two settings on the options page Text Editor > Advanced (OPTEDITOR-002), which agents may
@@ -1621,5 +1622,5 @@ captured item. Single-pixel samples as above.
       Output in both directions, and the list of Git Changes, which has a bar and a border of its own
       (2026-12-30-15-17-31.png). None was without. In the text and in Output the bars stay, with arrows and without a
       thumb, when there is nothing to scroll; in the trees and lists they go.
-    Differs from EDITOR-138: 250 ms before the second step, not 400; a step to the side is more than one character; the
-    arrows do change color under the pointer.
+    EDITOR-138, SCROLLBAR-001, SCROLLBAR-010 and SCROLLBAR-012 follow this since 2026-12-30. A page in a text stays one
+    line less than the view, and lists scroll by whole rows (decision).

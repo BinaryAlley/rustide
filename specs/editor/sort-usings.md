@@ -37,15 +37,18 @@ Each requirement names its source: **operator**, **documented** (public document
   the compiler reports as unnecessary: `using`, `using static` and aliases that nothing in the file uses, and the second of two equal ones.
   A `global using` is needed when any file of its project uses it. A name in the `cref` of a documentation comment uses a directive too.
   An `extern alias` is never removed.
-- **USINGS-011** — **Errors** (decision). The compiler also calls a directive unnecessary when it cannot know better, for example
-  when the namespace itself is not found. So nothing is removed while the file has an error of the compiler, whichever it is; for a file
-  with a `global using` that would go, while any file of its project has one. Warnings do not count, also those that the project
-  treats as errors. The directives are sorted all the same, and the status bar says why none was removed (USINGS-032).
-- **USINGS-012** — **An unknown project** (decision). Nothing is removed either, and the rest happens as in USINGS-011, when the host has
-  not loaded the project of the file, or when the project lacks the library with the basic types, as before its packages are restored.
+- **USINGS-011** — **Errors** (observed 2026-12-30: unnecessary directives go also while the file has errors that have nothing to do with
+  them). Only a directive that the compiler itself marks with an error stays, though nothing needs it, for example when its namespace is
+  not found: the compiler calls it unnecessary because it cannot know better, and a package that is not restored yet must not cost
+  anybody their directives. That differs from the observation, where such a directive went too (decision, 2026-12-30). The same holds for a
+  `global using`, whatever errors the other files of its project have. Warnings do not count, also those that the project treats as errors.
+  The other directives are removed and sorted, and the status bar says that some stayed (USINGS-032).
+- **USINGS-012** — **An unknown project** (decision). Nothing is removed when the host has not loaded the project of the file, or when the
+  project lacks the library with the basic types, as before its packages are restored. The directives are sorted all the same, and the
+  status bar says why none was removed (USINGS-032).
 - **USINGS-013** — **A file of several projects or target frameworks** (decision). A directive goes only when it is unnecessary in all of
-  them. An error in any of them counts as in USINGS-011. When none of them has a list of unnecessary directives that is part of the lists
-  of all others, nothing is removed.
+  them. A directive that is marked with an error in any of them stays, as in USINGS-011. When none of them has a list of unnecessary
+  directives that is part of the lists of all others, nothing is removed.
 - **USINGS-014** — **Code that `#if` switches off** (Roslyn) is not read: a directive that only such code needs is unnecessary, unless
   another project or target framework of the file switches the code on (USINGS-013). A directive inside a part that is switched off is text
   and stays.
@@ -135,16 +138,16 @@ answer may change only white space (FORMAT-022).
   |---|---|---|
   | `noProject` | none removed: the file is in no project that the host has loaded (USINGS-012) | `removeAndSort` |
   | `missingReferences` | none removed: the project lacks the library with the basic types (USINGS-012) | `removeAndSort` |
-  | `errors` | none removed: the code has errors (USINGS-011) | `removeAndSort` |
+  | `errors` | some not removed: they are marked with an error themselves (USINGS-011) | `removeAndSort` |
   | `otherProjects` | none removed: the projects of the file need different ones (USINGS-013) | `removeAndSort` |
   | `preprocessorDirectives` | some not sorted: preprocessor directives stand between them (USINGS-024) | both |
 
-  At most one of the first four is there; `missingReferences` goes before `errors`. A file without directives has nothing left undone. A file in no project is still sorted by the host; only the editor asks for a project.
+  At most one of the first four is there; `missingReferences` goes before `errors`, and `otherProjects` too, since nothing is removed then. A file without directives has nothing left undone. A file in no project is still sorted by the host; only the editor asks for a project.
 - **USINGS-043** — **Bad answers** (as FORMAT-022). The frontend applies an answer as a whole or not at all. It refuses one with an edit that does
   not fit the text of its version, that overlaps another or is out of order, or that lies inside a character. The text stays as it is then,
   and the status bar says that the directives could not be changed. An answer nobody asked for is ignored.
-  - An answer that contradicts itself is refused in the same way: a `removedCount` above 0 for `sort` or beside one of the first four names of
-    USINGS-042, a reason for removing nothing after `sort`, more than one of these four, and names in `leftUndone` that are there twice or in
+  - An answer that contradicts itself is refused in the same way: a `removedCount` above 0 for `sort` or beside `noProject`,
+    `missingReferences` or `otherProjects`, one of the first four names of USINGS-042 after `sort`, more than one of these four, and names in `leftUndone` that are there twice or in
     another order than there.
   - Whether the edits touch using directives only is not checked. The host is a part of Rustide and is trusted here as it is for formatting.
 - **USINGS-044** — **Large files** (decision). A file of 100,000 lines and one with 1,000 directives are answered as any other. A request can be
@@ -181,4 +184,4 @@ None: the feature draws nothing. Capture of the options: the one that OPTCSHARP-
    (2026-12-30-15-09-18.png, 2026-12-30-15-09-22.png).
    Those of `System` did not come first: `Alder.Core.Trees` stood before `System` and `System.Text`. This may be a
    setting of the operator's.
-   Differs from USINGS-011 (nothing is removed while the file has any error) and from the message of USINGS-032.
+   Decided 2026-12-30: USINGS-011 follows this, but for a directive that is itself marked with an error, which stays.
