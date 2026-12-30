@@ -418,6 +418,25 @@ operations must look and work the same.
   the project and leaves it on disk; **Include In Project** brings it back (public documentation). In an SDK-style
   project the first writes an entry that takes the file out of the pattern's result. Both come with Show All Files
   (SETOOL-008), without which an excluded file could not be found again.
+- **FILEOP-220** (stage 10) — **What Exclude From Project writes** in an SDK-style project (observed 2026-12-30):
+
+  | Excluded | Entry |
+  |---|---|
+  | a file of the pattern | `Remove` with its path, in the kind the pattern gives it: `<Compile Remove="Fruit\Pear.cs" />`, `<None Remove="words.txt" />` |
+  | a folder with files | three entries in one group, for `Compile`, `EmbeddedResource` and `None`, each with `Remove="Plants\**"` |
+  | a file that an entry includes, in an excluded folder | that entry goes. If the folder then has no file in the project, a folder entry `<Folder Include="Plants\" />` keeps it in the tree |
+  | a folder that only a folder entry keeps | the folder entry goes |
+
+  Each kind has an item group of its own. The groups with `Remove` stand directly after the first property group, those with
+  `Include` after them. Nobody is asked, and nothing happens on the disk but the change of the project file.
+- **FILEOP-221** (stage 10) — **What Include In Project writes** in an SDK-style project (observed 2026-12-30): for a file or
+  folder that an entry of its own takes out, that entry goes, and an item group that is then empty goes too, so the project file is
+  as it was before. For a file in an excluded folder an entry includes it (`<Compile Include="Plants\Fern.cs" />`), the
+  folder's entries stay, and the folder counts as part of the project again while its other files do not. An empty folder gets
+  `<Folder Include="Empty\" />`.
+- **FILEOP-222** (stage 10) — **Afterwards.** With Show All Files on, the row stays, selected, and changes its icon. With it
+  off, the row goes and the next sibling is selected. An open document of an excluded file stays open, as a file that belongs to no
+  project (observed 2026-12-30).
 
 ### Cut, copy and paste
 
@@ -833,3 +852,13 @@ Observed 2026-12-25 beside the questions above:
       letters.
     - Esc closed the field in every case and nothing was renamed.
     - The light colors confirm what THEMEDARK-283 says of the product; Rustide follows its dark theme there on purpose.
+19. What do Exclude From Project and Include In Project write, and what do they leave behind (FILEOP-096)?
+    **Observed 2026-12-30** (captures in `plan/inspiration/observer-2026-12-30/`; a library of the .NET SDK without entries of
+    its own, the project file read after every step): FILEOP-220 to FILEOP-222.
+    - A C# file out (2026-12-30-04-30-15.png) and in again (2026-12-30-04-30-39.png); a folder with two C# files and a text
+      file out (2026-12-30-04-30-57.png), one of its files in (2026-12-30-04-31-22.png) and out (2026-12-30-04-31-38.png), the
+      folder out (2026-12-30-04-31-47.png) and in (2026-12-30-04-32-01.png); an empty folder in (2026-12-30-04-32-18.png); a text
+      file out (2026-12-30-04-32-29.png); a C# file out with Show All Files off (2026-12-30-04-32-51.png).
+    - The project file is written only with Save All, as in question 15: six seconds after including a file it was still the
+      old one. Rustide writes at once (FILEOP-091), so this is not copied.
+    - A project that lists its files was not tried.

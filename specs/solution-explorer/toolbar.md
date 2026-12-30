@@ -92,6 +92,19 @@ does not include.
   decision).
 - **SETOOL-008** — **Show All Files** is a toggle. When on, the tree also shows files and folders on disk that the
   project does not include (public documentation). (How they look is an open question.)
+- **SETOOL-024** — **What Show All Files shows** (observed 2026-12-30). It is on or off for each project by itself, and the
+  button shows the state of the project the selection is in. For a project where it is on, the tree also has:
+  - every file and folder below the project's folder that the project does not include: `bin` and `obj`, excluded files
+    (FILEOP-220) and empty folders, the last without a chevron. The project file itself is not among them;
+  - an **Imports** node after Dependencies, in a .NET SDK-style project, with the files that the project file imports.
+
+  They stand in the alphabetical order of the other folders and files, with an outline of light gray dots as their icon,
+  whatever their type, and the usual near-white text. A status glyph of source control stands before them as before other
+  rows. Their menus are those of SECTX-041.
+- **SETOOL-025** — **Turning it off** takes these rows away again; if one of them was selected, the row above it is selected
+  (observed 2026-12-30).
+- **SETOOL-026** — **It is remembered** for each project: after opening the solution again the same projects show all their
+  files (observed 2026-12-30).
 - **SETOOL-009** — **File Nesting** is a toggle with a dropdown. While file nesting is on, the button is drawn in its
   checked state: a lighter fill and a one-pixel accent-colored border around the icon, but not its dropdown arrow. Its
   dropdown chooses the nesting settings (see `file-nesting.md`). *Revised (observed 2026-12-23):* the arrow is outside the
@@ -256,6 +269,15 @@ the PNG captures.
      arrow as its icon.
    - With the solution selected, the button was drawn checked before it had ever been used; what that says was not found.
    (2026-12-23-23-40-52.png, 2026-12-23-23-41-01.png, 2026-12-23-23-45-35.png)
+   **Observed 2026-12-30** (captures in `plan/inspiration/observer-2026-12-30/`): SETOOL-024 to SETOOL-026.
+   - On for a library: 2026-12-30-04-29-05.png; `bin` and `obj` expanded: 2026-12-30-04-29-23.png. The other two projects
+     showed nothing more. Imports had `Sdk.props` and `Sdk.targets`, each with a chevron (2026-12-30-04-29-40.png).
+   - The button followed the selection to another project only after about a second (2026-12-30-04-29-13.png).
+   - The menus of a file and of an empty folder outside the project have Include In Project where the others have Exclude From
+     Project, and no Collapse All Descendants as long as there is nothing to collapse (2026-12-30-04-29-33.png,
+     2026-12-30-04-29-37.png).
+   - Turned off with an excluded file selected: 2026-12-30-04-32-34.png. After opening the solution again it was still on
+     for the library and off for the others (2026-12-30-04-34-01.png).
 5. Collapse All: does it leave the solution and its direct children expanded, or collapse everything to the root?
    **Observed 2026-12-23:** the solution stays open with its direct children, all of them collapsed, also the nodes that
    were expanded inside them: they are collapsed when their parent is expanded again. The selection stays on a row that is
