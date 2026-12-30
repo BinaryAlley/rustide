@@ -501,8 +501,9 @@ questions.
      setting of OPTENV-026 says, and a name has its "*" as in the other lists of documents (decision).
 
   Not implemented yet, and so drawn red (AGENTS.md rule 30): "New Window", "Float" for a document, "Dock as Tabbed
-  Document" (DOCK-024), "Set Tab Color", the saved layouts, the five rows of group 5, and "Windows...". Whether they can be
-  chosen comes with their behavior. "Close" and "Pin Tab" have an icon; "New Window", "Split", "Close All Tabs" and "Close
+  Document" (DOCK-024), "Set Tab Color", the saved layouts, "Show Sidebar Tabs", "Auto Hide All" and "Windows...". Whether
+  they can be chosen comes with their behavior. "Close All Tabs" and "Close Document Tabs" are disabled while there is no
+  tab for them, and "Restore Closed Tab" while no tab was closed (observed, answer 15; DOCWELL-059, DOCWELL-060). "Close" and "Pin Tab" have an icon; "New Window", "Split", "Close All Tabs" and "Close
   Document Tabs" have one, too, of which only that of "Split" is drawn yet; no other row has one. The state `shell.menus` lists the rows as they are at the moment, so an agent reads what
   a person sees. *Revised (2026-12-24, observed, answer 15; before, from public documentation of an older version, the menu
   had the rows "Hide" and "Close All Documents", and none for layouts, sidebar tabs, closed tabs and documents).*

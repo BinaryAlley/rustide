@@ -515,6 +515,74 @@ drop-downs".
 - **DOCWELL-055** — **Automation.** Each document in `shell.documents` has `isPreview`. `file.open-file` takes `preview`,
   true or false (the default), which opens the file as a preview.
 
+### The context menu of a tab
+
+- **DOCWELL-057** — **A right click on a tab** makes its document the active one (observed, answer 17) and opens the
+  context menu of the tab at the pointer (operator, 2026-12-30). Every row acts on the document of the tab that was
+  clicked, by its path, not on whatever is active when the row is chosen (operator). The rows, with a separator between
+  the groups (operator's capture of 2026-12-30, answer 17):
+
+  | Group | Row | Icon | Shortcut | Command |
+  |---|---|---|---|---|
+  | 1 | "Save " and the name | save | Ctrl+S | `file.save` with `path` |
+  | 1 | Close | none | Ctrl+F4 | `window.close-document` |
+  | 1 | Close All Tabs | not drawn yet | none | `window.close-all-tabs` |
+  | 1 | Close Document Tabs | not drawn yet | none | `window.close-document-tabs` |
+  | 1 | Close Other Tabs | none | none | `window.close-other-tabs` |
+  | 1 | Close All But Pinned, only while a tab is pinned | none | none | `window.close-all-but-pinned` |
+  | 1 | Restore Closed Tab | none | Ctrl+K, Ctrl+Z | `window.restore-closed-tab` |
+  | 2 | Copy Full Path | copy | none | `window.copy-full-path` |
+  | 2 | Open Containing Folder | none | none | `window.open-containing-folder` |
+  | 3 | Float | none | none | `window.float-document` |
+  | 3 | Float All | none | none | `window.float-all-documents` |
+  | 4 | Pin Tab | pin | none | `window.pin-tab` |
+  | 4 | Set Tab Color ▸ | none | none | none yet |
+  | 5 | Git ▸ | none | none | none yet |
+  | 6 | New Horizontal Document Group | not drawn yet | none | `window.new-horizontal-document-group` |
+  | 6 | New Vertical Document Group | not drawn yet | none | `window.new-vertical-document-group` |
+  | 7 | Set Tab Layout ▸ | none | none | none yet |
+  | 7 | Show Tabs in Multiple Rows, with a check mark while it is on | none | none | `window.show-tabs-in-multiple-rows` |
+  | 7 | Toggle Multiple Rows with Mouse Wheel, with a check mark while it is on | none | none | `window.toggle-multiple-rows-with-mouse-wheel` |
+
+  Close All But Pinned is in the capture of 2026-12-23, when two tabs were pinned, and not in the one of 2026-12-30;
+  that it comes with the pinned tabs is inferred. The three submenus, the two rows for document groups and, until
+  documents can float, the rows of group 3 are not implemented and so red (AGENTS.md rule 30).
+- **DOCWELL-058** — **The menu of other tabs** (decision, 2026-12-30):
+  - a pinned tab has "Unpin Tab" in the place of "Pin Tab", as the tooltip of its pin says;
+  - a preview has the row "Keep Tab Open" (`window.keep-tab-open`) before "Pin Tab", as the tab of a peek view has it
+    (PEEK-028);
+  - unsaved changes change no row. "Save" can be chosen without them too and then writes nothing (FILECMD-023,
+    FILECMD-024). For a new document that was never saved it asks for the file (FILECMD-051);
+  - a document that shows no file, a never-saved one included, has no path to copy and no folder, so "Copy Full Path"
+    and "Open Containing Folder" are disabled;
+  - "Close Other Tabs" is disabled while there is no other tab.
+- **DOCWELL-059** — **Closing several tabs.** Close All Tabs closes every tab, the pinned ones too (observed, answer
+  17). The rest is a decision: Close Document Tabs closes the tabs of documents, which are those that close with the
+  solution (RECENTSLN-008), and leaves windows among the documents, such as the Git Repository window. Close Other Tabs
+  closes all but the one named, the active one when left out, the pinned ones too; that one is the active one then. Close
+  All But Pinned closes every tab that is not pinned. When something would be lost, one question names all of it before
+  anything closes, as when the solution closes (EDITOR-121): Cancel, or a save that fails, leaves every tab open.
+- **DOCWELL-060** — **Restore Closed Tab** opens the file again whose tab was closed last, with the caret and the scroll
+  position it had; run again, it goes on to the one closed before that (public documentation for the first; decision for
+  the rest). Of tabs closed together, the one used last comes first. It gets an ordinary tab where a new one goes
+  (DOCWELL-004), not pinned. What counts are files whose tabs the user or an agent closed, singly or several at once, not
+  those that closed with their solution or gave way to another preview. A file that is open again is passed over. The last
+  100 are remembered, until Rustide exits. The command is disabled while there is none (observed, [docking.md](docking.md),
+  answer 15). An agent cannot restore a file that is closed to it, is told so without its name, and the file stays the
+  next one for the user (decision).
+- **DOCWELL-061** — **Path and folder** (decision). Copy Full Path puts the path of the file on the clipboard as text, and
+  the status bar says so (as PEEK-028). Open Containing Folder shows the folder of the file in the file manager of the
+  system; when that fails the status bar says why. It starts a program, so an agent needs Run Programs for it, as for the
+  folders of the Solution Explorer (SECTX-047). Both take `path`, the active document when left out.
+- **DOCWELL-062** — **Two settings** (OPTENV-014), which agents may change and the last two rows switch:
+  - `document-well.show-tabs-in-multiple-rows`, off by default, says whether the tabs are in several rows (DOCWELL-035).
+    The mouse wheel over the strip and `window.set-tab-layout` change it too, so the choice is remembered (DOCWELL-034);
+  - `document-well.toggle-multiple-rows-with-mouse-wheel`, on by default, says whether the wheel does that. While it is
+    off, turning the wheel over the strip does nothing, and the hint of DOCWELL-037 does not show (decision).
+- **DOCWELL-063** — **Automation.** The state `shell.documents` has the rows of the active document's tab as `tabMenu`.
+  All commands of the menu run headless and through MCP. `file.save` takes `path`, the path of an open document to save
+  in the place of what it applies to otherwise (FILECMD-020); it is enabled as without it (decision).
+
 ## Measurements
 
 The newer capture's well left border is at x 6 of the image; offsets below are image x minus 6, so the first tab
@@ -605,10 +673,10 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
   the larger unsaved-changes dot; showing hidden tabs in italics in the tab list; an option to turn bold active labels
   off; moving tabs with Ctrl+Shift+Page Up and Ctrl+Shift+Page Down (a newer product version's keys, which clash with
   the editor's Ctrl+Shift+Page Up selection keys).
-- The document tab context menu and the gear's options menu.
+- The gear's options menu.
 - Window > New Window. Splitting an editor (DOCWELL-022) is in [../editor/split-editor.md](../editor/split-editor.md).
 - The diff view's own toolbar seen in an earlier capture.
-- Restoring closed tabs (Ctrl+K, Ctrl+Z, public documentation) and numbered tab shortcuts of newer versions.
+- Numbered tab shortcuts of newer versions.
 - Members of a partial class declared in another file in the navigation bar's lists (grayed out in the product).
 
 ## Open questions
@@ -798,6 +866,12 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
     - **"Close All Tabs"** was chosen once, with 19 saved documents open, two of them pinned and one floating in a
       window of its own: all of them closed, the pinned and the floating one too, nothing was asked, and the well
       was left empty as in answer 8 (2026-12-23-19-40-57.png).
+
+    **Operator's capture, 2026-12-30** (2026-12-30-10-36-30.PNG): the same menu on an unpinned tab without "Close All But
+    Pinned". Still open: the submenus of "Set Tab Color", "Git" and "Set Tab Layout"; the menu of a pinned tab, of a
+    preview and of a document that was never saved (DOCWELL-058); whether "Close Other Tabs" closes pinned tabs and which
+    tabs "Close Document Tabs" leaves (DOCWELL-059); where a restored tab goes, and whether it is pinned again
+    (DOCWELL-060).
 18. In a C# file that begins with top-level statements and has types below them, what do the type box and the member box
     (DOCWELL-042) show with the caret in a statement, on an empty line between the statements and the first type, and
     inside a type, and what do their lists hold?
