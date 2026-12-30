@@ -23,6 +23,7 @@ static CURRENT_CALL: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: Some(|colors| colors.current_call_text),
     margin_icon: Some("current-call"),
+    line_bar: None,
 };
 
 /// Shows the call of each frame that somebody makes the current one: it brings the document of the call to the front with the caret at the call, and marks it

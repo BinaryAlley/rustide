@@ -9,7 +9,9 @@ use gpui::{
 use rustide_editor::TextMarks;
 use rustide_text::ByteOffset;
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
-use rustide_user_interface::{CornerBox, DockingService, MainWindow, SolutionService, TextMarkKind, TextSurfaceHandle, install_key_bindings, to_color};
+use rustide_user_interface::{
+    CornerBox, DockingService, LineBar, MainWindow, SolutionService, TextMarkKind, TextSurfaceHandle, install_key_bindings, to_color,
+};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::Value;
 
@@ -22,20 +24,56 @@ pub(crate) const BOX: &str = "stand-in-box";
 pub(crate) const BOX_CONTEXT: &str = "StandInBox";
 
 /// Marks that lie under those of [`UPPER`]. All kinds have colors that nothing else is drawn in, so that the tests find them.
-pub(crate) static LOWER: TextMarkKind =
-    TextMarkKind { id: "test.lower", order: 11, fill: lower_fill, border: None, scroll_bar: Some(lower_scroll_bar), text: None, margin_icon: None };
+pub(crate) static LOWER: TextMarkKind = TextMarkKind {
+    id: "test.lower",
+    order: 11,
+    fill: lower_fill,
+    border: None,
+    scroll_bar: Some(lower_scroll_bar),
+    text: None,
+    margin_icon: None,
+    line_bar: None,
+};
 
 /// Marks that lie over those of [`LOWER`].
-pub(crate) static UPPER: TextMarkKind =
-    TextMarkKind { id: "test.upper", order: 12, fill: upper_fill, border: None, scroll_bar: Some(upper_scroll_bar), text: None, margin_icon: None };
+pub(crate) static UPPER: TextMarkKind = TextMarkKind {
+    id: "test.upper",
+    order: 12,
+    fill: upper_fill,
+    border: None,
+    scroll_bar: Some(upper_scroll_bar),
+    text: None,
+    margin_icon: None,
+    line_bar: None,
+};
 
 /// Marks that have none in the scroll bar.
 pub(crate) static TEXT_ONLY: TextMarkKind =
-    TextMarkKind { id: "test.text-only", order: 13, fill: upper_fill, border: None, scroll_bar: None, text: None, margin_icon: None };
+    TextMarkKind { id: "test.text-only", order: 13, fill: upper_fill, border: None, scroll_bar: None, text: None, margin_icon: None, line_bar: None };
 
 /// Marks that have an icon in the margin beside the line in which they begin.
-pub(crate) static WITH_ICON: TextMarkKind =
-    TextMarkKind { id: "test.with-icon", order: 14, fill: upper_fill, border: None, scroll_bar: None, text: None, margin_icon: Some("show-next-statement") };
+pub(crate) static WITH_ICON: TextMarkKind = TextMarkKind {
+    id: "test.with-icon",
+    order: 14,
+    fill: upper_fill,
+    border: None,
+    scroll_bar: None,
+    text: None,
+    margin_icon: Some("show-next-statement"),
+    line_bar: None,
+};
+
+/// Marks that have a bar beside their lines, in the margin and in the scroll bar.
+pub(crate) static WITH_BAR: TextMarkKind = TextMarkKind {
+    id: "test.with-bar",
+    order: 15,
+    fill: upper_fill,
+    border: None,
+    scroll_bar: None,
+    text: None,
+    margin_icon: None,
+    line_bar: Some(LineBar { margin: Some(lower_fill), scroll_bar: Some(lower_scroll_bar) }),
+};
 
 /// What gives a kind of marks one of its colors.
 pub(crate) type ColorOf = fn(&ThemeColors) -> ThemeColor;

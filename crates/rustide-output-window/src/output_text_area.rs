@@ -145,7 +145,16 @@ impl OutputWindow {
         let Some(text) = self.searchable.as_ref() else { return Vec::new() };
         let metrics = &theme.metrics;
         let height = f32::from(geometry.area.size.height);
-        self.marks.follow_scroll_bar(text, MarkTrack { top: 0.0, height, mark_height: metrics.editor_scroll_mark_height.get(), hint_height: 0.0 });
+        self.marks.follow_scroll_bar(
+            text,
+            MarkTrack {
+                top: 0.0,
+                height,
+                mark_height: metrics.editor_scroll_mark_height.get(),
+                line_mark_height: metrics.editor_line_bar_scroll_mark_height.get(),
+                hint_height: 0.0,
+            },
+        );
         let mark_at = |color: ThemeColor, place: Range<f32>| {
             let left = geometry.area.size.width + px(metrics.editor_scroll_mark_left.get());
             div().absolute().left(left).w(px(metrics.editor_scroll_mark_width.get())).top(px(place.start)).h(px(place.end - place.start)).bg(to_color(color))

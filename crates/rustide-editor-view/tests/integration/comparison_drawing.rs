@@ -18,7 +18,8 @@ const NOW: &str = "one\nadded word\nthree\n";
 const WORD: Range<usize> = 10..14;
 
 /// A mark over the text, as the results of a search have one.
-static MARK: TextMarkKind = TextMarkKind { id: "test.found", order: 11, fill: found_fill, border: None, scroll_bar: None, text: None, margin_icon: None };
+static MARK: TextMarkKind =
+    TextMarkKind { id: "test.found", order: 11, fill: found_fill, border: None, scroll_bar: None, text: None, margin_icon: None, line_bar: None };
 
 /// Returns the color of [`MARK`].
 fn found_fill(_: &ThemeColors) -> ThemeColor {

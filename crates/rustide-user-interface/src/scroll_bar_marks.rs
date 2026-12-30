@@ -28,10 +28,10 @@ impl ScrollBarMarks {
     /// Works out where those of `marks` that have a color in the scroll bar are in `track`, beside `text`.
     pub(crate) fn new(marks: &[(&'static TextMarkKind, TextMarks)], text: &impl MarkedText, track: MarkTrack) -> Self {
         let display = text.display_map().clone();
-        let pixels = Pixels::new(&display, track);
         let all_rows = 0..=display.row_count().saturating_sub(1);
         let kinds = with_place(marks, text)
             .map(|(kind, all)| {
+                let pixels = Pixels::new(&display, track_of(track, kind));
                 let mut begins = vec![false; pixels.last.saturating_add(1)];
                 look_up(all, text, pixels, all_rows.clone(), &mut begins);
                 (kind, begins)
@@ -52,9 +52,8 @@ impl ScrollBarMarks {
         let snapshot = text.snapshot();
         let row_of = |offset: ByteOffset| self.display.row_of_line(snapshot.line_of(offset)).get();
         let edited_rows = row_of(change.start)..=row_of(change.new_end);
-        let pixels = Pixels::new(&self.display, track);
-        for ((_, all), (_, begins)) in with_place(marks, text).zip(&mut self.kinds) {
-            look_up(all, text, pixels, edited_rows.clone(), begins);
+        for ((kind, all), (_, begins)) in with_place(marks, text).zip(&mut self.kinds) {
+            look_up(all, text, Pixels::new(&self.display, track_of(track, kind)), edited_rows.clone(), begins);
         }
         true
     }
@@ -62,12 +61,13 @@ impl ScrollBarMarks {
     /// Returns the places of each kind, from their top to their bottom. Marks that touch are one.
     pub(crate) fn places(&self) -> impl Iterator<Item = (&'static TextMarkKind, Vec<Range<f32>>)> {
         self.kinds.iter().map(|(kind, begins)| {
+            let height = track_of(self.track, kind).mark_height;
             let mut places: Vec<Range<f32>> = Vec::new();
             for (pixel, _) in begins.iter().enumerate().filter(|(_, begins_here)| **begins_here) {
                 let top = self.track.top.round() + to_float(pixel);
                 match places.last_mut() {
-                    Some(last) if top <= last.end => last.end = top + self.track.mark_height,
-                    Some(_) | None => places.push(top..top + self.track.mark_height),
+                    Some(last) if top <= last.end => last.end = top + height,
+                    Some(_) | None => places.push(top..top + height),
                 }
             }
             (*kind, places)
@@ -75,12 +75,18 @@ impl ScrollBarMarks {
     }
 }
 
+/// Returns `track` with the height that a mark of `kind` has.
+const fn track_of(track: MarkTrack, kind: &TextMarkKind) -> MarkTrack {
+    if kind.line_bar.is_some() { MarkTrack { mark_height: track.line_mark_height, ..track } } else { track }
+}
+
 /// Returns the kinds of `marks` that `text` can place and that have a color in the scroll bar.
 fn with_place<'marks>(
     marks: &'marks [(&'static TextMarkKind, TextMarks)],
     text: &impl MarkedText,
 ) -> impl Iterator<Item = (&'static TextMarkKind, &'marks TextMarks)> {
-    marks.iter().filter(|(kind, all)| kind.scroll_bar.is_some() && text.knows(all)).map(|(kind, all)| (*kind, all))
+    let has_place = |kind: &TextMarkKind| kind.scroll_bar.is_some() || kind.line_bar.is_some_and(|bar| bar.scroll_bar.is_some());
+    marks.iter().filter(move |(kind, all)| has_place(kind) && text.knows(all)).map(|(kind, all)| (*kind, all))
 }
 
 /// Which pixels of the scroll bar match which rows of the document.

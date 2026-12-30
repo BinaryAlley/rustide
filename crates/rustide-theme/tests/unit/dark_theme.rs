@@ -1228,6 +1228,30 @@ fn dark_theme_when_called_should_size_the_branch_picker_and_its_dialogs_as_measu
     assert!(metrics.git_branch_dialog_base_list_min_height < metrics.git_branch_dialog_base_list_max_height);
 }
 
+/// Covers THEMEDARK-260, COVERAGE-020 and COVERAGE-021: the marks of the six kinds of lines have the colors and the sizes of the specs, and the column in
+/// the scroll bar fits beside the change marks and the marks of features.
+#[test]
+fn dark_theme_when_called_should_size_and_color_the_marks_of_code_coverage() {
+    // Arrange
+    let theme = dark_theme();
+    let (metrics, colors) = (theme.metrics, theme.colors);
+    let rgb = ThemeColor::rgb;
+
+    // Assert
+    assert_eq!(
+        [colors.coverage_covered, colors.coverage_partially_covered, colors.coverage_uncovered],
+        [rgb(0x10, 0x87, 0x18), rgb(0xFF, 0xA5, 0x00), rgb(0xF4, 0x4B, 0x56)]
+    );
+    assert_eq!(
+        [colors.coverage_changed, colors.coverage_new, colors.coverage_not_included],
+        [rgb(0xB5, 0x83, 0x5A), rgb(0xC7, 0x7D, 0xDB), rgb(0x99, 0x99, 0x99)]
+    );
+    assert_eq!(metrics.editor_line_bar_width.get(), 4.0);
+    assert_eq!((metrics.editor_line_bar_scroll_mark_width.get(), metrics.editor_line_bar_scroll_mark_height.get()), (5.0, 3.0));
+    let column_end = metrics.editor_change_mark_scroll_width.get() + metrics.editor_line_bar_scroll_mark_width.get();
+    assert!(column_end <= metrics.editor_scroll_mark_left.get());
+}
+
 /// Covers THEMEDARK-334 and the measurements of specs/editor/inheritance-margin.md: the inheritance margin's size, its list's rows and insets, and its
 /// colors.
 #[test]

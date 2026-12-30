@@ -28,4 +28,17 @@ pub struct TextMarkKind {
     /// The name of the icon that stands in the margin beside the line in which a mark begins, such as the arrow of the next statement; `None` when it has
     /// none. Icons of several kinds in one line lie over each other in the order of the kinds. A view without such a margin shows none.
     pub margin_icon: Option<&'static str>,
+    /// The bar beside each line in which a mark begins, for kinds that say something about whole lines, such as whether they ran; `None` when it has none.
+    pub line_bar: Option<LineBar>,
+}
+
+/// The bar that a [`TextMarkKind`] has beside each line in which one of its marks begins (COVERAGE-020, COVERAGE-021). A kind with one is not drawn behind the
+/// text, so its fill is transparent. A line has one bar: that of the kind with the highest order.
+#[derive(Debug, Clone, Copy)]
+pub struct LineBar {
+    /// The theme token of the bar in the middle of the margin left of the line numbers, under the icons there and as high as the line, such as
+    /// [`ThemeColors::coverage_covered`], or `None` when it has none there. A view without such a margin shows none.
+    pub margin: Option<ColorToken>,
+    /// The theme token of its small marks in the vertical scroll bar, in a column of their own right of the change marks, or `None` when it has none there.
+    pub scroll_bar: Option<ColorToken>,
 }

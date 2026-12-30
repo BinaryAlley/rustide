@@ -19,8 +19,16 @@ use crate::output_window_shell::{OutputWindowShell, numbered};
 pub(crate) const BOX: &str = "stand-in-box";
 
 /// Marks in colors that nothing else is drawn in, so that the tests find them.
-pub(crate) static MARK: TextMarkKind =
-    TextMarkKind { id: "test.mark", order: 11, fill: mark_fill, border: None, scroll_bar: Some(mark_scroll_bar), text: None, margin_icon: None };
+pub(crate) static MARK: TextMarkKind = TextMarkKind {
+    id: "test.mark",
+    order: 11,
+    fill: mark_fill,
+    border: None,
+    scroll_bar: Some(mark_scroll_bar),
+    text: None,
+    margin_icon: None,
+    line_bar: None,
+};
 
 /// What gives something that is drawn its color.
 pub(crate) type ColorOf = fn(&ThemeColors) -> ThemeColor;

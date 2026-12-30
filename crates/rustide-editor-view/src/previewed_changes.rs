@@ -37,6 +37,7 @@ static CHANGED_PLACE: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// What is said when Apply is pressed and no row is ticked (RENAME-038).

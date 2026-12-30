@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use crate::diagnostics_shell::{Diagnostic, DiagnosticsShell, OTHER, SHOW_ERROR_SQUIGGLES, outcome_of, place_of, state_of};
 
 /// Marks with which the tests find out where text is. Nothing else has their color.
-static PROBE: TextMarkKind = TextMarkKind { id: "test.probe", order: 11, fill: probe_fill, border: None, scroll_bar: None, text: None, margin_icon: None };
+static PROBE: TextMarkKind =
+    TextMarkKind { id: "test.probe", order: 11, fill: probe_fill, border: None, scroll_bar: None, text: None, margin_icon: None, line_bar: None };
 
 /// The setting that opens the box for the pointer (SYMINFO-030).
 const SHOW_ON_HOVER: Setting<bool> = Setting { name: "editor.show-symbol-information-on-hover", default: true, description: "" };

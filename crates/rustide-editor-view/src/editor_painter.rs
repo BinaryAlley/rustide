@@ -19,6 +19,7 @@ use crate::{
     diagnostic_marks::{DiagnosticMark, paint_diagnostic_marks},
     editor_frame::{CollapsedBox, EditorFrame, FrameOutline, FrameRectangle, FrameRow},
     editor_geometry::{EditorGeometry, mark_top, to_float, vertical_thumb},
+    editor_marks::FrameLineBar,
     invisible_characters::InvisibleCharacterMarks,
     marked_blocks::{FrameBlock, HatchMetrics},
     scroll_arrows::VerticalArrows,
@@ -65,6 +66,14 @@ pub(crate) struct EditorPaint {
     pub(crate) diagnostic_marks: Rc<[DiagnosticMark]>,
     /// The marks in the vertical scroll bar, from their top to their bottom, in the order in which they are painted.
     pub(crate) scroll_bar_marks: Vec<ColoredMarks<Range<f32>>>,
+    /// The bars of lines in the indicator margin (COVERAGE-020).
+    pub(crate) line_bars: Vec<FrameLineBar>,
+    /// How wide each of them is.
+    pub(crate) line_bar_width: f32,
+    /// The marks of such lines in the vertical scroll bar (COVERAGE-021).
+    pub(crate) line_bars_in_scroll_bar: Vec<ColoredMarks<Range<f32>>>,
+    /// Where these begin in the bar, and how wide they are.
+    pub(crate) line_bar_column: (f32, f32),
     /// The change marks beside added, changed and deleted lines (EDITOR-007, EDITOR-133).
     pub(crate) change_marks: Vec<FrameChangeMark>,
     /// The change marks in the vertical scroll bar (EDITOR-038).
@@ -340,6 +349,13 @@ fn paint_text(text: &str, origin: gpui::Point<Pixels>, color: Hsla, paint: &Edit
     paint_runs(text, &[run], origin, paint, window, app);
 }
 
+impl EditorPaint {
+    /// Returns where the bars of lines begin, which are in the middle of the indicator margin (COVERAGE-020).
+    pub(crate) fn line_bar_left(&self) -> f32 {
+        self.geometry.indicator_left + (self.geometry.indicator_width() - self.line_bar_width) / 2.0
+    }
+}
+
 /// Paints `text`, colored by `runs`, from `origin` on: each piece of it that is drawn by itself in the columns that it has in the text (INVISCHAR-012).
 fn paint_runs(text: &str, runs: &[TextRun], origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
     for piece in paint.invisible_characters.text_order.pieces(text) {
@@ -364,11 +380,17 @@ fn paint_rows(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>
     }
 }
 
-/// Paints the ground of the indicator margin, `height` high.
+/// Paints the ground of the indicator margin, `height` high, and the bars of lines on it (COVERAGE-020).
 fn paint_indicator_margin(paint: &EditorPaint, height: f32, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
     if paint.place == PaintedPlace::Own {
         let bounds = Bounds::new(at(paint.geometry.indicator_left, 0.0), size(px(paint.geometry.indicator_width()), px(height)));
         window.paint_quad(fill(bounds, to_color(paint.colors.indicator_margin)));
+        if paint.geometry.has_indicator_margin() {
+            for bar in &paint.line_bars {
+                let place = Bounds::new(at(paint.line_bar_left(), bar.top), size(px(paint.line_bar_width), px(paint.geometry.line_height)));
+                window.paint_quad(fill(place, to_color(bar.color)));
+            }
+        }
     }
 }
 
@@ -588,11 +610,13 @@ fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &Editor
     for mark in paint.scroll_bar_change_marks.iter() {
         paint_scroll_bar_change_mark(mark, &change_at, paint, window);
     }
-    let (mark_left, mark_width) = paint.scroll_bar_mark_place;
-    for marks in &paint.scroll_bar_marks {
-        for place in &marks.places {
-            let origin = point(bar_left + px(mark_left), track_top + px(place.start));
-            window.paint_quad(fill(Bounds::new(origin, size(px(mark_width), px(place.end - place.start))), to_color(marks.color)));
+    let mark_width = paint.scroll_bar_mark_place.1;
+    for (columns, (left, width)) in [(&paint.line_bars_in_scroll_bar, paint.line_bar_column), (&paint.scroll_bar_marks, paint.scroll_bar_mark_place)] {
+        for marks in columns {
+            for place in &marks.places {
+                let origin = point(bar_left + px(left), track_top + px(place.start));
+                window.paint_quad(fill(Bounds::new(origin, size(px(width), px(place.end - place.start))), to_color(marks.color)));
+            }
         }
     }
     paint_diagnostic_marks(&paint.diagnostic_marks, change_at(bar_width, 0.0), mark_width, &paint.colors, window);

@@ -453,6 +453,12 @@ pub struct ThemeMetrics {
     pub editor_scroll_mark_width: LogicalPixels,
     /// The height of such a mark.
     pub editor_scroll_mark_height: LogicalPixels,
+    /// The width of the bar that says something about a line in the indicator margin (COVERAGE-020).
+    pub editor_line_bar_width: LogicalPixels,
+    /// The width of the mark of such a line in the vertical scroll bar, right of the change marks (COVERAGE-021).
+    pub editor_line_bar_scroll_mark_width: LogicalPixels,
+    /// The height of such a mark.
+    pub editor_line_bar_scroll_mark_height: LogicalPixels,
     /// The most height the list that opens from an inheritance margin icon takes (INHERIT-010).
     pub inheritance_menu_max_height: LogicalPixels,
     /// The space above and below the rows of that list (INHERIT-010).

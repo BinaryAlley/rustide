@@ -27,6 +27,7 @@ static ENABLED: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: None,
     margin_icon: Some("bookmark"),
+    line_bar: None,
 };
 
 /// A bookmark that is off.
@@ -38,6 +39,7 @@ static DISABLED: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: None,
     margin_icon: Some("bookmark-disabled"),
+    line_bar: None,
 };
 
 /// The place of any bookmark in the scroll bar, where it lies under the mark of a breakpoint, unlike its icon.
@@ -49,6 +51,7 @@ static IN_SCROLL_BAR: TextMarkKind = TextMarkKind {
     scroll_bar: Some(|colors| colors.bookmark_scroll_bar),
     text: None,
     margin_icon: None,
+    line_bar: None,
 };
 
 /// The marks of the application, which live as long as it does.

@@ -382,6 +382,18 @@ pub struct ThemeColors {
     pub find_match: ThemeColor,
     /// The mark of a match in the vertical scroll bar (THEMEDARK-325).
     pub find_match_scroll_bar: ThemeColor,
+    /// The marks of a line that ran in the tests, with every way through it (THEMEDARK-260, as the five below).
+    pub coverage_covered: ThemeColor,
+    /// Those of a line that ran, but not with every way through it.
+    pub coverage_partially_covered: ThemeColor,
+    /// Those of a line that did not run.
+    pub coverage_uncovered: ThemeColor,
+    /// Those of code that was changed since the tests ran.
+    pub coverage_changed: ThemeColor,
+    /// Those of code that was added since.
+    pub coverage_new: ThemeColor,
+    /// Those of code that is left out.
+    pub coverage_not_included: ThemeColor,
     /// The mark behind the match that is selected, in place of [`Self::find_match`] (THEMEDARK-326).
     pub find_match_selected: ThemeColor,
     /// The mark behind the declaration of the symbol at the caret (THEMEDARK-329).
