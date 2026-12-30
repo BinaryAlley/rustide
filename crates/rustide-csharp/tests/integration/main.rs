@@ -22,6 +22,7 @@ mod held_load;
 mod hostile_input;
 mod inheritance_margin;
 mod organize_usings;
+mod organize_usings_answers;
 mod quick_actions;
 mod references_beside_edits;
 mod rename;

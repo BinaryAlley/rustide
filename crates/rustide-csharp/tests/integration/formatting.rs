@@ -16,16 +16,16 @@ use crate::{
 const USE: &str = "class Use\n{\n    // é𝄞\n    int  first=1;\n    int  second=2;\n    int  third=3;\n}\n";
 
 /// An edit of an answer: the bytes of the text that it replaces, and the new text.
-type Edit = (Range<usize>, &'static str);
+pub(crate) type Edit = (Range<usize>, &'static str);
 
 /// Returns how many UTF-16 code units the first `length` bytes of `text` have.
 #[expect(clippy::expect_used, reason = "the tests name only places at whole characters of the text")]
-fn units(text: &str, length: usize) -> usize {
+pub(crate) fn units(text: &str, length: usize) -> usize {
     text.get(..length).expect("a place is at a whole character").encode_utf16().count()
 }
 
 /// Returns `edit` of `text` as it is on the wire.
-fn wire_edit(text: &str, (place, new): &Edit) -> Value {
+pub(crate) fn wire_edit(text: &str, (place, new): &Edit) -> Value {
     json!({ "start": units(text, place.start), "end": units(text, place.end), "text": new })
 }
 
