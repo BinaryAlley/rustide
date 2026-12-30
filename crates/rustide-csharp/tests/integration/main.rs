@@ -16,6 +16,7 @@ mod evaluated_expressions;
 mod file_health;
 mod find_references;
 mod find_references_shell;
+mod finding_callers;
 mod formatting;
 mod formatting_settings;
 mod held_load;

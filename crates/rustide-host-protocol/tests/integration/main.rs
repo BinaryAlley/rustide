@@ -2,6 +2,7 @@
 
 mod diagnostics;
 mod find_references;
+mod finding_callers;
 mod formatting;
 mod hostile_input;
 mod organizing_usings;
