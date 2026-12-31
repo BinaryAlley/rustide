@@ -96,9 +96,34 @@ It also remembers everything else you ever did, and draws it. Each line is a bra
 
 ## How do I run it?
 
-You build it. It is not as bad as it sounds.
+You download it, you unpack it, you start it. I made it ready for you: it is on the [releases page](https://github.com/BinaryAlley/rustide/releases).
+
+Your computer also needs the [.NET 11 SDK](https://dotnet.microsoft.com/download). Rustide uses it to understand your code.
 
 ### On Windows
+
+Take `rustide-windows-x64-release.zip`, unpack it, and start `rustide.exe` in the folder `rustide`. Windows may warn you that it has never heard of this program. Of course it hasn't. Nobody had one before.
+
+### On Linux
+
+Take `rustide-linux-x64-release.tar.gz`, and then:
+
+```sh
+tar -xzf rustide-linux-x64-release.tar.gz
+./rustide/rustide
+```
+
+It needs a distribution from 2022 or newer, and it puts itself into your application menu.
+
+### On a Mac
+
+The code is there, but there is nothing to download yet: I have no Mac to try it on. If you have one, you could be the first person ever to run it.
+
+## I would rather build it myself
+
+I understand. I wouldn't trust me either. It is not as bad as it sounds.
+
+### For Windows
 
 You need [Git](https://git-scm.com) and the [C++ build tools that Rust asks for](https://rust-lang.github.io/rustup/installation/windows-msvc.html). Everything else, Rust and .NET included, is downloaded into the folder `tools` of this repository and nowhere else. If you change your mind, delete the folder and it was never there.
 
@@ -114,30 +139,17 @@ Set-ExecutionPolicy -Scope Process RemoteSigned    # Windows refuses scripts oth
 
 The first time takes a while. After that it is a lot quicker.
 
-Later you can start `rustide.exe` with a double click, as long as the [.NET 11 SDK](https://dotnet.microsoft.com/download) is installed on your computer too. Rustide needs it to understand your code.
+### For Linux, with Docker
 
-### On Linux, with Docker
-
-It works in Docker too. The version for Linux is built, tested and started inside a container, and your computer gets nothing installed but Docker itself. After the first two lines from above, with Docker running:
+It works in Docker too. The version for Linux is built, tested and started inside a container, and your computer gets nothing installed but Docker itself. After the first three lines from above, with Docker running:
 
 ```powershell
 .\build\build-linux.ps1 -Configuration Release
 ```
 
-What comes out is one file, `bin/linux-x64/rustide-linux-x64-release.tar.gz`. Take it to your Linux computer and:
+What comes out is `bin/linux-x64/rustide-linux-x64-release.tar.gz`, the same kind of file as on the releases page. The details are in [Linux builds](docs/technical/linux-builds.md).
 
-```sh
-tar -xzf rustide-linux-x64-release.tar.gz
-./rustide/rustide
-```
-
-It wants the .NET 11 SDK there, and a distribution from 2022 or newer. It puts itself into your application menu. The details are in [Linux builds](docs/technical/linux-builds.md).
-
-For now the build has to start on Windows, because the program that draws the icons is only set up there.
-
-### On a Mac
-
-The code is there, the instructions are not: I have no Mac to try it on. If you have one, you could be the first person ever to run it.
+For now this has to start on Windows, because the program that draws the icons is only set up there.
 
 ## How is this possible?
 
