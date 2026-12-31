@@ -21,3 +21,21 @@
 # which stays behind when the export stops with an error.
 /assets/icons/exported/
 /assets/icons/exported.new/
+# VS Code directories
+.vscode/
+# Visual Studio
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+# Visual Studio Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+# JetBrains Rider
+.idea/
+*.sln.iml

@@ -4,7 +4,7 @@ For as long as there have been programmers, they have written code in one window
 
 What if one program did all of it?
 
-I know how that sounds. But I built it. I call it an "integrated development environment". It is for .NET, it is written in Rust, and it runs on Windows and Linux.
+I know how that sounds. But I built it. I call it an "integrated development environment". It is for .NET, it is written in Rust, and it runs on Linux, Mac and Windows.
 
 ![Rustide with a solution of 77 projects open](docs/images/overview.png)
 
