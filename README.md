@@ -21,7 +21,7 @@ I know how that sounds. But I built it. I call it an "integrated development env
 
 ![Rustide with a solution of 77 projects open](docs/images/overview.png)
 
-That is a solution with 77 projects. Yes, all in one window. Yes, you can scroll, and not at 5 FPS :-)
+That is [Nemera](https://github.com/BinaryAlley/Nemera), a solution with 77 projects. Yes, all in one window. Yes, you can scroll, and not at 5 FPS :-)
 
 Below are some things it can do. The screenshots are real. I had to take them, because nobody believed me.
 
