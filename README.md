@@ -38,9 +38,9 @@ People used to delete a method and wait to see who complained.
 
 ## You can stop time
 
-Click beside a line, and the program freezes when it gets there. Every variable is lying around for you to look at. Then you let it take one step, and look again.
+Click beside a line, and the program freezes when it gets there. Every variable is lying around for you to look at, next to the list of who called whom to get there. Then you let it take one step, and look again.
 
-![A program stopped at a line, with its variables](docs/images/debugging.png)
+![A program stopped at a line, with its variables, its call stack and its memory use](docs/images/debugging.png)
 
 You can still use print statements if you miss them.
 
