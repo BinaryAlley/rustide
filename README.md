@@ -4,6 +4,15 @@
 
 <h1 align="center">Rustide</h1>
 
+<p align="center">
+  <a href="https://github.com/BinaryAlley/rustide/releases"><img src="https://img.shields.io/github/v/release/BinaryAlley/rustide?include_prereleases&amp;label=release&amp;color=7c4dda" alt="Latest release"></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-7c4dda" alt="License: MIT or Apache-2.0"></a>
+  <a href="#how-do-i-run-it"><img src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20Linux-7c4dda" alt="Runs on Windows and Linux"></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/written%20in-Rust-7c4dda" alt="Written in Rust"></a>
+  <a href="https://github.com/BinaryAlley/rustide/releases"><img src="https://img.shields.io/github/downloads/BinaryAlley/rustide/total?label=downloads&amp;color=7c4dda" alt="Downloads"></a>
+  <a href="https://github.com/BinaryAlley/rustide/commits/master"><img src="https://img.shields.io/github/last-commit/BinaryAlley/rustide?label=last%20commit&amp;color=7c4dda" alt="Last commit"></a>
+</p>
+
 For as long as there have been programmers, they have written code in one window, compiled it in a second one, and hunted for bugs with print statements in a third.
 
 What if one program did all of it?
