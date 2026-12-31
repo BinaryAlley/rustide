@@ -1,4 +1,8 @@
-# Rustide
+<p align="center">
+  <img src="docs/images/icon.png" alt="The icon of Rustide: a purple letter R made from half a gear" width="128">
+</p>
+
+<h1 align="center">Rustide</h1>
 
 For as long as there have been programmers, they have written code in one window, compiled it in a second one, and hunted for bugs with print statements in a third.
 

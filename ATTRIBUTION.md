@@ -16,6 +16,7 @@ source, its license and how it was made. An asset is added to this file in the s
 | Assets | Source | License | How it was made |
 |---|---|---|---|
 | `docs/images/`: `overview.png`, `peek-definition.png`, `document-groups.png`, `references.png`, `debugging.png`, `memory-timeline.png`, `memory-overview.png`, `memory-dominators.png`, `memory-comparison.png`, `tests-and-coverage.png`, `comparison.png`, `history.png` | Original work: screenshots of Rustide itself, which shows the source code of Nemera, another project of Rustide's owner, with the owner's permission | `MIT OR Apache-2.0`, like the project; the code of Nemera that can be read in them stays under Nemera's own license | Taken from the running program on Windows and cut to its window |
+| `docs/images/icon.png`, the program icon in the README | Original work drawn for Rustide | `MIT OR Apache-2.0`, like the project | A copy of `assets/icons/exported/application/rustide-256.png`, which `build/export-icons.ps1` renders from `assets/icons/source/application/rustide.pcraft` |
 
 ## Programs that Rustide runs
 
