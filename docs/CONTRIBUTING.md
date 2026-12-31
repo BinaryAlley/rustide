@@ -20,7 +20,7 @@ If you have seen Visual Studio's source code, or decompiled its assemblies, do n
 - **Implement a spec.** Pick a spec with unimplemented requirements and build them, with tests.
 - **Review.** Check changes against their specs and against [AGENTS.md](../AGENTS.md).
 - **Test on your platform.** Especially Linux desktop environments and macOS. With Docker running, `build/build-linux.ps1` builds and tests the Linux version in a container and puts its binaries in `bin/linux-x64/` (see [Linux builds](technical/linux-builds.md)).
-- **Draw icons.** Original drawings made in PhotoCraft, as described in AGENTS.md rule 16.
+- **Draw icons.** Original drawings made in [PhotoCraft](https://github.com/storytold/photocraft), as described in AGENTS.md rule 16.
 
 ## Using AI agents
 

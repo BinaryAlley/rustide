@@ -8,7 +8,7 @@ I know how that sounds. But I built it. I call it an "integrated development env
 
 ![Rustide with a solution of 77 projects open](docs/images/overview.png)
 
-That is a solution with 77 projects. Yes, all in one window. Yes, you can scroll.
+That is a solution with 77 projects. Yes, all in one window. Yes, you can scroll, and not at 5 FPS :-)
 
 Below are some things it can do. The screenshots are real. I had to take them, because nobody believed me.
 
@@ -16,11 +16,11 @@ Below are some things it can do. The screenshots are real. I had to take them, b
 
 Say you are reading code and it calls something you don't know. Until today you had to go and find that file, read it, and then remember where you came from.
 
-Now you press a key and the other file opens *between two lines of the one you are reading*. And if that code calls something you don't know either, you do it again, right there. The two small dots at the top are the way back.
+Now you press a key and the other file opens *between two lines of the one you are reading*. And if that code calls something you don't know either, you do it again, right there. The two small dots at the top are the way back. Insane, i know! It blew my mind too, the first time!...
 
 ![A definition opened from inside another definition, between two lines of a third file](docs/images/peek-definition.png)
 
-I have not found out how deep it goes. I stopped when I forgot what I was looking for.
+I have not found out how deep it goes. I stopped when I forgot what I was looking for XD
 
 ## You can see two files at the same time
 
@@ -46,13 +46,13 @@ You can still use print statements if you miss them.
 
 ## You can watch your memory fill up
 
-The runtime sorts your objects by how long they have survived. It calls the groups generations. Here they are, live, while the program runs:
+The runtime sorts your objects by how long they have survived. It calls the groups generations. Here they are, live, while the program runs, youngsters and pos and grandmas and all:
 
 ![The heap by generation while a program runs](docs/images/memory-timeline.png)
 
-Take a snapshot, and every object in there is counted, weighed and sorted. This program has 789,620 of them. It stood still for 168 milliseconds while they were counted.
+Take a snapshot, and every object in there is counted, weighed and sorted. This program has 790,669 of them. It stood still for 173 milliseconds while they were counted.
 
-![What stands out in a snapshot: the largest types, the largest holders, and how full the heap is](docs/images/memory-overview.png)
+![What stands out in a snapshot: the largest types and the largest holders](docs/images/memory-overview.png)
 
 You can also ask who is holding on to all of it. The answer is a chart made of rings, and you can click your way into it until you reach the culprit.
 
@@ -80,7 +80,7 @@ Rustide speaks Git. You see both versions next to each other, and you can take b
 
 ![Two versions of a file side by side](docs/images/comparison.png)
 
-It also remembers everything else you ever did, and draws it. Each line is a branch. You can watch them split up, run side by side for a while and find each other again. Click a commit and it tells you what you were thinking that day, and which files paid for it.
+It also remembers everything else you ever did, and draws it. Each line is a branch. You can watch them split up, run side by side for a while and find each other again. Click a commit and it tells you what you were thinking that day, and which files paid for it. (I won't tell you how hard it was to draw all those lines in Paint...)
 
 ![Branches splitting and merging, with one commit opened](docs/images/history.png)
 
@@ -90,8 +90,54 @@ It also remembers everything else you ever did, and draws it. Each line is a bra
 - It underlines mistakes while you make them.
 - Rename something in one place, and it is renamed everywhere.
 - It installs NuGet packages.
+- It lists your Docker containers and images, starts and stops them, and reads you their logs.
 - Close it in the evening, open it in the morning, and everything is where you left it, down to the folders you had open.
 - An AI agent can use it too, over MCP, with the same buttons that you have. That is off until you switch it on, and the dangerous buttons stay off until you allow each of them.
+
+## How do I run it?
+
+You build it. It is not as bad as it sounds.
+
+### On Windows
+
+You need [Git](https://git-scm.com) and the [C++ build tools that Rust asks for](https://rust-lang.github.io/rustup/installation/windows-msvc.html). Everything else, Rust and .NET included, is downloaded into the folder `tools` of this repository and nowhere else. If you change your mind, delete the folder and it was never there.
+
+Open PowerShell in the repository and type:
+
+```powershell
+Set-ExecutionPolicy -Scope Process RemoteSigned    # Windows refuses scripts otherwise; only for this window
+.\build\install-tools.ps1                          # downloads the tools, once
+.\build\export-icons.ps1                           # turns the drawings into icons, once
+.\build\build-rustide.ps1 -Configuration Release
+.\bin\windows-x64\release\rustide.exe
+```
+
+The first time takes a while. After that it is a lot quicker.
+
+Later you can start `rustide.exe` with a double click, as long as the [.NET 11 SDK](https://dotnet.microsoft.com/download) is installed on your computer too. Rustide needs it to understand your code.
+
+### On Linux, with Docker
+
+It works in Docker too. The version for Linux is built, tested and started inside a container, and your computer gets nothing installed but Docker itself. After the first two lines from above, with Docker running:
+
+```powershell
+.\build\build-linux.ps1 -Configuration Release
+```
+
+What comes out is one file, `bin/linux-x64/rustide-linux-x64-release.tar.gz`. Take it to your Linux computer and:
+
+```sh
+tar -xzf rustide-linux-x64-release.tar.gz
+./rustide/rustide
+```
+
+It wants the .NET 11 SDK there, and a distribution from 2022 or newer. It puts itself into your application menu. The details are in [Linux builds](docs/technical/linux-builds.md).
+
+For now the build has to start on Windows, because the program that draws the icons is only set up there.
+
+### On a Mac
+
+The code is there, the instructions are not: I have no Mac to try it on. If you have one, you could be the first person ever to run it.
 
 ## How is this possible?
 
@@ -104,7 +150,7 @@ Mostly by standing on other people's work:
 
 The windows, the editor, the docking, the profiler's charts and every single icon were made from scratch for this.
 
-There is one rule above the others: the editor never waits. Whatever the rest is busy with, the letter you typed is on the screen.
+There is one rule above the others: the editor is never late. It arrives precisely when it means to. Whatever the rest is busy with, the letter you typed is on the screen.
 
 ## Is it finished?
 
